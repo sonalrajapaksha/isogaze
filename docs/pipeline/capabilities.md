@@ -150,3 +150,12 @@ A report stores the capability, the engine and the conditions of its result, and
 ## Add a capability
 
 Add a line to the list in `crates/isogaze-pipeline/src/capability/mod.rs` and an `evidence.json` without cases. Give the conditions of its results in `conditions()` and `reached()` of its connector. Each number there becomes a bound of the range.
+
+### Flow wall resolution
+
+`flow.mesh-resolution` compares a second-order estimate of relative error with the tightest requested relative accuracy, without reading an expected result. The wall width is twice the largest normal distance from a wall face to its owner cell centre on either side. Divide the wall separation by that width to obtain N. This counts cells on a uniform grid and credits refinement next to the walls on a graded grid.
+
+- For a developed rectangular duct, take the smaller N of the two transverse directions. The [aspect-two study](../../fixtures/capabilities/laminar-flow-general/developed-rectangular-duct-aspect2/README.md) gave pressure errors of 7.19%, 2.01% and 0.534% at N = 6, 12 and 24. Multiplying by N² gives 2.59, 2.89 and 3.07. The square duct at N = 12 gave 2.92%, or 4.20 after scaling. Round up to estimate 4.3/N². Eight cells give 6.72% against a 3% request.
+- For opposing isothermal walls, use N across the thermal gap. The [Ra = 1000 study](../../fixtures/capabilities/natural-convection/de-vahl-davis-cavity-ra1e3/README.md) gives scaled errors near 1.1–1.2 at 10, 20 and 40 cells. The [Ra = 10000 study](../../fixtures/capabilities/natural-convection/de-vahl-davis-cavity-ra1e4/README.md) gives 7.97, 9.02 and 10.24 at 12, 24 and 48 cells. Use 1.3 for conduction and interpolate linearly in the square of the measured mean Nusselt number Nu because thermal layer thickness scales as gap/Nu. Rounding (10.24 − 1.3)/(2.243² − 1) upward gives 2.4. Divide N by √(1.3 + 2.4 max(Nu² − 1, 0)) to get effective wall cells. The estimated relative error is the inverse square of this count. With only heat flow requested, the fallback divisor is √10.4 × max(1, Ra/10000)^(1/4), using laminar boundary-layer scaling.
+
+The registry requires at least the smallest proven effective wall count, using the solved count when available. Warnings identify where to refine. These estimates screen wall spacing for pressure loss and mean heat transfer. They cannot bound errors from abrupt interior coarsening, an unresolved inlet, or a different geometry. Other geometries receive a not-applicable check and require a separate mesh study.

@@ -57,6 +57,33 @@ pub(crate) struct FlowResult {
     pub(crate) residual: f64,
 }
 
+fn developed_inlet(
+    mesh: &PolyMesh,
+    patch: std::ops::Range<usize>,
+    mean_speed: f64,
+) -> Result<std::collections::BTreeMap<usize, f64>, SolveError> {
+    let faces: Vec<_> = patch
+        .map(|face| (mesh.face_corners(face).to_vec(), mesh.face_points(face)))
+        .collect();
+    let mut speeds = crate::section::MeshedSection::new(&faces)
+        .nodal_shape(&crate::mesh_budget::MeshBudget::new(&Default::default()))?
+        .ok_or_else(|| unsupported("the inlet profile failed to converge"))?;
+    let mut area = 0.;
+    let mut integral = 0.;
+    for (nodes, points) in &faces {
+        let size = norm(polygon_area_and_centre(points).0);
+        area += size;
+        integral += size * nodes.iter().map(|node| speeds[node]).sum::<f64>() / nodes.len() as f64;
+    }
+    if !integral.is_finite() || integral <= 0. {
+        return Err(unsupported("the inlet needs at least one interior node"));
+    }
+    for speed in speeds.values_mut() {
+        *speed *= mean_speed * area / integral;
+    }
+    Ok(speeds)
+}
+
 pub(crate) fn write(
     case: &FlowCase,
     mesh: &PolyMesh,
@@ -68,15 +95,7 @@ pub(crate) fn write(
     let inlet = case
         .boundaries
         .iter()
-        .filter(|boundary| {
-            matches!(
-                boundary.condition,
-                FlowCondition::VelocityInlet {
-                    profile: InletProfile::Uniform,
-                    ..
-                }
-            )
-        })
+        .filter(|boundary| matches!(boundary.condition, FlowCondition::VelocityInlet { .. }))
         .count();
     let outlet = case
         .boundaries
@@ -85,14 +104,14 @@ pub(crate) fn write(
         .count();
     if inlet != 1 || outlet != 1 {
         return Err(unsupported(
-            "use one uniform velocity inlet and one pressure outlet",
+            "use one velocity inlet and one pressure outlet",
         ));
     }
     let inlet_patch = case
         .boundaries
         .iter()
         .find(|boundary| matches!(boundary.condition, FlowCondition::VelocityInlet { .. }))
-        .expect("the uniform inlet is present");
+        .expect("the inlet is present");
     let direction = patch_normal(mesh, &inlet_patch.region)?;
     let input = directory.join("case");
     let files = input.join("mesh");
@@ -136,6 +155,7 @@ pub(crate) fn write(
     fs::write(files.join("mesh.elements"), elements)?;
     let mut boundaries = String::new();
     let mut boundary_count = 0;
+    let mut point_count = 0;
     let mut sif = format!(
         "Header\n  Check Keywords Warn\n  Mesh DB \".\" \"mesh\"\nEnd\n\nSimulation\n  Coordinate System = Cartesian 3D\n  Simulation Type = Steady\n  Steady State Max Iterations = 1\n  Output Intervals = 1\n  Max Output Level = 5\nEnd\n\nBody 1\n  Target Bodies(1) = 1\n  Equation = 1\n  Material = 1\nEnd\n\nMaterial 1\n  Density = Real {:e}\n  Viscosity = Real {:e}\nEnd\n\nEquation 1\n  Active Solvers(2) = 1 2\nEnd\n",
         case.fluid.density_kg_m3,
@@ -160,12 +180,47 @@ pub(crate) fn write(
                     "Velocity 1 = Real {u:e}\n  Velocity 2 = Real {v:e}\n  Velocity 3 = Real {w:e}"
                 )
             }
+            FlowCondition::VelocityInlet {
+                mean_velocity_m_s,
+                profile: InletProfile::FullyDeveloped,
+            } => {
+                let speeds = developed_inlet(mesh, patch.faces.clone(), mean_velocity_m_s)?;
+                for (node, speed) in speeds {
+                    point_count += 1;
+                    let bc = case.boundaries.len() + point_count;
+                    let [u, v, w] = scale(direction, -speed);
+                    writeln!(sif,"\nBoundary Condition {bc}\n  Target Boundaries(1) = {bc}\n  Velocity 1 = Real {u:e}\n  Velocity 2 = Real {v:e}\n  Velocity 3 = Real {w:e}\nEnd").unwrap();
+                    boundary_count += 1;
+                    writeln!(boundaries, "{boundary_count} {bc} 0 0 101 {}", node + 1).unwrap();
+                }
+                String::new()
+            }
             FlowCondition::PressureOutlet { gauge_pressure_pa } => {
                 let normal = patch_normal(mesh, &boundary.region)?;
                 if dot(direction, normal) > -0.999999 {
                     return Err(unsupported("the pressure outlet must oppose the inlet"));
                 }
-                format!("Normal Force = Real {:e}", -gauge_pressure_pa)
+                let mut traction = format!("Normal Force = Real {:e}", -gauge_pressure_pa);
+                if matches!(
+                    inlet_patch.condition,
+                    FlowCondition::VelocityInlet {
+                        profile: InletProfile::FullyDeveloped,
+                        ..
+                    }
+                ) {
+                    let axis = normal
+                        .iter()
+                        .position(|x| x.abs() > 0.999999)
+                        .ok_or_else(|| {
+                            unsupported("the developed outlet needs an axis-aligned plane")
+                        })?;
+                    for component in 0..3 {
+                        if component != axis {
+                            write!(traction, "\n  Velocity {} = Real 0", component + 1).unwrap();
+                        }
+                    }
+                }
+                traction
             }
             FlowCondition::NoSlipWall => {
                 "Velocity 1 = Real 0\n  Velocity 2 = Real 0\n  Velocity 3 = Real 0".into()
@@ -189,7 +244,7 @@ pub(crate) fn write(
             }
             _ => {
                 return Err(unsupported(
-                    "use a uniform inlet and stationary or translating walls",
+                    "use a uniform or developed inlet and stationary or translating walls",
                 ));
             }
         };
@@ -214,11 +269,17 @@ pub(crate) fn write(
             .unwrap();
         }
     }
+    let kinds = if point_count == 0 {
+        "2".to_string()
+    } else {
+        format!("3\n101 {point_count}")
+    };
+    let triangles = boundary_count - point_count;
     fs::write(files.join("mesh.boundary"), boundaries)?;
     fs::write(
         files.join("mesh.header"),
         format!(
-            "{} {} {boundary_count}\n2\n303 {boundary_count}\n504 {}\n",
+            "{} {} {boundary_count}\n{kinds}\n303 {triangles}\n504 {}\n",
             mesh.points().len(),
             mesh.cell_count(),
             mesh.cell_count()

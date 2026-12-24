@@ -6,12 +6,12 @@
   "display_association": "point",
   "display_field": "pressure",
   "history_field": "pressure",
-  "name": "Stationary square duct engine comparison",
+  "name": "Developed square duct pressure loss",
   "pipeline": {
     "case": "case.json",
     "mesh": "mesh.json",
     "version": 1,
-    "wall_time_s": 120,
+    "wall_time_s": 300,
     "engine_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741"
   },
   "probe_point": [

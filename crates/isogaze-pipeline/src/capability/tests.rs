@@ -508,3 +508,16 @@ fn the_cases_are_found_from_their_folder_or_the_folder_above() {
         "{message}"
     );
 }
+
+#[test]
+fn a_prescribed_inflow_cannot_qualify_a_duct_by_continuity() {
+    let stored = cases().join("laminar-flow-general");
+    let channel =
+        CaseDocument::read(&stored.join("couette-poiseuille-channel-oil/case.json")).unwrap();
+    assert_eq!(
+        super::run::prescribed_outputs(&channel),
+        ["volume_flow_rate"]
+    );
+    let branch = CaseDocument::read(&stored.join("symmetric-four-port-cross/case.json")).unwrap();
+    assert!(super::run::prescribed_outputs(&branch).is_empty());
+}

@@ -90,10 +90,13 @@ impl Capability {
                 "thermal.material-temperature",
                 "thermal.mechanical-balance",
             ],
-            Self::LaminarFlowGeneral => {
-                &["analysis.flow-mass-balance", "analysis.flow-convergence"]
-            }
+            Self::LaminarFlowGeneral => &[
+                "analysis.flow-mass-balance",
+                "analysis.flow-convergence",
+                "flow.mesh-resolution",
+            ],
             Self::NaturalConvection => &[
+                "flow.mesh-resolution",
                 "analysis.convection-heat-balance",
                 "analysis.convection-convergence",
             ],

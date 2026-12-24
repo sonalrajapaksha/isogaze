@@ -61,7 +61,7 @@
             "reference": {
               "quantity": "outputs/volume_flow/value",
               "unit": "m³/s",
-              "value": 9.0477868e-6,
+              "value": 9.0477868e-06,
               "relative_tolerance": 0.01,
               "source": "Exact Hagen-Poiseuille circular pipe",
               "set": "known"
@@ -69,7 +69,7 @@
             "measure": {
               "kind": "volume_flow"
             },
-            "measured": 9.047786845465374e-6
+            "measured": 9.047786845465374e-06
           }
         ],
         "failures": [
@@ -111,7 +111,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:07:25Z",
+      "recorded_at": "2026-12-24T08:33:52Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -138,7 +138,7 @@
             "reference": {
               "quantity": "outputs/volume_flow_rate/value",
               "unit": "m³/s",
-              "value": 0.00006256521,
+              "value": 6.256521e-05,
               "relative_tolerance": 0.015,
               "source": "Exact cylindrical annular Poiseuille solution",
               "set": "known"
@@ -146,7 +146,7 @@
             "measure": {
               "kind": "volume_flow"
             },
-            "measured": 0.00006216396969
+            "measured": 6.216396969e-05
           }
         ]
       }
@@ -160,7 +160,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:07:50Z",
+      "recorded_at": "2026-12-24T09:28:41Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -182,20 +182,6 @@
               "kind": "pressure_drop"
             },
             "measured": 40.0884318423
-          },
-          {
-            "reference": {
-              "quantity": "outputs/volume_flow_rate/value",
-              "unit": "m³/s",
-              "value": 0.000029166667,
-              "relative_tolerance": 0.01,
-              "source": "Exact Couette-Poiseuille Navier-Stokes solution",
-              "set": "known"
-            },
-            "measure": {
-              "kind": "volume_flow"
-            },
-            "measured": 0.00002916666667
           }
         ]
       }
@@ -209,7 +195,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:08:06Z",
+      "recorded_at": "2026-12-24T08:34:15Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -261,7 +247,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:08:32Z",
+      "recorded_at": "2026-12-24T08:34:28Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -313,7 +299,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:09:05Z",
+      "recorded_at": "2026-12-24T08:34:44Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -389,7 +375,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:18:28Z",
+      "recorded_at": "2026-12-24T08:40:07Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -441,7 +427,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:20:24Z",
+      "recorded_at": "2026-12-24T08:41:32Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -493,7 +479,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:21:36Z",
+      "recorded_at": "2026-12-24T08:42:25Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Missing pressure_outlet boundary condition in steady flow must be refused.",
@@ -511,7 +497,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:21:36Z",
+      "recorded_at": "2026-12-24T08:42:25Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Flow at Re = 50000 requested with laminar-flow-general solver outside declared laminar range.",
@@ -529,7 +515,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:21:42Z",
+      "recorded_at": "2026-12-24T08:42:30Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -569,7 +555,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:26:59Z",
+      "recorded_at": "2026-12-24T08:46:01Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Flow at Re = 50000 requested with laminar-flow-general solver outside declared laminar range.",
@@ -633,7 +619,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:27:04Z",
+      "recorded_at": "2026-12-24T08:46:01Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "A stationary wall boundary cannot move normally through its fixed mesh faces.",
@@ -651,7 +637,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:27:04Z",
+      "recorded_at": "2026-12-24T08:46:01Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -686,7 +672,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:31:24Z",
+      "recorded_at": "2026-12-24T08:49:36Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -699,7 +685,7 @@
             "reference": {
               "quantity": "outputs/east/value",
               "unit": "m³/s",
-              "value": 5e-7,
+              "value": 5e-07,
               "relative_tolerance": 0.005,
               "source": "Conservation and reflection symmetry of the four-port cross.",
               "set": "known"
@@ -707,13 +693,13 @@
             "measure": {
               "kind": "volume_flow"
             },
-            "measured": 4.985280793e-7
+            "measured": 4.985280793e-07
           },
           {
             "reference": {
               "quantity": "outputs/west/value",
               "unit": "m³/s",
-              "value": 5e-7,
+              "value": 5e-07,
               "relative_tolerance": 0.005,
               "source": "Conservation and reflection symmetry of the four-port cross.",
               "set": "known"
@@ -721,7 +707,7 @@
             "measure": {
               "kind": "volume_flow"
             },
-            "measured": 5.014719207e-7
+            "measured": 5.014719207e-07
           }
         ]
       }

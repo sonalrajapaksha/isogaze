@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Measure outlet flow in a fixed rectangular duct with a uniform inlet.",
+  "intent": "Check the loss of pressure in a square duct with a fully developed inlet.",
   "materials": [
     {
       "name": "fluid",
@@ -28,7 +28,7 @@
           "region": "inlet",
           "condition": "velocity_inlet",
           "mean_velocity_m_s": 0.001,
-          "profile": "uniform"
+          "profile": "fully_developed"
         },
         {
           "region": "outlet",
@@ -56,7 +56,7 @@
   ],
   "engine": {
     "open_foam": {
-      "iterations": 1000,
+      "iterations": 450,
       "non_orthogonal_correctors": 1,
       "pressure_relaxation": 0.3,
       "velocity_relaxation": 0.7
@@ -64,22 +64,16 @@
   },
   "outputs": [
     {
-      "name": "volume-flow",
-      "quantity": "volume_flow",
-      "region": "outlet",
-      "relative_accuracy": 0.005,
-      "expected": {
-        "value": 4E-7,
-        "relative_tolerance": 0.005,
-        "source": "Incompressibility requires an outlet flux equal to the mean inlet speed times inlet area."
-      }
-    },
-    {
       "name": "pressure-loss",
       "quantity": "pressure_drop",
       "from": "inlet",
       "to": "outlet",
-      "relative_accuracy": 0.01
+      "relative_accuracy": 0.05,
+      "expected": {
+        "value": 0.14227076884677797,
+        "relative_tolerance": 0.05,
+        "source": "No-slip square duct Fourier series integrated over the section, first 200 odd terms."
+      }
     }
   ]
 }
