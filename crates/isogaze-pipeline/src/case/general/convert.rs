@@ -548,7 +548,10 @@ impl GeneralCase {
         })
     }
 
-    pub(crate) fn as_wedge_flow(&self, pipe: &PipeWedge) -> Result<Case, SolveError> {
+    pub(crate) fn as_wedge_flow(
+        &self,
+        pipe: &PipeWedge,
+    ) -> Result<(Case, crate::InletProfile), SolveError> {
         let flow = self.as_duct_flow()?;
         let has_wedge_settings = flow.solver.non_orthogonal_correctors
             == V1_FLOW.non_orthogonal_correctors
@@ -558,9 +561,7 @@ impl GeneralCase {
             .boundaries
             .iter()
             .all(|boundary| match boundary.condition {
-                FlowCondition::VelocityInlet { profile, .. } => {
-                    boundary.region.as_str() == "inlet" && profile == crate::InletProfile::Uniform
-                }
+                FlowCondition::VelocityInlet { .. } => boundary.region.as_str() == "inlet",
                 FlowCondition::PressureOutlet { gauge_pressure_pa } => {
                     boundary.region.as_str() == "outlet" && gauge_pressure_pa == 0.
                 }
@@ -572,7 +573,7 @@ impl GeneralCase {
         })?;
         if !has_wedge_settings || !is_plain {
             return Err(CaseError::UnsupportedAnalysis(
-                "a pipe wedge with other settings than a uniform velocity at inlet, zero pressure at outlet, a wall, no correctors and the relaxation factors 0.3 and 0.7".into(),
+                "a pipe wedge with other settings than a uniform or fully developed velocity at inlet, zero pressure at outlet, a wall, no correctors and the relaxation factors 0.3 and 0.7".into(),
             )
             .into());
         }
@@ -595,6 +596,14 @@ impl GeneralCase {
                 .map_or(0.05, |expected| expected.relative_tolerance),
         };
         case.validate()?;
-        Ok(case)
+        let profile = flow
+            .boundaries
+            .iter()
+            .find_map(|boundary| match boundary.condition {
+                FlowCondition::VelocityInlet { profile, .. } => Some(profile),
+                _ => None,
+            })
+            .ok_or_else(|| SolveError::InvalidCase("The pipe needs an inlet".into()))?;
+        Ok((case, profile))
     }
 }

@@ -185,6 +185,7 @@ fn accepted_repairs_give_the_exact_shape() {
         ("gap", block, 0.03 / 20.),
         ("duplicate", block, 1e-9),
         ("sliver", block, 1e-9),
+        ("two_slivers", block, 1e-9),
         ("small_edge", block, 1e-9),
         ("features", 0.1 * 0.06 * 0.02 - 0.012 * 0.04 * 0.0198, 1e-9),
     ] {
@@ -282,6 +283,24 @@ fn only_reviewed_changes_within_the_declared_deviation_are_made() {
 }
 
 #[test]
+fn a_change_that_makes_another_one_without_a_decision_is_refused() {
+    let Some(docker) = service() else { return };
+    let step = fixture("faults/two_slivers.step");
+    let limits = GeometryLimits::default();
+    let reviewed = run(&docker, &GeometryJob::read(&step, limits).unwrap())
+        .unwrap()
+        .document;
+    let [first, second] = &reviewed.changes[..] else {
+        panic!("{:?}", reviewed.changes)
+    };
+    let one = BTreeMap::from([(first.id.clone(), ChangeState::Accepted)]);
+    let job = GeometryJob::apply(&step, &reviewed, &one, limits).unwrap();
+    let error = run(&docker, &job).unwrap_err().to_string();
+    assert!(error.contains("which nobody accepted"), "{error}");
+    assert!(error.contains(&second.id.0), "{error}");
+}
+
+#[test]
 fn missing_and_changed_packages_are_refused() {
     let folder = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     let missing = GeometryPackages::open_in(Some(folder.path().to_owned())).unwrap_err();
@@ -346,6 +365,8 @@ fn a_built_source_keeps_its_parts_regions_and_checksum() {
     let result = run(&docker, &job).unwrap();
     let document = &result.document;
     assert_eq!(document.source.format, SourceFormat::Build123d);
+    let peak = result.container_peak_bytes.unwrap();
+    assert!((1 << 26..=1 << 30).contains(&peak), "{peak}");
     assert_eq!(
         document
             .parts

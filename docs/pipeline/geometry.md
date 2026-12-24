@@ -27,6 +27,7 @@ Isogaze refuses to start the service when the packages are missing, and prints t
 | `view` | Triangles for each face and points for each edge, for drawing only. `deviation_m` is the requested distance to the true surface |
 | `shape` | The STEP file that the document describes. It is the source file when nothing was changed |
 | `regions` | The faces of each region that a build123d source named |
+| `container_peak_bytes` | The peak memory of the container, when Docker reports it |
 | `packages` | The digest of the installed packages |
 
 The service runs in the pinned gmsh image with no network, a read-only file system and one core. `GEOMETRY_GRANT` gives it 1 GiB of memory and 256 MiB of disk. A CAD file may have 64 MiB, 2,000 bodies, 50,000 faces and 200,000 edges. An assembly may be 64 levels deep.
@@ -67,7 +68,7 @@ The document of a built part has findings but no proposed changes. Change the so
 | `changes` | Proposed, accepted and refused changes |
 | `not_read` | What the file holds and the service did not read, with the number and the reason |
 
-An id such as `face-7` is the same each time the same file is read. After a repair, a face that still exists keeps its id. When a face is split, one piece keeps the id and the other pieces get new ones. After a design change, use named regions and not the ids.
+An id such as `face-7` is the same each time the same file is read. After a repair, a face that still exists keeps its id. When a face is split, one piece keeps the id and the other pieces get new ones. After a design change, use the [named regions](regions.md) and not the ids.
 
 ## Findings
 
@@ -94,10 +95,15 @@ A change is `proposed` until someone decides. `GeometryJob::apply` takes the rev
 
 Accepted changes are made in the order of the list. Each one records the volume and area before and after it. The total for a body must stay within `maximum_volume_change` and `maximum_area_change`, which are 1% unless the caller sets them. Beyond that, the whole job is refused and nothing is returned. The area of a duplicate face does not count as a change, because it was counted twice before.
 
-A job is also refused when the kernel cannot make a change, when a change breaks a solid into pieces, or when the result is not valid. After a change, the service reads the written STEP file again and refuses it when its volume or area differs from the document.
+Some methods of the kernel work on the whole body and take away more than they were asked to. The service compares the faces and small edges before and after each change. When something else is gone, or when another proposed change was made without a decision, the job is refused. The message names what is gone and the changes to accept together. An accepted change that an earlier accepted change already made has the same volume and area before and after.
+
+A repair can also join a face with its neighbour. The surface stays, but one of the two ids ends. `joined_faces` in the effect of the change lists these ids, so check the regions that use them.
+
+A job is also refused when the kernel cannot make a change, when a change breaks a solid into pieces, or when the result is not valid. Writing a STEP file can change a free-form shape a little. On two of the sample files, the volume of a body changed by up to 0.01%, and the centre of a face moved by up to 8 micrometres. So the service writes the changed shape, reads it again, and describes what it read. The declared deviation covers this difference too, also for bodies without a change. The last accepted change of a body carries it in its measures after the change. A final comparison refuses a file whose volume or area differs from the document by more than one part in a million.
 
 ## Limits
 
+- One change that the kernel cannot make stops the whole job, and slivers on real parts often share a method that takes away a neighbour. Accept such changes one by one, or keep the original shape.
 - A file that does not name its length unit is refused. Some files from the 1990s have none. Save them again in a CAD program with a unit.
 - OpenCASCADE corrects small faults while it reads a file, such as edges that miss their surface by less than the declared accuracy. The document gives the resulting tolerance but does not list these corrections one by one.
 - A wrong unit is found only when the size is unlikely or when the file states its volume or area. A part of 100 inches that is declared as 100 mm looks normal.
@@ -119,4 +125,5 @@ A job is also refused when the kernel cannot make a change, when a change breaks
 | `faults/open_shell`, `wrong_unit`, `self_intersection`, `size_lie`, `twice` | The fault is named and no change is proposed |
 | `faults/cut_off` | A damaged file is refused |
 | Sources in the tests | Parts, regions and a repeated build with the same bytes. Eight hostile or wrong sources are refused, one that never ends and one that fills the memory among them |
+| `faults/two_slivers` | Accepting one of the two slivers is refused, because the kernel removes both. Accepting both gives the exact volume |
 | `faults/gap`, `duplicate`, `sliver`, `small_edge`, `features` | The accepted repair gives the volume calculated by hand. The kernel closes the gap of 0.03 mm in part, which leaves 0.1% |

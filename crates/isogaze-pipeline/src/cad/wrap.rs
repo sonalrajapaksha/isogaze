@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Serialize)]
 pub struct SurfaceWrap {
+    pub filled_holes: usize,
+    pub duplicate_triangles: usize,
     pub points_m: Vec<[f64; 3]>,
     pub triangles: Vec<[usize; 3]>,
     pub maximum_vertex_shift_m: f64,
@@ -22,6 +24,28 @@ impl GeometryView {
         limit_m: f64,
         triangle_budget: usize,
     ) -> Result<SurfaceWrap, SolveError> {
+        self.wrap(pitch_m, limit_m, triangle_budget, false)
+    }
+
+    pub fn wrap_openings(
+        &self,
+        pitch_m: f64,
+        limit_m: f64,
+        triangle_budget: usize,
+    ) -> Result<SurfaceWrap, SolveError> {
+        self.wrap(pitch_m, limit_m, triangle_budget, true)
+    }
+
+    fn wrap(
+        &self,
+        pitch_m: f64,
+        limit_m: f64,
+        triangle_budget: usize,
+        repair: bool,
+    ) -> Result<SurfaceWrap, SolveError> {
+        let mut unique = std::collections::BTreeSet::new();
+        let mut duplicate_triangles = 0;
+        let mut filled_holes = 0;
         let invalid = || {
             SolveError::InvalidMesh("A seam wrap needs a positive grid pitch, a finite deviation limit and a nondegenerate closed oriented surface after welding".into())
         };
@@ -64,6 +88,14 @@ impl GeometryView {
                         points.len() - 1
                     });
                 }
+                if repair {
+                    let mut key = ids;
+                    key.sort_unstable();
+                    if !unique.insert(key) {
+                        duplicate_triangles += 1;
+                        continue;
+                    }
+                }
                 let [a, b, c] = ids;
                 let area = norm(cross(
                     subtract(points[b], points[a]),
@@ -83,16 +115,79 @@ impl GeometryView {
                 triangles.push(ids);
             }
         }
+        let mut cap_radius: f64 = 0.;
+        if repair {
+            let mut boundary = BTreeMap::new();
+            for (&(i, j), &pair) in &edges {
+                let (a, b) = match pair {
+                    [1, 1] => continue,
+                    [1, 0] => (i, j),
+                    [0, 1] => (j, i),
+                    _ => return Err(invalid()),
+                };
+                if boundary.insert(a, b).is_some() {
+                    return Err(invalid());
+                }
+            }
+            while let Some((&start, _)) = boundary.first_key_value() {
+                let mut rim = vec![start];
+                let mut current = start;
+                loop {
+                    current = boundary.remove(&current).ok_or_else(invalid)?;
+                    if current == start {
+                        break;
+                    }
+                    rim.push(current);
+                }
+                if rim.len() < 3 || triangles.len() + rim.len() > triangle_budget {
+                    return Err(invalid());
+                }
+                let middle = crate::geometry::centroid(rim.iter().map(|&i| points[i]))
+                    .ok_or_else(invalid)?;
+                let radius = rim
+                    .iter()
+                    .map(|&i| norm(subtract(points[i], middle)))
+                    .fold(0., f64::max);
+                if !radius.is_finite() || radius + shift + self.deviation_m > limit_m {
+                    return Err(SolveError::InvalidMesh(format!(
+                        "Closing this hole needs a deviation allowance of at least {} m",
+                        radius + shift + self.deviation_m
+                    )));
+                }
+                let mut normal = None;
+                let centre = points.len();
+                for (&i, &j) in rim.iter().zip(rim.iter().cycle().skip(1)) {
+                    let n = crate::geometry::unit(cross(
+                        subtract(points[i], middle),
+                        subtract(points[j], middle),
+                    ))
+                    .ok_or_else(invalid)?;
+                    if normal.is_some_and(|first| crate::geometry::dot(first, n) < 0.999999) {
+                        return Err(invalid());
+                    }
+                    normal = Some(n);
+                    triangles.push([i, j, centre]);
+                }
+                points.push(middle);
+                filled_holes += 1;
+                for (&i, &j) in rim.iter().zip(rim.iter().cycle().skip(1)) {
+                    edges.remove(&(i.min(j), i.max(j)));
+                }
+                cap_radius = cap_radius.max(radius);
+            }
+        }
         if triangles.is_empty() || edges.values().any(|&pair| pair != [1, 1]) {
             return Err(invalid());
         }
-        let bound = shift + self.deviation_m;
+        let bound = shift + self.deviation_m + cap_radius;
         if bound > limit_m {
             return Err(SolveError::InvalidMesh(format!(
                 "Wrap deviation bound {bound} m exceeds {limit_m} m"
             )));
         }
         Ok(SurfaceWrap {
+            filled_holes,
+            duplicate_triangles,
             points_m: points,
             triangles,
             maximum_vertex_shift_m: shift,
@@ -130,7 +225,24 @@ mod tests {
         assert_eq!(wrap.points_m.len(), 4);
         assert!((wrap.deviation_bound_m - 0.00011).abs() < 1e-12);
         assert!(view.wrap_seams(0.001, 0.0001, 4).is_err());
+        let mut touching = view.faces[0].clone();
+        for point in &mut touching.points_m {
+            point[0] += 0.25;
+        }
+        touching.face = FaceId("other".into());
+        view.faces.push(touching);
+        assert!(view.outer_skin(0.25, 0.01, 1000).is_err());
+        let skin = view.outer_skin(0.25, 3., 1000).unwrap();
+        assert!(skin.deviation_bound_m > 0. && skin.deviation_bound_m < 3.);
+        assert_eq!(skin.triangles.len() % 2, 0);
+        view.faces.pop();
         view.faces[0].triangles.pop();
         assert!(view.wrap_seams(0.001, 0.0002, 4).is_err());
+        view.faces[0].triangles.push([0, 2, 1]);
+        assert!(view.wrap_openings(0.001, 0.1, 6).is_err());
+        let filled = view.wrap_openings(0.001, 0.9, 6).unwrap();
+        assert_eq!((filled.filled_holes, filled.duplicate_triangles), (1, 1));
+        assert_eq!(filled.triangles.len(), 6);
+        assert!(filled.deviation_bound_m < 0.9);
     }
 }

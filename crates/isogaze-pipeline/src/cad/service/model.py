@@ -98,11 +98,13 @@ class Model:
             )
 
     def replace(self, body, shape, follow):
+        joined = []
         for names, listed, kind in (
             (body.faces, faces_of(shape), TopoDS.Face_s),
             (body.edges, edges_of(shape), TopoDS.Edge_s),
         ):
             free = list(listed)
+            present = {hash(item) for item in free}
             kept = {}
             for name, old in names.items():
                 for new in follow(old):
@@ -111,6 +113,9 @@ class Model:
                         free.remove(match)
                         kept[name] = kind(match)
                         break
+                else:
+                    if names is body.faces and any(hash(new) in present for new in follow(old)):
+                        joined.append(name)
             names.clear()
             names.update(kept)
         body.colours = {
@@ -118,6 +123,7 @@ class Model:
         }
         body.shape = shape
         self.name_entities(body)
+        return joined
 
     def identifier(self, body, shape):
         for names in (body.faces, body.edges):
