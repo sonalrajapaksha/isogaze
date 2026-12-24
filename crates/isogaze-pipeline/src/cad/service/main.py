@@ -47,6 +47,25 @@ def write(name, value):
     (WORK / name).write_text(json.dumps(value, allow_nan=False, separators=(",", ":")))
 
 
+def parent_of(process):
+    fields = Path(f"/proc/{process}/stat").read_text().rpartition(")")[2].split()
+    return int(fields[1])
+
+
+def stop_leftovers():
+    keep = {1, os.getpid()}
+    process = os.getpid()
+    while process > 1:
+        process = parent_of(process)
+        keep.add(process)
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit() and int(entry.name) not in keep:
+            try:
+                os.kill(int(entry.name), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                continue
+
+
 def run_source(job):
     import build
 
@@ -72,6 +91,7 @@ def run_source(job):
             os.waitpid(child, 0)
             refuse(f"the source ran longer than {job['source_seconds']:.0f} s and was stopped")
         time.sleep(0.02)
+    stop_leftovers()
     status = os.waitstatus_to_exitcode(status)
     if status == -signal.SIGKILL:
         refuse("the source used too much memory and was stopped")

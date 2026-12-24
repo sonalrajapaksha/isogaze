@@ -67,7 +67,7 @@ The document of a built part has findings but no proposed changes. Change the so
 | `changes` | Proposed, accepted and refused changes |
 | `not_read` | What the file holds and the service did not read, with the number and the reason |
 
-An id such as `face-7` is the same each time the same file is read. After a repair, a face that still exists keeps its id. When a face is split, one piece keeps the id and the other pieces get new ones. After a design change, use the [named regions](regions.md) and not the ids.
+An id such as `face-7` is the same each time the same file is read. After a repair, a face that still exists keeps its id. When a face is split, one piece keeps the id and the other pieces get new ones. After a design change, use named regions and not the ids.
 
 ## Findings
 

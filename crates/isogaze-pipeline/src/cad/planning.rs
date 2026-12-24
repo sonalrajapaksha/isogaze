@@ -120,8 +120,8 @@ impl GeometryDocument {
             .map(|face| BoundarySelection {
                 name: face.id.0.clone(),
                 select: BoundarySelector::CadFace {
-                    area_m2:face.area_m2,
-                    centre_m:face.centre_m,
+                    area_m2: face.area_m2,
+                    centre_m: face.centre_m,
                 },
             })
             .collect();
