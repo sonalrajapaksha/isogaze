@@ -588,3 +588,51 @@ impl Docker {
         Ok((result, step))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thin_contacts_and_independent_leaks() {
+        let token = CancellationToken::default();
+        let docker = match Docker::local().and_then(|docker| {
+            docker.discover_gmsh(&token)?;
+            Ok(docker)
+        }) {
+            Ok(docker) => docker,
+            Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
+                isogaze_test_support::skip(format!("assembly: {error}"));
+                return;
+            }
+            Err(error) => panic!("{error}"),
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let staging = Staging::new(folder.path(), "assembly-").unwrap();
+        fs::write(staging.input().join("assembly.py"), PROGRAM).unwrap();
+        fs::write(
+            staging.input().join("assembly_test.py"),
+            include_str!("assembly_test.py"),
+        )
+        .unwrap();
+        let run = docker
+            .run_container(
+                &ContainerJob {
+                    image: GMSH_IMAGE,
+                    version: GMSH_VERSION,
+                    platform: native_platform(),
+                    script: "python3 -I /input/assembly_test.py",
+                    staging: &staging,
+                    runtime: None,
+                    packages: None,
+                    started: Instant::now(),
+                    limits: SolveLimits::DEFAULT,
+                },
+                &token,
+                |_| None::<()>,
+                |()| {},
+            )
+            .unwrap();
+        assert_eq!(run.exit_code, 0, "{}", run.log);
+    }
+}

@@ -161,9 +161,7 @@ def contacts(job, bodies, faces):
                         continue
                     if samples is None:
                         samples = samples_of(a)
-                    if samples is None:
-                        continue
-                    area, gap = facing(
+                    area, gap = (0.0, None) if samples is None else facing(
                         samples, b, (first, second), reach, touch, overlaps
                     )
                     exact = False
@@ -269,14 +267,12 @@ def leaks(outside, caps, middle, size):
         return float(numpy.linalg.norm(numpy.cross(b - a, c - a))) / longest
 
     centre = [numpy.mean([place[node] for node in cell], axis=0) for cell in cells]
-    start = None
+    searches = {}
     for facet, name in closed.items():
         sides = neighbours[facet]
-        if len(sides) == 2:
-            start = min(sides, key=lambda side: math.dist(centre[side], middle))
-            other = max(sides, key=lambda side: math.dist(centre[side], middle))
-            break
-    if start is None:
+        if len(sides) == 2 and name not in searches:
+            searches[name] = sorted(sides, key=lambda side: math.dist(centre[side], middle))
+    if not searches:
         return [], False
     adjacent = collections.defaultdict(list)
     for facet, sides in neighbours.items():
@@ -286,7 +282,7 @@ def leaks(outside, caps, middle, size):
             adjacent[sides[1]].append((sides[0], *entry))
     sealed = set()
 
-    def narrowest():
+    def narrowest(start, other):
         best = {start: math.inf}
         came = {}
         queue = [(-math.inf, start)]
@@ -312,10 +308,15 @@ def leaks(outside, caps, middle, size):
         return min(passed, key=lambda entry: entry[0])
 
     found = []
+    pending = iter(searches.values())
+    pair = next(pending)
     for _ in range(MOST_SEARCHES):
-        passage = narrowest()
+        passage = narrowest(*pair)
         if passage is None:
-            return found, True
+            pair = next(pending, None)
+            if pair is None:
+                return found, searches.keys() == caps.keys()
+            continue
         across, middle_m = passage
         known = next(
             (leak for leak in found if math.dist(leak["place_m"], middle_m) <= 2 * leak["reach_m"]),
@@ -430,7 +431,8 @@ def main():
     gmsh.finalize()
 
 
-try:
-    main()
-except Exception as error:
-    stop(1, f"gmsh: {error}")
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        stop(1, f"gmsh: {error}")

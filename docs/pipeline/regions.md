@@ -97,7 +97,7 @@ Each new shape of a draft is compared with the last one that was built. A region
 | `gap` | Smallest distance | Part of the first face that faces the other body within reach | `contact` |
 | `overlap` | Negative mean depth, which is the volume divided by the area | Half of the surface of the shared volume | `contact` |
 
-`area_is_exact` is `true` if the geometry kernel measured the shared area. Otherwise the area is an estimate from 24 × 24 points on each face.
+`area_is_exact` is `true` if the geometry kernel measured the shared area. Otherwise the area is an estimate from 24 × 24 points on each face. A thin face may fall between every sample. The kernel still checks for a shared face in that case.
 
 ### Accept or refuse a contact
 
@@ -138,7 +138,7 @@ A `rim_face` is a face with exactly one hole. Otherwise give the edges of one fl
 | The openings do not lead to one volume | The message shows which openings belong together. Ask for each volume on its own |
 | An open shell | A body without a closed surface has no inside |
 
-The openings must be flat. The place of a leak comes from a coarse mesh of the space around the parts, so it is approximate. After a leak is found, Isogaze closes it in that mesh and searches again. Two leaks that are close together compared with their width can be listed as one.
+The openings must be flat. The place of a leak comes from a coarse mesh of the space around the parts, so it is approximate. After a leak is found, Isogaze closes it in that mesh and searches again. Two leaks that are close together compared with their width can be listed as one. The search checks both sides of each leaking opening and reports an incomplete search if it runs out of attempts or cannot check an opening.
 
 ## Agent tools
 
