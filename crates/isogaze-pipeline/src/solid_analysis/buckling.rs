@@ -1,7 +1,8 @@
+use super::result_size::StoredFields;
 use super::{SolidModel, deck, frequency::require_quadratic, modes, results};
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
-    GeneralCase, MeshQuality, Solution, SolveError,
+    GeneralCase, MeshQuality, Solution, SolveError, Solver,
     connector::{Connector, ConnectorResult},
     general::{Analysis, ConditionKind, Quantity, Step},
     general_evidence::{AnalysisEvidence, BucklingEvidence, GeneralEvidence},
@@ -129,6 +130,17 @@ impl Connector for Buckling {
         deck::loads(&mut text, &self.model, self.step());
         text.push_str("*NODE FILE\nU\n*EL FILE\nS\n*END STEP\n");
         deck::save(&text, directory)
+    }
+
+    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
+        self.model.require_storable_result(
+            StoredFields {
+                mode_shapes: self.modes,
+                movements: 1,
+                values_per_point: 6,
+            },
+            limit,
+        )
     }
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {

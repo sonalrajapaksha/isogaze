@@ -1,38 +1,52 @@
 use super::{MaterialOrigin, MaterialValidRanges};
-use crate::GeneralCase;
+use crate::{GeneralCase, general::Material};
 use isogaze_verify::{CheckOutcome, Evidence, ReportCheck, Verdict};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 pub fn check_general_case_materials(
     case: &GeneralCase,
     observed_temperature_k: Option<[f64; 2]>,
     max_plastic_strain: Option<f64>,
-    max_von_mises_pa: Option<f64>,
+    max_von_mises_pa: &BTreeMap<String, f64>,
 ) -> ReportCheck {
-    let mut origins: Vec<MaterialOrigin> = case
+    let stress_in = |material: &Material| {
+        case.bodies()
+            .iter()
+            .filter(|body| body.material == material.name)
+            .filter_map(|body| max_von_mises_pa.get(body.name.as_str()).copied())
+            .reduce(f64::max)
+    };
+    let mut origins: Vec<(MaterialOrigin, Option<f64>)> = case
         .materials()
         .iter()
-        .filter_map(|m| m.origin.as_ref())
-        .map(|o| MaterialOrigin {
-            record: o.record.clone(),
-            record_digest: o.record_digest.clone(),
-            operating_temperature_k: o.operating_temperature_k,
-            thickness_m: o.thickness_m,
-            valid: o.valid.map(|v| MaterialValidRanges {
-                temperature_k: v.temperature_k,
-                thickness_m: v.thickness_m,
-                plastic_strain: v.plastic_strain,
-            }),
-            strength_pa: o.strength_pa,
-            strength_is_lower_bound: o.strength_is_lower_bound,
+        .filter_map(|m| Some((m.origin.as_ref()?, stress_in(m))))
+        .map(|(o, stress_pa)| {
+            (
+                MaterialOrigin {
+                    record: o.record.clone(),
+                    record_digest: o.record_digest.clone(),
+                    operating_temperature_k: o.operating_temperature_k,
+                    thickness_m: o.thickness_m,
+                    valid: o.valid.map(|v| MaterialValidRanges {
+                        temperature_k: v.temperature_k,
+                        thickness_m: v.thickness_m,
+                        plastic_strain: v.plastic_strain,
+                    }),
+                    strength_pa: o.strength_pa,
+                    strength_is_lower_bound: o.strength_is_lower_bound,
+                },
+                stress_pa,
+            )
         })
         .collect();
     if origins.is_empty() {
         return check_material_validity(&MaterialCheckInput::default());
     }
     if origins.len() == 1 {
+        let (origin, max_von_mises_pa) = origins.remove(0);
         return check_material_validity(&MaterialCheckInput {
-            origin: origins.pop(),
+            origin: Some(origin),
             observed_temperature_k,
             max_plastic_strain,
             max_von_mises_pa,
@@ -41,7 +55,7 @@ pub fn check_general_case_materials(
     let mut worst = Verdict::Pass;
     let mut reasons = Vec::new();
     let mut evidence = Vec::new();
-    for origin in origins {
+    for (origin, max_von_mises_pa) in origins {
         let check = check_material_validity(&MaterialCheckInput {
             origin: Some(origin),
             observed_temperature_k,

@@ -140,6 +140,8 @@ A version 2 mesh must meet the limits of the [mesh quality check](../science/ver
 
 `--out`, `destination` in MCP `solve_run` and the stored `solve` stage hold the mesh and fields under `dataset`. One file may have 64 MiB.
 
+Isogaze estimates the size of a solid result from the mesh and the number of stored fields, and refuses the solve before it starts when the file cannot hold it. The estimate counts 10 bytes for a value that CalculiX prints, 19 bytes for a value of a mode shape and 4 bytes for a held direction, which is exactly zero. A result of 5,376 points with 200 mode shapes took 62.8 MiB. For 43 stored results of static, harmonic, frequency, large displacement and plastic cases, the estimate was 84 % to 95 % of the real size. It stays below the real size so that a result that fits is not refused. A result up to about a fifth above the limit can therefore still be solved and then refused. No heat result was measured. Use larger cells or ask for fewer modes. A polyhedral flow result has its own estimate from the same limit.
+
 | `schema_version` | When | Mesh and values |
 | --- | --- | --- |
 | 1 | Version 1 pipes, swept flow meshes and beams | `dataset.cells` lists the VTK cells, and `fields` has one value for each point or cell |

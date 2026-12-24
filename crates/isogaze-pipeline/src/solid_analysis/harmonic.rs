@@ -1,3 +1,4 @@
+use super::result_size::StoredFields;
 use super::{
     SolidModel, deck,
     frequency::{mass_check, require_quadratic},
@@ -5,7 +6,7 @@ use super::{
 };
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
-    CaseError, GeneralCase, MeshQuality, Solution, SolveError,
+    CaseError, GeneralCase, MeshQuality, Solution, SolveError, Solver,
     connector::{Connector, ConnectorResult},
     general::{Analysis, Place, Quantity, Statistic, Step, VectorComponent},
     general_evidence::{AnalysisEvidence, GeneralEvidence, HarmonicEvidence},
@@ -32,6 +33,7 @@ const LIMITS: HarmonicLimits = HarmonicLimits {
     amplitude_to_size: 0.1,
 };
 const ALMOST_STATIC: f64 = 1e-3;
+const HARDLY_MOVES: f64 = 1e-3;
 const SIX_PRINTED_DIGITS: f64 = 1e-5;
 
 #[derive(Debug, Clone, Copy)]
@@ -108,6 +110,18 @@ impl Response {
             component,
         ))
     }
+}
+
+fn larger_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
+fn relative_loss(lost_m: f64, found_m: f64, largest_m: f64) -> f64 {
+    lost_m / larger_or_nan(found_m, HARDLY_MOVES * largest_m)
 }
 
 fn is_printed_as(hz: f64, printed_hz: f64) -> bool {
@@ -258,6 +272,17 @@ impl Connector for Harmonic {
         deck::save(&text, directory)
     }
 
+    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
+        self.model.require_storable_result(
+            StoredFields {
+                mode_shapes: self.modes,
+                movements: 1,
+                ..Default::default()
+            },
+            limit,
+        )
+    }
+
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
         results::require_finished(log, "harmonic step")?;
         let model = &self.model;
@@ -297,12 +322,12 @@ impl Connector for Harmonic {
                 .find(|response| is_at(response, hz))
                 .ok_or_else(missing)
         };
-        let peak = |place: &Place, component| -> Result<(f64, f64), CaseError> {
-            let mut best = (f64::NAN, f64::NEG_INFINITY);
+        let peak = |place: &Place, component| -> Result<(&Response, f64), CaseError> {
+            let mut best = (&sweep[0], f64::NEG_INFINITY);
             for response in sweep {
                 let found = response.at(model, place, component)?;
                 if found > best.1 {
-                    best = (response.frequency_hz, found);
+                    best = (response, found);
                 }
             }
             Ok(best)
@@ -317,11 +342,13 @@ impl Connector for Harmonic {
                 component,
                 frequency_hz,
             } => {
-                let found = match frequency_hz {
-                    Some(hz) => at_frequency(*hz)
-                        .expect("the requested responses were found above")
-                        .at(model, place, *component)?,
-                    None => peak(place, *component)?.1,
+                let (response, found) = match frequency_hz {
+                    Some(hz) => {
+                        let response =
+                            at_frequency(*hz).expect("the requested responses were found above");
+                        (response, response.at(model, place, *component)?)
+                    }
+                    None => peak(place, *component)?,
                 };
                 let lost = Response {
                     frequency_hz: 0.,
@@ -333,10 +360,19 @@ impl Connector for Harmonic {
                         .collect(),
                     imaginary: vec![[0.; 3]; points],
                 };
-                missing_part = missing_part.max(lost.at(model, place, *component)? / found);
+                missing_part = larger_or_nan(
+                    missing_part,
+                    relative_loss(
+                        lost.at(model, place, *component)?,
+                        found,
+                        response.largest_m(),
+                    ),
+                );
                 Ok(found)
             }
-            Quantity::ResonanceFrequency { place, component } => Ok(peak(place, *component)?.0),
+            Quantity::ResonanceFrequency { place, component } => {
+                Ok(peak(place, *component)?.0.frequency_hz)
+            }
             other => unreachable!("a parsed harmonic case has no output {other:?}"),
         })?;
         let table = modes::ModeTable::read(work, modes)?.with_more_digits(&shapes)?;
@@ -464,6 +500,20 @@ mod tests {
     fn a_frequency_printed_with_six_digits_is_recognized() {
         assert!(is_printed_as(0.030937332, 0.0309373));
         assert!(!is_printed_as(0.030937332, 0.0309383));
+    }
+
+    #[test]
+    fn the_noise_of_a_direction_that_hardly_moves_is_not_a_missing_mode() {
+        let passes =
+            |lost, found| relative_loss(lost, found, 1e-4) <= LIMITS.missing_part_of_response;
+        assert!(passes(1.7e-16, 5.7e-16));
+        assert!(passes(0., 0.));
+        assert!(!passes(3e-6, 1e-4));
+        assert!(!passes(3e-9, 1e-7));
+        assert!(!passes(1e-5, 0.));
+        assert!(!passes(1e-9, f64::NAN));
+        assert!(larger_or_nan(f64::NAN, 0.).is_nan());
+        assert!(relative_loss(0., 0., 0.).is_nan());
     }
 
     #[test]

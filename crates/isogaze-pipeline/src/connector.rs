@@ -35,6 +35,10 @@ pub(crate) trait Connector: Debug + Send + Sync {
 
     fn limitations(&self) -> Vec<String>;
 
+    fn require_storable_result(&self, _solver: Solver, _limit: u64) -> Result<(), SolveError> {
+        Ok(())
+    }
+
     fn write_elmer(&self, _directory: &Path) -> Result<&'static str, SolveError> {
         Err(SolveError::Unsupported(
             "Elmer is unavailable for this analysis".into(),

@@ -8,8 +8,9 @@ use super::{
     results,
 };
 use crate::solid_analysis::conditions::{self, Parameters};
+use crate::solid_analysis::result_size::StoredFields;
 use crate::{
-    CaseError, GeneralCase, MeshQuality, Solution, SolveError,
+    CaseError, GeneralCase, MeshQuality, Solution, SolveError, Solver,
     connector::{Connector, ConnectorResult},
     general::{Analysis, Place, Quantity, Target},
     general_evidence::{AnalysisEvidence, GeneralEvidence},
@@ -69,6 +70,26 @@ impl Thermal {
 impl Connector for Thermal {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         deck::write(&self.model, directory)
+    }
+
+    fn require_storable_result(&self, solver: Solver, limit: u64) -> Result<(), SolveError> {
+        let has_stress = matches!(
+            self.model.case.steps().last().map(|step| &step.analysis),
+            Some(Analysis::Static { .. })
+        );
+        let values_per_point = match (has_stress, solver) {
+            (true, _) => 10,
+            (false, Solver::Elmer) => 1,
+            (false, _) => 4,
+        };
+        self.model.require_storable_result(
+            StoredFields {
+                movements: u32::from(has_stress),
+                values_per_point,
+                ..Default::default()
+            },
+            limit,
+        )
     }
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {

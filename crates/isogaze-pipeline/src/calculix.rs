@@ -434,7 +434,7 @@ pub(crate) fn verification_inputs(
     })
 }
 
-fn point_field<'a>(
+pub(crate) fn point_field<'a>(
     dataset: &'a Dataset,
     name: &str,
     components: usize,
