@@ -961,6 +961,276 @@
           }
         ]
       }
+    },
+    {
+      "name": "semi-infinite-glass-constant-flux",
+      "set": "held_out",
+      "case_sha256": "5e2c6542f98b44746353ef1041740720fba7b1ea07572ad583fa9b75120f3cb2",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:33Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "heat flux",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.28571428571428564,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.004761904761904761,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/surface_temperature_at_600s/value",
+              "unit": "K",
+              "value": 355.314404,
+              "relative_tolerance": 0.01,
+              "source": "Exact semi-infinite constant-flux solution",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "mean"
+            },
+            "measured": 355.189
+          }
+        ]
+      }
+    },
+    {
+      "name": "slab-convective-cooling-steel",
+      "set": "held_out",
+      "case_sha256": "21cd03d91539a398436d86ce9b17a778cddf1a8d949e5958b7372696055188db",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:37Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "convection",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.800000000000005,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.28,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.9749122578967893,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.016248537631613155,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/centerline_temperature_at_120s/value",
+              "unit": "K",
+              "value": 429.771704,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D Robin slab",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
+            },
+            "measured": 429.808
+          }
+        ]
+      }
+    },
+    {
+      "name": "slab-step-model-alloy",
+      "set": "held_out",
+      "case_sha256": "c6ca2a4a4781f440f836c5d5e2533620a899c5dc934d8ef7a2ec5071805148a6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:40Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.000000000000016,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.16967976800148082,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.004241994200037021,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/centerline_temperature_at_8s/value",
+              "unit": "K",
+              "value": 372.522169,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D Fourier slab",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
+            },
+            "measured": 372.979
+          }
+        ]
+      }
     }
   ]
 }

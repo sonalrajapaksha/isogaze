@@ -299,6 +299,68 @@
       }
     },
     {
+      "name": "differential-heating-ra2000",
+      "set": "known",
+      "case_sha256": "6d18afd1df3c42804177f7804b9c6169a364cdeafd71fc8b92276dbdfa486008",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:57:19Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "effective_wall_cells": {
+            "value": 116.52661602222685,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 2000.000000004107,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 1.320627171716876,
+              "relative_tolerance": 0.03,
+              "source": "Independent clamped streamfunction and thermal diffusion calculation, 32 and 64 intervals with Richardson extrapolation",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "nusselt_number"
+            },
+            "measured": 1.320366161529623
+          }
+        ]
+      }
+    },
+    {
       "name": "mistake-boussinesq-range-exceeded",
       "set": "known",
       "case_sha256": "c978f94c95a4a805f1bd9a9e7c962b5130a11a5e900223a92c038c7ea4bc4652",
@@ -774,6 +836,192 @@
           "analysis.convection-convergence: The run is incomplete, velocity samples are missing, or a final convergence measure exceeds its limit.",
           "flow.output-settled: mean_nusselt_number varied by 12.1661% across the final quarter, above 0.5000%. Continue iterating until the output settles.",
           "analysis.expected-values: mean_nusselt_number is 2.139623e0 1 and 1.000000e0 was expected within 2%"
+        ]
+      }
+    },
+    {
+      "name": "differential-heating-ra5000",
+      "set": "held_out",
+      "case_sha256": "23ab75bb258e303e2abe66a73c34e0e6888c23a1d6693f1a31fac39932f07569",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:54:29Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "effective_wall_cells": {
+            "value": 79.82195269968568,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 5000.000000004402,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 1.7877070230673064,
+              "relative_tolerance": 0.03,
+              "source": "Independent clamped streamfunction and thermal diffusion calculation, 32 and 64 intervals with Richardson extrapolation",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "nusselt_number"
+            },
+            "measured": 1.787981866541585
+          }
+        ]
+      }
+    },
+    {
+      "name": "stable-air-cell",
+      "set": "held_out",
+      "case_sha256": "03bb162a9b0b1d7d11b6c85923257e81e43c80d3073b8ce1b0999d51f0d49567",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:57:15Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "effective_wall_cells": {
+            "value": 17.541160386140405,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "hot_to_cold_gravity_cosine": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 5000.00148574142,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 1.0,
+              "relative_tolerance": 0.015,
+              "source": "Exact Fourier conduction with stable stratification",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "nusselt_number"
+            },
+            "measured": 0.9999999787774111
+          }
+        ]
+      }
+    },
+    {
+      "name": "stable-tall-slot",
+      "set": "held_out",
+      "case_sha256": "eac8b3a209cc76900e39736f0bd50e42d89718bf3aad34bf09e1bd18bc9a08a0",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:57:17Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "effective_wall_cells": {
+            "value": 8.77058019307023,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "hot_to_cold_gravity_cosine": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 2410.905599999999,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 1.0,
+              "relative_tolerance": 0.02,
+              "source": "Exact stably stratified conduction",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "nusselt_number"
+            },
+            "measured": 0.9999999959487493
+          }
         ]
       }
     }

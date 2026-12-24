@@ -1,0 +1,83 @@
+{
+  "version": 3,
+  "intent": "Euler\u2013Bernoulli cantilever under harmonic end loading",
+  "materials": [
+    {
+      "name": "mat",
+      "density_kg_m3": 8000.0,
+      "elastic": {
+        "young_modulus_pa": 193000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 12,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        }
+      ]
+    },
+    {
+      "name": "harm",
+      "after": "modes",
+      "analysis": "harmonic",
+      "from_hz": 23.136701398452374,
+      "to_hz": 28.278190598108456,
+      "points": 3,
+      "damping_ratio": 0.028,
+      "damping_source": "Specified viscous modal damping ratio",
+      "conditions": [
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            0.08
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_transverse_amplitude",
+      "step": "harm",
+      "quantity": "response_amplitude",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "frequency_hz": 25.707445998280413,
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 7.845080615229758e-05,
+        "relative_tolerance": 0.03,
+        "source": "Damped analytical modal series"
+      }
+    }
+  ]
+}

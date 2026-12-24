@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/pressure_drop/value",
+    "unit": "Pa",
+    "value": 1.0,
+    "relative_tolerance": 0.03,
+    "source": "Fully developed flow in a square duct",
+    "set": "held_out"
+  },
+  {
+    "quantity": "outputs/volume_flow_rate/value",
+    "unit": "m\u00b3/s",
+    "value": 3.5512531850956767e-06,
+    "relative_tolerance": 0.03,
+    "source": "Fully developed flow in a square duct",
+    "set": "held_out"
+  }
+]

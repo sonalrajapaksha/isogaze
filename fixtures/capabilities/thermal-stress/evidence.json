@@ -398,7 +398,7 @@
             "reference": {
               "quantity": "outputs/lateral_displacement/value",
               "unit": "m",
-              "value": 4.992e-05,
+              "value": 0.00004992,
               "relative_tolerance": 0.005,
               "source": "Exact 3D linear thermoelasticity",
               "set": "known"
@@ -407,7 +407,7 @@
               "kind": "displacement",
               "place": "point"
             },
-            "measured": 4.992e-05
+            "measured": 0.00004992
           }
         ]
       }
@@ -890,6 +890,306 @@
               "place": "point"
             },
             "measured": 50398000.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "constrained-copper-bar-cooling",
+      "set": "held_out",
+      "case_sha256": "d148602661c14ea84271a522f14b0bb276f92d6e8fe88f718e32373b4b77792c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:43Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "uniform temperature",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.3333333333333366,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 13.333333333333334,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.001155,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.5999999999999994,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": -135135000.0,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D constrained thermal stress",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": -135130000.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "hollow-steel-cylinder-radial-temp",
+      "set": "held_out",
+      "case_sha256": "59b42d36d45dca8bc1c7a9146ff4e73d1cd932d6061d2537d6ee5ec776d917bd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:43Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "sector of a hollow cylinder",
+          "steps": "steady heat, then static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.8841986941728561,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 4.800000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.4000000000000004,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9987954562051722,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.00108,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 4.245836718145016,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/midwall_stress_at_45_degrees/value",
+              "unit": "Pa",
+              "value": -5068874.6671373295,
+              "relative_tolerance": 0.03,
+              "source": "Exact plane-strain radial thermal stress transformed at 45 degrees",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": -4968450.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "steel-aluminum-narrow-laminate",
+      "set": "held_out",
+      "case_sha256": "9f4b8689acb08c59d14c8608c47bd57f0d753cafa3f6516c0353f97fe5c9d309",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:51Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded",
+          "loads": "uniform temperature",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000074,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 224.99999999999997,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 3.0478955007256894,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.0007552,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999414,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_deflection/value",
+              "unit": "m",
+              "value": 0.0010382325975631912,
+              "relative_tolerance": 0.025,
+              "source": "Exact Timoshenko bimetallic strip",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.0010426800000000013
+          },
+          {
+            "reference": {
+              "quantity": "outputs/outer_fiber_axial_stress/value",
+              "unit": "Pa",
+              "value": -20959053.5281738,
+              "relative_tolerance": 0.03,
+              "source": "Laminate equilibrium for two bonded elastic layers",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": -20940300.0
           }
         ]
       }

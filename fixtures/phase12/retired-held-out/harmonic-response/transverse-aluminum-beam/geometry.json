@@ -1,0 +1,56 @@
+{
+  "capability": "harmonic-response",
+  "set": "held_out",
+  "shape": "block",
+  "dimensions": {
+    "origin_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "size_m": [
+      0.55,
+      0.02,
+      0.009
+    ]
+  },
+  "kind": {
+    "equations": "linear-steady-state-harmonic-dynamics",
+    "step_type": "steady-state-dynamics",
+    "element_family": "C3D20"
+  },
+  "materials": [
+    {
+      "name": "mat",
+      "density_kg_m3": 2700.0,
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "region": "root",
+      "condition": "fixed",
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ]
+    },
+    {
+      "region": "tip",
+      "condition": "free"
+    },
+    {
+      "region": "tip",
+      "condition": "surface_force",
+      "force_n": [
+        0.0,
+        0.0,
+        0.08
+      ]
+    }
+  ]
+}

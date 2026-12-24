@@ -758,6 +758,133 @@
           }
         ]
       }
+    },
+    {
+      "name": "concentric-oil-flow",
+      "set": "held_out",
+      "case_sha256": "5669fc19a87227f824f76f5d1a6ed1b9e6b7b6544f91e81546802ec2ac550522",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:54:30Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 15.216808488473918,
+              "relative_tolerance": 0.03,
+              "source": "Fully developed annular Poiseuille flow",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 15.1196997406
+          }
+        ]
+      }
+    },
+    {
+      "name": "moving-channel-model-fluid",
+      "set": "held_out",
+      "case_sha256": "e7eca50a001d8d1fd159e61f2cbee54c6aaf75482e998dd5c6579daca3b075fc",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:54:44Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 30.0,
+              "relative_tolerance": 0.03,
+              "source": "Couette–Poiseuille flow in a long channel",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 30.213829615199998
+          }
+        ]
+      }
+    },
+    {
+      "name": "rectangular-glycol-model",
+      "set": "held_out",
+      "case_sha256": "085ee7faae85e8b71db4566128aeff27ef79cd364fecdefcb4cded8ba22749d1",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:54:48Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 4.000000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 6.000000000000013,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 0.47249525325483294,
+              "relative_tolerance": 0.03,
+              "source": "Rectangular Poisson equation with independent double sine expansion",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.46431370377
+          }
+        ]
+      }
     }
   ]
 }

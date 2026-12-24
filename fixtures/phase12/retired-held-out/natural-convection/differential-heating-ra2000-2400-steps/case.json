@@ -1,0 +1,103 @@
+{
+  "version": 3,
+  "intent": "Steady heat transfer between vertical isothermal walls at Rayleigh 2000",
+  "materials": [
+    {
+      "name": "model-fluid",
+      "density_kg_m3": 1.2,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.5e-05,
+        "prandtl_number": 0.71,
+        "volume_expansion_per_k": 0.0033333333333333335
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "domain",
+      "regions": [
+        "fluid"
+      ],
+      "material": "model-fluid"
+    }
+  ],
+  "steps": [
+    {
+      "name": "run",
+      "analysis": "natural_convection",
+      "gravity_m_s2": [
+        0,
+        -9.81,
+        0
+      ],
+      "reference_temperature_k": 300,
+      "conditions": [
+        {
+          "region": "hot",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "cold",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "insulated",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "front",
+          "condition": "slip_wall"
+        },
+        {
+          "region": "back",
+          "condition": "slip_wall"
+        },
+        {
+          "region": "insulated",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "front",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "back",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "hot",
+          "condition": "temperature",
+          "temperature_k": 300.0096911745704
+        },
+        {
+          "region": "cold",
+          "condition": "temperature",
+          "temperature_k": 299.9903088254296
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "mean_nusselt_number",
+      "quantity": "nusselt_number",
+      "region": "hot",
+      "length_m": 0.1,
+      "temperature_difference_k": 0.019382349140715845,
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 1.320627171716876,
+        "relative_tolerance": 0.03,
+        "source": "Independent clamped streamfunction and thermal diffusion calculation, 32 and 64 intervals with Richardson extrapolation"
+      }
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 2400,
+      "non_orthogonal_correctors": 1,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}

@@ -4,7 +4,7 @@
 
 **Open until Phase 12 merges.** For Phases 13–21, the provisional middle estimate is **1,316 worker hours or 333 continuous hours** with six agents working around the clock. This buys [level 2](evidence.md#capability-levels) within narrow tested ranges. It excludes level 3 experimental validation, level 4 comparisons with commercial tools, pilot programmes and the time engineers need to trust the product. The [phase budgets](#phase-budgets-with-six-workers) estimate technical work only. They give no product release date.
 
-**Final level-2 count — [PENDING: coordinator to enter the registry count after the last held-out run].** The ten subjects below are attempts. A failed check still consumes time. Use the Phase 12 stop rule before committing the next phase.
+**Final level-2 count: ten of ten**, each for the quantities and ranges that `isogaze capability show` lists. Thirty [hidden problems](../../science/phase12-held-out.md) pass after repairs, and 25 of the first 30 passed at once. The ten subjects below are attempts. A failed check still consumes time. Use the Phase 12 stop rule before committing the next phase.
 
 ## Full team cost through the cutoff
 

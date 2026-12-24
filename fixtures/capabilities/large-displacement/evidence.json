@@ -759,6 +759,321 @@
         "found": true,
         "detail": "statics.force-balance: The applied forces and the reactions do not balance.; statics.small-displacement: The displacement is too large for a linear step. Use a static step with large displacement.; analysis.expected-values: tip_vertical_displacement is 4.936900e-1 m and 3.016270e-1 was expected within 2%"
       }
+    },
+    {
+      "name": "inclined-force-elastica",
+      "set": "held_out",
+      "case_sha256": "a501078067d7e94b2d9dd863ed7a76a53b339b230ea6e50f0b68a025cc2b3187",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:55Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along no side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.296875000000012,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.7316786448880052,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 171.875,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.007383040038728733,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.23272727272727206,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.176551,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.8, angle=20.0 deg)",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.17606058333333335
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.362216,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.8, angle=20.0 deg)",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.36165483333333337
+          }
+        ]
+      }
+    },
+    {
+      "name": "strip-uniform-dead-loading",
+      "set": "held_out",
+      "case_sha256": "d92b230b5178fd32477dc16d39c7c7e8decdeee14da51526a7229da2851a8a8a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:58Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 13.33333333333342,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.3155195553112556,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 266.6666666666667,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.333333333333333,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00239386832451417,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.14999999999999905,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.045621237658374,
+              "relative_tolerance": 0.015,
+              "source": "Numerical elastica for a uniformly distributed dead load",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.045465266666666636
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.24874576259961476,
+              "relative_tolerance": 0.015,
+              "source": "Numerical elastica for a uniformly distributed dead load",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.2482675833333332
+          }
+        ]
+      }
+    },
+    {
+      "name": "vertical-force-elastica",
+      "set": "held_out",
+      "case_sha256": "a22234895c491602b31093ea3438c1b1a59d0849b3601d602197fac7ae241b92",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:07Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000023,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.5931127399037472,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 200.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.333333333333333,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.342,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.005161259258342864,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.1999999999999991,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.125975,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.5, angle=0.0 deg)",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.12561850000000002
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.333396,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.5, angle=0.0 deg)",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.33283725000000003
+          }
+        ]
+      }
     }
   ]
 }

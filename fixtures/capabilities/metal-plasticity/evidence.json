@@ -830,6 +830,324 @@
           }
         ]
       }
+    },
+    {
+      "name": "elastoplastic-torsion-titanium-shaft",
+      "set": "held_out",
+      "case_sha256": "35ddfdd4bdc94252c1d9d0d7ee2c9d05202cb8e68a6d565401ab61b70dbcc14c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:11Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded",
+          "hardening": "isotropic",
+          "loads": "moment about the longest side",
+          "shape": "solid cylinder",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.292370321928777,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.014799942621827012,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.4999999999999996,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "plastic_strain": {
+            "value": 0.00235309,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.342,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.837335153893807,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.009154716283122605,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 5.125830895483013,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/midspan_tangential_displacement/value",
+              "unit": "m",
+              "value": 0.0005991454955203695,
+              "relative_tolerance": 0.03,
+              "source": "Circular shaft with an elastic core of radius 0.8 R",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "point"
+            },
+            "measured": 0.000600803
+          },
+          {
+            "reference": {
+              "quantity": "outputs/rim_equivalent_stress/value",
+              "unit": "Pa",
+              "value": 880000000.0,
+              "relative_tolerance": 0.03,
+              "source": "Von Mises stress at the yielded rim",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 890998112.328398
+          }
+        ]
+      }
+    },
+    {
+      "name": "hollow-sphere-steel-partial-yield",
+      "set": "held_out",
+      "case_sha256": "09a28c24e85f762ad6633c3ff87d9b8cfdda02c281654432fc869210083ef83d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:39Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "pressure",
+          "shape": "eighth of a hollow sphere",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.9323983286969098,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0010452777531967878,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 3.999999999999998,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 3.999999999999998,
+            "unit": "1",
+            "covered": "between"
+          },
+          "plastic_strain": {
+            "value": 0.00347967,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.8624905470858859,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0012940100382755695,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.04610674521366,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/outer_surface_von_mises_stress/value",
+              "unit": "Pa",
+              "value": 95269531.25,
+              "relative_tolerance": 0.03,
+              "source": "Elastic stress outside the plastic front of a pressurized steel sphere",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": 94506803.74105123
+          }
+        ]
+      }
+    },
+    {
+      "name": "uniaxial-hardening-stainless",
+      "set": "held_out",
+      "case_sha256": "6af9b38761cb2241ccba85e37cab492d9d59f54de549b068a4e74135a018db4a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:47Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00801771429385757,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "plastic_strain": {
+            "value": 0.00683263,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0011670466321243847,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999986,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/peak_axial_stress/value",
+              "unit": "Pa",
+              "value": 225249357.3265,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D J2 linear isotropic hardening plasticity",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 225240000.0
+          },
+          {
+            "reference": {
+              "quantity": "outputs/residual_plastic_strain/value",
+              "unit": "1",
+              "value": 0.006832905,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D J2 linear isotropic hardening plasticity",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "plastic_strain",
+              "place": "point"
+            },
+            "measured": 0.00683263
+          }
+        ]
+      }
     }
   ]
 }

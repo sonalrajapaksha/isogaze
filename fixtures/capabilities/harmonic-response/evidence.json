@@ -619,6 +619,291 @@
         "found": true,
         "detail": "invalid case: steps[1].damping_ratio is 0, outside the supported range 1e-5 to 5e-1"
       }
+    },
+    {
+      "name": "aluminum-flexure-off-resonance",
+      "set": "held_out",
+      "case_sha256": "411f83769484a1388ffc35a3d42063eddb9c7046b70ac3f1507749274fb1cde1",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:21Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "natural frequencies, then harmonic response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.583333333333349,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "damping_ratio": {
+            "value": 0.032,
+            "unit": "1",
+            "covered": "between"
+          },
+          "highest_to_first_natural_frequency": {
+            "value": 0.6378040627379055,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 55.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.875,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 12.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.4363636363636349,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_transverse_amplitude/value",
+              "unit": "m",
+              "value": 0.00011513193921131082,
+              "relative_tolerance": 0.03,
+              "source": "Damped analytical modal series",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "response_amplitude",
+              "place": "mean"
+            },
+            "measured": 0.00011501
+          }
+        ]
+      }
+    },
+    {
+      "name": "axial-brass-harmonic",
+      "set": "held_out",
+      "case_sha256": "c592fb23c43aeba1ca41575ef1daddb3a1ddf907cb1b0efb88ccbac0e38a0cc8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:22Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then harmonic response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.625000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "damping_ratio": {
+            "value": 0.025,
+            "unit": "1",
+            "covered": "between"
+          },
+          "highest_to_first_natural_frequency": {
+            "value": 0.6415763716536593,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 45.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 24.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.3555555555555554,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_axial_displacement_amplitude/value",
+              "unit": "m",
+              "value": 8.742216739938961e-6,
+              "relative_tolerance": 0.03,
+              "source": "Damped analytical modal series",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "response_amplitude",
+              "place": "mean"
+            },
+            "measured": 8.68165978224667e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "stainless-flexure-off-resonance",
+      "set": "held_out",
+      "case_sha256": "80c7e080bd9e1f9c7e1feb49c6f1096a9b1e7c254feaba83b510976750760aa6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:24Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "natural frequencies, then harmonic response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.642857142857155,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "damping_ratio": {
+            "value": 0.024,
+            "unit": "1",
+            "covered": "between"
+          },
+          "highest_to_first_natural_frequency": {
+            "value": 0.7037851356300512,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 55.714285714285715,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 12.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.4307692307692297,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_transverse_amplitude/value",
+              "unit": "m",
+              "value": 0.00007702608945302404,
+              "relative_tolerance": 0.03,
+              "source": "Damped analytical modal series",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "response_amplitude",
+              "place": "mean"
+            },
+            "measured": 0.00007693769999999998
+          }
+        ]
+      }
     }
   ]
 }

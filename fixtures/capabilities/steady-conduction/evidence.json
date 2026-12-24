@@ -806,6 +806,288 @@
           }
         ]
       }
+    },
+    {
+      "name": "convective-fin-insulated-tip",
+      "set": "held_out",
+      "case_sha256": "4bd3a194d6d2d52fdda1fa7fb4d14242642ed6ed366e25a9f582a2136b8eb1cf",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:29Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "convection and surface temperature",
+          "shape": "block",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.125000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0008,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 30.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.3199999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/fin_tip_temperature/value",
+              "unit": "K",
+              "value": 340.122788,
+              "relative_tolerance": 0.015,
+              "source": "Exact 1D convective fin with adiabatic tip",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "mean"
+            },
+            "measured": 340.1286666666665
+          },
+          {
+            "reference": {
+              "quantity": "outputs/fin_heat_transfer_rate/value",
+              "unit": "W",
+              "value": 29.944078,
+              "relative_tolerance": 0.02,
+              "source": "Exact 1D convective fin with adiabatic tip",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "heat_flow"
+            },
+            "measured": 29.939289430000002
+          }
+        ]
+      }
+    },
+    {
+      "name": "insulated-bore-heat-generation",
+      "set": "held_out",
+      "case_sha256": "5c755bd161513029de992f09dc0873245055b3c08444e701d9f6f27309f59f95",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:31Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "heat source and surface temperature",
+          "shape": "sector of a hollow cylinder",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 15.322595151080794,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.975,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9914448613738102,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9153243938850977,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/insulated_wall_temperature/value",
+              "unit": "K",
+              "value": 319.96948733353327,
+              "relative_tolerance": 0.03,
+              "source": "Uniform heat generation in an insulated-bore cylinder",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "mean"
+            },
+            "measured": 319.9689999999992
+          },
+          {
+            "reference": {
+              "quantity": "outputs/outer_sector_power/value",
+              "unit": "W",
+              "value": 16.752542825267575,
+              "relative_tolerance": 0.02,
+              "source": "Integrated radial generation rate in the modeled sector",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "heat_flow"
+            },
+            "measured": 16.75236924044434
+          }
+        ]
+      }
+    },
+    {
+      "name": "slab-external-film",
+      "set": "held_out",
+      "case_sha256": "a3c5f0df25aa146c95ab49060405f58ca3b24ef511fb542c01b58be3b8309f32",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:32Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "convection and surface temperature",
+          "shape": "block",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.075,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/outer_surface_temperature/value",
+              "unit": "K",
+              "value": 407.865169,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D wall conduction with convection BC",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "mean"
+            },
+            "measured": 407.8649999999999
+          },
+          {
+            "reference": {
+              "quantity": "outputs/input_heat_rate/value",
+              "unit": "W",
+              "value": 5.177528089887641,
+              "relative_tolerance": 0.01,
+              "source": "Series thermal resistance through the wall and film",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "heat_flow"
+            },
+            "measured": 5.177530999999998
+          }
+        ]
+      }
     }
   ]
 }

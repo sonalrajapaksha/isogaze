@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "block": {
+    "origin_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "size_m": [
+      0.12,
+      0.012,
+      0.0025
+    ],
+    "divisions": [
+      20,
+      2
+    ],
+    "layers": [
+      {
+        "name": "al_vol",
+        "divisions": 2
+      },
+      {
+        "name": "steel_vol",
+        "divisions": 3
+      }
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "x_min": "root",
+      "x_max": "tip"
+    }
+  }
+}
