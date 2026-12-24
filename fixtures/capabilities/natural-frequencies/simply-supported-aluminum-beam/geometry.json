@@ -40,5 +40,10 @@
       8
     ],
     "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-elastodynamics-modal",
+    "step_type": "frequency",
+    "element_family": "C3D20"
   }
 }

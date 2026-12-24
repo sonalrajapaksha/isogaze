@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "centerline_temperature_at_100s",
+    "quantity": "outputs/centerline_temperature_at_100s/value",
     "unit": "K",
     "value": 335.296716,
     "relative_tolerance": 0.005,

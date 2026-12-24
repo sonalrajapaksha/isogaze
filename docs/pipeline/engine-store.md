@@ -30,3 +30,11 @@ On Linux the native build can run in a local container. Mount the checkout read-
 ### Windows build recipes
 
 These recipes are untested. Use an MSYS2 MinGW-w64 shell with the corresponding GCC, gfortran, CMake, Python, BLAS, LAPACK and Make packages for CalculiX. Use the pinned source archives and the same SPOOLES and ARPACK build steps. Preserve the MinGW DLLs needed by the binary alongside it. For OpenFOAM, use the release's `wmake/rules/win64Mingw` cross-build configuration on Linux and the two-pass Pstream dependency order in `src/Allwmake`. The upstream release describes its Windows support as runtime only. Run the build smoke tests on a Windows test host before recording a Windows receipt. Isogaze currently requires supported process and filesystem confinement to launch native solvers.
+
+## Offline rebuild evidence
+
+On macOS Arm64, the CalculiX build ran with networking denied by `sandbox-exec`. It read the cached archives and produced receipt `92c97ce942e44cf96f985e44c6713c241c57757e9e32a9ea1990da7e946fc11b` and executable SHA-256 `4e41da72051714f07995c8258fa74afe1907a62df636bdb202891f4f747c64ab`. The 425 displacement rows in upstream `beam8p` had a maximum scaled error of 2.54 × 10⁻⁷ against the upstream reference. All ten eigenvalue rows in `beam8f` matched the reference at its printed precision.
+
+On Linux Arm64, the build completed in a network-disabled container based on `dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436`. Receipt `59111c7f0b7a40519f506c76c90320ad6202783bbdc51f83ea2ad22dc2fafc20` verified against executable SHA-256 `6741e00ddb5bfbc58f561b496c7db1a42be65340d504721e608a6584f99a2758`. Both upstream beam jobs finished and wrote their result files. This earlier recipe checked completion before the numeric comparison was added.
+
+These are single-engine rebuild results. B28 also requires an independent engine rebuild and a project route change.

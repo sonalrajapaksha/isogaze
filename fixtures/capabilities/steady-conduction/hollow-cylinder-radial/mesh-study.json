@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/total_heat_rate/value",
+  "against": "reference",
+  "expected_order": 2.0,
+  "order_tolerance": 0.5,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 0.005
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 0.0025
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.00125
+    }
+  ]
+}

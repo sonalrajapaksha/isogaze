@@ -30,3 +30,11 @@ Refine mesh across three structured levels ($h_0, h_0/2, h_0/4$) with boundary-l
 | `de-vahl-davis-cavity-ra1e4` | Square cavity ($\text{Ra}=10^4$) | Air ($\text{Pr}=0.71$) | SI (m, K, s) | $\overline{\text{Nu}}$, $u_{\max}^*$, $v_{\max}^*$ |
 | `vertical-isothermal-plate-water-similarity` | Vertical plate ($\text{Ra}_L=10^6$) | Water ($\text{Pr}=7.0$) | mm, K, s | Average $\overline{\text{Nu}}_L$, $-\theta'(0)$ |
 | `tall-vertical-slot-water-pr7` | Tall vertical slot ($H/W=20$) | Water ($\text{Pr}=7.0$) | US customary -> SI | Peak velocity, wall shear stress |
+
+## Declared kind
+
+- **Equations:** `steady-laminar-boussinesq-natural-convection`
+- **Step type:** `steady-buoyant-flow`
+- **Element family:** `fv-hexahedra-2nd-order`
+- **Mesh study case:** `de-vahl-davis-cavity-ra1e4` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-zero-gravity-buoyancy`, `mistake-boussinesq-range-exceeded`, `mistake-hot-cold-energy-imbalance`

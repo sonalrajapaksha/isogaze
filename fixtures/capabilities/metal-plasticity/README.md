@@ -29,3 +29,11 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-increment 
 | `elastoplastic-bending-rectangular-titanium-beam` | Rectangular beam | Ti-6Al-4V | mm-MPa-N | Partial-yield & fully plastic moment |
 | `elastoplastic-torsion-circular-brass-shaft` | Solid circular shaft | Cartridge brass | SI (m, Pa, N·m) | Partial-yield & fully plastic torque |
 | `pressurized-hollow-sphere-copper` | Hollow sphere | Copper C11000 | US customary -> SI | Yield, partial-yield & collapse pressure |
+
+## Declared kind
+
+- **Equations:** `small-strain-j2-elastoplasticity`
+- **Step type:** `static-plasticity`
+- **Element family:** `C3D20R`
+- **Mesh study case:** `thick-walled-cylinder-internal-pressure-al` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-plasticity-disabled-elastic-only`, `mistake-strain-beyond-material-curve`, `mistake-negative-hardening-modulus`

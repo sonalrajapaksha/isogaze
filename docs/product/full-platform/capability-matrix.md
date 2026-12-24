@@ -1,6 +1,6 @@
 # Capability matrix
 
-[Plan](README.md) · [Leads](leads.md) · [Physics build-out](physics.md) · [Evidence](evidence.md) · [Sources](#sources)
+[Plan](README.md) · [Leads](leads.md) · [Physics build-out](physics.md) · [Evidence](evidence.md) · [Audit sources](capability-sources.md) · [Sources](#sources)
 
 This is the list of what "all fronts" means. Each row is a kind of work, not a menu entry. The state is from 24 December 2026.
 
@@ -57,32 +57,32 @@ What the two solver capabilities do not show:
 | Large displacement and rotation | Both | 0 | CalculiX | Code_Aster | 14 |
 | Natural frequencies and mode shapes | Both | `V` | CalculiX | Code_Aster | 12 |
 | Prestressed modes, rotating parts, cyclic symmetry | Both | 0 | CalculiX | Code_Aster† | 14 |
-| Harmonic response | Both† | 0 | CalculiX | Code_Aster† | 14 |
+| Harmonic response | Both† | 0 | CalculiX | Code_Aster | 14 |
 | Transient response, modal and direct | Both | 0 | CalculiX | Code_Aster | 14 |
-| Random vibration | Both | 0 | Isogaze, from modes | Code_Aster† | 14 |
+| Random vibration | Both | 0 | Isogaze, from modes | Code_Aster | 14 |
 | Response spectrum and seismic | Both | 0 | Code_Aster | Isogaze, from modes | 14 |
-| Linear buckling | Both† | 0 | CalculiX | Code_Aster† | 14 |
-| Post-buckling and collapse | Both† | 0 | CalculiX† | Code_Aster† | 14 |
-| Limit load and shakedown | Ansys† | 0 | Code_Aster | CalculiX† | 14 |
+| Linear buckling | Both† | 0 | CalculiX | Code_Aster | 14 |
+| Post-buckling and collapse | Both† | 0 | Code_Aster | CalculiX† | 14 |
+| Limit load and shakedown | Ansys† | 0 | Code_Aster | Bridge | 14 |
 | Explicit dynamics: drop, crash, blast | Both | 0 | OpenCourant | CalculiX | 17 |
-| Sub-models and superelements | Both† | 0 | CalculiX | Code_Aster† | 14 |
-| Bolt preload, joints and connectors | Both† | 0 | CalculiX† | Code_Aster† | 14 |
-| Welds, adhesives and gaskets | Both | 0 | Code_Aster† | CalculiX† | 14 |
+| Sub-models and superelements | Both† | 0 | CalculiX | Code_Aster | 14 |
+| Bolt preload, joints and connectors | Both† | 0 | CalculiX | Code_Aster | 14 |
+| Welds, adhesives and gaskets | Both | 0 | Code_Aster | Bridge | 14 |
 
 ## Structures: contact, elements and materials
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
-| Bonded and frictionless contact | Both | 0 | CalculiX | Code_Aster† | 14 |
+| Bonded and frictionless contact | Both | 0 | CalculiX | Code_Aster | 14 |
 | Friction, large sliding, self contact | Both | 0 | CalculiX | Own engine | 14 |
 | Solid elements, linear and quadratic | Both | 1 | CalculiX | Code_Aster | 14 |
-| Shells, beams, trusses and membranes | Both | `V` | CalculiX | Code_Aster† | 14 |
-| Layered composites and their failure | Both | 0 | CalculiX | Code_Aster† | 14 |
-| Elastic, orthotropic and temperature dependent | Both | 0 | CalculiX | Code_Aster† | 14 |
+| Shells, beams, trusses and membranes | Both | `V` | CalculiX | Code_Aster | 14 |
+| Layered composites and their failure | Both | 0 | CalculiX | Code_Aster | 14 |
+| Elastic, orthotropic and temperature dependent | Both | 0 | CalculiX | Code_Aster | 14 |
 | Metal plasticity and cyclic hardening | Both | 0 | CalculiX | Code_Aster | 14 |
-| Rate dependence and creep | Both† | 0 | CalculiX | Code_Aster† | 14 |
-| Rubber, foam and viscoelasticity | Both | 0 | CalculiX | Code_Aster† | 14 |
-| Damage and failure of ductile metals | Both | 0 | Code_Aster | OpenCourant† | 14 |
+| Rate dependence and creep | Both† | 0 | CalculiX | Code_Aster | 14 |
+| Rubber, foam and viscoelasticity | Both | 0 | CalculiX | Code_Aster | 14 |
+| Damage and failure of ductile metals | Both | 0 | Code_Aster | OpenCourant | 14 |
 | Concrete, soil and porous media | Abaqus | 0 | Code_Aster | MFront laws | 14 |
 | Shape memory, piezoelectric and other coupled materials | Abaqus | 0 | MFront laws† | Bridge | 17 |
 | User material laws | Both | 0 | MFront | CalculiX | 14 |
@@ -92,7 +92,7 @@ What the two solver capabilities do not show:
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
 | Stress-life and strain-life fatigue | Ansys | 0 | Isogaze | Code_Aster | 14 |
-| Multiaxial, weld and vibration fatigue | Ansys† | 0 | Isogaze | Code_Aster† | 14 |
+| Multiaxial, weld and vibration fatigue | Ansys† | 0 | Isogaze | Code_Aster | 14 |
 | Cracks: stress intensity and energy release | Both | 0 | Code_Aster | CalculiX† | 14 |
 | Crack growth | Both† | 0 | Code_Aster† | CalculiX | 17 |
 | Cohesive failure and delamination | Both | 0 | Code_Aster† | Bridge | 17 |
@@ -103,10 +103,10 @@ What the two solver capabilities do not show:
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
 | Conduction, steady and transient | Both | 0 | CalculiX | Code_Aster | 15 |
-| Surface radiation and phase change | Both† | 0 | CalculiX† | OpenFOAM† | 15 |
+| Surface radiation and phase change | Both† | 0 | OpenFOAM | CalculiX (radiation only) | 15 |
 | Thermal stress, one way and two way | Both | 0 | CalculiX | Code_Aster | 14 |
 | Fluid and solid together | Ansys | 0 | OpenFOAM | SU2 | 15 |
-| Electronics cooling, with fans and boards | Ansys | 0 | OpenFOAM | SU2† | 15 |
+| Electronics cooling, with fans and boards | Ansys | 0 | OpenFOAM | SU2 (CHT only) | 15 |
 
 ## Fluids
 
@@ -115,17 +115,17 @@ What the two solver capabilities do not show:
 | Laminar flow in ducts | Ansys | 1 | OpenFOAM | SU2 | 15 |
 | Laminar flow, general inlets and outlets | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Steady turbulence (RANS) | Ansys | 0 | OpenFOAM | SU2 | 15 |
-| Laminar to turbulent transition | Ansys† | 0 | SU2 | OpenFOAM† | 15 |
-| Transient turbulence (DES, LES) | Ansys† | 0 | OpenFOAM | SU2 | 15 |
+| Laminar to turbulent transition | Ansys | 0 | SU2 | OpenFOAM | 15 |
+| Transient turbulence (DES, LES) | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Compressible, up to supersonic | Ansys | 0 | SU2 | OpenFOAM | 15 |
 | Hypersonic and real gas | Ansys | 0 | SU2 | OpenFOAM† | 17 |
-| Natural convection | Ansys† | 0 | OpenFOAM | SU2† | 15 |
+| Natural convection | Ansys† | 0 | OpenFOAM | SU2 | 15 |
 | Rotating machinery | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Free surfaces | Ansys | 0 | OpenFOAM | Own engine | 15 |
 | Boiling, cavitation and bubbly flow | Ansys | 0 | OpenFOAM | Bridge | 17 |
 | Particles, sprays and erosion | Ansys† | 0 | OpenFOAM | Chrono† | 17 |
 | Combustion and reactions | Ansys | 0 | OpenFOAM | Bridge | 17 |
-| Porous media and filters | Ansys† | 0 | OpenFOAM | SU2† | 15 |
+| Porous media and filters | Ansys† | 0 | OpenFOAM | Bridge | 15 |
 | Non-Newtonian flow and polymers | Ansys† | 0 | OpenFOAM† | Bridge | 17 |
 | Moving and overlapping meshes | Ansys† | 0 | OpenFOAM | SU2† | 17 |
 | Noise from flow | Ansys | 0 | OpenFOAM† | SU2† | 17 |
@@ -166,7 +166,7 @@ What the two solver capabilities do not show:
 | Swept and structured hexahedra | Both† | 1 | Gmsh | Isogaze | 13 |
 | Boundary layers and flow meshes | Ansys | 0 | snappyHexMesh | Gmsh† | 13 |
 | Dirty geometry and scans | Ansys | 0 | Mesh wrapping | snappyHexMesh | 13 |
-| Meshes that adapt to the solution | Both† | 0 | Gmsh with Mmg | OpenFOAM† | 13 |
+| Meshes that adapt to the solution | Both† | 0 | Gmsh with Mmg | OpenFOAM | 13 |
 
 ## Results and data
 
@@ -233,16 +233,16 @@ Read on 24 December 2026. The pages on random response, OpenCourant and the end 
 | Ansys | [Mechanical](https://ansys.synopsys.com/products/structures/ansys-mechanical), [Fluent](https://ansys.synopsys.com/products/fluids/ansys-fluent), [Motion](https://ansys.synopsys.com/products/structures/ansys-motion), [Electronics](https://ansys.synopsys.com/products/electronics), [optiSLang](https://ansys.synopsys.com/products/connect/ansys-optislang), [Additive](https://ansys.synopsys.com/products/additive), [Materials](https://ansys.synopsys.com/products/materials) |
 | ParaView | [Features](https://www.paraview.org/features/), [parallel use](https://docs.paraview.org/en/latest/ReferenceManual/parallelDataVisualization.html), [6.1.0 notes](https://www.kitware.com/paraview-6-1-0-release-notes/) |
 | CalculiX, GPL 2 | [Overview for version 2.24](https://dhondt.de/ov_calcu.htm), [home page](https://www.dhondt.de/) |
-| Code_Aster, GPL | [Product page](https://code-aster.org/en/product/main), [versions](https://code-aster.org/en/product/processus-dev) |
-| OpenFOAM, GPL 3 | [Standard solvers](https://www.openfoam.com/documentation/user-guide/a-reference/a.1-standard-solvers), [guide](https://doc.openfoam.com/2606/) |
-| SU2, LGPL 2.1 | [Guide to version 8](https://su2code.github.io/docs_v7/Guide-to-v8/) |
-| OpenCourant, AGPL | [Announcement](https://opencourant.org/news/announcing-opencourant/), [report on the end of OpenRadioss](https://www.phoronix.com/news/Siemens-Ends-OpenRadioss) |
+| Code_Aster, GPL | [Product page](https://code-aster.org/en/product/main), [versions](https://code-aster.org/en/product/processus-dev), [DocAster U4 manuals](capability-sources.md) |
+| OpenFOAM, GPL 3 | [Standard solvers](https://www.openfoam.com/documentation/user-guide/a-reference/a.1-standard-solvers), [guide](https://doc.openfoam.com/2606/), [API class references](capability-sources.md) |
+| SU2, LGPL 2.1 | [Guide to version 8](https://su2code.github.io/docs_v7/Guide-to-v8/), [buoyancy cavity tutorial](https://su2code.github.io/tutorials/Inc_Laminar_Cavity/), [static CHT tutorial](https://su2code.github.io/tutorials/Static_CHT/), [tutorials](https://su2code.github.io/tutorials/home/) |
+| OpenCourant, AGPL | [Announcement](https://opencourant.org/news/announcing-opencourant/), [report on the end of OpenRadioss](https://www.phoronix.com/news/Siemens-Ends-OpenRadioss), [OpenRadioss `/FAIL/JOHNSON` reference](https://2022.help.altair.com/2022.2/hwsolvers/rad/topics/solvers/rad/fail_johnson_starter_r.htm) |
 | Palace, Apache 2.0 | [Documentation](https://awslabs.github.io/palace/stable/) |
 | Elmer, GPL and LGPL | [Repository](https://github.com/ElmerCSC/elmerfem) |
 | Chrono, BSD 3-Clause | [Home page](https://projectchrono.org/) |
 | MBDyn, GPL | [Home page](https://www.mbdyn.org/) |
 | preCICE, LGPL 3 | [Adapters](https://precice.org/docs/adapters/overview/) |
-| Gmsh, GPL 2 or later. Netgen, LGPL 2.1 | [Gmsh](https://gmsh.info/), [Netgen](https://github.com/ngsolve/netgen) |
+| Gmsh, GPL 2 or later. Netgen, LGPL 2.1 | [Gmsh](https://gmsh.info/), [Gmsh reference manual](https://gmsh.info/doc/texinfo/gmsh.html), [Netgen](https://github.com/ngsolve/netgen) |
 | OpenCASCADE, LGPL 2.1 with an exception. build123d, Apache 2.0 | [OpenCASCADE](https://occt3d.com/open-cascade-technology/index.html), [build123d](https://github.com/gumyr/build123d) |
 | Dakota, LGPL. OpenMDAO, Apache 2.0 | [Dakota](https://dakota.sandia.gov/), [OpenMDAO](https://openmdao.github.io/) |
 | MFront, GPL or CeCILL-A | [TFEL and MFront](https://thelfer.github.io/tfel/web/index.html) |

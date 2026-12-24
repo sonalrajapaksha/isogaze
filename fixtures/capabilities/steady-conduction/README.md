@@ -31,3 +31,11 @@ Refine characteristic element size $h$ across three levels ($h_0, h_0/2, h_0/4$)
 | `slab-uniform-heat-generation` | Planar wall | Al 6061 | SI (m, W, K) | Max $T$, surface heat flux |
 | `hollow-sphere-convection` | Hollow sphere | Alumina ceramic | SI (m, W, K) | Heat rate, outer $T$ |
 | `rectangular-plate-laplace-2d` | 2D rectangle | Titanium | SI (m, W, K) | Center $T$, top heat rate per thickness |
+
+## Declared kind
+
+- **Equations:** `linear-steady-heat-conduction`
+- **Step type:** `heat-transfer-steady`
+- **Element family:** `DC3D20`
+- **Mesh study case:** `hollow-cylinder-radial` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-all-neumann-unbounded`, `mistake-conductivity-unit-mismatch`, `mistake-negative-conductivity`

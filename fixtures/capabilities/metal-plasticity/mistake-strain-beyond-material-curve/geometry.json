@@ -1,0 +1,10 @@
+{
+  "capability": "metal-plasticity",
+  "kind": {
+    "equations": "small-strain-j2-elastoplasticity",
+    "step_type": "static-plasticity",
+    "element_family": "C3D20R"
+  },
+  "seeded_mistake": "mistake-strain-beyond-material-curve",
+  "description": "Applied load drives equivalent plastic strain past the last measured data point on the hardening curve."
+}

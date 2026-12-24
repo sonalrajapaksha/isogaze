@@ -32,3 +32,11 @@ Refine the characteristic element size $h$ across at least three structured leve
 | `clamped-free-titanium-beam` | Rectangular cantilever | Ti-6Al-4V | SI (m, Pa, kg/m³) | Bending 1, 2 |
 | `simply-supported-brass-square-plate` | Square thin plate | Cartridge brass | SI (m, Pa, kg/m³) | Flexural (1,1), (1,2) |
 | `free-free-copper-bar-torsional` | Circular shaft | Copper C11000 | US customary -> SI | Torsional 1, 2 |
+
+## Declared kind
+
+- **Equations:** `linear-elastodynamics-modal`
+- **Step type:** `frequency`
+- **Element family:** `C3D20`
+- **Mesh study case:** `cantilever-steel-bar-axial` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-unconstrained-rigid-modes`, `mistake-density-unit-mismatch`, `mistake-invalid-poisson-ratio`

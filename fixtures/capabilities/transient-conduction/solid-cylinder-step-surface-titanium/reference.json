@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "centerline_temperature_at_60s",
+    "quantity": "outputs/centerline_temperature_at_60s/value",
     "unit": "K",
     "value": 368.183312,
     "relative_tolerance": 0.01,

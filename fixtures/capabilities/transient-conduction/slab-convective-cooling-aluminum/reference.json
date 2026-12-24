@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "centerline_temperature_at_20s",
+    "quantity": "outputs/centerline_temperature_at_20s/value",
     "unit": "K",
     "value": 412.286462,
     "relative_tolerance": 0.01,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "surface_temperature_at_20s",
+    "quantity": "outputs/surface_temperature_at_20s/value",
     "unit": "K",
     "value": 389.968924,
     "relative_tolerance": 0.01,

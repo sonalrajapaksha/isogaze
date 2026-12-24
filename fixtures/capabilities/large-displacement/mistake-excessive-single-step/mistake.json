@@ -1,0 +1,4 @@
+{
+  "mistake": "Full nonlinear load applied in one increment without substepping on shallow truss, failing convergence.",
+  "flagged_by": "fea.convergence"
+}

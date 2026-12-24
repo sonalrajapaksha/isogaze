@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "peak_vertical_velocity",
+    "quantity": "outputs/peak_vertical_velocity/value",
     "unit": "m/s",
     "value": 0.01679173,
     "relative_tolerance": 0.02,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "mean_nusselt_number",
+    "quantity": "outputs/mean_nusselt_number/value",
     "unit": "1",
     "value": 1.0,
     "relative_tolerance": 0.015,

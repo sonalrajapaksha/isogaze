@@ -1,0 +1,10 @@
+{
+  "capability": "laminar-flow-general",
+  "kind": {
+    "equations": "steady-incompressible-laminar-navier-stokes",
+    "step_type": "steady-laminar-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  },
+  "seeded_mistake": "mistake-mass-imbalance-outlet",
+  "description": "Corrupted outlet boundary flux violates global mass conservation."
+}

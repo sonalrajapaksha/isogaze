@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "strip_curvature",
+    "quantity": "outputs/strip_curvature/value",
     "unit": "1/mm",
     "value": 0.000664925,
     "relative_tolerance": 0.025,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "tip_deflection",
+    "quantity": "outputs/tip_deflection/value",
     "unit": "mm",
     "value": 3.324625,
     "relative_tolerance": 0.025,

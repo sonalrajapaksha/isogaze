@@ -39,5 +39,10 @@
       80
     ],
     "expected_order": 2
+  },
+  "kind": {
+    "equations": "one-way-linear-thermoelasticity",
+    "step_type": "static-thermal-stress",
+    "element_family": "C3D20"
   }
 }

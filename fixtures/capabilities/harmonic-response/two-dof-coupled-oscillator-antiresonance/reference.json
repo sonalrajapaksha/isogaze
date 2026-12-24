@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "primary_mass_amplitude",
+    "quantity": "outputs/primary_mass_amplitude/value",
     "unit": "m",
     "value": 9.8812e-05,
     "relative_tolerance": 0.005,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "absorber_mass_amplitude",
+    "quantity": "outputs/absorber_mass_amplitude/value",
     "unit": "m",
     "value": 0.012499219,
     "relative_tolerance": 0.005,
