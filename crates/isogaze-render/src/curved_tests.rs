@@ -420,6 +420,13 @@ fn a_clipped_curved_cell_shows_no_lines_between_its_straight_pieces() {
             (seen / expected - 1.0).abs() < 0.02,
             "{kind} {height} {seen} {expected}"
         );
+        let mut uses: HashMap<[u32; 2], usize> = HashMap::new();
+        for [a, b, c] in cut.triangles.iter().map(|triangle| triangle.vertices) {
+            for [from, to] in [[a, b], [b, c], [c, a]] {
+                *uses.entry([from.min(to), from.max(to)]).or_default() += 1;
+            }
+        }
+        assert!(uses.values().all(|&count| count <= 2), "{kind} {height}");
         let mut camera = Camera::default();
         camera.reset_to_bounds(cut.radius);
         let mut picture = Framebuffer::new(120, 90);

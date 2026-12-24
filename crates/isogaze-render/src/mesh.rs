@@ -3,7 +3,7 @@ use crate::{
     average_point_scalar, cell_display_scalar,
     curved::{self, EdgeKey, Pattern, Weights, edge_key},
     outer_faces::{corners_of, face_corners, faces_of, outer_faces},
-    pieces::SidesInside,
+    pieces::{SidesInside, without_halved_faces},
     shaded_triangle,
 };
 use isogaze_core::{
@@ -210,7 +210,10 @@ impl MeshRequest<'_> {
             self.cancellation
                 .is_some_and(CancellationToken::is_cancelled)
         };
-        let outer = outer_faces(cells, self.stride, &is_stopped);
+        let mut outer = outer_faces(cells, self.stride, &is_stopped);
+        if self.dataset.pieces_of.is_some() {
+            outer = without_halved_faces(cells, outer);
+        }
         let has_curves = curved::has_curves(cells);
         let is_rough = self.rough_radius.is_some();
         let level = curved::level_for(if has_curves && !is_rough {

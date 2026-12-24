@@ -1,8 +1,48 @@
-use crate::{RenderTri, dot3};
-use isogaze_core::Dataset;
-use std::collections::HashSet;
+use crate::{
+    RenderTri, dot3,
+    outer_faces::{OuterFace, corners_of, faces_of},
+};
+use isogaze_core::{CellBlock, Dataset};
+use std::collections::{HashMap, HashSet};
 
 const LEAST_COSINE: f32 = 0.82;
+
+fn sorted<const N: usize>(mut nodes: [u64; N]) -> [u64; N] {
+    nodes.sort_unstable();
+    nodes
+}
+
+pub(crate) fn without_halved_faces(cells: &CellBlock, faces: Vec<OuterFace>) -> Vec<OuterFace> {
+    let nodes_of = |face: &OuterFace| {
+        let corners = corners_of(cells, face.cell as usize);
+        faces_of(cells.types[face.cell as usize])[face.face as usize]
+            .iter()
+            .map(|&at| corners[at])
+            .collect::<Vec<_>>()
+    };
+    let halves: HashMap<[u64; 3], usize> = faces
+        .iter()
+        .enumerate()
+        .filter_map(|(index, face)| Some((sorted(nodes_of(face).try_into().ok()?), index)))
+        .collect();
+    let mut is_inside = vec![false; faces.len()];
+    for (index, face) in faces.iter().enumerate() {
+        let Ok([a, b, c, d]) = <[u64; 4]>::try_from(nodes_of(face)) else {
+            continue;
+        };
+        for pair in [[[a, b, c], [a, c, d]], [[a, b, d], [b, c, d]]] {
+            if let [Some(&one), Some(&other)] = pair.map(|half| halves.get(&sorted(half))) {
+                for hidden in [index, one, other] {
+                    is_inside[hidden] = true;
+                }
+            }
+        }
+    }
+    let mut is_inside = is_inside.into_iter();
+    let mut faces = faces;
+    faces.retain(|_| !is_inside.next().unwrap_or(false));
+    faces
+}
 
 struct Side {
     ends: [u32; 2],
