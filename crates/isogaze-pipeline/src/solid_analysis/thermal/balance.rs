@@ -6,7 +6,7 @@ use crate::{
     mesh::tetrahedron_volume,
 };
 use isogaze_core::{Field, formats::FrdFrame};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const GAUSS: f64 = 0.5773502691896258;
 const HEX_NODES: [Vector; 20] = [
@@ -33,18 +33,16 @@ const HEX_NODES: [Vector; 20] = [
 ];
 
 pub(super) struct BodyIntegrals {
-    volumes: Vec<f64>,
+    body_weights: Vec<BTreeMap<usize, f64>>,
     heat_capacity: Vec<f64>,
-    initial_energy_j: f64,
 }
 
 impl BodyIntegrals {
     pub(super) fn new(model: &SolidModel) -> Self {
         let cells: Vec<_> = model.mesh.elements.iter().collect();
-        let mut volumes = Vec::new();
+        let mut body_weights = Vec::new();
         let mut heat_capacity = vec![0.; model.mesh.points.len()];
-        let mut initial_energy_j = 0.;
-        for (index, body) in model.bodies.iter().enumerate() {
+        for body in &model.bodies {
             let capacity = body
                 .material
                 .density_kg_m3
@@ -54,7 +52,7 @@ impl BodyIntegrals {
                         .and_then(|thermal| thermal.specific_heat_j_kg_k),
                 )
                 .map_or(0., |(density, heat)| density * heat);
-            let mut volume = 0.;
+            let mut weights = BTreeMap::new();
             for &element in &body.elements {
                 let nodes = cells[element];
                 let points = nodes
@@ -62,20 +60,15 @@ impl BodyIntegrals {
                     .map(|&node| model.mesh.points[node])
                     .collect::<Vec<_>>();
                 for (node, weight) in nodes.iter().zip(element_weights(&points)) {
-                    volume += weight;
+                    *weights.entry(*node).or_default() += weight;
                     heat_capacity[*node] += capacity * weight;
                 }
             }
-            let initial_k = model.case.bodies()[index]
-                .initial_temperature_k
-                .unwrap_or(0.);
-            initial_energy_j += volume * capacity * initial_k;
-            volumes.push(volume);
+            body_weights.push(weights);
         }
         Self {
-            volumes,
+            body_weights,
             heat_capacity,
-            initial_energy_j,
         }
     }
 
@@ -95,7 +88,11 @@ impl BodyIntegrals {
             .into_iter()
             .flatten()
             .collect::<BTreeSet<_>>();
-        let mut previous_time = 0.;
+        let free_volumes = self.body_weights.iter().map(|weights| {
+            weights.iter().filter(|&(node, _)| !fixed.contains(node)).map(|(_, weight)| weight).sum::<f64>()
+        }).collect::<Vec<_>>();
+        let mut previous_time = None;
+        let mut initial_energy = None;
         let mut input = 0.;
         let mut scale = 0.;
         let mut energy_change = 0.;
@@ -116,11 +113,17 @@ impl BodyIntegrals {
                 let factor = load_factor(&condition.history, frame.time);
                 let power = match condition.kind {
                     ConditionKind::HeatSource { heat_source_w_m3 } => {
-                        self.volumes[deck::body_index(model, &condition.target)?]
+                        free_volumes[deck::body_index(model, &condition.target)?]
                             * heat_source_w_m3
                             * factor
                     }
-                    ConditionKind::HeatFlux { .. } | ConditionKind::Convection { .. } => {
+                    ConditionKind::HeatFlux { heat_flux_w_m2 } => {
+                        let area = &deck::surface(model, condition)?.measure;
+                        let free_fraction = area.node_share.iter().filter(|&(node, _)| !fixed.contains(node))
+                            .map(|(_, weight)| weight).sum::<f64>();
+                        area.area * free_fraction * heat_flux_w_m2 * factor
+                    }
+                    ConditionKind::Convection { .. } => {
                         surface_power(model, condition, temperatures, factor)?
                     }
                     _ => 0.,
@@ -131,19 +134,16 @@ impl BodyIntegrals {
             if !transient {
                 return Ok((net.abs(), magnitude));
             }
-            let step_s = frame.time - previous_time;
-            previous_time = frame.time;
-            input += net * step_s;
-            scale += magnitude * step_s;
-            energy_change = self
-                .heat_capacity
-                .iter()
-                .enumerate()
-                .map(|(node, capacity)| {
-                    capacity * temperatures.values.value_f64(node).unwrap_or(f64::NAN)
-                })
-                .sum::<f64>()
-                - self.initial_energy_j;
+            if let Some(previous) = previous_time.replace(frame.time) {
+                let step_s = frame.time - previous;
+                input += net * step_s;
+                scale += magnitude * step_s;
+            }
+            let energy = self.heat_capacity.iter().enumerate().map(|(node, capacity)| {
+                capacity * temperatures.values.value_f64(node).unwrap_or(f64::NAN)
+            }).sum::<f64>();
+            let observed_start = *initial_energy.get_or_insert(energy);
+            energy_change = energy - observed_start;
         }
         Ok((
             (input - energy_change).abs(),

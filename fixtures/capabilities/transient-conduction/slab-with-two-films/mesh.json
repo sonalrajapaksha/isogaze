@@ -13,12 +13,12 @@
     ],
     "divisions": [
       12,
-      6
+      2
     ],
     "layers": [
       {
         "name": "solid",
-        "divisions": 6
+        "divisions": 2
       }
     ],
     "element": "hexahedron20",

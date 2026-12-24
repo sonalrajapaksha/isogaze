@@ -72,7 +72,9 @@ impl Connector for Thermal {
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
         results::require_finished(log, "thermal step")?;
         let model = &self.model;
-        let frames = read_frd_frames(&work.join("beam.frd"), generation)
+        let coupled = model.case.steps().len() == 2;
+        let thermal_file = if coupled { "heat.frd" } else { "beam.frd" };
+        let frames = read_frd_frames(&work.join(thermal_file), generation)
             .map_err(|error| SolveError::Failed(error.to_string()))?;
         let final_frame = frames
             .last()
@@ -115,7 +117,7 @@ impl Connector for Thermal {
         };
         let transient = duration_s.is_some();
         let includes_heat = !matches!(step.analysis, Analysis::Static { .. });
-        let balances = if includes_heat {
+        let balances = if includes_heat && (!transient || frames.len() > 1) {
             let samples = if transient {
                 frames.as_slice()
             } else {
@@ -241,11 +243,12 @@ impl Connector for Thermal {
                     transient,
                     requested_time_s: duration_s,
                     final_time_s: final_frame.time,
+                    balance_start_time_s: transient.then(|| frames[0].time),
                     has_material_temperature_range: !body_bounds.is_empty(),
                     inside_material_temperature_range,
                 }),
             },
-            sources: ResultSources::calculix(work)?,
+            sources: ResultSources::calculix_thermal(work, coupled)?,
         })
     }
 

@@ -2,7 +2,7 @@
 
 Version 3 cases use the CalculiX connector for steady heat, transient heat, and linear thermal stress. The case file supplies constant isotropic thermal properties, a conforming solid mesh, and boundary conditions for temperature, prescribed heat flux, convection, or insulation. Transient heat also needs density, specific heat and an initial temperature. A body heat source is specified as power per unit volume. A positive boundary heat flow enters the solid.
 
-Thermal stress adds constant elastic and expansion properties. It can use a prescribed thermal load or a steady conduction step followed by small-displacement elasticity. The combined route runs the uncoupled CalculiX temperature-displacement procedure. A transient heat step followed by elasticity is outside this connector's current range.
+Thermal stress adds constant elastic and expansion properties. It can use a prescribed thermal load or a steady conduction step followed by small-displacement elasticity. The combined route solves heat transfer first, then transfers the resulting nodal temperatures into a separate linear static deck. A transient heat step followed by elasticity is outside this connector's current range.
 
 The report records an energy residual, computed temperatures and the range of supplied material properties. For transient runs it also compares the saved final time with the requested one. A 600 K screen prompts a radiation review. The stress result adds a translational force balance. Requested point stresses on constrained nodes are refused, and comparisons with hand calculations use the expected values and tolerances in the case. Temperature values requested at a transient time need a saved increment.
 

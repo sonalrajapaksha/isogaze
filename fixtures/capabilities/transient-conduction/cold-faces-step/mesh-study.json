@@ -1,6 +1,6 @@
 {
   "quantity": "outputs/primary/value",
-  "against": "reference",
+  "against": "differences",
   "expected_order": 2.0,
   "order_tolerance": 0.5,
   "meshes": [

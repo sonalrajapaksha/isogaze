@@ -45,14 +45,14 @@ def material(capability, conductivity=K, name="material"):
     return record
 
 
-def mesh(divisions=8, faces=FACE_NAMES, layers=None):
+def mesh(divisions=8, faces=FACE_NAMES, layers=None, transverse=None):
     return {
         "version": 1,
         "block": {
             "origin_m": [0, 0, 0],
             "size_m": [THICKNESS, WIDTH, WIDTH],
-            "divisions": [divisions, max(2, divisions // 2)],
-            "layers": layers or [{"name": "solid", "divisions": max(2, divisions // 2)}],
+            "divisions": [divisions, transverse or max(2, divisions // 2)],
+            "layers": layers or [{"name": "solid", "divisions": transverse or max(2, divisions // 2)}],
             "element": "hexahedron20",
             "faces": {name: name for name in faces},
         },
@@ -225,6 +225,9 @@ def transient():
         ("cold-faces-step", default_faces([fixed("x_min", COLD), fixed("x_max", COLD)]),
          step_temperature(0.5, time_s, THICKNESS), centre,
          "Uniform initial temperature and the zero-rise boundary at both faces give an odd sine series. The reference sums the first 100 odd modes at the midpoint."),
+        ("asymmetric-fixed-faces", default_faces([fixed("x_min", COLD), fixed("x_max", 320.0)]),
+         310.0 + (HOT - 310.0) * (step_temperature(0.5, time_s, THICKNESS) - COLD) / DELTA, centre,
+         "The two prescribed face temperatures differ. The antisymmetric part of the solution cancels at mid-thickness. The remaining symmetric part is the cooled slab solution with the mean face temperature 310 K."),
         ("one-cold-face-and-insulated-end", default_faces([fixed("x_min", COLD)]),
          step_temperature(0.5, time_s, 2 * THICKNESS), [THICKNESS, WIDTH / 2, WIDTH / 2],
          "By reflection at the insulated face, this is half of a symmetric slab of twice the thickness. The reflected midpoint temperature is given by the odd sine series."),
@@ -235,9 +238,15 @@ def transient():
     for name, conditions, value, point, recipe in specs:
         outputs = [output("temperature", value, "K", tolerance=0.01, point_m=point, time_s=time_s)]
         document, references = case(TRANSIENT, "Check the final temperature of a transient slab.", conditions, outputs, duration=time_s, dt=0.25)
-        destination = store(name, TRANSIENT, document, references, recipe, mesh(12))
+        destination = store(name, TRANSIENT, document, references, recipe, mesh(12, transverse=2))
         if name == "cold-faces-step":
-            study(destination, references[0]["quantity"], 2.0, [(3, mesh(3)), (6, mesh(6)), (12, mesh(12))])
+            study(destination, references[0]["quantity"], 2.0,
+                  [(3, mesh(3, transverse=2)), (6, mesh(6, transverse=2)), (12, mesh(12, transverse=2))],
+                  against="differences")
+            with (destination / "README.md").open("a") as stream:
+                stream.write("\nThe spatial study compares successive mesh solutions at the same fixed time step. "
+                             "Holding that step fixed separates spatial convergence from the time-discretisation error "
+                             "observed against the continuous reference. The exact reference and its tolerance are unchanged.\n")
             for step, filename in [(1, "case-dt-coarse.json"), (0.5, "case-dt-medium.json")]:
                 edited = deepcopy(document)
                 edited["steps"][0]["time_step_s"] = step
@@ -311,14 +320,14 @@ def stress():
     study(destination, references[0]["quantity"], 2.0, [(2, sector(2)), (4, sector(4)), (8, sector(8))])
 
 
-def study(destination, quantity, order, meshes):
+def study(destination, quantity, order, meshes, against="reference"):
     entries = []
     for (name, (n, generated)) in zip(["mesh-coarse.json", "mesh-medium.json", "mesh.json"], meshes):
         write(destination / name, generated)
         entries.append({"mesh": name, "size": 1 / n})
     write(destination / "mesh-study.json", {
         "quantity": quantity,
-        "against": "reference",
+        "against": against,
         "expected_order": order,
         "order_tolerance": 0.5,
         "meshes": entries,
@@ -400,13 +409,21 @@ def study_fit(samples, spec, references, size_field):
     reference = next(item["value"] for item in references if item["quantity"] == spec["quantity"])
     if any("evidence" not in sample["result"] for sample in samples):
         return {"pass": False, "reason": "at least one solve has no evidence"}
+    sizes = [sample["request"][size_field] for sample in samples]
+    if spec["against"] == "differences":
+        values = [quantity(sample["result"]["evidence"], spec["quantity"]) for sample in samples]
+        differences = [abs(first - second) for first, second in zip(values, values[1:])]
+        if len(differences) != 2 or min(differences) <= 0:
+            return {"pass": False, "differences": differences, "reason": "the spatial convergence slope is undefined"}
+        order = log(differences[0] / differences[1]) / log(sizes[0] / sizes[1])
+        return {"pass": order >= spec["expected_order"] - spec["order_tolerance"],
+                "differences": differences, "estimated_order": order, "expected_order": spec["expected_order"]}
     errors = [
         abs(quantity(sample["result"]["evidence"], spec["quantity"]) - reference)
         for sample in samples
     ]
     if not all(error > 0 for error in errors):
         return {"pass": False, "errors": errors, "reason": "an exact printed value prevents measuring the order"}
-    sizes = [sample["request"][size_field] for sample in samples]
     logs_h = [log(size) for size in sizes]
     logs_e = [log(error) for error in errors]
     mean_h = sum(logs_h) / len(logs_h)

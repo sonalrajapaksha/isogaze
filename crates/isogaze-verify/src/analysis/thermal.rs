@@ -14,6 +14,8 @@ pub struct ThermalEvidence {
     pub transient: bool,
     pub requested_time_s: Option<f64>,
     pub final_time_s: f64,
+    #[serde(default)]
+    pub balance_start_time_s: Option<f64>,
     pub has_material_temperature_range: bool,
     pub inside_material_temperature_range: bool,
 }
@@ -38,7 +40,7 @@ pub fn checks(found: &ThermalEvidence) -> Result<Vec<ReportCheck>, ReportError> 
     let unit = if found.transient { "J" } else { "W" };
     checks.push(ReportCheck::new(
         "thermal.energy-balance", 1,
-        "Sum prescribed heat, convective heat and temperature reactions. For transient heat, integrate supplied power over the stored increments and compare with the change in stored heat.",
+        "Sum prescribed heat, convective heat and temperature reactions. For transient heat, integrate power from the first saved increment through the final increment and compare it with stored heat over that interval.",
         tolerance,
         match found.thermal_balance {
             Some((imbalance, scale)) => outcome(
@@ -46,7 +48,7 @@ pub fn checks(found: &ThermalEvidence) -> Result<Vec<ReportCheck>, ReportError> 
                 "The thermal energy residual is compared with the heat moved or stored.",
                 vec![measurement("thermal_residual", unit, imbalance), measurement("thermal_scale", unit, scale)],
             ),
-            None => outcome(Verdict::NotApplicable, "Temperatures were prescribed for stress analysis without solving for heat flow.", vec![]),
+            None => outcome(Verdict::NotApplicable, "An energy balance needs solved heat flow and at least two stored times for a transient case.", vec![]),
         },
     )?);
     checks.push(ReportCheck::new(
