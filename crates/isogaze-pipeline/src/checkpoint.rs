@@ -1,5 +1,5 @@
 use crate::{
-    SolveError, SolveLimits, Solver, docker::Staging, publish_directory, stage_store::tree_sha256,
+    SolveError, SolveLimits, Solver, checkpoint_calculix as ccx, docker::Staging, publish_directory, stage_store::tree_sha256,
 };
 use isogaze_core::{
     project::{sha256_bytes, sha256_file},
@@ -35,7 +35,15 @@ impl Continuation<'_> {
 pub struct CheckpointPart {
     pub run_id: String,
     pub wall_ms: u64,
-    pub completed_iteration: u32,
+    pub completed: u32,
+    pub unit: CheckpointUnit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointUnit {
+    Iteration,
+    AnalysisStep,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +70,7 @@ pub(crate) struct Checkpoint<'a> {
     input_sha256: String,
     run_id: String,
     platform: &'a str,
+    solver: Solver,
     end: u32,
     resumed: Option<ContinuedRun>,
 }
@@ -78,11 +87,6 @@ impl<'a> Checkpoint<'a> {
         if !options.active() {
             return Ok(None);
         }
-        if solver != Solver::OpenFoam {
-            return Err(SolveError::Unsupported(
-                "this CalculiX case has no connector checkpoint between analysis steps".into(),
-            ));
-        }
         if let Some(path) = options.save
             && path.symlink_metadata().is_ok()
         {
@@ -93,51 +97,59 @@ impl<'a> Checkpoint<'a> {
         }
         let input = staging.input();
         let work = staging.work();
-        let control_dict = input.join("system/controlDict");
-        let control =
-            String::from_utf8(read_regular(&control_dict, 1024 * 1024)?.ok_or_else(|| {
-                SolveError::Unsupported(
-                    "checkpointing needs the simpleFoam control dictionary".into(),
-                )
-            })?)
-            .map_err(|_| invalid("the control dictionary is not UTF-8"))?;
-        let end = control
-            .lines()
-            .find_map(|line| {
-                line.strip_prefix("endTime ")?
-                    .strip_suffix(';')?
-                    .parse::<u32>()
-                    .ok()
-            })
-            .filter(|end| *end >= 2 && control.contains("application simpleFoam;"))
-            .ok_or_else(|| invalid("this solve has no intermediate simpleFoam iteration"))?;
+        let configuration = match solver {
+            Solver::OpenFoam => read_control_dict(&input)?,
+            Solver::Calculix => ccx::deck(&input, limits.disk_bytes.get())?,
+        };
+        let end = match solver {
+            Solver::OpenFoam => foam_end(&configuration)?,
+            Solver::Calculix => ccx::resume_points(&configuration)?,
+        };
         let mut checkpoint = Self {
             options,
             input_sha256: sha256_bytes(format!("{}\n{script}", tree_sha256(&input)?).as_bytes()),
             run_id: staging.name().to_owned(),
             platform,
+            solver,
             end,
             resumed: None,
         };
         if let Some(source) = options.resume {
             checkpoint.load(source, &work, limits.disk_bytes.get())?;
         }
-        let mut updated = control;
-        if options.resume.is_some() {
-            updated = updated.replace("startFrom startTime;", "startFrom latestTime;");
+        match solver {
+            Solver::OpenFoam => checkpoint.configure_foam(&input, configuration)?,
+            Solver::Calculix => ccx::write(
+                &configuration,
+                &input,
+                checkpoint.resumed.as_ref().map_or(0, |run| run.from.completed),
+                options.save.is_some(),
+            )?,
         }
-        if options.save.is_some() {
-            let interval = (1..=(end / 20).max(1))
-                .rev()
-                .find(|n| end.is_multiple_of(*n))
-                .unwrap_or(1);
-            updated = updated.replace(
+        Ok(Some(checkpoint))
+    }
+
+    fn configure_foam(&self, input: &Path, mut text: String) -> Result<(), SolveError> {
+        if self.options.resume.is_some() {
+            text = text.replace("startFrom startTime;", "startFrom latestTime;");
+        }
+        if self.options.save.is_some() {
+            let end = self.end;
+            let interval = (1..=(end / 20).max(1)).rev().find(|n| end.is_multiple_of(*n)).unwrap_or(1);
+            text = text.replace(
                 &format!("writeInterval {end};"),
                 &format!("writeInterval {interval};\npurgeWrite 2;"),
             );
         }
-        fs::write(control_dict, updated)?;
-        Ok(Some(checkpoint))
+        fs::write(input.join("system/controlDict"), text)?;
+        Ok(())
+    }
+
+    fn unit(&self) -> CheckpointUnit {
+        match self.solver {
+            Solver::OpenFoam => CheckpointUnit::Iteration,
+            Solver::Calculix => CheckpointUnit::AnalysisStep,
+        }
     }
 
     pub(crate) fn interruption(
@@ -173,29 +185,40 @@ impl<'a> Checkpoint<'a> {
         let manifest: Manifest = serde_json::from_slice(&raw).map_err(|error| {
             invalid(&format!("the checkpoint manifest is unreadable ({error})"))
         })?;
-        let iteration = manifest.part.completed_iteration;
+        let iteration = manifest.part.completed;
         if manifest.version != 1
-            || manifest.image != Solver::OpenFoam.image()
+            || manifest.image != self.solver.image()
             || manifest.platform != self.platform
             || manifest.input_sha256 != self.input_sha256
             || !(1..self.end).contains(&iteration)
-            || manifest.fields.len() != FIELDS.len()
+            || manifest.part.unit != self.unit()
         {
             return Err(invalid(
                 "the checkpoint does not match this case, engine, or platform",
             ));
         }
-        let fields = source.join(iteration.to_string());
-        if !fields.symlink_metadata()?.is_dir() {
-            return Err(invalid("the checkpoint field path must be a directory"));
-        }
-        let destination = work.join(iteration.to_string());
-        fs::create_dir(&destination)?;
-        for field in FIELDS {
-            let to = destination.join(field);
-            copy_field(&fields.join(field), &to, &mut remaining)?;
-            if manifest.fields.get(field) != Some(&sha256_file(&to)?) {
-                return Err(invalid("a checkpoint field failed its integrity check"));
+        match self.solver {
+            Solver::OpenFoam => {
+                let fields = source.join(iteration.to_string());
+                if manifest.fields.len() != FIELDS.len() || !fields.symlink_metadata()?.is_dir() {
+                    return Err(invalid("the checkpoint field path must be a directory"));
+                }
+                let destination = work.join(iteration.to_string());
+                fs::create_dir(&destination)?;
+                for field in FIELDS {
+                    let to = destination.join(field);
+                    copy_field(&fields.join(field), &to, &mut remaining)?;
+                    if manifest.fields.get(field) != Some(&sha256_file(&to)?) {
+                        return Err(invalid("a checkpoint field failed its integrity check"));
+                    }
+                }
+            }
+            Solver::Calculix => {
+                let to = work.join(ccx::RESUME);
+                ccx::copy(&source.join(ccx::RESTART), &to, remaining, iteration)?;
+                if manifest.fields.get(ccx::RESTART) != Some(&sha256_file(&to)?) {
+                    return Err(invalid("the CalculiX restart data failed its integrity check"));
+                }
             }
         }
         self.resumed = Some(ContinuedRun {
@@ -216,7 +239,19 @@ impl<'a> Checkpoint<'a> {
         let minimum = self
             .resumed
             .as_ref()
-            .map_or(0, |run| run.from.completed_iteration);
+            .map_or(0, |run| run.from.completed);
+        if self.solver == Solver::Calculix {
+            let source = work.join(ccx::RESTART);
+            let (step, _) = ccx::open(&source)?;
+            if step <= minimum || step >= self.end {
+                return Err(invalid("no additional intermediate CalculiX step completed"));
+            }
+            return publish_directory(target, |stage| {
+                let restart = stage.join(ccx::RESTART);
+                let bytes = ccx::copy(&source, &restart, disk_bytes, step)?;
+                self.write_manifest(stage, [(ccx::RESTART.into(), sha256_file(&restart)?)].into(), step, wall_ms, disk_bytes - bytes)
+            });
+        }
         let mut candidates = fs::read_dir(work)?
             .filter_map(Result::ok)
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
@@ -246,29 +281,52 @@ impl<'a> Checkpoint<'a> {
                     copy_field(&from.join(field), &path, &mut remaining)?;
                     digests.insert(field.into(), sha256_file(&path)?);
                 }
-                let manifest = Manifest {
-                    version: 1,
-                    input_sha256: self.input_sha256.clone(),
-                    image: Solver::OpenFoam.image().into(),
-                    platform: self.platform.into(),
-                    part: CheckpointPart {
-                        run_id: self.run_id.clone(),
-                        wall_ms,
-                        completed_iteration: iteration,
-                    },
-                    fields: digests,
-                };
-                let bytes =
-                    serde_json::to_vec(&manifest).map_err(|error| invalid(&error.to_string()))?;
-                if bytes.len() as u64 > remaining {
-                    return Err(SolveError::Budget("checkpoint bytes".into()));
-                }
-                fs::write(stage.join(MANIFEST), bytes)?;
-                Ok(())
+                self.write_manifest(stage, digests, iteration, wall_ms, remaining)
             });
         }
         Err(invalid("no complete intermediate iteration is available"))
     }
+
+    fn write_manifest(
+        &self,
+        stage: &Path,
+        fields: BTreeMap<String, String>,
+        completed: u32,
+        wall_ms: u64,
+        remaining: u64,
+    ) -> Result<(), SolveError> {
+        let manifest = Manifest {
+            version: 1,
+            input_sha256: self.input_sha256.clone(),
+            image: self.solver.image().into(),
+            platform: self.platform.into(),
+            part: CheckpointPart { run_id: self.run_id.clone(), wall_ms, completed, unit: self.unit() },
+            fields,
+        };
+        let bytes = serde_json::to_vec(&manifest).map_err(|error| invalid(&error.to_string()))?;
+        if bytes.len() as u64 > remaining {
+            return Err(SolveError::Budget("checkpoint bytes".into()));
+        }
+        isogaze_core::sidecar::write_atomic(&stage.join(MANIFEST), &bytes)?;
+        Ok(())
+    }
+
+}
+
+fn read_control_dict(input: &Path) -> Result<String, SolveError> {
+    String::from_utf8(
+        read_regular(&input.join("system/controlDict"), 1024 * 1024)?.ok_or_else(|| {
+            SolveError::Unsupported("checkpointing needs the simpleFoam control dictionary".into())
+        })?,
+    )
+    .map_err(|_| invalid("the control dictionary is not UTF-8"))
+}
+
+fn foam_end(control: &str) -> Result<u32, SolveError> {
+    control.lines().find_map(|line| {
+        line.strip_prefix("endTime ")?.strip_suffix(';')?.parse::<u32>().ok()
+    }).filter(|end| *end >= 2 && control.contains("application simpleFoam;"))
+        .ok_or_else(|| invalid("this solve has no intermediate simpleFoam iteration"))
 }
 
 fn complete_field(path: &Path) -> io::Result<File> {

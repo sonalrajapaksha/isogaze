@@ -4,6 +4,7 @@ mod boundary_flow;
 mod calculix;
 mod case;
 mod checkpoint;
+mod checkpoint_calculix;
 mod docker;
 pub mod durability;
 mod engineer_override;
@@ -44,7 +45,7 @@ mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use case::*;
-pub use checkpoint::{CheckpointPart, Continuation, ContinuedRun};
+pub use checkpoint::{CheckpointPart, CheckpointUnit, Continuation, ContinuedRun};
 pub use docker::{Docker, RecoveredStaging};
 pub use durability::{
     PipelineDurabilityError, PipelineInputKind, PipelineRecoveryReport, PipelineRelinkOutcome,

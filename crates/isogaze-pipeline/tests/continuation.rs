@@ -84,7 +84,7 @@ fn openfoam_continues_at_larger_limits() {
         .unwrap();
     let source = resumed.provenance.continuation.as_ref().unwrap();
     assert_ne!(source.from.run_id, source.run_id);
-    assert!(source.from.completed_iteration >= 100);
+    assert!(source.from.completed >= 100);
     assert_eq!(resumed.provenance.cpu_cores, 2);
     assert_eq!(
         resumed.provenance.container_memory_limit_bytes,
@@ -129,7 +129,7 @@ fn openfoam_continues_at_larger_limits() {
     }
     println!(
         "checkpoint iteration {}, cancel and save {cancellation_ms} ms, pressure drops {full_drop:.9} and {resumed_drop:.9} Pa, max fraction of field tolerance {greatest_scaled_difference:.6}, baseline {} ms, resumed {} ms, baseline peak {:?} bytes, resumed peak {:?} bytes",
-        source.from.completed_iteration,
+        source.from.completed,
         baseline.provenance.solver_wall_ms,
         resumed.provenance.solver_wall_ms,
         baseline.provenance.container_peak_bytes,
