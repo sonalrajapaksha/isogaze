@@ -1,7 +1,11 @@
 use crate::{
     CfdMeshLimits, CfdMeshQuality, CheckOutcome, FeaMeshLimits, FeaMeshQuality, MeshFailure,
-    ReportCheck, ReportError, Verdict, check_outcome, measurement,
+    ReportCheck, ReportError, Verdict, check_outcome, measurement, resultant,
 };
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+pub const MOMENT_BALANCE_LIMIT: f64 = 0.01;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExpectedValue {
@@ -10,6 +14,59 @@ pub struct ExpectedValue {
     pub measured: f64,
     pub expected: Option<f64>,
     pub relative_tolerance: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MomentBalance {
+    pub applied_n_m: [f64; 3],
+    pub reaction_n_m: [f64; 3],
+    pub smallest_scale_n_m: f64,
+}
+
+impl MomentBalance {
+    fn relative_net(&self) -> f64 {
+        let net = resultant(std::array::from_fn(|axis| {
+            self.applied_n_m[axis] + self.reaction_n_m[axis]
+        }));
+        let scale = largest_or_nan(
+            [
+                resultant(self.applied_n_m),
+                resultant(self.reaction_n_m),
+                self.smallest_scale_n_m,
+            ]
+            .into_iter(),
+        );
+        if net == 0. { 0. } else { net / scale }
+    }
+}
+
+pub(super) fn largest_or_nan(values: impl Iterator<Item = f64>) -> f64 {
+    values.fold(0., |largest, value| {
+        if largest.is_nan() || value.is_nan() {
+            f64::NAN
+        } else {
+            largest.max(value)
+        }
+    })
+}
+
+pub fn moment_balance(
+    id: &'static str,
+    steps: &[MomentBalance],
+) -> Result<ReportCheck, ReportError> {
+    let net = largest_or_nan(steps.iter().map(MomentBalance::relative_net));
+    ReportCheck::new(
+        id,
+        1,
+        "At the end of each step, add the moments of the applied forces and of the support reactions about the middle of the supports. Use the deformed shape for large displacement. Divide the sum by the larger of the two.",
+        MOMENT_BALANCE_LIMIT,
+        check_outcome(
+            !steps.is_empty() && net.is_finite() && net <= MOMENT_BALANCE_LIMIT,
+            "The moments of the loads and of the reactions balance.",
+            "The moments of the loads and of the reactions do not balance, so the solver stopped before it reached equilibrium.",
+            vec![measurement("largest_net_moment_relative", "1", net)],
+        ),
+    )
 }
 
 pub fn solver_finished(finished: bool, detail: &str) -> Result<ReportCheck, ReportError> {
@@ -186,4 +243,36 @@ pub fn mode_resolution(
             vec![measurement("largest_midside_deviation", "1", worst)],
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_strip_whose_support_carries_less_than_half_of_the_moment_is_flagged() {
+        let accepted_by_the_solver = MomentBalance {
+            applied_n_m: [0., -33.510_321_64, 0.],
+            reaction_n_m: [0., 14.844, 0.],
+            smallest_scale_n_m: 1.7,
+        };
+        let balanced = MomentBalance {
+            reaction_n_m: [0., 33.5, 0.],
+            ..accepted_by_the_solver
+        };
+        let unknown = MomentBalance {
+            reaction_n_m: [f64::NAN, 0., 0.],
+            ..balanced
+        };
+        let verdict = |steps: &[MomentBalance]| {
+            moment_balance("nonlinear.moment-balance", steps)
+                .unwrap()
+                .outcome
+                .verdict
+        };
+        assert_eq!(verdict(&[balanced]), Verdict::Pass);
+        assert_eq!(verdict(&[accepted_by_the_solver, balanced]), Verdict::Fail);
+        assert_eq!(verdict(&[balanced, unknown]), Verdict::Fail);
+        assert_eq!(verdict(&[]), Verdict::Fail);
+    }
 }

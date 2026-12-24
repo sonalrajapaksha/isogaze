@@ -125,20 +125,25 @@ The built-in `annulus` uses `inner_radius_m`, `outer_radius_m`, `length_m` and `
 
 `modes` counts every mode from the lowest one, also free motions of the whole body. `rigid_body_modes` declares how many free motions are intended, and a different number fails the check. `covers_up_to_hz` states up to which frequency no mode may be missing. The step needs quadratic elements, because linear ones are too stiff in bending. A mode shape has no size, so the result shows each shape scaled to a largest movement of 1.
 
+## Balance of a static step
+
+The report adds up the loads and the reactions of every static step. `statics.force-balance` compares their forces, and `statics.moment-balance` their moments about the middle of the supports. The moments may differ by 1 %. `nonlinear.force-balance` and `nonlinear.moment-balance` do the same at the end of each nonlinear step, on the deformed shape for large displacement. Only the moment shows when a solver stops too early in a slender part, because the forces can balance there while the part is still far from equilibrium. A step that couples temperature with stress has no moment balance yet.
+
 ## Large displacement and plasticity
 
-`static` steps with `"displacement": "large"`, or with a `plastic` material, are solved in increments. `increments` sets the `first`, `smallest` and `largest` part of the load and the `limit` on their number. Without it they are 0.1, 0.0001, 0.2 and 200. `largest` is at most 0.5, because a single increment does not show whether the path matters. If the solver cannot reach the full load, the solve fails and there is no result.
+`static` steps with `"displacement": "large"`, or with a `plastic` material, are solved in increments. `increments` sets the `first`, `smallest` and `largest` part of the load and the `limit` on their number. Without it they are 0.1, 0.0001, 0.2 and 200. `largest` is at most 0.5, because a single increment does not show whether the path matters. If the solver cannot reach the full load, the solve fails and there is no result. The solver accepts an increment when the remaining forces are below 0.01 % of the mean force. Its own default is 0.5 %, which is too loose for slender parts.
 
 - **Steps.** Each step lists all its conditions. A region that is not held again is released. The report checks the balance at the end of every step. The result file shows the end of the last one, and an output can name an earlier `step`.
 - **Release.** CalculiX removes a support at once. For a plastic material, Isogaze first moves the prescribed displacements back by 0.1 %. The material is then elastic again, and the solver starts the release with the elastic stiffness. Without this, the release does not converge. If the material yields again in the other direction during the release, the path matters. Use several steps with a displacement then.
-- **Direction of loads.** `surface_force` keeps its direction. `pressure` and `moment` follow the surface.
-- **Moment with large displacement.** The moment becomes a pressure on each element of the face, so it must lie in the plane of the face and needs at least two elements over the height. A twisting moment is refused. The elements at that face use full integration, because reduced integration lets them deform without stiffness under such a pressure.
+- **Direction of loads.** `surface_force` keeps its direction. `pressure` follows the surface.
+- **Moment with large displacement.** Refused. Isogaze wrote the moment as a pressure that turns with the face. For a slender strip bent to a quarter circle, CalculiX then either stopped or accepted a state in which the support carried less than half of the moment. A stricter tolerance or a rigid end face needed more than 90 seconds.
 - **Single rows of elements.** A row of quadratic hexahedra with one element across its section is refused in these steps. With reduced integration, such a row can deform without resistance and does not converge. With full integration, it converged to a deflection that was up to 6 % too small in the reference cases. Use at least two elements across the section in one direction.
 - **Hardening curve.** The stress must not fall along the curve, so softening is refused. Beyond its last point the solver keeps the stress constant. `plasticity.curve-range` fails when the strain gets there. A curve of one point means a constant yield stress and has no range.
 
 | Check | Fails when |
 | --- | --- |
 | `nonlinear.force-balance` | The loads on the deformed shape and the reactions differ by more than 0.5 % of the largest force, at the end of any step |
+| `nonlinear.moment-balance` | The moments of the loads and of the reactions about the middle of the supports differ by more than 1 %. In a very slender part, the solver can accept a state that is not in equilibrium |
 | `nonlinear.element-distortion` | The deformed elements break the limits of the mesh check |
 | `nonlinear.mesh-resolution` | The middle of an element edge moves more than 3 % of the edge length away from the line between its ends |
 | `large-displacement.small-strain` | The von Mises stress is above 2 % of Young's modulus, where a linear elastic law no longer holds |

@@ -15,7 +15,7 @@ use crate::{
 use isogaze_verify::{
     MeshFailure, ReportCheck,
     analysis::{
-        expected_values, finite_element_mesh, solver_finished,
+        expected_values, finite_element_mesh, moment_balance, solver_finished,
         statics::{StaticLimits, elastic_yield, force_balance, small_displacement},
     },
 };
@@ -97,10 +97,18 @@ impl Connector for Statics {
             }
             other => unreachable!("a parsed static case has no output {other:?}"),
         })?;
+        let force_scale_n = model.largest_region_force(step, reaction);
+        let reactions = held.keys().map(|&node| (node, reaction(node))).collect();
         let evidence = StaticEvidence {
+            moment_balance: model.moment_balance(
+                &model.mesh.points,
+                &applied,
+                &reactions,
+                force_scale_n,
+            ),
             volume_above_strength: model
                 .volume_above_strength(|node| results::von_mises(stress[node])),
-            force_scale_n: model.largest_region_force(step, reaction),
+            force_scale_n,
             applied_force_n: applied
                 .values()
                 .fold([0.; 3], |sum, &force| add(sum, force)),
@@ -149,6 +157,7 @@ impl Connector for Statics {
                 found.force_scale_n,
                 &LIMITS,
             )?,
+            moment_balance("statics.moment-balance", &[found.moment_balance])?,
             small_displacement(found.maximum_displacement_m, self.model.extent_m(), &LIMITS)?,
             elastic_yield(found.volume_above_strength, &LIMITS)?,
             expected_values(&self.model.case.expected_values(&evidence.outputs))?,

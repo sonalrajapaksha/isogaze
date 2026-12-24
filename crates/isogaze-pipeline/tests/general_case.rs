@@ -340,57 +340,138 @@ fn annulus_accepts_tangential_wall_motion_and_refuses_normal_motion() {
     ));
 }
 
-fn capability_case(case: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/capabilities")
-        .join(case)
+const BLOCK_FACES: [(&str, &str); 4] = [
+    ("x_min", "root"),
+    ("x_max", "tip"),
+    ("y_min", "side"),
+    ("z_min", "bottom"),
+];
+
+fn block_mesh(folder: &Path, divisions: [u32; 2], layers: u32) -> PathBuf {
+    let faces: BTreeMap<_, _> = BLOCK_FACES.into();
+    let mesh = json!({"version": 1, "block": {
+        "origin_m": [0.0, 0.0, 0.0], "size_m": [0.2, 0.02, 0.02], "divisions": divisions,
+        "layers": [{"name": "body", "divisions": layers}],
+        "element": "hexahedron20", "faces": faces
+    }});
+    let path = folder.join("mesh.json");
+    fs::write(&path, mesh.to_string()).unwrap();
+    path
 }
 
-fn deck_of(case: &str) -> String {
-    let folder = capability_case(case);
-    let document = CaseDocument::parse(&fs::read(folder.join("case.json")).unwrap()).unwrap();
-    let files = solver_input(document, Some(&folder.join("mesh.json")));
+fn block_case(material: Value, steps: Value, output: Value) -> CaseDocument {
+    let mut steel = json!({
+        "name": "steel", "density_kg_m3": 7850.0,
+        "elastic": {"young_modulus_pa": 2e11, "poisson_ratio": 0.3}
+    });
+    for (key, value) in material.as_object().unwrap() {
+        steel[key] = value.clone();
+    }
+    let case = json!({
+        "version": 3, "intent": "Check what the solver receives.", "materials": [steel],
+        "bodies": [{"name": "bar", "regions": ["body"], "material": "steel"}],
+        "steps": steps, "outputs": [output]
+    });
+    CaseDocument::parse(case.to_string().as_bytes()).unwrap()
+}
+
+fn deck(document: CaseDocument) -> String {
+    let root = tempfile::tempdir().unwrap();
+    let mesh = block_mesh(root.path(), [4, 2], 2);
+    let files = solver_input(document, Some(&mesh));
     String::from_utf8(files[Path::new("beam.inp")].clone()).unwrap()
 }
 
-#[test]
-fn a_shaking_base_pushes_the_whole_body_the_other_way() {
-    let deck = deck_of("harmonic-response/cantilever-titanium-beam-base-excitation");
-    let push = "SECTION0,GRAV,1.0000000000e1,-0.0000000000e0,-0.0000000000e0,-1.0000000000e0";
-    assert!(deck.contains(push), "{deck}");
+fn bent_strip(load: Value) -> CaseDocument {
+    block_case(
+        json!({}),
+        json!([{"name": "bend", "analysis": "static", "displacement": "large", "conditions": [
+            {"region": "root", "condition": "fixed", "axes": ["x", "y", "z"]},
+            {"region": "side", "condition": "free"}, {"region": "bottom", "condition": "free"}, load
+        ]}]),
+        json!({
+            "name": "tip", "quantity": "displacement", "region": "tip",
+            "statistic": "mean", "component": "z", "relative_accuracy": 0.02
+        }),
+    )
 }
 
-fn refusal_with_divisions(case: &str, along: [u32; 2], layers: u32) -> String {
-    let folder = capability_case(case);
-    let mut mesh: Value =
-        serde_json::from_slice(&fs::read(folder.join("mesh.json")).unwrap()).unwrap();
-    mesh["block"]["divisions"] = json!(along);
-    mesh["block"]["layers"][0]["divisions"] = layers.into();
+fn refusal(document: CaseDocument, divisions: [u32; 2], layers: u32) -> String {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("mesh.json");
-    fs::write(&path, mesh.to_string()).unwrap();
-    let document = CaseDocument::parse(&fs::read(folder.join("case.json")).unwrap()).unwrap();
-    PreparedCase::new(document, Some(&path), &Default::default())
+    let mesh = block_mesh(root.path(), divisions, layers);
+    PreparedCase::new(document, Some(&mesh), &Default::default())
         .and_then(|case| case.write_input(&root.path().join("input")))
-        .expect_err("a mesh that is too coarse")
+        .expect_err("a case that is not supported")
         .to_string()
 }
 
 #[test]
-fn a_single_row_of_elements_is_refused_in_a_nonlinear_step() {
-    let case = "large-displacement/cantilever-elastica-titanium-alpha4";
-    assert!(refusal_with_divisions(case, [20, 1], 1).contains("single row"));
+fn a_shaking_base_pushes_the_whole_body_the_other_way() {
+    let deck = deck(block_case(
+        json!({}),
+        json!([
+            {"name": "modes", "analysis": "frequency", "modes": 6, "conditions": [
+                {"region": "root", "condition": "fixed", "axes": ["x", "y", "z"]},
+                {"region": "tip", "condition": "free"}, {"region": "side", "condition": "free"},
+                {"region": "bottom", "condition": "free"}
+            ]},
+            {"name": "shake", "after": "modes", "analysis": "harmonic", "from_hz": 10.0,
+             "to_hz": 90.0, "points": 5, "damping_ratio": 0.03,
+             "base_acceleration": {"vector_m_s2": [0.0, 0.0, 10.0]}, "conditions": []}
+        ]),
+        json!({
+            "name": "tip", "step": "shake", "quantity": "response_amplitude", "region": "tip",
+            "statistic": "mean", "component": "z", "frequency_hz": 50.0, "relative_accuracy": 0.02
+        }),
+    ));
+    let push = "SECTION0,GRAV,1.0000000000e1,-0.0000000000e0,-0.0000000000e0,-1.0000000000e0";
+    assert!(deck.contains(push), "{deck}");
 }
 
 #[test]
-fn a_moment_on_one_element_over_the_height_is_refused() {
-    let case = "large-displacement/cantilever-elastica-tip-moment";
-    assert!(refusal_with_divisions(case, [40, 2], 1).contains("one element over the height"));
+fn a_single_row_of_elements_is_refused_in_a_nonlinear_step() {
+    let force = json!({"region": "tip", "condition": "surface_force", "force_n": [0.0, 0.0, 10.0]});
+    let reason = refusal(bent_strip(force), [20, 1], 1);
+    assert!(reason.contains("single row"), "{reason}");
+}
+
+#[test]
+fn a_moment_is_refused_with_large_displacement() {
+    let moment = json!({"region": "tip", "condition": "moment", "vector_n_m": [0.0, -1.0, 0.0]});
+    let reason = refusal(bent_strip(moment), [4, 2], 2);
+    assert!(
+        reason.contains("a moment in a step with large displacement"),
+        "{reason}"
+    );
 }
 
 #[test]
 fn a_plastic_part_moves_back_slightly_before_its_release() {
-    let deck = deck_of("metal-plasticity/uniaxial-tension-unload-steel");
+    let guides = || {
+        vec![
+            json!({"region": "root", "condition": "fixed", "axes": ["x"]}),
+            json!({"region": "side", "condition": "fixed", "axes": ["y"]}),
+            json!({"region": "bottom", "condition": "fixed", "axes": ["z"]}),
+        ]
+    };
+    let mut pulled = guides();
+    pulled.push(json!({
+        "region": "tip", "condition": "displacement", "displacement_m": [0.002, null, null]
+    }));
+    let deck = deck(block_case(
+        json!({"plastic": {"hardening": "isotropic", "curve": [
+            {"plastic_strain": 0.0, "true_stress_pa": 2.5e8},
+            {"plastic_strain": 0.05, "true_stress_pa": 3.5e8}
+        ]}}),
+        json!([
+            {"name": "pull", "analysis": "static", "displacement": "small", "conditions": pulled},
+            {"name": "release", "after": "pull", "analysis": "static", "displacement": "small", "conditions": guides()}
+        ]),
+        json!({
+            "name": "strain", "step": "release", "quantity": "plastic_strain",
+            "point_m": [0.1, 0.01, 0.01], "relative_accuracy": 0.01
+        }),
+    ));
     assert_eq!(deck.matches("*STEP").count(), 3);
     assert!(deck.contains(",1,1,2.0000000000e-3"));
     assert!(deck.contains(",1,1,1.9980000000e-3"));

@@ -13,13 +13,13 @@ use crate::{
     general_evidence::{AnalysisEvidence, GeneralEvidence, NonlinearEvidence, StepEvidence},
     geometry::*,
     solid::Elements,
-    solid_mesh::{SolidMesh, SolidSurface, side_nodes},
+    solid_mesh::{SolidMesh, side_nodes},
     verification::ResultSources,
 };
 use isogaze_verify::{
     Capability, MeshFailure, ReportCheck,
     analysis::{
-        expected_values, finite_element_mesh,
+        expected_values, finite_element_mesh, moment_balance,
         nonlinear::{
             NonlinearLimits, StepBalance, StrainRange, bend_within_element, elastic_strain,
             element_distortion, small_theory, step_force_balance, strain_within_curve,
@@ -46,15 +46,9 @@ const DEFAULT_INCREMENTS: Increments = Increments {
     largest: 0.2,
     limit: 200,
 };
-const PURE_BENDING: f64 = 1e-9;
 const BACK_BEFORE_RELEASE: f64 = 0.999;
+const EQUILIBRIUM_TOLERANCE: &str = "*CONTROLS,PARAMETERS=FIELD\n1e-4,1e-2,,,1e-4\n";
 const HEXAHEDRON_SIDE_COUNT: usize = 6;
-
-struct SidePressure {
-    element: usize,
-    side: usize,
-    pressure_pa: f64,
-}
 
 struct StepState {
     evidence: StepEvidence,
@@ -76,9 +70,9 @@ impl Nonlinear {
         };
         for step in case.steps() {
             connector.model.require_held_bodies(step)?;
-            connector.bending_pressures(step)?;
         }
         connector.model.require_places()?;
+        connector.require_loads_without_moments()?;
         connector.require_more_than_a_single_row()?;
         Ok(connector)
     }
@@ -97,104 +91,6 @@ impl Nonlinear {
                 }
             )
         })
-    }
-
-    fn with_fixed_direction(&self, step: &Step) -> Step {
-        let mut step = step.clone();
-        if self.is_large() {
-            step.conditions
-                .retain(|condition| !matches!(condition.kind, ConditionKind::Moment { .. }));
-        }
-        step
-    }
-
-    fn bending_pressures(&self, step: &Step) -> Result<Vec<SidePressure>, CaseError> {
-        if !self.is_large() {
-            return Ok(Vec::new());
-        }
-        let mut pressures = Vec::new();
-        for (surface, condition) in self.model.on_surfaces(step) {
-            if let ConditionKind::Moment { vector_n_m } = condition.kind {
-                pressures.extend(self.bending_on(surface, vector_n_m)?);
-            }
-        }
-        Ok(pressures)
-    }
-
-    fn bending_on(
-        &self,
-        surface: &SolidSurface,
-        moment: Vector,
-    ) -> Result<Vec<SidePressure>, CaseError> {
-        let refuse = |detail: &str| CaseError::InvalidStep {
-            step: format!("the moment on region {}", surface.name),
-            detail: detail.into(),
-        };
-        let normal = unit(surface.measure.outward_area)
-            .ok_or_else(|| refuse("the face has no single direction"))?;
-        if dot(normal, moment).abs() > PURE_BENDING * norm(moment) {
-            return Err(refuse(
-                "with large displacement a moment can only bend, so it must lie in the plane of its face. A twisting moment is not supported",
-            ));
-        }
-        let sides: Vec<_> = surface
-            .sides
-            .iter()
-            .map(|&(element, side)| {
-                let mut area = [0.; 3];
-                let mut first_moment = [0.; 3];
-                integrate(
-                    &self.model.mesh.points,
-                    &side_nodes(&self.model.mesh.elements, element, side),
-                    |point| {
-                        area = add(area, point.area);
-                        first_moment =
-                            add(first_moment, scale(point.position, dot(point.area, normal)));
-                    },
-                );
-                let arm = subtract(
-                    scale(first_moment, 1. / dot(area, normal)),
-                    surface.measure.centroid,
-                );
-                (element, side, norm(area), arm)
-            })
-            .collect();
-        let along = unit(moment).expect("a parsed moment is not zero");
-        let across = cross(normal, along);
-        let second = |a: Vector, b: Vector| {
-            sides
-                .iter()
-                .map(|(_, _, area, arm)| area * dot(*arm, a) * dot(*arm, b))
-                .sum::<f64>()
-        };
-        let [aa, ac, cc] = [
-            second(across, across),
-            second(across, along),
-            second(along, along),
-        ];
-        let whole_area = norm(surface.measure.outward_area);
-        if aa <= PURE_BENDING * whole_area * whole_area {
-            return Err(refuse(
-                "one element over the height of the face cannot carry a moment. Use at least two",
-            ));
-        }
-        let determinant = aa * cc - ac * ac;
-        let (slope, tilt) = if ac.abs() <= PURE_BENDING * aa {
-            (1. / aa, 0.)
-        } else {
-            (cc / determinant, -ac / determinant)
-        };
-        if !(slope.is_finite() && tilt.is_finite()) {
-            return Err(refuse("the elements on the face cannot carry this moment"));
-        }
-        Ok(sides
-            .iter()
-            .map(|(element, side, _, arm)| SidePressure {
-                element: *element,
-                side: *side,
-                pressure_pa: -norm(moment) * (slope * dot(*arm, across) + tilt * dot(*arm, along)),
-            })
-            .collect())
     }
 
     fn releases_a_region(&self, before: &Step, step: &Step) -> bool {
@@ -249,17 +145,18 @@ impl Nonlinear {
         }
     }
 
-    fn fully_integrated(&self) -> BTreeSet<usize> {
-        self.model
-            .case
-            .steps()
-            .iter()
-            .flat_map(|step| {
-                self.bending_pressures(step)
-                    .expect("the moments were checked before the solve")
-            })
-            .map(|pressure| pressure.element)
-            .collect()
+    fn require_loads_without_moments(&self) -> Result<(), CaseError> {
+        let has_moment = |step: &Step| {
+            step.conditions
+                .iter()
+                .any(|condition| matches!(condition.kind, ConditionKind::Moment { .. }))
+        };
+        if self.is_large() && self.model.case.steps().iter().any(has_moment) {
+            return Err(CaseError::UnsupportedAnalysis(
+                "a moment in a step with large displacement. The solver can stop before the part is in equilibrium. Use a force or a displacement. A moment in such a step".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn require_more_than_a_single_row(&self) -> Result<(), CaseError> {
@@ -295,27 +192,17 @@ impl Nonlinear {
     }
 
     fn applied(&self, step: &Step, shape: &[Vector]) -> BTreeMap<usize, Vector> {
-        let dead = self.with_fixed_direction(step);
-        let mut forces = self.model.nodal_forces(&dead);
-        let mut push = |element: usize, side: usize, pressure_pa: f64| {
-            let face = side_nodes(&self.model.mesh.elements, element, side);
-            integrate(shape, &face, |point| {
-                for (&node, value) in face.iter().zip(point.shape) {
-                    let total = forces.entry(node).or_default();
-                    *total = add(*total, scale(point.area, -pressure_pa * value));
-                }
-            });
-        };
-        for pressed in self.model.pressures(&dead) {
+        let mut forces = self.model.nodal_forces(step);
+        for pressed in self.model.pressures(step) {
             for &(element, side) in &pressed.surface.sides {
-                push(element, side, pressed.pressure_pa);
+                let face = side_nodes(&self.model.mesh.elements, element, side);
+                integrate(shape, &face, |point| {
+                    for (&node, value) in face.iter().zip(point.shape) {
+                        let total = forces.entry(node).or_default();
+                        *total = add(*total, scale(point.area, -pressed.pressure_pa * value));
+                    }
+                });
             }
-        }
-        for pressure in self
-            .bending_pressures(step)
-            .expect("the moments were checked before the solve")
-        {
-            push(pressure.element, pressure.side, pressure.pressure_pa);
         }
         forces
     }
@@ -348,11 +235,12 @@ impl Nonlinear {
         } else {
             None
         };
-        let applied = if self.is_large() {
-            self.applied(step, &self.deformed(&displacement))
+        let shape = if self.is_large() {
+            self.deformed(&displacement)
         } else {
-            self.applied(step, &model.mesh.points)
+            model.mesh.points.clone()
         };
+        let applied = self.applied(step, &shape);
         let reaction: BTreeMap<usize, Vector> = model
             .held_axes(step)
             .into_iter()
@@ -371,14 +259,16 @@ impl Nonlinear {
         let total = |forces: &BTreeMap<usize, Vector>| {
             forces.values().fold([0.; 3], |sum, &force| add(sum, force))
         };
+        let force_scale_n = model.largest_region_force(step, |node| {
+            reaction.get(&node).copied().unwrap_or_default()
+        });
         let evidence = StepEvidence {
             step: step.name.to_string(),
             increments,
             applied_force_n: total(&applied),
             reaction_force_n: total(&reaction),
-            force_scale_n: model.largest_region_force(step, |node| {
-                reaction.get(&node).copied().unwrap_or_default()
-            }),
+            force_scale_n,
+            moment_balance: model.moment_balance(&shape, &applied, &reaction, force_scale_n),
             maximum_displacement_m: displacement.iter().map(|&u| norm(u)).fold(0., f64::max),
             bend_within_element: self.bend_within_element(&displacement),
             maximum_von_mises_stress_pa: self
@@ -514,12 +404,9 @@ fn increments_of(status: &str) -> BTreeMap<u32, u32> {
 impl Connector for Nonlinear {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let model = &self.model;
-        let mut text = deck::model_with(
-            model,
-            deck::MaterialCards::default(),
-            &self.fully_integrated(),
-            |material| material.plastic.as_ref().map(plastic_cards),
-        );
+        let mut text = deck::model_with(model, deck::MaterialCards::default(), |material| {
+            material.plastic.as_ref().map(plastic_cards)
+        });
         let mut supports = BTreeMap::new();
         for step in model.case.steps() {
             for support in model.supports(step) {
@@ -546,23 +433,10 @@ impl Connector for Nonlinear {
             if index > 0 {
                 text.push_str("*BOUNDARY,OP=NEW\n*CLOAD,OP=NEW\n*DLOAD,OP=NEW\n");
             }
+            text.push_str(EQUILIBRIUM_TOLERANCE);
             deck::fixed(&mut text, &model.supports(step));
             deck::displacements(&mut text, model, step);
-            deck::loads(&mut text, model, &self.with_fixed_direction(step));
-            let bending = self.bending_pressures(step)?;
-            if !bending.is_empty() {
-                text.push_str("*DLOAD\n");
-            }
-            for pressure in bending {
-                writeln!(
-                    text,
-                    "{},P{},{:.10e}",
-                    pressure.element + 1,
-                    pressure.side + 1,
-                    pressure.pressure_pa
-                )
-                .unwrap();
-            }
+            deck::loads(&mut text, model, step);
             text.push_str(self.requests());
         }
         deck::save(&text, directory)
@@ -668,6 +542,7 @@ impl Connector for Nonlinear {
                 scale_n: step.force_scale_n,
             })
             .collect();
+        let moments: Vec<_> = found.steps.iter().map(|step| step.moment_balance).collect();
         let largest =
             |value: fn(&StepEvidence) -> f64| found.steps.iter().map(value).fold(0., f64::max);
         let mut checks = vec![
@@ -677,6 +552,7 @@ impl Connector for Nonlinear {
             )?,
             finite_element_mesh(model.quality(), &model.mesh_limits())?,
             step_force_balance(&balances, &LIMITS)?,
+            moment_balance("nonlinear.moment-balance", &moments)?,
             element_distortion(found.deformed_mesh, &model.mesh_limits())?,
             bend_within_element(largest(|step| step.bend_within_element), &LIMITS)?,
         ];

@@ -25,6 +25,24 @@
     "faces": {
       "x_min": "root",
       "x_max": "tip"
-    }
+    },
+    "lines": [
+      {
+        "name": "root_mid_height",
+        "along": "y",
+        "at": [
+          0.0,
+          0.5
+        ]
+      },
+      {
+        "name": "root_mid_width",
+        "along": "z",
+        "at": [
+          0.0,
+          0.5
+        ]
+      }
+    ]
   }
 }

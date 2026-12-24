@@ -6,8 +6,10 @@ use crate::{
     solid_mesh::{SolidMesh, SolidSurface},
     verification::element_limits,
 };
-use isogaze_verify::{FeaMeshLimits, FeaMeshQuality, MeshFailure};
+use isogaze_verify::{FeaMeshLimits, FeaMeshQuality, MeshFailure, analysis::MomentBalance};
 use std::collections::BTreeMap;
+
+const SMALLEST_LEVER: f64 = 1e-4;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ModelBody {
@@ -180,6 +182,31 @@ impl SolidModel {
                 _ => 0.,
             })
             .fold(0., f64::max)
+    }
+
+    pub(crate) fn moment_balance(
+        &self,
+        shape: &[Vector],
+        applied: &BTreeMap<usize, Vector>,
+        reaction: &BTreeMap<usize, Vector>,
+        force_scale_n: f64,
+    ) -> MomentBalance {
+        let middle = scale(
+            reaction
+                .keys()
+                .fold([0.; 3], |sum, &node| add(sum, shape[node])),
+            1. / reaction.len().max(1) as f64,
+        );
+        let moment = |forces: &BTreeMap<usize, Vector>| {
+            forces.iter().fold([0.; 3], |sum, (&node, &force)| {
+                add(sum, cross(subtract(shape[node], middle), force))
+            })
+        };
+        MomentBalance {
+            applied_n_m: moment(applied),
+            reaction_n_m: moment(reaction),
+            smallest_scale_n_m: SMALLEST_LEVER * self.extent_m() * force_scale_n,
+        }
     }
 
     pub(crate) fn element_masses(&self) -> Vec<f64> {

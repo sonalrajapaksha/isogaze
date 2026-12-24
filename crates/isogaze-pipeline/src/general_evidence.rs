@@ -1,4 +1,4 @@
-use isogaze_verify::{Capability, FeaMeshQuality};
+use isogaze_verify::{Capability, FeaMeshQuality, analysis::MomentBalance};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -49,6 +49,7 @@ pub struct StepEvidence {
     pub applied_force_n: [f64; 3],
     pub reaction_force_n: [f64; 3],
     pub force_scale_n: f64,
+    pub moment_balance: MomentBalance,
     pub maximum_displacement_m: f64,
     pub bend_within_element: f64,
     pub maximum_von_mises_stress_pa: BTreeMap<String, f64>,
@@ -88,6 +89,7 @@ pub struct StaticEvidence {
     pub applied_force_n: [f64; 3],
     pub reaction_force_n: [f64; 3],
     pub force_scale_n: f64,
+    pub moment_balance: MomentBalance,
     pub maximum_displacement_m: f64,
     pub maximum_von_mises_stress_pa: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
