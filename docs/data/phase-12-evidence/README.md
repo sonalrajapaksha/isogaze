@@ -16,4 +16,4 @@ The release Phase 04 probes ran ten trials each with two additional CPU burners,
 | [Worker tree cleanup](b09_tree_cleanup.csv) | 303.525 ms | 6,160,384 bytes |
 | [Precancelled sparse read](cancel.csv) | 0.003 ms | 6,160,384 bytes |
 
-The dormant read numbers measure a token that was already cancelled. They do not measure interactive acknowledgement.
+The dormant read numbers measure a token that was already cancelled. Interactive acknowledgement needs a separate UI timing measurement.
