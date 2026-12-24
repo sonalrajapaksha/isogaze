@@ -80,7 +80,7 @@ Fields without a good open engine go through the bridge. The matrix shows it, an
 
 ## Materials
 
-The best solver gives a wrong answer with a wrong material, so this starts in Phase 12.
+The best solver gives a wrong answer with a wrong material, so this starts in Phase 12. See [Materials library and provenance](../../pipeline/materials.md).
 
 - Each value has a source, a condition such as heat treatment, thickness and temperature, a scatter and a rank: measured by the customer, standard, supplier sheet, estimate.
 - Only data that may be redistributed ships with Isogaze. Other sources are linked or entered by the customer.
