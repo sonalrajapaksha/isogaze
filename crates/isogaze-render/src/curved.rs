@@ -12,7 +12,8 @@ use std::{
 };
 
 const FINEST: u32 = 3;
-const MOST_TRIANGLES: usize = 2_000_000;
+const MOST_FINE_TRIANGLES: usize = 2_000_000;
+const MOST_CURVED_TRIANGLES: usize = 4_000_000;
 const FACE_TYPES: [u8; 5] = [5, 9, 22, 23, 28];
 const NO_NODE: (u64, u64) = (u64::MAX, 0);
 
@@ -112,10 +113,14 @@ impl Pattern {
 }
 
 pub(crate) fn level_for(faces: usize) -> u32 {
-    (2..=FINEST)
+    let fits = |level: u32, most: usize| (faces * 2) << (2 * level) <= most;
+    match (2..=FINEST)
         .rev()
-        .find(|&level| (faces * 2) << (2 * level) <= MOST_TRIANGLES)
-        .unwrap_or(1)
+        .find(|&level| fits(level, MOST_FINE_TRIANGLES))
+    {
+        Some(level) => level,
+        None => u32::from(fits(1, MOST_CURVED_TRIANGLES)),
+    }
 }
 
 pub(crate) fn most_triangles(faces: usize) -> usize {

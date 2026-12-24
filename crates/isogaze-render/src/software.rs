@@ -16,6 +16,7 @@ pub struct PickResult {
     pub layer: usize,
     pub cell_id: u64,
     pub cell_type: u8,
+    pub piece_of: Option<u64>,
     pub node: Option<PickedNode>,
     pub world_centroid_f64: [f64; 3],
     pub field_name: Option<String>,
@@ -237,6 +238,10 @@ pub fn pick_cell(snapshot: &RenderSnapshot, layer: usize, cell_id: u64) -> Optio
         layer,
         cell_id,
         cell_type: dataset.cells.types[cell_idx],
+        piece_of: dataset
+            .pieces_of
+            .as_ref()
+            .map(|cells| u64::from(cells[cell_idx])),
         node: None,
         world_centroid_f64,
         field_name,

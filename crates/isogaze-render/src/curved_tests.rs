@@ -304,7 +304,11 @@ fn a_sampled_volume_fills_a_curved_cell_with_the_exact_field() {
 
 #[test]
 fn a_very_large_curved_model_gets_fewer_parts_for_each_face() {
-    assert_eq!([1, 20_000, 60_000, 2_000_000].map(level_for), [3, 2, 2, 1]);
+    assert_eq!(
+        [1, 20_000, 60_000, 400_000, 5_000_000].map(level_for),
+        [3, 2, 2, 1, 0]
+    );
+    assert!((1..200).all(|step| most_triangles(step * 25_000) <= 10_000_000));
 }
 
 #[test]
@@ -326,4 +330,139 @@ fn a_curved_surface_is_drawn_in_every_representation() {
         render_view(&snapshot, &camera, &style, &mut picture);
         assert!(picture.rgb.chunks(3).any(|pixel| pixel != [18, 22, 28]));
     }
+}
+
+fn two_curved_cubes(kind: u8) -> Arc<Dataset> {
+    let element = shape::element(kind).unwrap();
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    let mut connectivity = Vec::new();
+    for shift in [0.0, 1.0] {
+        for node in 0..element.nodes {
+            let [x, y, z] = element.node_place(node);
+            let place = bent([x + shift, y, z]);
+            let known = points
+                .iter()
+                .position(|point| (0..3).all(|axis| (point[axis] - place[axis]).abs() < 1e-12));
+            connectivity.push(known.unwrap_or_else(|| {
+                points.push(place);
+                points.len() - 1
+            }) as u64);
+        }
+    }
+    let values: Vec<f64> = points.iter().map(|&place| second_degree(place)).collect();
+    let nodes = element.nodes as u64;
+    Arc::new(
+        Dataset::new(
+            1,
+            points,
+            CellBlock {
+                types: vec![kind; 2].into(),
+                offsets: vec![nodes, 2 * nodes].into(),
+                connectivity: connectivity.into(),
+            },
+            vec![Field {
+                name: "f".into(),
+                association: Association::Point,
+                components: 1,
+                values: NumericBuffer::F64(values.into()),
+            }],
+        )
+        .unwrap(),
+    )
+}
+
+fn length(snapshot: &RenderSnapshot, edges: &[crate::RenderEdge]) -> f64 {
+    edges
+        .iter()
+        .map(|edge| {
+            let [a, b] = edge
+                .vertices
+                .map(|vertex| snapshot.vertices[vertex as usize].map(f64::from));
+            (0..3)
+                .map(|axis| (a[axis] - b[axis]).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        })
+        .sum()
+}
+
+#[test]
+fn a_clipped_curved_cell_shows_no_lines_between_its_straight_pieces() {
+    for kind in [25, 29] {
+        let whole = shown(&two_curved_cubes(kind));
+        let clip = isogaze_core::operators::Clip {
+            shape: isogaze_core::operators::ClipShape::Plane {
+                normal: [0.0, 0.0, 1.0],
+                offset: 5.0,
+            },
+            side: isogaze_core::operators::ClipSide::Inside,
+            whole_cells: false,
+        };
+        let above = isogaze_core::operators::Clip {
+            shape: isogaze_core::operators::ClipShape::Plane {
+                normal: [0.0, 0.0, 1.0],
+                offset: 0.9,
+            },
+            ..clip.clone()
+        };
+        let (_, same) = clip.apply(&whole.dataset, &Default::default()).unwrap();
+        assert_eq!(same.pieces_of, None);
+        let (_, cut) = above.apply(&whole.dataset, &Default::default()).unwrap();
+        let parents = cut.pieces_of.clone().unwrap();
+        assert!(parents.contains(&0) && parents.contains(&1));
+        let cut = shown(&Arc::new(cut));
+        let sides_and_floor = 8.0 + 6.0 * 0.9 + 6.0;
+        let seen = length(&cut, &cut.edges);
+        assert!(
+            (0.9 * sides_and_floor..1.2 * sides_and_floor + 1.0).contains(&seen),
+            "{kind} {seen} {sides_and_floor}"
+        );
+        let mut camera = Camera::default();
+        camera.reset_to_bounds(cut.radius);
+        let mut picture = Framebuffer::new(120, 90);
+        render_view(&cut, &camera, &ViewStyle::default(), &mut picture);
+        let pick = picture.pick(&cut, 60, 45).unwrap();
+        assert_eq!(
+            pick.piece_of,
+            Some(u64::from(parents[pick.cell_id as usize]))
+        );
+    }
+}
+
+#[test]
+fn a_slice_through_curved_cells_shows_their_true_sides_only() {
+    use isogaze_core::{execution::Filtered, graph::NodeId, operators::Plane};
+    let dataset = two_curved_cubes(25);
+    let plane = Plane {
+        normal: [0.0, 0.0, 1.0],
+        offset: 0.55,
+    };
+    let slice = isogaze_core::operators::slice(&dataset, plane, "f").unwrap();
+    assert!(slice.0.approximation.is_some() && slice.0.polygons.len() > 8);
+    let outputs = [(
+        NodeId(3),
+        isogaze_core::execution::ExecutionOutput::Slice(Filtered::new(slice)),
+    )]
+    .into_iter()
+    .collect();
+    let whole = shown(&dataset);
+    let open = Arc::clone(&whole).cut_open(&outputs);
+    let on_the_plane: Vec<_> = open
+        .edges
+        .iter()
+        .copied()
+        .filter(|edge| {
+            edge.vertices.iter().all(|&vertex| {
+                let height = f64::from(open.vertices[vertex as usize][2]) + open.origin_f64[2];
+                (height - 0.55).abs() < 1e-5
+            })
+        })
+        .collect();
+    let seen = length(&open, &on_the_plane);
+    assert!((6.5..7.8).contains(&seen), "{seen}");
+    let cells: std::collections::BTreeSet<u64> = open.triangles[..]
+        .iter()
+        .map(|triangle| triangle.source_cell_id)
+        .collect();
+    assert_eq!(cells, [0, 1].into());
 }

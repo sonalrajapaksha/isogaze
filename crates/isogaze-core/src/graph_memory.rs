@@ -41,9 +41,16 @@ impl Tuples {
                 .map(|field| field.components as u64 * 8)
                 .sum::<u64>()
         };
+        let has_pieces = dataset.pieces_of.is_some()
+            || dataset
+                .cells
+                .types
+                .iter()
+                .any(|&kind| crate::shape::is_quadratic(kind));
+        let true_cell = if has_pieces { 4 } else { 0 };
         Self {
             point: POSITION + components(Association::Point),
-            cell: 9 + components(Association::Cell),
+            cell: 9 + true_cell + components(Association::Cell),
         }
     }
 
@@ -298,5 +305,9 @@ pub fn dataset_bytes(dataset: &Dataset) -> u64 {
     dataset.points.len() as u64 * POSITION
         + cells.types.len() as u64
         + (cells.offsets.len() + cells.connectivity.len()) as u64 * 8
+        + dataset
+            .pieces_of
+            .as_ref()
+            .map_or(0, |cells| cells.len() as u64 * 4)
         + fields
 }

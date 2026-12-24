@@ -1,5 +1,6 @@
 use std::sync::OnceLock;
 
+mod bernstein;
 mod bounds;
 mod locate;
 mod split;

@@ -1022,8 +1022,11 @@ impl DesktopTabViewer<'_> {
                     wording::format_number(p.world_centroid_f64[2]),
                 ));
                 ui.weak(format!(
-                    "Cell {}{} · {}",
+                    "Cell {}{}{} · {}",
                     p.cell_id,
+                    p.piece_of.map_or_else(String::new, |cell| format!(
+                        " (piece of curved cell {cell})"
+                    )),
                     p.node
                         .map_or_else(String::new, |node| format!(" · node {}", node.label())),
                     if p.from_preview { "Preview" } else { "Exact" }

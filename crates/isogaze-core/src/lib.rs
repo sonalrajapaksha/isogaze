@@ -233,6 +233,7 @@ pub struct Dataset {
     pub points: Arc<[[f64; 3]]>,
     pub cells: CellBlock,
     pub fields: Arc<[Field]>,
+    pub pieces_of: Option<Arc<[u32]>>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -367,7 +368,18 @@ impl Dataset {
             points: points.into(),
             cells,
             fields: fields.into(),
+            pieces_of: None,
         })
+    }
+
+    pub fn with_pieces_of(mut self, cells: Option<Arc<[u32]>>) -> Self {
+        self.pieces_of = cells.filter(|cells| cells.len() == self.cells.types.len());
+        self
+    }
+
+    pub(crate) fn pieces_among(&self, cells: &[usize]) -> Option<Arc<[u32]>> {
+        let pieces_of = self.pieces_of.as_ref()?;
+        Some(cells.iter().map(|&cell| pieces_of[cell]).collect())
     }
 
     pub fn field(&self, association: Association, name: &str) -> Option<&Field> {

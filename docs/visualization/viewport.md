@@ -35,11 +35,12 @@ A model with more than 600,000 triangles also gets a simpler one with at most 40
 
 ### Cells with curved edges
 
-Faces of [quadratic cells](../science/curved-cells.md) are drawn as curved. Each face is split into flat triangles along its true shape: 8 parts along each edge, 4 parts when the model would need more than 2 million triangles, and 2 parts for still larger ones. All faces of one picture use the same number, so neighbours meet without gaps. The distance to the true surface becomes four times smaller each time the number doubles.
+Faces of [quadratic cells](../science/curved-cells.md) are drawn as curved. Each face is split into flat triangles along its true shape: 8 parts along each edge, or 4 parts if 8 would need more than 2 million triangles. A larger model gets 2 parts, up to 4 million triangles (500,000 faces). Above that, faces are drawn straight between their corners, as in a mesh without middle nodes. All faces of one dataset use the same number, so neighbours meet without gaps. The distance to the true surface becomes four times smaller each time the number doubles.
 
 - The color of each triangle is the value of the quadratic field in its middle. A linear mesh uses the average of the corners, as before. The color range runs from the lowest to the highest node, so a place where the field goes past all its nodes has the end color.
 - The lines show only the true edges of the cells, and they follow the curve. **Points** shows only true nodes.
 - A pick gives the source cell, the value in its middle, and the node nearest to the pointer on the screen. This can be a middle node, or a node on the far side of the cell.
+- A slice or a clip cuts the cells into straight pieces first. The view leaves out the lines between pieces of the same cell when they lie in one smooth face (up to 35° between them), so the lines are the sides of the true cells and of the cut. A pick on such a piece also names its curved cell. A new file does not store this, so a clip that is saved and opened again shows all its pieces.
 - A sampled volume finds the place inside the curved cell for each sample and uses the quadratic field there.
 
 To measure this in the real window, start `isogaze-desktop --audit-events --open <file>`. It then draws without a pause and prints each gap between frames of 50 ms or more (`[HOLD]`), and the time at which the picture appears or is refused (`[PICTURE]`).

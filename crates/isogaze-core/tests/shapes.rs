@@ -576,3 +576,77 @@ fn the_pieces_of_a_curved_cell_converge_to_its_volume() {
         assert!((1.8..2.3).contains(&order), "{kind} {order} {volumes:?}");
     }
 }
+
+#[test]
+fn a_very_small_turned_part_is_found_and_a_nearly_turned_cell_is_kept() {
+    let element = element(25).unwrap();
+    let nodes = |share: f64| {
+        let mut nodes: Vec<[f64; 3]> = (0..20).map(|node| element.node_place(node)).collect();
+        nodes[8][0] = share;
+        nodes
+    };
+    for share in [0.5, 0.3, 0.25, 0.75] {
+        assert!(!element.is_turned(&nodes(share)), "{share}");
+    }
+    for share in [0.248, 0.24, 0.1, 0.76] {
+        assert!(element.is_turned(&nodes(share)), "{share}");
+    }
+}
+
+#[test]
+fn no_place_in_an_accepted_cell_is_turned() {
+    let mut state = 7_u64;
+    let mut random = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    for kind in [24, 25, 26, 27, 29] {
+        let element = element(kind).unwrap();
+        let [mut kept, mut refused] = [0, 0];
+        for _ in 0..200 {
+            let amount = 0.5 * random();
+            let nodes: Vec<[f64; 3]> = (0..element.nodes)
+                .map(|node| {
+                    element
+                        .node_place(node)
+                        .map(|part| part + amount * (random() - 0.5))
+                })
+                .collect();
+            let sizes: Vec<f64> = element
+                .split(3)
+                .places
+                .iter()
+                .filter(|place| kind != 27 || place.at[2] < 1.0)
+                .map(|place| {
+                    let [a, b, c] = element.tangents(&nodes, place.at);
+                    let across = if kind == 27 {
+                        (1.0 - place.at[2]).powi(2)
+                    } else {
+                        1.0
+                    };
+                    (a[0] * (b[1] * c[2] - b[2] * c[1])
+                        + a[1] * (b[2] * c[0] - b[0] * c[2])
+                        + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                        / across
+                })
+                .collect();
+            let largest = sizes
+                .iter()
+                .fold(0.0_f64, |most, size| most.max(size.abs()));
+            let turn = sizes.iter().sum::<f64>().signum();
+            let least = sizes
+                .iter()
+                .fold(f64::INFINITY, |least, size| least.min(turn * size));
+            if element.is_turned(&nodes) {
+                refused += 1;
+                assert!(least < 0.1 * largest, "{kind} {least} {largest}");
+            } else {
+                kept += 1;
+                assert!(least > -2e-3 * largest, "{kind} {least} {largest}");
+            }
+        }
+        assert!(kept > 20 && refused > 20, "{kind} {kept} {refused}");
+    }
+}

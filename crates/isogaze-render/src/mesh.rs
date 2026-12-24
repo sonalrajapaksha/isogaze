@@ -3,6 +3,7 @@ use crate::{
     average_point_scalar, cell_display_scalar,
     curved::{self, EdgeKey, Pattern, Weights, edge_key},
     outer_faces::{corners_of, faces_of, outer_faces},
+    pieces::SidesInside,
     shaded_triangle,
 };
 use isogaze_core::{
@@ -262,6 +263,9 @@ impl MeshRequest<'_> {
         }
         sides.sort_unstable();
         sides.dedup();
+        if let Some(inside) = SidesInside::of(self.dataset, &mesh.triangles) {
+            sides.retain(|&(a, b, _)| !inside.contains(a, b));
+        }
         mesh.edges
             .extend(sides.into_iter().map(|(a, b, is_skin)| RenderEdge {
                 vertices: [a, b],

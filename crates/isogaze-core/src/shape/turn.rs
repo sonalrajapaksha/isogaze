@@ -1,10 +1,13 @@
-use super::{Element, Family, is_quadratic, table};
+use super::{
+    Element, Family,
+    bernstein::{Bounded, sample_places},
+    is_quadratic, table,
+};
 use std::sync::OnceLock;
 
-const CHECK_LEVEL: u32 = 2;
 const STRAIGHT: f64 = 1e-12;
 const TURNED: f64 = 1e-9;
-const NEAR_THE_TIP: f64 = 1.0 - 1.0 / 1_048_576.0;
+const CERTAIN: f64 = 1e-3;
 
 type Slopes = Vec<[f64; 3]>;
 
@@ -84,11 +87,47 @@ impl Element {
             2 => along_the_mean(tangents.iter().map(|[a, b, _]| cross(*a, *b)).collect()),
             _ => along_the_mean(tangents.iter().map(|[a, ..]| *a).collect()),
         };
-        let (low, high) = sizes.iter().fold((0.0_f64, 0.0_f64), |(low, high), &size| {
-            (low.min(size), high.max(size))
-        });
-        let most = TURNED * high.max(-low);
-        low < -most && high > most
+        let turn = if sizes.iter().sum::<f64>() < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let sizes: Vec<f64> = sizes.into_iter().map(|size| turn * size).collect();
+        let most = sizes
+            .iter()
+            .fold(0.0_f64, |most, size| most.max(size.abs()));
+        sizes.iter().any(|&size| size < -TURNED * most)
+            || Bounded::through(self.check_nodes(), sizes)
+                .goes_below(-TURNED * most, -CERTAIN * most)
+    }
+
+    fn check_nodes(&self) -> [usize; 3] {
+        match self.family {
+            Family::Line => [2, 1, 1],
+            Family::Triangle => [3, 3, 1],
+            Family::Quad => [4, 4, 1],
+            Family::Tetrahedron => [4, 4, 4],
+            Family::Wedge => [5, 5, 6],
+            Family::Pyramid | Family::Hexahedron => [6, 6, 6],
+        }
+    }
+
+    fn check_places(&self) -> Vec<[f64; 3]> {
+        let [a, b, c] = self.check_nodes();
+        let mut places = Vec::with_capacity(a * b * c);
+        for u in sample_places(a) {
+            for v in sample_places(b) {
+                places.extend(sample_places(c).map(|w| match self.family {
+                    Family::Line => [u, 0.0, 0.0],
+                    Family::Triangle => [u * (1.0 - v), v, 0.0],
+                    Family::Quad => [u, v, 0.0],
+                    Family::Tetrahedron => [u * (1.0 - v) * (1.0 - w), v * (1.0 - w), w],
+                    Family::Wedge => [u * (1.0 - v), v, w],
+                    Family::Pyramid | Family::Hexahedron => [u, v, w],
+                }));
+            }
+        }
+        places
     }
 
     fn is_straight(&self, nodes: &[[f64; 3]]) -> bool {
@@ -114,14 +153,9 @@ impl Element {
             .position(|element| element.cell_type == self.cell_type)
             .unwrap_or_default();
         FOUND[row].get_or_init(|| {
-            self.split(CHECK_LEVEL)
-                .places
-                .iter()
-                .map(|place| {
-                    let mut at = place.at;
-                    if self.family == Family::Pyramid {
-                        at[2] = at[2].min(NEAR_THE_TIP);
-                    }
+            self.check_places()
+                .into_iter()
+                .map(|at| {
                     let mut slopes = self.functions(at).slopes[..self.nodes].to_vec();
                     if self.family == Family::Pyramid {
                         for slope in &mut slopes {

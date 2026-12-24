@@ -242,6 +242,9 @@ impl DesktopTabViewer<'_> {
                     "Cell ID: {} (VTK type {}) · Source gen {}",
                     p.cell_id, p.cell_type, p.source_generation
                 ));
+                if let Some(cell) = p.piece_of {
+                    ui.label(format!("Straight piece of the curved cell {cell}"));
+                }
                 if let Some(node) = p.node {
                     ui.label(format!("Nearest node: {}", node.label()));
                 }

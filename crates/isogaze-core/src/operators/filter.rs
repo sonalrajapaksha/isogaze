@@ -91,5 +91,6 @@ pub(super) fn with_field(
         dataset.points.to_vec(),
         dataset.cells.clone(),
         fields,
-    )?)
+    )?
+    .with_pieces_of(dataset.pieces_of.clone()))
 }

@@ -15,6 +15,7 @@ mod movie;
 mod outer_faces;
 mod painter;
 mod particles;
+mod pieces;
 mod projection;
 mod simpler;
 mod smooth;

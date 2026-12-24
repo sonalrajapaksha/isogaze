@@ -14,6 +14,7 @@ const MOST_LINES: usize = 200_000;
 const FINEST_GRID: u32 = 512;
 const SKIN_PER_SIDE: u64 = 24;
 const SIMPLER_BYTES: u64 = 24 << 20;
+const SHARED_PLACE_PER_TRIANGLE: u64 = 28;
 const NOT_PLACED: u32 = u32::MAX;
 
 #[derive(Default)]
@@ -300,6 +301,7 @@ impl RenderSnapshot {
             + edges * size_of::<RenderEdge>() as u64
             + vertices * (size_of::<[f32; 3]>() + size_of::<RenderPoint>()) as u64
             + simpler
+            + curved_corners * SHARED_PLACE_PER_TRIANGLE
     }
 
     pub fn memory(&self) -> u64 {

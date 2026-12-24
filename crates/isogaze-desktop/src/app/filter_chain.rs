@@ -600,6 +600,7 @@ fn without_cells(dataset: &Dataset) -> Dataset {
             connectivity: Vec::new().into(),
         },
         fields: Vec::new().into(),
+        pieces_of: None,
         ..dataset.clone()
     }
 }

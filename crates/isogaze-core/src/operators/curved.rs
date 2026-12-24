@@ -411,7 +411,11 @@ impl Builder<'_> {
                 connectivity: self.connectivity.into(),
             },
             fields,
-        )?;
+        )?
+        .with_pieces_of(self.source.pieces_among(&self.parents).or_else(|| {
+            let parents = self.parents.iter().map(|&cell| u32::try_from(cell).ok());
+            parents.collect()
+        }));
         Ok(Straight {
             dataset,
             parents: self.parents,

@@ -66,8 +66,17 @@ The place error is a length: no point of a piece is farther from its true place.
 
 The [memory estimate](../runtime/graph.md) counts these pieces before the filter starts.
 
+`Dataset::pieces_of` gives the curved cell of each straight piece. Later filters keep this list, and files do not store it. The 3D view uses it to leave out the lines between pieces of one cell, and a pick names the curved cell. See [cells with curved edges](../visualization/viewport.md#cells-with-curved-edges).
+
 ## Cells that are turned inside out
 
-If a middle node is too far from the middle of its edge, a part of the cell is turned inside out. Such a cell has no correct volume or values. Filters that need its shape stop and name the cell. The check looks at the sign of the volume at the corners of 64 pieces of the cell, so a very small turned part between these places can stay unseen. A middle node at a quarter of the edge, as used at the tip of a crack, is allowed. A cell with all its nodes in mirror order is also allowed.
+If a middle node is too far from the middle of its edge, a part of the cell is turned inside out. Such a cell has no correct volume or values. Filters that need its shape stop and name the cell. A middle node at a quarter of the edge, as used at the tip of a crack, is allowed. A cell with all its nodes in mirror order is also allowed.
+
+The check does not depend on a few sample places. The local size of a solid cell (the determinant of its Jacobian) is a polynomial. `shape/bernstein.rs` writes it with Bernstein coefficients, and the polynomial is never below the smallest coefficient. If a coefficient is negative, the cell is cut into halves along each axis and checked again, up to 6 times. The result is certain in these terms:
+
+- In a solid cell that is accepted, the local size is nowhere below −0.1% of its largest value. The usual cell with positive coefficients is positive everywhere.
+- A cell is refused if a negative size is found at a place, or if the limit of −0.1% cannot be shown after 6 rounds.
+
+For faces and lines in space, the same check uses the part of the normal or the tangent that points along its mean. A single face that bends by more than 90° away from its mean normal is therefore refused.
 
 Filters that only choose cells or move points do not make this check.

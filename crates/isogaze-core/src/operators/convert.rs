@@ -43,7 +43,8 @@ pub fn convert(dataset: &Dataset, to: Association, stop: &CancellationToken) -> 
         dataset.points.to_vec(),
         dataset.cells.clone(),
         fields,
-    )?;
+    )?
+    .with_pieces_of(dataset.pieces_of.clone());
     let result = FilterResult {
         filter: match to {
             Association::Cell => "point_to_cell",
