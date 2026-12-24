@@ -24,12 +24,13 @@ use crate::design::{
 use crate::native_open::{NativeOpenResult, open_dialog_async};
 
 use agent::{AgentAction, AgentState};
-use model::{CadModel, OpenError, Picked};
+use model::{CadModel, DOCUMENT_FILE, OpenError, Picked};
 use panels::{button, heading, help, status};
 use sketch::SketchEditor;
 use tree::TreeState;
 use viewport::{CadView, Marks, Shown, ViewAction};
 
+const LOADING: Duration = Duration::from_millis(50);
 const SHAPE_TYPES: [&str; 3] = ["step", "stp", "json"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -86,20 +87,25 @@ pub struct StudioState {
     sketch_reason: String,
 }
 
-fn load(path: PathBuf, ctx: &egui::Context) -> Receiver<Loaded> {
+pub fn is_shape_file(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == DOCUMENT_FILE)
+        || path.extension().is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("step") || extension.eq_ignore_ascii_case("stp")
+        })
+}
+
+fn load(path: PathBuf) -> Receiver<Loaded> {
     let (sender, receiver) = channel();
-    let ctx = ctx.clone();
     std::thread::spawn(move || {
         let _ = sender.send(CadModel::open(&path));
-        ctx.request_repaint();
     });
     receiver
 }
 
 impl StudioState {
-    pub fn open(&mut self, path: &Path, ctx: &egui::Context) {
+    pub fn open(&mut self, path: PathBuf) {
         self.notice = None;
-        self.opening = Some((path.to_path_buf(), load(path.to_path_buf(), ctx)));
+        self.opening = Some((path.clone(), load(path)));
     }
 
     pub fn show_model(&mut self, model: CadModel) {
@@ -122,6 +128,9 @@ impl StudioState {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
+        if self.is_busy() {
+            ctx.request_repaint_after(LOADING);
+        }
         if let Some((path, receiver)) = &self.opening {
             match receiver.try_recv() {
                 Err(TryRecvError::Empty) => {}
@@ -146,7 +155,7 @@ impl StudioState {
                 }
                 Ok(NativeOpenResult::Selected(path)) => {
                     self.dialog = None;
-                    self.open(&path, ctx);
+                    self.open(path);
                 }
                 Ok(NativeOpenResult::Unavailable(reason)) => {
                     self.dialog = None;
@@ -195,7 +204,7 @@ impl StudioState {
         .flatten()
         {
             if !self.shapes.ready.contains_key(&path) && !self.shapes.loading.contains_key(&path) {
-                self.shapes.loading.insert(path.clone(), load(path, &ctx));
+                self.shapes.loading.insert(path.clone(), load(path));
             }
         }
         let frame = egui::Frame::new()
