@@ -249,7 +249,13 @@ def mesh_solids(volumes, retry):
 def recover_empty_volumes(volumes, retry):
     missing = [(3, tag) for tag in volumes if not len(gmsh.model.mesh.getElementTypes(3, tag))]
     if retry:
-        selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
+        selected = [(3, tag) for tag in volumes]
+        if len(selected) > 1:
+            selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
+            if len(selected) != 1:
+                element = gmsh.model.mesh.getElementByCoordinates(*retry, dim=3)[0]
+                dim, owner = gmsh.model.mesh.getElement(element)[2:]
+                selected = [(dim, owner)] if dim == 3 and owner in volumes else []
         if len(selected) != 1:
             stop(INVALID_REQUEST, "the failed cell must belong to exactly one solid")
         if selected[0] not in missing:
