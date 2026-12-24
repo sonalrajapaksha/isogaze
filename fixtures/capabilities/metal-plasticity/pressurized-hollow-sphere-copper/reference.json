@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "first_yield_internal_pressure",
+    "unit": "Pa",
+    "value": 81666666.6667,
+    "relative_tolerance": 0.02,
+    "source": "Exact Hill (1950) hollow sphere elastoplasticity",
+    "set": "known"
+  },
+  {
+    "quantity": "pressure_at_midwall_plastic_front",
+    "unit": "Pa",
+    "value": 167488563.6036,
+    "relative_tolerance": 0.02,
+    "source": "Exact Hill (1950) hollow sphere elastoplasticity",
+    "set": "known"
+  },
+  {
+    "quantity": "plastic_collapse_internal_pressure",
+    "unit": "Pa",
+    "value": 194081210.5568,
+    "relative_tolerance": 0.02,
+    "source": "Exact Hill (1950) hollow sphere elastoplasticity",
+    "set": "known"
+  }
+]

@@ -1,0 +1,39 @@
+{
+  "capability": "transient-conduction",
+  "shape": "slab",
+  "units": {
+    "length": "m",
+    "temperature": "K",
+    "time": "s"
+  },
+  "dimensions": {
+    "thickness_m": 0.1
+  },
+  "material": {
+    "name": "Steel",
+    "conductivity_w_mk": 50.0,
+    "density_kg_m3": 7850.0,
+    "specific_heat_j_kgk": 490.0
+  },
+  "initial_temperature_k": 400.0,
+  "boundary_conditions": [
+    {
+      "region": "x_min_and_x_max",
+      "temperature_k": 300.0
+    }
+  ],
+  "evaluation_time_s": 100.0,
+  "mesh_study": {
+    "through_thickness_divisions": [
+      10,
+      20,
+      40
+    ],
+    "time_steps_s": [
+      2.0,
+      1.0,
+      0.5
+    ],
+    "expected_order": 2
+  }
+}

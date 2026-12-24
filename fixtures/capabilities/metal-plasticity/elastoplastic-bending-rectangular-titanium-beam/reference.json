@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "bending_moment_half_depth_yielded",
+    "unit": "N*mm",
+    "value": 6453333.3333,
+    "relative_tolerance": 0.015,
+    "source": "Exact elastoplastic rectangular beam bending",
+    "set": "known"
+  },
+  {
+    "quantity": "fully_plastic_limit_moment",
+    "unit": "N*mm",
+    "value": 7040000.0,
+    "relative_tolerance": 0.015,
+    "source": "Exact elastoplastic rectangular beam bending",
+    "set": "known"
+  }
+]
