@@ -808,6 +808,7 @@ mod tests {
 
     fn long_vector_dataset() -> Arc<Dataset> {
         Arc::new(Dataset {
+            pieces_of: None,
             schema_version: 1,
             source_generation: 1,
             mode_shape: None,
