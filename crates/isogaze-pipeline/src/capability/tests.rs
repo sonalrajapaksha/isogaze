@@ -1,7 +1,11 @@
-use super::{CAPABILITIES, CASES_DIRECTORY, ResultStanding, parse, run::case_sha256};
+use super::{
+    CAPABILITIES, CASES_DIRECTORY, CapabilityRun, ResultStanding, parse, record_evidence,
+    run::case_sha256,
+};
+use crate::{CaseDocument, PreparedCase};
 use isogaze_verify::{
     CapabilityEvidence, CapabilityUse, CaseEvidence, CaseOutcome, CaseSet, Comparison, Conditions,
-    Covered, Engine, Level, MeshStudy, Parameter, Reference, StudyBasis, StudyPoint,
+    Covered, Engine, Level, Measure, MeshStudy, Parameter, Reference, StudyBasis, StudyPoint,
 };
 use std::path::{Path, PathBuf};
 
@@ -27,7 +31,7 @@ pub(crate) fn conditions(ratio: f64) -> Conditions {
             Parameter::new(ratio, "1", Covered::Between),
         )]
         .into(),
-        not_comparable: None,
+        ..Conditions::default()
     }
 }
 
@@ -36,12 +40,27 @@ pub(crate) fn used(ratio: f64) -> CapabilityUse {
         capability: "linear-static-solid".into(),
         engine: engine(),
         conditions: conditions(ratio),
+        outputs: [
+            ("tip", "displacement", "point"),
+            ("furthest", "displacement", "maximum"),
+            ("root", "stress", "point"),
+        ]
+        .map(|(name, kind, place)| (name.into(), measure(kind, place)))
+        .into(),
+    }
+}
+
+fn measure(kind: &str, place: &str) -> Measure {
+    Measure {
+        kind: kind.into(),
+        place: Some(place.into()),
     }
 }
 
 fn study() -> MeshStudy {
     MeshStudy {
         quantity: "tip_displacement_m".into(),
+        measure: None,
         against: StudyBasis::Reference,
         reference: Some(1.),
         expected_order: 2.,
@@ -75,10 +94,12 @@ fn reference(name: &str, ratio: f64, measured: f64, mesh_study: Option<MeshStudy
                 source: "hand formula".into(),
                 set: CaseSet::Known,
             },
+            measure: None,
             measured: Some(measured),
         }],
         failures: Vec::new(),
-        mesh_study,
+        mesh_study: mesh_study.map(Box::new),
+        time_study: None,
     };
     case(name, outcome, ratio)
 }
@@ -231,16 +252,172 @@ fn a_quantity_without_its_own_references_is_not_proven() {
     let level = |quantity| evidence.assess_quantity(&used(20.), quantity).level;
     assert_eq!(level("tip_displacement_m"), Level::Verified);
     assert_eq!(level("root_stress_pa"), Level::Runs);
+}
 
-    let mut named = verified();
-    for case in &mut named.cases {
-        if let CaseOutcome::Reference { comparisons, .. } = &mut case.outcome {
-            comparisons[0].reference.quantity = "outputs/tip/value".into();
+fn declare(evidence: &mut CapabilityEvidence, kind: &str) {
+    for (index, case) in evidence.cases.iter_mut().enumerate() {
+        if let CaseOutcome::Reference {
+            comparisons,
+            mesh_study,
+            ..
+        } = &mut case.outcome
+        {
+            comparisons[0].reference.quantity = format!("outputs/label_{index}/value");
+            comparisons[0].measure = Some(measure(kind, "point"));
+            if let Some(study) = mesh_study {
+                study.measure = Some(measure(kind, "point"));
+            }
         }
     }
-    let level = |quantity| named.assess_quantity(&used(20.), quantity).level;
+}
+
+#[test]
+fn an_output_is_judged_by_its_type_and_not_by_its_name() {
+    let mut evidence = verified();
+    declare(&mut evidence, "displacement");
+    let used = used(20.);
+    let level = |quantity| evidence.assess_quantity(&used, quantity).level;
     assert_eq!(level("outputs/tip/value"), Level::Verified);
     assert_eq!(level("outputs/root/value"), Level::Runs);
+    assert_eq!(level("outputs/furthest/value"), Level::Runs);
+
+    let standing = ResultStanding::judged(&evidence, &used);
+    assert_eq!(standing.level, 2);
+    let levels: Vec<_> = standing
+        .outputs
+        .iter()
+        .map(|output| (output.name.as_str(), output.level))
+        .collect();
+    assert_eq!(levels, [("furthest", 1), ("root", 1), ("tip", 2)]);
+
+    let mut only_stress = used.clone();
+    only_stress.outputs.retain(|name, _| name == "root");
+    assert_eq!(ResultStanding::judged(&evidence, &only_stress).level, 1);
+}
+
+#[test]
+fn outputs_recorded_without_a_type_do_not_support_each_other() {
+    let mut evidence = verified();
+    for (index, case) in evidence.cases.iter_mut().enumerate() {
+        if let CaseOutcome::Reference { comparisons, .. } = &mut case.outcome {
+            comparisons[0].reference.quantity = format!("outputs/label_{index}/value");
+        }
+    }
+    assert_eq!(evidence.assess(&engine()).level, Level::Runs);
+}
+
+#[test]
+fn a_study_of_another_type_proves_nothing() {
+    let mut evidence = verified();
+    declare(&mut evidence, "displacement");
+    if let CaseOutcome::Reference {
+        mesh_study: Some(study),
+        ..
+    } = &mut evidence.cases[0].outcome
+    {
+        study.measure = Some(measure("stress", "point"));
+    }
+    assert_eq!(evidence.assess(&engine()).level, Level::Runs);
+}
+
+#[test]
+fn a_transient_capability_needs_a_time_study() {
+    let mut evidence = verified();
+    evidence.capability = "transient-conduction".into();
+    assert_eq!(evidence.assess(&engine()).level, Level::Runs);
+    if let CaseOutcome::Reference { time_study, .. } = &mut evidence.cases[1].outcome {
+        *time_study = Some(Box::new(study()));
+    }
+    assert_eq!(evidence.assess(&engine()).level, Level::Verified);
+}
+
+#[test]
+fn a_combination_of_shape_and_load_that_no_case_has_is_outside_the_range() {
+    let mut evidence = verified();
+    let with = |shape: &str, load: &str| {
+        [("shape", shape), ("loads", load)]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into()
+    };
+    for (index, case) in evidence.cases.iter_mut().enumerate() {
+        case.conditions.as_mut().unwrap().features = if index % 2 == 0 {
+            with("block", "force")
+        } else {
+            with("cylinder", "moment")
+        };
+    }
+    let level = |features| {
+        let mut result = used(20.);
+        result.conditions.features = features;
+        evidence.assess_use(&result).level
+    };
+    assert_eq!(level(with("block", "force")), Level::Verified);
+    assert_eq!(level(with("cylinder", "moment")), Level::Verified);
+    assert_eq!(level(with("block", "moment")), Level::Runs);
+    assert_eq!(level(Default::default()), Level::Runs);
+}
+
+#[test]
+fn the_cases_of_a_rebuilt_engine_are_stored_beside_the_others() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("evidence.json");
+    let first = CapabilityRun {
+        cases: verified().cases,
+        is_whole_set: true,
+    };
+    record_evidence(&path, "linear-static-solid", &first).unwrap();
+    let rebuilt = Engine {
+        build: "stored:sha256:b".into(),
+        ..engine()
+    };
+    let mut second = first.clone();
+    for case in &mut second.cases {
+        case.engine = rebuilt.clone();
+    }
+    second.cases.remove(0);
+    let evidence = record_evidence(&path, "linear-static-solid", &second).unwrap();
+    assert_eq!(evidence.assess(&engine()).level, Level::Verified);
+    assert_eq!(evidence.assess(&rebuilt).level, Level::Runs);
+}
+
+#[test]
+fn every_reference_case_of_the_solid_analyses_describes_its_range() {
+    let token = Default::default();
+    let mut described = 0;
+    for capability in [
+        "natural-frequencies",
+        "linear-buckling",
+        "harmonic-response",
+        "large-displacement",
+        "metal-plasticity",
+        "steady-conduction",
+        "transient-conduction",
+        "thermal-stress",
+    ] {
+        for entry in std::fs::read_dir(cases().join(capability)).unwrap() {
+            let folder = entry.unwrap().path();
+            if !folder.join("reference.json").is_file() {
+                continue;
+            }
+            let case = CaseDocument::read(&folder.join("case.json"))
+                .and_then(|case| PreparedCase::new(case, Some(&folder.join("mesh.json")), &token))
+                .unwrap_or_else(|error| panic!("{}: {error}", folder.display()));
+            let found = case.capability_use();
+            assert_eq!(found.capability, capability, "{}", folder.display());
+            assert_eq!(
+                found.conditions.not_comparable,
+                None,
+                "{}",
+                folder.display()
+            );
+            println!("{}: {:?}", folder.display(), found.conditions);
+            for (name, parameter) in &found.conditions.parameters {
+                assert!(parameter.value.is_finite(), "{}: {name}", folder.display());
+            }
+            described += 1;
+        }
+    }
+    assert!(described >= 40, "{described}");
 }
 
 #[test]

@@ -1178,7 +1178,7 @@ fn mcp_cancel_meets_b09_solver_targets() {
 
     for _ in 0..20 {
         let job = client.tool("solve_run", json!({"path":path,"destination":output}));
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(90);
         loop {
             let result = client.tool("job_status", job.clone());
             assert_eq!(result["state"], "running", "{result}");

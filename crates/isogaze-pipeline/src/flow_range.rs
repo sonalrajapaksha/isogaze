@@ -57,7 +57,7 @@ pub(crate) fn range<const N: usize>(setting: &str, values: [(&str, f64); N]) -> 
         parameters: values
             .map(|(name, value)| (name.into(), Parameter::new(value, "1", Covered::Between)))
             .into(),
-        not_comparable: None,
+        ..Conditions::default()
     }
 }
 

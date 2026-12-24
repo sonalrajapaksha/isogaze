@@ -77,6 +77,13 @@ pub(crate) fn judge<'e>(
         refuse("the report does not record which capability made the result".into())
     })?;
     let evidence = evidence(used)?;
+    if facts.value.is_none() {
+        return Err(refuse(missing_quantity(
+            used,
+            evidence,
+            &requirement.quantity,
+        )));
+    }
     let assessment = evidence.assess_quantity(used, &requirement.quantity);
     if assessment.level < Level::Verified {
         return Err(ProductError::ClaimRefused(
@@ -89,7 +96,7 @@ pub(crate) fn judge<'e>(
             .collect(),
         ));
     }
-    let proven_unit = evidence.unit_of(&requirement.quantity);
+    let proven_unit = evidence.unit_of(&used.measure(&requirement.quantity));
     if proven_unit != Some(requirement.unit.as_str()) {
         return Err(refuse(format!(
             "{} is in {}, not in {}",
@@ -124,6 +131,25 @@ pub(crate) fn judge<'e>(
         requirement_sha256: requirement_sha256(requirement),
         assumptions_sha256: model.assumptions_sha256(),
     })
+}
+
+fn missing_quantity(used: &CapabilityUse, evidence: &CapabilityEvidence, quantity: &str) -> String {
+    let known: Vec<_> = if used.outputs.is_empty() {
+        evidence
+            .confirmed_names()
+            .into_iter()
+            .map(String::from)
+            .collect()
+    } else {
+        used.outputs
+            .iter()
+            .map(|(name, measure)| format!("outputs/{name}/value ({})", measure.kind))
+            .collect()
+    };
+    format!(
+        "the result has no quantity {quantity}. Use one of these names: {}",
+        known.join(", ")
+    )
 }
 
 fn requirement_sha256(requirement: &Requirement) -> String {

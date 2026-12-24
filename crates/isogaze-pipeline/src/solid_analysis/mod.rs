@@ -1,4 +1,5 @@
 mod buckling;
+mod conditions;
 pub(crate) mod deck;
 mod frequency;
 mod harmonic;
@@ -7,6 +8,7 @@ mod modes;
 mod nonlinear;
 mod outputs;
 mod results;
+mod shape;
 mod statics;
 mod thermal;
 

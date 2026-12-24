@@ -3,6 +3,7 @@ use super::{
     frequency::{mass_check, require_quadratic},
     modes, results,
 };
+use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
     CaseError, GeneralCase, MeshQuality, Solution, SolveError,
     connector::{Connector, ConnectorResult},
@@ -13,7 +14,7 @@ use crate::{
     verification::ResultSources,
 };
 use isogaze_verify::{
-    MeshFailure, ReportCheck,
+    Conditions, MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_element_mesh,
         harmonic::{
@@ -425,6 +426,14 @@ impl Connector for Harmonic {
             )?,
             expected_values(&model.case.expected_values(&evidence.outputs))?,
         ])
+    }
+
+    fn conditions(&self) -> Conditions {
+        conditions::known(&self.model)
+    }
+
+    fn reached(&self, evidence: &GeneralEvidence) -> Parameters {
+        conditions::reached(&self.model, evidence)
     }
 
     fn limits(&self) -> serde_json::Value {

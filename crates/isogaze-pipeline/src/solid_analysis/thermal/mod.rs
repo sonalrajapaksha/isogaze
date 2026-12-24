@@ -7,6 +7,7 @@ use super::{
     outputs::{stress_component, vector_component},
     results,
 };
+use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
     CaseError, GeneralCase, MeshQuality, Solution, SolveError,
     connector::{Connector, ConnectorResult},
@@ -22,7 +23,7 @@ use isogaze_core::{
     formats::{FrdFrame, read_frd_frames},
 };
 use isogaze_verify::{
-    MeshFailure, ReportCheck,
+    Conditions, MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_element_mesh, solver_finished,
         thermal::{
@@ -118,6 +119,14 @@ impl Connector for Thermal {
         ];
         checks.extend(thermal::checks(found)?);
         Ok(checks)
+    }
+
+    fn conditions(&self) -> Conditions {
+        conditions::known(&self.model)
+    }
+
+    fn reached(&self, evidence: &GeneralEvidence) -> Parameters {
+        conditions::reached(&self.model, evidence)
     }
 
     fn limits(&self) -> serde_json::Value {
