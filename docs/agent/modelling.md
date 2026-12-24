@@ -54,7 +54,11 @@ A negative margin means that the requirement is not met. `meets_requirements` is
 `part_finish` checks the recorded evidence. There are two ways to qualify.
 
 - The automatic study reached the requested accuracy on distinct meshes.
-- Two solved iterations of the same part have different cell counts, pass the solver and design checks, and agree on every requirement. Keep the source, parameters, features, sketch and regions identical. The draft locks the load case. Each requirement must have the same identity, quantity, unit and limits. Divide the absolute difference by the magnitude of the value on the mesh with more cells. Two zeros agree. A nonzero value compared with a reference of zero fails. The selected iteration sets the tolerance, 5% by default.
+- Two solved iterations of the same part have different cell counts, pass the solver and design checks, and agree on every requirement. Keep the source, parameters, features, sketch and regions identical. The draft locks the load case. Each requirement must have the same identity, quantity, unit and limits. Divide the absolute difference by the magnitude of the value on the locally finer mesh. Two zeros agree. A nonzero value compared with a reference of zero fails. The selected iteration sets the tolerance, 5% by default.
+
+Both routes require a measured coarse-to-fine size ratio of at least 1.3 at every judged peak and at the maximum displacement. Cell counts and requested spacing alone cannot establish this. Read `mesh.local.sites` for coordinates and sizes in mm. For tetrahedra the size is the regular edge length for the average corner volume of the cells touching the node. A region mean or resultant uses cells touching that region. Compare each mesh at its own peak. The same mesh must be finer everywhere checked.
+
+`mesh.check.comparison` reports `ratios`, fractional `change` and estimated `remaining_error`. Both the change and estimate must fit the target. With order one the fine estimate is Δ/(r−1), where Δ is the fractional change and r is the measured ratio. Multiply by r for a selected coarse mesh. A ratio of one or below gives no fine estimate. Missing local evidence from older solves requires a fresh solve.
 
 If an automatic step runs out of memory, try another `mesh_size_mm` or `edges_per_turn` on that shape. A finer mesh that violates a requirement still blocks a coarser passing one. Agreement measures sensitivity to the mesh. It cannot discover a missing load.
 

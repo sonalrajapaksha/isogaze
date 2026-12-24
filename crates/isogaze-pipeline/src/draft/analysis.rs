@@ -61,6 +61,8 @@ pub struct Worst {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MeshCheck {
+    #[serde(default)]
+    pub comparison: Option<crate::MeshComparison>,
     pub reached: bool,
     pub target: f64,
     pub largest_requirement_change: Option<f64>,
@@ -71,6 +73,7 @@ pub struct MeshCheck {
 
 #[derive(Debug)]
 pub struct Analysed {
+    pub sampling: crate::MeshSampling,
     pub result: SolveResult,
     pub judged: Vec<Judged>,
     pub worst: Worst,
@@ -287,11 +290,12 @@ impl Analysis<'_> {
         let mut study = StaticStudy::new(target, MOST_CELLS as u64, MOST_SOLVES)?;
         let mut previous: Option<(f64, Vec<Judged>, usize)> = None;
         loop {
-            let decision = study.observe(
+            let decision = study.observe_local(
                 &solved.result,
                 solved.mesh_size_mm * 1e-3,
                 solved.cells as u64,
                 Some(document),
+                Some(&solved.sampling),
             )?;
             let stress = solved.worst.von_mises_pa;
             let change = previous.as_ref().map(|(_, earlier, cells)| {
@@ -305,18 +309,21 @@ impl Analysis<'_> {
                     .judged
                     .iter()
                     .zip(earlier)
-                    .map(|(now, old)| super::mesh_check::relative_change(now.value, old.value))
+                    .map(|(now, old)| {
+                        crate::local_refinement::relative_change(now.value, old.value)
+                    })
                     .fold(0_f64, f64::max)
             });
             let reached = decision.reached && change.is_some_and(|value| value <= target);
             let check = MeshCheck {
+                comparison: decision.comparison,
                 reached,
                 target,
                 largest_requirement_change: change,
                 displacement_change: decision.relative_error,
                 stress_change: previous
                     .as_ref()
-                    .map(|(old, _, _)| super::mesh_check::relative_change(stress, *old)),
+                    .map(|(old, _, _)| crate::local_refinement::relative_change(stress, *old)),
                 reason: if decision.reached && !reached {
                     "The displacement agreed, but the judged results did not agree on two distinct meshes.".into()
                 } else {
@@ -342,8 +349,9 @@ impl Analysis<'_> {
                     };
                     solved.mesh_check = Some(MeshCheck {
                         reason: format!(
-                            "The solve with a mesh size of {:.2} mm did not work, so this result is from the coarser mesh: {why}",
-                            next * 1e3
+                            "The solve with a mesh size of {:.2} mm did not work, so this result is from the coarser mesh: {why}. {}",
+                            next * 1e3,
+                            check.reason
                         ),
                         ..check
                     });
@@ -415,7 +423,7 @@ impl Analysis<'_> {
             .verify(&admitted)?;
         let solid = SolidMesh::read(&path, token)?;
         let stress = node_stress(&result.solution.dataset)?;
-        let worst = find_worst(&stress, &solid, built, setup, &case, mesh_size_mm * 1e-3)?;
+        let (worst, site) = find_worst(&stress, &solid, built, setup, &case, mesh_size_mm * 1e-3)?;
         let evidence = json!(result.solution.evidence);
         let mass = mass_kg(document, &case)?;
         let judged = judge(requirements, mass, Some((&evidence, worst.von_mises_pa)))?;
@@ -434,7 +442,42 @@ impl Analysis<'_> {
                 skin(&result.solution.dataset, &stress).to_string(),
             ),
         ];
+        let data = &result.solution.dataset;
+        let mut sampling = crate::MeshSampling::displacement(
+            data,
+            evidence["maximum_displacement_m"]
+                .as_f64()
+                .ok_or_else(|| SolveError::InvalidCase("Missing peak displacement".into()))?,
+        )?;
+        let model = judged
+            .iter()
+            .any(|item| item.quantity.starts_with("outputs/"))
+            .then(|| crate::solid_analysis::SolidModel::new(&case, solid));
+        for item in &judged {
+            let name = item.quantity.as_str();
+            match name {
+                MASS | "maximum_displacement_m" => {
+                    sampling.values.insert(name.into(), item.value);
+                }
+                STRESS_OUTSIDE_SUPPORTS => sampling.add(name, data, &[site].into(), item.value)?,
+                "maximum_von_mises_stress_pa" => {
+                    let peak = (0..stress.len())
+                        .max_by(|&a, &b| stress[a].total_cmp(&stress[b]))
+                        .ok_or_else(|| SolveError::InvalidMesh("Missing stress".into()))?;
+                    sampling.add(name, data, &[peak].into(), item.value)?;
+                }
+                _ => {
+                    let prepared = model
+                        .as_ref()
+                        .ok_or_else(|| SolveError::InvalidCase(format!("Cannot locate {name}.")))?;
+                    let nodes =
+                        crate::local_refinement::output_nodes(prepared, name, data, item.value)?;
+                    sampling.add(name, data, &nodes, item.value)?;
+                }
+            }
+        }
         Ok(Analysed {
+            sampling,
             cells: result.solution.dataset.cells.types.len(),
             result,
             judged,
@@ -572,7 +615,7 @@ fn find_worst(
     setup: &Setup,
     case: &GeneralCase,
     size_m: f64,
-) -> Result<Worst, SolveError> {
+) -> Result<(Worst, usize), SolveError> {
     let mut held = BTreeSet::new();
     for region in held_regions(case) {
         held.extend(
@@ -598,7 +641,10 @@ fn find_worst(
     if !stress[node].is_finite() {
         return Err(SolveError::Failed("the stress field has a gap".into()));
     }
-    Ok(explain(built, mesh.points[node], stress[node], size_m))
+    Ok((
+        explain(built, mesh.points[node], stress[node], size_m),
+        node,
+    ))
 }
 
 fn maker(built: &BuiltPart, id: &FaceId) -> Option<String> {

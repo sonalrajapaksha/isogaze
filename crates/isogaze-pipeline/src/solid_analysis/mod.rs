@@ -7,7 +7,7 @@ mod harmonic;
 mod model;
 mod modes;
 mod nonlinear;
-mod outputs;
+pub(crate) mod outputs;
 pub(crate) mod result_size;
 pub(crate) mod results;
 mod shape;

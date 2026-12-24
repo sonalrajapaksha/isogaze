@@ -31,7 +31,7 @@ Run `python3 tools/mesher/static_study.py` with the pinned local CalculiX image.
 | 32 | 5.60038061e-7 | 4.02350685e-7 |
 | 64 | 5.60346513e-7 | 4.02602704e-7 |
 
-The base-two log of successive absolute work-change ratios gives 1.70 then 1.90 for the plate and 1.54 then 1.52 for the L. Linear bricks approach second order in work for smooth solutions. The L has a re-entrant edge at x = y = 1 m. The clamp ends and the traction discontinuity also limit regularity. These values measure changes between meshes. They do not establish an exact continuum error or a universal convergence exponent for corners. The study uses independent generated decks and measures work, while the pipeline decision uses the maximum displacement change.
+The base-two log of successive absolute work-change ratios gives 1.70 then 1.90 for the plate and 1.54 then 1.52 for the L. Linear bricks approach second order in work for smooth solutions. The L has a re-entrant edge at x = y = 1 m. The clamp ends and the traction discontinuity also limit regularity. These values measure changes between meshes. They do not establish an exact continuum error or a universal convergence exponent for corners. The study uses independent generated decks and measures work, while the pipeline decision checks local mesh sizes, changes and estimated remaining errors.
 
 ## Locating a failed tetrahedron
 
@@ -125,7 +125,9 @@ In the pinned container the independent first-order scaled Jacobian on vis-part-
 
 Add an `accuracy` entry to the existing `pipeline` object in the project manifest and run `isogaze run project.json --out result.json`. For example, `{"relative_target":0.02,"max_cells":150000,"max_solves":3}` requests at most three solves and a relative change no greater than 2%. An optional sibling field `accuracy_geometry` names a geometry document relative to the project directory. The shape digest must match the meshed source. The optional document identifies the re-entrant CAD edge at the peak.
 
-The CLI emits one accuracy decision per completed solve. Each contains the estimated relative change, whether the target was reached, the next spacing in metres if another solve is allowed and the reason. The first successful solve supplies a baseline. Each subsequent solve uses three quarters of the preceding maximum spacing on the same geometry. The change compares successive maximum displacement magnitudes for general linear statics and absolute tip displacement for a legacy cantilever. A zero denominator gives no error estimate. Every solve must pass its own existing admission checks and any failed verification stops the study. Multiplying the last cell count by 64/27 screens a uniform three-dimensional refinement before the next attempt. The actual count is checked before starting the solver. Wall time is shared across iterations. A budget stop reports an unmet accuracy target and the last available solution. A named re-entrant corner stops the loop independently of the global indicator.
+The CLI emits one accuracy decision per completed solve. The first solve sets the baseline. The next request reduces the maximum spacing by one quarter. Each comparison measures the cells touching the displacement maximum and each judged peak at their own locations on the two meshes. A mean or resultant uses its region. Cantilevers include the tip probe and root stress peak. Each local spacing is the edge of a regular tetrahedron with the same average corner volume as the incident cells. A midside node includes every tetrahedron using it.
+
+Every measured ratio r = previous spacing / current spacing must reach 1.3. The comparison stores the ratios, relative changes and estimates of remaining relative error. First-order Richardson extrapolation gives Δ/(r−1) on the finer mesh, where Δ is the absolute difference divided by the magnitude of the fine value. This assumes consistent first-order convergence. Two equal zeros have zero change. A zero reference with a different result fails. Ratios at or below one have no estimate. Both the change and estimate must meet the target for each output. Every solve must pass its own existing admission checks and any failed verification stops the study. Multiplying the last cell count by 64/27 screens a uniform three-dimensional refinement before the next attempt. The actual count is checked before starting the solver. Wall time is shared across iterations. A budget stop reports an unmet accuracy target and the last available solution. A named re-entrant corner stops the loop independently of the global indicator.
 
 ## Section sweeps and wall inspection
 
@@ -151,4 +153,11 @@ The reported upper bound takes the larger directed nearest-vertex distance plus 
 
 The first targeted CLI test `requested_accuracy` ran both edited project cases through Gmsh and CalculiX. At unchanged 5% requested displacement change, 150,000 cells and three solves, the 8 mm to 6 mm transition measured 0.18567% on the perforated plate and 0.19882% on the L. Each project used two solves and stopped within target. These test jobs did not attach a CAD edge document. The separate concave-edge test assigns the corner ID and checks the refusal, independently of these displacement decisions.
 
-After switching to the frontal surface method and removing the duplicate Netgen pass, the same two projects took two solves each. The observed changes were 0.13610% for the hole and 0.15956% for the L. Both used the same 8 mm and 6 mm spacings and the same stopping rule. These numbers measure the change in peak displacement between meshes. They do not bound the local peak stress.
+The current CLI regression has a two-solve allowance. The 8 mm and 6 mm runs gave the following measured comparisons. The third solve exceeded container memory on the perforated plate in the earlier three-solve test. Both two-solve decisions report an unmet goal because the measured ratio at the tip falls short of 1.3.
+
+| Plate | Quantity | Measured ratio | Change | Estimated remaining error |
+| --- | --- | ---: | ---: | ---: |
+| Circular hole | Maximum displacement | 1.3188 | 0.136% | 0.426% |
+| Circular hole | Mean tip displacement in z | 1.2440 | 0.134% | 0.548% |
+| Re-entrant | Maximum displacement | 1.3842 | 0.160% | 0.415% |
+| Re-entrant | Mean tip displacement in z | 1.2382 | 0.161% | 0.678% |

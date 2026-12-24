@@ -85,17 +85,7 @@ impl Start {
     }
 }
 
-pub(super) fn relative_change(value: f64, other: f64) -> f64 {
-    if value == other {
-        0.
-    } else if value == 0. {
-        f64::MAX
-    } else {
-        ((value - other) / value).abs().min(f64::MAX)
-    }
-}
-
-fn agrees(chosen: &Value, other: &Value, target: f64) -> Result<f64, String> {
+fn agrees(chosen: &Value, other: &Value, target: f64) -> Result<String, String> {
     let previous = other["requirements"]
         .as_array()
         .ok_or("Missing comparison results.")?;
@@ -105,7 +95,16 @@ fn agrees(chosen: &Value, other: &Value, target: f64) -> Result<f64, String> {
     if judged.len() != previous.len() || judged.is_empty() {
         return Err("The two meshes did not judge the same requirements.".into());
     }
-    let mut peak = 0_f64;
+    let read = |row: &Value| {
+        serde_json::from_value::<crate::MeshSampling>(row["mesh"]["local"].clone())
+            .map_err(|_| "Missing measured local element sizes. Solve again.".to_string())
+    };
+    let (mut fine, mut coarse) = (read(chosen)?, read(other)?);
+    let selected_coarse = fine.sites.get("displacement").map(|s| s.size_mm)
+        > coarse.sites.get("displacement").map(|s| s.size_mm);
+    if selected_coarse {
+        std::mem::swap(&mut fine, &mut coarse);
+    }
     for item in judged {
         let name = item["quantity"]
             .as_str()
@@ -127,21 +126,28 @@ fn agrees(chosen: &Value, other: &Value, target: f64) -> Result<f64, String> {
                 .ok_or_else(|| format!("Missing result for {name}."))
         };
         let (a, b) = (value(item)?, value(pair)?);
-        let change = if chosen["mesh"]["cells"].as_u64() > other["mesh"]["cells"].as_u64() {
-            relative_change(a, b)
-        } else {
-            relative_change(b, a)
-        };
-        if change > target {
-            return Err(format!(
-                "{name} changed by {:.3}%, above {:.3}%.",
-                change * 100.,
-                target * 100.
-            ));
+        let (x, y) = if selected_coarse { (b, a) } else { (a, b) };
+        if !fine.sites.contains_key(name) && !matches!(name, "mass_kg" | "maximum_displacement_m") {
+            return Err(format!("Missing measured peak for {name}."));
         }
-        peak = peak.max(change);
+        fine.values.insert(name.into(), x);
+        coarse.values.insert(name.into(), y);
     }
-    Ok(peak)
+    let mut comparison = fine.compare(&coarse)?;
+    if selected_coarse {
+        for (name, error) in &mut comparison.remaining_error {
+            *error = (*error
+                * comparison.ratios.get(name).copied().unwrap_or_else(|| {
+                    comparison
+                        .ratios
+                        .values()
+                        .copied()
+                        .fold(f64::INFINITY, f64::min)
+                }))
+            .min(f64::MAX);
+        }
+    }
+    comparison.check(target)
 }
 
 pub(super) fn proof(iterations: &[Iteration], index: usize) -> Result<String, String> {
@@ -165,8 +171,26 @@ pub(super) fn proof(iterations: &[Iteration], index: usize) -> Result<String, St
             .as_f64()
             .is_some_and(|change| change <= goal)
     {
+        let comparison: crate::MeshComparison = serde_json::from_value(check["comparison"].clone())
+            .map_err(|_| "Missing measured refinement ratios. Solve again.")?;
+        let requirements = result["requirements"]
+            .as_array()
+            .filter(|items| !items.is_empty())
+            .ok_or("Missing judged results.")?;
+        for item in requirements {
+            let name = item["quantity"]
+                .as_str()
+                .ok_or("Missing judged quantity.")?;
+            if !comparison.change.contains_key(name)
+                || (!matches!(name, "mass_kg" | "maximum_displacement_m")
+                    && !comparison.ratios.contains_key(name))
+            {
+                return Err(format!("Missing measured comparison for {name}."));
+            }
+        }
+        let report = comparison.check(goal)?;
         return Ok(format!(
-            "The mesh study reached {:.3}% accuracy for displacement and every judged result.",
+            "{report} The mesh study reached {:.3}% accuracy for displacement and every judged result.",
             goal * 100.
         ));
     }
@@ -193,12 +217,10 @@ pub(super) fn proof(iterations: &[Iteration], index: usize) -> Result<String, St
             continue;
         }
         match agrees(result, data, goal) {
-            Ok(peak) => {
+            Ok(report) => {
                 return Ok(format!(
-                    "Compared with iteration {at} ({} and {cells} cells), the largest change in any judged result was {:.3}% against {:.3}% allowed.",
+                    "Compared with iteration {at} ({} and {cells} cells), {report}",
                     data["mesh"]["cells"],
-                    peak * 100.,
-                    goal * 100.
                 ));
             }
             Err(why) => refusal = format!("The second mesh in iteration {at} disagrees. {why}"),
@@ -215,15 +237,25 @@ mod tests {
 
     #[test]
     fn two_meshes_of_the_same_part_must_agree_on_every_result() {
-        let solved = |cells, stress| Iteration {
-            reason: "Check".into(),
-            solve_ms: 100,
-            part: Part::default(),
-            result: json!({"solved":true,"meets_requirements":true,"mesh":{"cells":cells},
-            "requirements":[{"id":"1","quantity":"stress","unit":"Pa","allowed":110.,"value":stress},{"id":"2","quantity":"mass","unit":"kg","allowed":10.,"value":1.}]}),
+        let solved = |cells: usize, stress: f64| {
+            let h = if cells == 3000 { 2. } else { 1. };
+            let site = json!({"at_mm":[0.,0.,0.],"size_mm":h,"incident_cells":3});
+            Iteration {
+                reason: "Check".into(),
+                solve_ms: 100,
+                part: Part::default(),
+                result: json!({"solved":true,"meets_requirements":true,"mesh":{"cells":cells,"local":{"sites":{"stress":site,"displacement":site},"values":{"displacement":1.}}},
+            "requirements":[{"id":"1","quantity":"stress","unit":"Pa","allowed":110.,"value":stress},{"id":"2","quantity":"mass_kg","unit":"kg","allowed":10.,"value":1.}]}),
+            }
         };
-        let mut trials = [solved(3000, 100.), solved(4200, 104.)];
+        let mut trials = [solved(3000, 100.), solved(4200, 102.)];
         assert!(proof(&trials, 0).unwrap().contains("iteration 1"));
+        trials[1] = solved(4200, 100.);
+        trials[1].result["mesh"]["local"]["sites"]["stress"]["size_mm"] = json!(1.96);
+        assert!(proof(&trials, 0).unwrap_err().contains("1.0204"));
+        trials[1] = solved(4200, 104.);
+        assert!(proof(&trials, 0).unwrap_err().contains("estimated"));
+        trials[1] = solved(4200, 102.);
         trials[0].result["asked"] = json!({"accuracy":0.01});
         assert!(proof(&trials, 0).unwrap_err().contains("stress"));
         trials[0].result["asked"] = Value::Null;
@@ -250,8 +282,43 @@ mod products {
             ("enclosure", "record/8.json", "mesh-review/1.json"),
         ] {
             let folder = fixtures.join(name);
-            let pair = [read(folder.join(a)), read(folder.join(b))];
-            assert!(proof(&pair, 0).unwrap().contains("iteration 1"));
+            let mut pair = [read(folder.join(a)), read(folder.join(b))];
+            assert!(proof(&pair, 0).unwrap_err().contains("Missing measured"));
+            let review: Value = serde_json::from_slice(
+                &fs::read(folder.join("local-review/measurements.json")).unwrap(),
+            )
+            .unwrap();
+            for (row, trial) in pair.iter_mut().zip(
+                review["attempts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r["local"].is_object())
+                    .rev(),
+            ) {
+                row.result["mesh"]["local"] = trial["local"].clone();
+                row.result["mesh"]["cells"] = trial["cells"].clone();
+                for item in row.result["requirements"].as_array_mut().unwrap() {
+                    let key = item["quantity"].as_str().unwrap();
+                    let value = &trial["local"]["values"][if key == "maximum_displacement_m" {
+                        "displacement"
+                    } else {
+                        key
+                    }];
+                    if value.is_number() {
+                        item["value"] = value.clone();
+                    }
+                }
+            }
+            let why = proof(&pair, 0).unwrap_err();
+            assert!(
+                why.contains(if name == "bracket" {
+                    "1.0864"
+                } else {
+                    "0.9789"
+                }),
+                "{why}"
+            );
         }
         for (name, original, attempts) in [
             ("enclosure", "record", 2),
