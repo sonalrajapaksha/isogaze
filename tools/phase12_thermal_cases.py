@@ -464,7 +464,11 @@ def measurements(binary, target):
         record = measure(binary, folder)
         expected = json.loads((folder / "mistake.json").read_text())["flagged_by"]
         if expected == "refusal":
-            flagged = record["status"] in [2, 3, 7] and not record["result"]
+            flagged = (
+                record["status"] == 2
+                and "isogaze: invalid case:" in record["stderr"]
+                and not record["result"]
+            )
         else:
             report = record["result"].get("verification_report", {})
             flagged = any(check["id"] == expected and check["verdict"] == "fail" for check in report.get("checks", []))
