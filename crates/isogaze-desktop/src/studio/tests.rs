@@ -1229,3 +1229,15 @@ fn a_fluid_volume_is_shown_inside_the_part_and_a_leak_is_pointed_at() {
     let place = leaking.leaks().first().expect("a leak").place_m;
     assert!((place[2] - 0.06).abs() < 0.003, "{place:?}");
 }
+
+#[test]
+fn design_does_not_inherit_an_imported_face_pick() {
+    let mut studio = StudioState::default();
+    studio.show_model(block());
+    studio.picked.push(Picked::Face(face("face-3")));
+    studio.tab = StudioTab::Design;
+    frame(&egui::Context::default(), vec![], |ui| {
+        studio.ui(ui, ViewportBackground::Automatic, None);
+    });
+    assert!(studio.picked.is_empty());
+}

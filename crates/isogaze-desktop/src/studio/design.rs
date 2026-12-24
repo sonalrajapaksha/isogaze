@@ -396,7 +396,13 @@ pub fn read_design(project: &Path, key: PathBuf) -> Task<CadModel> {
     Task::start("Reading the design".into(), move |token| {
         let folder = tempfile::tempdir()?;
         let step = folder.path().canonicalize()?.join("design.step");
-        std::fs::write(&step, DesignShape::of_project(&project)?.step)?;
+        let shape = DesignShape::of_project(&project)?;
+        if key != folder_of(&project).join(format!("design-{}", shape.sha256)) {
+            return Err(SolveError::InvalidCase(
+                "The design changed while loading the shape.".into(),
+            ));
+        }
+        std::fs::write(&step, shape.step)?;
         read_shape(&Docker::local()?, &step, key, token)
     })
 }
