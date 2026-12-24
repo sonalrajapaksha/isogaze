@@ -1,8 +1,9 @@
 use isogaze_core::graph::CancellationToken;
 use isogaze_pipeline::{
     ContactKind, ContactModel, ContactSearch, Docker, FaceId, FaceOrigins, FluidRefusal,
-    FluidRequest, GeometryDocument, MeshJob, MeshRequest, Pipeline, PipelineDocument, Region,
-    RegionDocument, SolveError, SolveLimits, StageStore,
+    FluidRequest, GEOMETRY_GRANT, GeometryDocument, GeometryJob, GeometryLimits, MeshJob,
+    MeshRequest, Pipeline, PipelineDocument, Region, RegionDocument, SolveError, SolveLimits,
+    StageStore, Surface, WallTime,
 };
 use serde_json::json;
 use std::{
@@ -165,14 +166,86 @@ fn a_leak_is_reported_with_its_place() {
         )
         .unwrap_err();
     let SolveError::Fluid(FluidRefusal::Leak {
-        place_m: Some([x, y, z]),
-        ..
+        leaks, is_complete, ..
     }) = error
     else {
         panic!("{error}");
     };
+    let [leak] = leaks[..] else {
+        panic!("{leaks:?}");
+    };
+    let [x, y, z] = leak.place_m;
+    assert!(is_complete);
     assert!((x - 0.011).abs() < 2e-3 && y.abs() < 1e-3 && (z - 0.06).abs() < 1e-3);
     assert!(!directory.path().join("fluid").exists());
+}
+
+const PIPE: &str = "
+part = Cylinder(12, 100, align=(Align.CENTER, Align.CENTER, Align.MIN))
+part -= Cylinder(10, 100, align=(Align.CENTER, Align.CENTER, Align.MIN))
+for height, turn, radius in ((20, 0, 1.0), (55, 90, 1.5), (85, 200, 0.8)):
+    part -= Rot(0, 0, turn) * Pos(11, 0, height) * Rot(0, 90, 0) * Cylinder(radius, 6)
+";
+
+#[test]
+fn several_leaks_are_reported_at_once() {
+    let Some(docker) = docker() else { return };
+    let directory = tempfile::tempdir().unwrap();
+    let source = format!("from build123d import *\n{PIPE}");
+    let job = GeometryJob::build(&source, &Default::default(), GeometryLimits::default()).unwrap();
+    let token = CancellationToken::default();
+    let built = match docker.geometry(
+        &job,
+        directory.path(),
+        GEOMETRY_GRANT.limits(WallTime::DEFAULT),
+        &token,
+    ) {
+        Err(SolveError::Unsupported(reason)) => {
+            isogaze_test_support::skip(format!("geometry service: {reason}"));
+            return;
+        }
+        built => built.unwrap(),
+    };
+    let end = |side: f64| {
+        let face =
+            built.document.faces.iter().find(|face| {
+                matches!(face.surface, Surface::Plane {}) && face.normal[2] * side > 0.9
+            });
+        face.unwrap().id.0.clone()
+    };
+    let cad = directory.path().join("pipe.step");
+    fs::write(&cad, &built.shape).unwrap();
+    let error = docker
+        .extract_fluid(
+            &cad,
+            &built.document,
+            &openings(&end(-1.), &end(1.)),
+            &directory.path().join("fluid"),
+            directory.path(),
+            SolveLimits::DEFAULT,
+            &token,
+        )
+        .unwrap_err();
+    let SolveError::Fluid(FluidRefusal::Leak {
+        leaks, is_complete, ..
+    }) = &error
+    else {
+        panic!("{error}");
+    };
+    println!("{error}");
+    assert!(is_complete);
+    assert_eq!(leaks.len(), 3, "{error}");
+    for (height, turn) in [(0.02, 0_f64), (0.055, 90.), (0.085, 200.)] {
+        let (sine, cosine) = turn.to_radians().sin_cos();
+        let near = leaks.iter().filter(|leak| {
+            let [x, y, z] = leak.place_m;
+            (x - 0.011 * cosine)
+                .hypot(y - 0.011 * sine)
+                .hypot(z - height)
+                < 3e-3
+        });
+        assert_eq!(near.count(), 1, "{error}");
+    }
 }
 
 fn project(directory: &Path, new_shape: &str, length_m: f64) -> Pipeline {

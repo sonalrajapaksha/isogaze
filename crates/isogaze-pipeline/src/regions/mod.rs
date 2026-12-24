@@ -1,7 +1,9 @@
 mod assembly;
 mod matching;
+mod motion;
 #[cfg(test)]
 mod tests;
+mod views;
 
 use crate::{
     DISK_BYTES, SolveError,
@@ -11,12 +13,14 @@ use crate::{
 };
 pub use assembly::*;
 use matching::{FaceMatch, Matcher, same_origin};
+use motion::{Motion, whole_motions};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     path::{Path, PathBuf},
 };
+pub use views::*;
 
 pub const REGION_DOCUMENT_VERSION: u32 = 1;
 const REASON_CHARACTERS: usize = 4000;
@@ -234,12 +238,10 @@ impl RegionDocument {
             .enumerate()
             .map(|(index, face)| (&face.id, index))
             .collect();
-        let faces = Matcher::new(&self.geometry, geometry).run(same_origin(
-            &self.geometry,
-            geometry,
-            &self.origins,
-            origins,
-        ));
+        let allowed = || same_origin(&self.geometry, geometry, &self.origins, origins);
+        let faces = Matcher::new(&self.geometry, geometry).run(allowed());
+        let motions = whole_motions(&self.geometry, geometry, allowed());
+        let is_turned = !motions.is_empty() && motions.iter().all(|motion| motion.is_turned);
         let mut claims: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         for (old, found) in faces.iter().enumerate() {
             match found {
@@ -263,9 +265,16 @@ impl RegionDocument {
                         region.faces.iter().map(|face| index[face]).collect();
                     RegionMatch {
                         name: region.name.clone(),
-                        outcome: self
-                            .by_history(&members, geometry, origins)
-                            .unwrap_or_else(|| join(&members, &faces, &claims, &geometry.faces)),
+                        outcome: self.by_history(&members, geometry, origins).unwrap_or_else(
+                            || {
+                                let still = join(&members, &faces, &claims, &geometry.faces);
+                                if is_turned {
+                                    turned(&members, &motions, &faces, still, &geometry.faces)
+                                } else {
+                                    still
+                                }
+                            },
+                        ),
                     }
                 })
                 .collect(),
@@ -327,6 +336,36 @@ impl RegionDocument {
         })
     }
 
+    pub fn assign(
+        &self,
+        geometry: GeometryDocument,
+        origins: FaceOrigins,
+        assigned: &BTreeMap<String, Vec<FaceId>>,
+        engineer: &str,
+        reason: &str,
+    ) -> Result<Self, SolveError> {
+        if assigned.is_empty() {
+            return Err(SolveError::InvalidCase("name at least one region".into()));
+        }
+        let (known, new): (BTreeMap<_, _>, BTreeMap<_, _>) = assigned
+            .iter()
+            .map(|(name, faces)| (name.clone(), faces.clone()))
+            .partition(|(name, _)| self.regions.iter().any(|region| region.name == *name));
+        let mut document = self.reassign(geometry, origins, &known, engineer, reason)?;
+        for (name, faces) in new {
+            document.assignments.push(Assignment {
+                region: name.clone(),
+                faces: faces.clone(),
+                geometry_sha256: document.geometry.source.shape_sha256.clone(),
+                engineer: engineer.into(),
+                reason: reason.into(),
+            });
+            document.regions.push(Region { name, faces });
+        }
+        document.validate()?;
+        Ok(document)
+    }
+
     pub fn reassign(
         &self,
         geometry: GeometryDocument,
@@ -373,6 +412,43 @@ impl RegionDocument {
                 reason: reason.into(),
             }));
         Ok(document)
+    }
+}
+
+fn turned(
+    members: &BTreeSet<usize>,
+    motions: &[Motion],
+    faces: &[FaceMatch],
+    still: RegionOutcome,
+    new: &[Face],
+) -> RegionOutcome {
+    let ids = |faces: &BTreeSet<usize>| faces.iter().map(|face| new[*face].id.clone()).collect();
+    let images: BTreeSet<BTreeSet<usize>> = motions
+        .iter()
+        .map(|motion| members.iter().map(|face| motion.to[*face]).collect())
+        .collect();
+    let candidates =
+        |images: &BTreeSet<BTreeSet<usize>>| ids(&images.iter().flatten().copied().collect());
+    let [image] = images.iter().collect::<Vec<_>>()[..] else {
+        return RegionOutcome::Ambiguous {
+            reason: "the whole shape was turned, and it fits itself in several ways".into(),
+            candidates: candidates(&images),
+        };
+    };
+    let moved: Vec<FaceId> = ids(image);
+    let is_doubtful = faces.iter().enumerate().any(|(old, found)| {
+        matches!(found, FaceMatch::Found(news)
+            if motions.iter().all(|motion| news[..] != [motion.to[old]]))
+    });
+    match still {
+        RegionOutcome::Kept { faces } if faces == moved => RegionOutcome::Kept { faces },
+        RegionOutcome::Lost { .. } | RegionOutcome::Ambiguous { .. } if !is_doubtful => {
+            RegionOutcome::Kept { faces: moved }
+        }
+        _ => RegionOutcome::Ambiguous {
+            reason: "either the whole shape was turned, or some of its faces changed".into(),
+            candidates: moved,
+        },
     }
 }
 

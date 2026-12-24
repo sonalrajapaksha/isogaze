@@ -3,6 +3,7 @@ use super::{
     analysis::{self, Analysis, Judged},
     finish::{BuiltNames, design_of},
     journal::read_all,
+    keep::Base,
     record,
 };
 use crate::{
@@ -347,9 +348,19 @@ impl Draft {
             wall_time: limits.wall_time.min(remaining),
             ..limits
         };
+        let base = Base::of(&self.directory, &self.iterations, change.undo)?;
         let clock = Instant::now();
         let made = self.until_stopped(token, |token| {
-            make(&part, change, &start, docker, work.path(), limits, token)
+            make(
+                &part,
+                change,
+                &start,
+                base.as_ref(),
+                docker,
+                work.path(),
+                limits,
+                token,
+            )
         });
         let solve_ms = if change.solve {
             u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX)
@@ -442,10 +453,12 @@ fn belongs_to_the_part(error: &SolveError) -> bool {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make(
     part: &Part,
     change: &Change,
     start: &Start,
+    base: Option<&Base>,
     docker: &Docker,
     work: &Path,
     limits: SolveLimits,
@@ -474,6 +487,19 @@ fn make(
         })
         .to_string(),
     )?;
+    let faces = match &start.setup {
+        None => None,
+        Some(setup) => Some((
+            setup,
+            setup.find_faces(document).map_err(|error| match base {
+                Some(base) => base.explain(setup, &built, error),
+                None => error,
+            })?,
+        )),
+    };
+    let kept = base
+        .map(|base| base.keep(change, part, &built))
+        .transpose()?;
     let mut result = json!({
         "features": part.features.iter().map(|feature| &feature.name).collect::<Vec<_>>(),
         "solved": false,
@@ -483,11 +509,16 @@ fn make(
         "size_mm": size_mm(document),
         "shortest_edge": analysis::shortest_edge(&built),
     });
-    let Some(setup) = &start.setup else {
+    if let Some(kept) = kept {
+        result["region_state"] = json!(kept.states);
+        if !kept.assigned.is_empty() {
+            result["regions_assigned"] = json!(kept.assigned);
+        }
+    }
+    let Some((setup, faces)) = faces else {
         result["regions"] = json!(built.regions);
         return Ok((result, None));
     };
-    let faces = setup.find_faces(document)?;
     let mut regions = built.regions.clone();
     regions.extend(faces.clone());
     result["regions"] = json!(regions);

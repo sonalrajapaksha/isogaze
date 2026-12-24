@@ -709,6 +709,8 @@ impl Docker {
                     let mut job = MeshJob::new(request, &staging.input())?;
                     job.size_floor_m = Some(smallest);
                     job.cell_limit = Some(allowance);
+                    job.solid_quality =
+                        Some([limits.minimum_scaled_jacobian, limits.maximum_aspect_ratio]);
                     let mut result = timed(&mut stages.mesh_ms, || {
                         self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)
                     })?;

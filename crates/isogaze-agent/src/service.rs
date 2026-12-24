@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Cost, ErrorCode, JobHandle, JobProgress, JobResult, JobState, Quality, ToolArgs, ToolError,
-    ToolResult, modelling, operations, pipeline, product, proposals,
+    ToolResult, modelling, operations, pipeline, product, proposals, regions,
     scope::{MAX_ARGUMENT_BYTES, ScopedProject},
     verification,
 };
@@ -524,6 +524,32 @@ impl Agent {
                 let client = self.0.client.get().map_or("library", String::as_str);
                 let store = isogaze_pipeline::ProductStore::new(project.path());
                 product::propose(&store, args, client)?
+            }
+            ToolArgs::RegionRead(args) => {
+                provenance.push(project.path().display().to_string());
+                regions::read(project.path(), &args)?
+            }
+            ToolArgs::RegionPropose(args) => {
+                provenance.push(project.path().display().to_string());
+                let client = self.0.client.get().map_or("library", String::as_str);
+                regions::propose(project.path(), args, client)?
+            }
+            ToolArgs::ContactRead(_) => {
+                provenance.push(project.path().display().to_string());
+                regions::contacts(project.path())?
+            }
+            ToolArgs::ContactPropose(args) => {
+                provenance.push(project.path().display().to_string());
+                let client = self.0.client.get().map_or("library", String::as_str);
+                let host = project.solve_host(budget.limits(), token)?;
+                let limits = project.solve_limits(args.wall_time_s, host)?;
+                regions::propose_contacts(project.path(), args, client, limits, budget, token)?
+            }
+            ToolArgs::Fluid(args) => {
+                provenance.push(project.path().display().to_string());
+                let host = project.solve_host(budget.limits(), token)?;
+                let limits = project.solve_limits(args.wall_time_s, host)?;
+                regions::fluid(project.path(), &args, limits, budget, token)?
             }
             ToolArgs::Export(args) => {
                 provenance.push(self.0.project.path().display().to_string());

@@ -10,35 +10,48 @@ EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
 CORNERS = np.array([[0, 1, 2], [0, 3, 4], [1, 3, 5], [2, 4, 5]])
 
 
-def scaled_jacobian(cells):
-    a, b, c = (cells[..., corner, :] - cells[..., 0, :] for corner in (1, 2, 3))
-    determinant = np.sum(np.cross(a, b) * c, axis=-1)
-    lengths = np.linalg.norm(
-        cells[..., EDGES[:, 0], :] - cells[..., EDGES[:, 1], :], axis=-1
+ANGLES = np.array(
+    [[0, 1], [1, 2], [2, 0], [0, 3], [3, 4], [4, 0], [1, 3], [3, 5], [5, 1], [2, 4], [4, 5], [5, 2]]
+)
+TURNS = np.array([1, 1, 1, -1, 1, -1, 1, -1, -1, 1, 1, 1])
+
+
+def edges_of(cells):
+    edges = cells[..., EDGES[:, 1], :] - cells[..., EDGES[:, 0], :]
+    return edges, np.sqrt(np.einsum("...i,...i", edges, edges))
+
+
+def jacobian_from(edges, lengths):
+    a, b, c = (np.moveaxis(edges[..., index, :], -1, 0) for index in range(3))
+    determinant = (
+        (a[1] * b[2] - a[2] * b[1]) * c[0]
+        + (a[2] * b[0] - a[0] * b[2]) * c[1]
+        + (a[0] * b[1] - a[1] * b[0]) * c[2]
     )
-    largest = np.prod(lengths[..., CORNERS], axis=-1).max(axis=-1)
+    largest = lengths[..., CORNERS].prod(axis=-1).max(axis=-1)
     return determinant / np.maximum(largest, 1e-300)
 
 
+def skew_from(edges, lengths):
+    units = edges / lengths[..., None]
+    cosines = TURNS * np.einsum("...i,...i", units[..., ANGLES[:, 0], :], units[..., ANGLES[:, 1], :])
+    widest = np.degrees(np.arccos(np.clip(cosines.min(axis=-1), -1, 1)))
+    narrowest = np.degrees(np.arccos(np.clip(cosines.max(axis=-1), -1, 1)))
+    return np.maximum(np.maximum((widest - 60) / 120, (60 - narrowest) / 60), 0)
+
+
+def scaled_jacobian(cells):
+    return jacobian_from(*edges_of(cells))
+
+
 def skew(cells):
-    worst = np.zeros(cells.shape[:-2])
-    for corner in range(4):
-        edges = [
-            cells[..., other, :] - cells[..., corner, :] for other in range(4) if other != corner
-        ]
-        edges = [edge / np.linalg.norm(edge, axis=-1)[..., None] for edge in edges]
-        for first, second in ((0, 1), (1, 2), (2, 0)):
-            cosine = np.clip(np.sum(edges[first] * edges[second], axis=-1), -1, 1)
-            angle = np.degrees(np.arccos(cosine))
-            worst = np.maximum(
-                worst, np.where(angle > 60, (angle - 60) / 120, (60 - angle) / 60)
-            )
-    return worst
+    return skew_from(*edges_of(cells))
 
 
 def score(cells):
-    shape = scaled_jacobian(cells) * np.sqrt(2) / SCALED_JACOBIAN_LIMIT
-    return np.minimum(shape, (1 - skew(cells)) / (1 - LARGEST_SKEW))
+    measured = edges_of(cells)
+    shape = jacobian_from(*measured) * np.sqrt(2) / SCALED_JACOBIAN_LIMIT
+    return np.minimum(shape, (1 - skew_from(*measured)) / (1 - LARGEST_SKEW))
 
 
 def directions_in_space():
@@ -92,18 +105,22 @@ def improve_cells(model):
     by_node = np.argsort(cells.ravel(), kind="stable")
     first = np.searchsorted(cells.ravel()[by_node], np.arange(len(tags) + 1))
     moved = set()
+    can_move = np.array([int(tag) in movable for tag in tags])
+    waiting = can_move.copy()
     for _ in range(SWEEPS):
         poor = np.flatnonzero(score(points[cells]) < GOAL)
         improved = False
         for node in np.unique(cells[poor]):
-            if int(tags[node]) not in movable:
+            if not waiting[node]:
                 continue
+            waiting[node] = False
             around = cells[by_node[first[node] : first[node + 1]] // 4]
             corner = around == node
             best = score(points[around]).min()
             if best <= 0 or best >= GOAL:
                 continue
-            distances = np.linalg.norm(points[np.unique(around)] - points[node], axis=1)
+            nearby = np.unique(around)
+            distances = np.linalg.norm(points[nearby] - points[node], axis=1)
             nearest = distances[distances > 0].min()
             for step in STEPS:
                 places = points[node] + step * nearest * movable[int(tags[node])][0]
@@ -116,6 +133,7 @@ def improve_cells(model):
                     points[node] = places[chosen]
                     moved.add(int(node))
                     improved = True
+                    waiting[nearby] = can_move[nearby]
         if not improved:
             break
     for node in moved:
