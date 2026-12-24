@@ -4,7 +4,7 @@ use crate::{
     shape::{self, Element, MAX_NODES},
 };
 
-use super::curved;
+use super::{FlowError, curved};
 
 pub type Point = [f64; 3];
 type Bounds = [[f64; 2]; 3];
@@ -217,10 +217,13 @@ pub struct CellLocator<'a> {
 
 impl<'a> CellLocator<'a> {
     pub fn new(mesh: &'a Dataset) -> Option<Self> {
-        Self::build(mesh, &|| false)
+        Self::build(mesh, &|| false).ok()
     }
 
-    pub(crate) fn build(mesh: &'a Dataset, cancelled: &impl Fn() -> bool) -> Option<Self> {
+    pub(crate) fn build(
+        mesh: &'a Dataset,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Self, FlowError> {
         let mut cells = Vec::new();
         let mut first = 0;
         for (index, (&kind, &end)) in mesh
@@ -231,7 +234,7 @@ impl<'a> CellLocator<'a> {
             .enumerate()
         {
             if index.is_multiple_of(256) && cancelled() {
-                return None;
+                return Err(FlowError::Cancelled);
             }
             let end = end as usize;
             let start = std::mem::replace(&mut first, end);
@@ -251,7 +254,15 @@ impl<'a> CellLocator<'a> {
             let origin = mesh.points[ids[0] as usize];
             let bounds = match shape {
                 Shape::Curved(element) => {
-                    curved::bounds(element, &curved::coordinates(mesh, ids)[..ids.len()])
+                    let nodes = curved::coordinates(mesh, ids);
+                    let nodes = &nodes[..ids.len()];
+                    if element.is_turned(nodes) {
+                        return Err(FlowError::TurnedCell {
+                            cell_index: index,
+                            cell_type: kind,
+                        });
+                    }
+                    curved::bounds(element, nodes)
                 }
                 _ => ids.iter().fold(origin.map(|x| [x, x]), |bounds, &id| {
                     std::array::from_fn(|axis| {
@@ -273,10 +284,10 @@ impl<'a> CellLocator<'a> {
             }
         }
         if cells.is_empty() {
-            return None;
+            return Err(FlowError::NoSolidCells);
         }
         let root = Node::build(&mut cells, 0);
-        Some(Self { mesh, cells, root })
+        Ok(Self { mesh, cells, root })
     }
 
     pub(super) fn mesh(&self) -> &Dataset {

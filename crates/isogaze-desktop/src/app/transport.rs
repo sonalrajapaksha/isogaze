@@ -52,12 +52,22 @@ impl DesktopApp {
                             colors.secondary
                         };
                         let (summary, detail) = status_presentation(msg, *is_err);
+                        let max_w = (ui.available_width() - 96.0).max(120.0);
                         let response = ui
-                            .add(
-                                egui::Label::new(egui::RichText::new(&summary).color(color))
-                                    .truncate(),
+                            .allocate_ui_with_layout(
+                                egui::vec2(max_w, 20.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&summary).color(color),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&detail)
+                                },
                             )
-                            .on_hover_text(&detail);
+                            .inner;
                         label_accesskit_node(ui.ctx(), response.id, &detail);
                     } else if let Some(path) = self
                         .shown_run

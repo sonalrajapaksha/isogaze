@@ -12,7 +12,7 @@ All entries are targets. Before advertising a variant, record producer and forma
 | VTKHDF | Read selected static and common temporal structured, polygonal and unstructured cases. Write a documented subset. | Extend version, partition and temporal matrix. |
 | STL / OBJ / PLY | Read/write applicable surfaces or points. Report loss of scientific attributes and topology semantics. | Additional validated variants. |
 | CSV / TSV / Parquet / Arrow IPC | Read/write applicable table types with documented null, dtype, units and metadata rules. | Additional schema and column variants. |
-| Exodus II / IOSS | Common FEA reader with vetted adapter; time, sets, variables, mesh and associations validated. | Expanded/native reader/writer, then higher order. |
+| Exodus II / IOSS | Common FEA reader with vetted adapter; time, sets, variables, mesh and associations validated. | Expanded/native reader and writer. |
 | XDMF/HDF5 / CGNS / EnSight Gold | Adapter only for prioritized pilot cases; explicit unsupported status elsewhere. | Selective/lazy reads, HDF layouts and zones, supported writers and wider versions. |
 | NetCDF/CF / ADIOS2 BP / Zarr / AMReX / FLASH / Tecplot | Outside initial release. | P1 prioritized readers, P2 wider validated coverage and writers where appropriate. |
 | TIFF stacks / NRRD / NIfTI / DICOM / SEG-Y / LAS / LAZ / PDB | Outside initial release. | P1 selected non-clinical research formats, P2 validated volume, earth science and molecular packs. |
@@ -26,9 +26,9 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 
 | Extensions | Verified subset | Writer |
 | --- | --- | --- |
-| .vtu | Serial ASCII and bounded binary unstructured linear cells | ASCII VTU with typed point and cell fields |
-| .vtk | Legacy polygonal and unstructured grids in ASCII or big-endian binary | |
-| .frd | ASCII and little-endian binary linear CalculiX meshes and nodal result steps | |
+| .vtu | Serial ASCII, binary and appended unstructured linear and quadratic cells | ASCII VTU with typed point and cell fields and original connectivity |
+| .vtk | Legacy polygonal and unstructured grids in ASCII or big-endian binary, including quadratic unstructured cells | |
+| .frd | ASCII and little-endian binary CalculiX meshes with linear and quadratic elements and nodal results | |
 | .vtp | Points, lines, triangles and quads | ASCII VTP with typed point and cell fields |
 | .vti, .vtr, .vts | Image, rectilinear and structured grids decoded to explicit linear cells | |
 | .pvtu, .pvtp, .pvti, .pvtr, .pvts | Relative single-piece serial leaves with matching field schemas and explicit ghost ownership | |
@@ -55,8 +55,8 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | .ply | ASCII and binary 1.0 XYZ vertices with optional triangle or quad faces | ASCII geometry |
 | .off | Plain ASCII XYZ geometry with triangle or quad faces | |
 | .csv, .tsv | Unquoted numeric columns with case-insensitive X, Y and Z headers. Other columns become scalar point fields. | CSV XYZ coordinates |
-| .msh | Gmsh ASCII 2.2 and 4.1 explicit linear elements. Entity tags and result fields are discarded. | |
-| .inp | Flat Abaqus or CalculiX meshes with explicit nodes and supported linear elements. Solver definitions and sets are discarded. A node without a Z value lies at Z = 0. A node section with `INPUT` or `SYSTEM` is refused. | |
+| .msh | Gmsh ASCII 2.2 and 4.1 explicit linear and quadratic elements. Entity tags and result fields are discarded. | |
+| .inp | Flat Abaqus or CalculiX meshes with explicit nodes and supported linear and quadratic elements. Solver definitions and sets are discarded. A node without a Z value lies at Z = 0. A node section with `INPUT` or `SYSTEM` is refused. | |
 
 Text files can start with a UTF-8 byte order mark.
 
@@ -87,6 +87,29 @@ Use `isogaze inspect FILE` to list the labels, then
 generated compatibility fixtures exercise static reads. The worker decodes
 the full dataset before projecting arrays or selecting a leaf.
 
+### Quadratic element compatibility
+
+VTU preserves VTK cell types 21–29 and their typed fields. The same cells
+open from legacy VTK 4.2 and 5.1. Gmsh 2.2 and 4.1 import their matching
+explicit second-order elements, including the 9-node quadrilateral and
+27-node hexahedron. INP imports C3D10, C3D15, C3D20, S6, S8, CPS6, CPS8,
+CPE6, CPE8, T3D3 and the supported formulation variants, including C3D20R,
+S8R, CPS8R and CPE8R. FRD imports the quadratic beam, triangle and
+quadrilateral and the 10-, 15- and 20-node volume cells. The Exodus adapter
+preserves quadratic tetrahedra, wedges and hexahedra and loads their nodal
+and elemental results. Exodus QA and information records are omitted.
+
+Use VTU to export the original curved elements with their fields. VTP, STL
+and PLY require linear cells where their formats cannot represent the
+curved geometry. CSV exports coordinates.
+
+The [VTK comparison tool](../../tools/compare_with_vtk.py) exercises points,
+connectivity and fields for straight and curved elements at scales
+of 10⁻⁶, 1 and 10³. The [Gmsh fixtures](../../fixtures/quadratic) were
+generated by Gmsh 4.15.0. The
+[CalculiX fixtures](../../fixtures/frd/quadratic) cover curved static
+results in ASCII and binary and three modes from CalculiX 2.23.
+
 ### CalculiX FRD result steps
 
 FRD files can contain short or long ASCII records and little-endian binary
@@ -96,7 +119,7 @@ names from CalculiX, including `DISP`, `STRESS`, `TOSTRAIN` or `MESTRAIN`,
 `STRESS von Mises` as separate scalar fields. Missing nodal samples are NaN.
 Modal results open as one frame for each mode. Other `1P`
 header records are skipped.
-The supported mesh elements are linear. CalculiX reports total nodal forces
+CalculiX reports total nodal forces
 in `FORC`; the values at constrained degrees of freedom give reactions when
 no prescribed load also acts there.
 

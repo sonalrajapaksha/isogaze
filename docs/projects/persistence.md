@@ -12,13 +12,15 @@ Case documents carry their own version, separate from the manifest schema. Reade
 
 ## Imported mesh projects
 
-Projects saved from native mesh or VTK-adapter readers use manifest schema 2. Schema 1 is still used for existing VTU, PVD and solved case projects. A reader that only supports schema 1 refuses schema 2 as a newer version. Schema 2 records the source path relative to the project, the reader and format, and the selected frame. A selected VTM leaf is identified by its index path and optional name. A VTK-adapter selection records its catalog block name and index when present, and its physical time. The project cannot supply adapter paths, executable names, field projections, or free-form VTK options.
+Projects saved from native mesh or VTK-adapter readers use manifest schema 2. Schema 1 is still used for existing VTU, PVD and solved case projects. A reader that only supports schema 1 refuses schema 2 as a newer version. Schema 2 records the source path relative to the project, the reader and format, and the selected frame. For VTM, the desktop shows one leaf at a time and the project records that leaf's index path, name when present, and file reference from the collection. After a reorder, the original name and file must identify a single leaf if its old index has changed. A VTK-adapter selection records its catalog block name and index when present, and its physical time. The project cannot supply adapter paths, executable names, field projections, or free-form VTK options.
 
 The fingerprint covers the standalone input, the selected VTM manifest and leaf, or the parallel VTK manifest and validated pieces. For OpenFOAM it covers the case marker, regular files under `constant`, `system`, numeric time directories and `processorN` directories. Paths within the case and lengths delimit the content. Isogaze bounds the scan to 32,768 entries, 32 directory levels and 4 GiB of file bytes. The case fingerprint ignores files alongside those input trees, including the project and its journal. Symbolic links in the scanned trees are refused.
 
 The adapter also records the digest of its bounded decoded output. This detects output changes caused by files referenced by readers such as XDMF. The metadata-only check compares the file fingerprint. The desktop and headless project runs compare the decoded output as well, so a different VTK release can report a change if it writes different VTU bytes.
 
 If the source moved, the desktop asks for the new location and checks the fingerprint before relinking. You can also run `isogaze project relink project.json --input source --target /path/to/the/moved/file`. Choose to accept changed content only if you intend to use the replacement dataset. Save, close prompts, autosave and recovery use the same project journal as for other datasets.
+
+While a dataset is open, the desktop checks its source file in the background. It also watches PVD frames, the selected VTM leaf, parallel VTK pieces, and the OpenFOAM case inputs described above. If a watched item moves or changes, the desktop warns and keeps the last loaded data on screen. Reopen the source to read the new data. Additional files opened internally by compatibility readers such as XDMF are checked through the decoded fingerprint when reopening a saved project.
 
 ## Dataset hash
 

@@ -66,64 +66,22 @@ pub(super) fn labelled_seeds(
             .and_modify(|previous| *previous = None)
             .or_insert(seed);
     };
-    for (cell, shape, corners) in solid_cells(&mesh.cells) {
+    for (cell, element, nodes) in solid_cells(&mesh.cells) {
         if cell.is_multiple_of(256) && cancelled() {
             return Err(FlowError::Cancelled);
         }
-        for face in shape.faces {
-            let ids: Vec<_> = face.iter().map(|&local| corners[local]).collect();
-            if !ids.iter().copied().all(on_patch) {
-                continue;
-            }
-            let outside = centre(&ids);
-            let inside = centre(corners);
-            record(ids, Some(add(outside, scale(sub(inside, outside), 0.001))));
-        }
-    }
-    let mut start = 0;
-    for (index, (&kind, &end)) in mesh
-        .cells
-        .types
-        .iter()
-        .zip(mesh.cells.offsets.iter())
-        .enumerate()
-    {
-        if index.is_multiple_of(256) && cancelled() {
-            return Err(FlowError::Cancelled);
-        }
-        let end = end as usize;
-        let ids = &mesh.cells.connectivity[std::mem::replace(&mut start, end)..end];
-        let Some(element) =
-            shape::element(kind).filter(|element| element.dimension == 3 && element.is_quadratic())
-        else {
-            continue;
-        };
-        let nodes = curved::coordinates(mesh, ids);
-        let nodes = &nodes[..ids.len()];
-        let centre = std::array::from_fn(|axis| {
-            (0..element.corners)
-                .map(|node| element.node_place(node)[axis])
-                .sum::<f64>()
-                / element.corners as f64
-        });
-        let inside = element.position(nodes, centre);
         for face in element.faces {
-            let ids: Vec<_> = face.iter().map(|&local| ids[local]).collect();
+            let ids: Vec<_> = face.iter().map(|&local| nodes[local]).collect();
             if !ids.iter().copied().all(on_patch) {
                 continue;
             }
-            let face = shape::element(Element::face_type(face)).expect("quadratic solid face");
-            let coordinates = curved::coordinates(mesh, &ids);
-            let middle = if face.corners == 3 {
-                [1.0 / 3.0, 1.0 / 3.0, 0.0]
+            let seed = if element.is_quadratic() {
+                curved_face_seed(mesh, element, nodes, &ids)
             } else {
-                [0.5, 0.5, 0.0]
+                let outside = centre(&ids);
+                let inside = centre(nodes);
+                Some(add(outside, scale(sub(inside, outside), 0.001)))
             };
-            let outside = face.position(&coordinates[..ids.len()], middle);
-            let seed = [0.001, 0.01, 0.1].into_iter().find_map(|step| {
-                let seed = add(outside, scale(sub(inside, outside), step));
-                element.locate(nodes, seed).map(|_| seed)
-            });
             record(ids, seed);
         }
     }
@@ -137,4 +95,33 @@ pub(super) fn labelled_seeds(
             .map(|i| candidates[(i * candidates.len() + candidates.len() / 2) / count])
             .collect(),
     ))
+}
+
+fn curved_face_seed(
+    mesh: &Dataset,
+    element: &'static Element,
+    ids: &[u64],
+    face_ids: &[u64],
+) -> Option<Point> {
+    let nodes = curved::coordinates(mesh, ids);
+    let nodes = &nodes[..ids.len()];
+    let centre = std::array::from_fn(|axis| {
+        (0..element.corners)
+            .map(|node| element.node_place(node)[axis])
+            .sum::<f64>()
+            / element.corners as f64
+    });
+    let inside = element.position(nodes, centre);
+    let face = shape::element(Element::face_type(face_ids.len()))?;
+    let coordinates = curved::coordinates(mesh, face_ids);
+    let middle = if face.corners == 3 {
+        [1.0 / 3.0, 1.0 / 3.0, 0.0]
+    } else {
+        [0.5, 0.5, 0.0]
+    };
+    let outside = face.position(&coordinates[..face_ids.len()], middle);
+    [0.001, 0.01, 0.1].into_iter().find_map(|step| {
+        let seed = add(outside, scale(sub(inside, outside), step));
+        element.locate(nodes, seed).map(|_| seed)
+    })
 }

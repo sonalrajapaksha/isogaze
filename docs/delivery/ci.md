@@ -104,7 +104,7 @@ Use isolated trusted runners for reference GPUs, cluster devices, private datase
 
 ## Linux desktop and cross-platform pictures
 
-Run this check manually on the Mac with Docker and Rust 1.96. Build the Mac CLI from the same checkout first. Pass a posts-demo VTU file and a separate output directory. The script mounts the source tree and demo input read-only, copies the demo into the container, and builds the workspace and runs tests for core, render, CLI, agent, and desktop with two build jobs and no development debug information. Cargo artifacts and the registry are kept in named volumes during the check. The script removes those volumes by default.
+Run this check manually on the Mac with Docker and Rust 1.96. Build the Mac CLI from the same checkout first. Pass a posts-demo VTU file and a separate output directory. The script mounts the source tree and demo input read-only, copies the demo into the container, and builds the workspace and runs tests for core, render, CLI, agent, and desktop with two build jobs and no development debug information. Cargo artifacts and the registry are kept in named volumes during the check. Tests run without root privileges. The build volume also supplies their scratch directory under the read-only checkout. Mock solver tests use a private placeholder at the Docker socket path and never connect to a Docker daemon. The script removes those volumes by default.
 
 ```sh
 ../parity-handoff/heavy cargo build --locked -p isogaze

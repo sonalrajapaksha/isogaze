@@ -79,6 +79,12 @@ record!(ValidationResult {
     fields: Vec<FieldSummary>,
 });
 
+record!(Approximation {
+    parts_per_edge: u32,
+    largest_place_error: f64,
+    largest_value_error: Option<f64>,
+});
+
 record!(SliceResult {
     field: String,
     polygon_count: usize,
@@ -86,6 +92,8 @@ record!(SliceResult {
     area: f64,
     value_range: Option<(f64,f64)>,
     area_weighted_mean: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approximation: Option<Approximation>,
 });
 
 record!(ContourResult {
@@ -94,6 +102,8 @@ record!(ContourResult {
     polygon_count: usize,
     area: f64,
     centroid: Option<[f64;3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approximation: Option<Approximation>,
 });
 
 record!(ThresholdResult {

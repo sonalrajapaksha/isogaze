@@ -253,3 +253,52 @@ fn graph_probes_and_traces_from_a_named_quadratic_inlet() {
         1.0,
     );
 }
+
+#[test]
+fn flow_and_profiles_refuse_a_turned_quadratic_solid() {
+    let mut mesh = fixture(24, 1.0, 0.0, 1.0);
+    let mut nodes = mesh.points.to_vec();
+    let middle = element(24).unwrap().edges[0].middle.unwrap();
+    nodes[middle][0] = 0.85;
+    mesh.points = nodes.into();
+    let seed = [0.23, 0.26, 0.25];
+    let error = streamlines(
+        &mesh,
+        Association::Point,
+        "velocity_m_s",
+        Seeds::Point(seed),
+        TraceOptions::default(),
+        || false,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        isogaze_core::flow::FlowError::TurnedCell {
+            cell_index: 0,
+            cell_type: 24
+        }
+    );
+    let error = build_chart(
+        ChartKind::Line {
+            start: seed,
+            end: [0.3, 0.26, 0.25],
+            count: 4,
+        },
+        &mesh,
+        None,
+        None,
+        &[ChartField {
+            association: Association::Point,
+            name: "quadratic".into(),
+        }],
+        || false,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        isogaze_core::chart::ChartError::Flow(isogaze_core::flow::FlowError::TurnedCell {
+            cell_index: 0,
+            cell_type: 24
+        })
+    ));
+}

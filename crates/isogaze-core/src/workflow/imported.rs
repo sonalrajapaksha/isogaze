@@ -82,15 +82,10 @@ pub fn open_imported_source(
             };
             (TimeSeries { frames }, Some(lease))
         }
-        SourceSelection::Multiblock { indices, name } => {
+        SourceSelection::Multiblock { .. } => {
             let catalog =
                 MultiblockCatalog::open_cancellable(path, cancellation).map_err(failed)?;
-            let entry = catalog
-                .lookup_block(indices)
-                .filter(|entry| entry.name == *name)
-                .ok_or_else(|| {
-                    failed("the selected multiblock name and index are no longer present")
-                })?;
+            let entry = selection.resolve_multiblock(&catalog).map_err(failed)?;
             let metadata = std::fs::metadata(path.with_file_name(&entry.file)).map_err(failed)?;
             let lease = decode(
                 SourceEstimate {
@@ -101,8 +96,9 @@ pub fn open_imported_source(
                 .decode_memory(),
             )?;
             let dataset = catalog
-                .read_block_cancellable(indices, generation, None, cancellation)
+                .read_block_cancellable(&entry.indices, generation, None, cancellation)
                 .map_err(failed)?;
+            selection = SourceSelection::multiblock(entry);
             (
                 TimeSeries {
                     frames: vec![Frame {

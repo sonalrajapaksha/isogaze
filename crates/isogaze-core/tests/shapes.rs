@@ -324,6 +324,16 @@ fn volume(points: &[[f64; 3]]) -> f64 {
     }
 }
 
+fn under(points: &[[f64; 3]], face: &[usize]) -> f64 {
+    let middle = mean(points, face);
+    (0..face.len())
+        .map(|index| {
+            let [a, b] = [face[index], face[(index + 1) % face.len()]].map(|node| points[node]);
+            volume(&[[0.0; 3], a, b, middle])
+        })
+        .sum()
+}
+
 #[test]
 fn pieces_fill_the_cell_and_share_whole_faces() {
     for kind in ALL {
@@ -388,7 +398,7 @@ fn neighbours_give_the_same_weights_on_a_shared_face() {
         let solid = element(kind).unwrap();
         for level in 1..=3 {
             for face in solid.faces {
-                let flat = element(Element::face_type(face)).unwrap();
+                let flat = element(Element::face_type(face.len())).unwrap();
                 let mut expected: Vec<Key> = flat
                     .split(level)
                     .places
@@ -527,5 +537,42 @@ fn the_reported_error_and_range_hold_for_every_middle_node() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn the_pieces_of_a_curved_cell_converge_to_its_volume() {
+    for kind in SOLID {
+        let shape = element(kind).unwrap();
+        let nodes: Vec<[f64; 3]> = nodes(shape)
+            .into_iter()
+            .map(|[x, y, z]| [x + 0.3 * y * z, y + 0.2 * x * x, z - 0.25 * x * y])
+            .collect();
+        let volumes: Vec<f64> = (1..=4)
+            .map(|level| {
+                let split = shape.split(level);
+                split
+                    .pieces
+                    .iter()
+                    .map(|piece| {
+                        let corners: Vec<_> = piece
+                            .places
+                            .iter()
+                            .map(|&place| shape.position(&nodes, split.places[place].at))
+                            .collect();
+                        let straight = element(piece.cell_type).unwrap();
+                        let side = if piece.cell_type == 13 { -1.0 } else { 1.0 };
+                        side * straight
+                            .faces
+                            .iter()
+                            .map(|face| under(&corners, face))
+                            .sum::<f64>()
+                    })
+                    .sum()
+            })
+            .collect();
+        let steps: Vec<f64> = volumes.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+        let order = (steps[1] / steps[2]).log2();
+        assert!((1.8..2.3).contains(&order), "{kind} {order} {volumes:?}");
     }
 }

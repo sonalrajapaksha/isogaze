@@ -1,7 +1,7 @@
 use super::{
     OperatorError, Plane, SliceResult, Tolerance, add_section, cell_shape::solid_cells,
-    derived::DerivedMesh, dot, finite_value, intersect_cell_with_signed_level, norm,
-    slice_scalar_field, sub, validate_plane,
+    curved::needs_straight_cells, derived::DerivedMesh, dot, finite_value,
+    intersect_cell_with_signed_level, norm, slice_scalar_field, sub, validate_plane,
 };
 use crate::{Dataset, Field};
 use std::collections::HashSet;
@@ -65,6 +65,7 @@ pub(super) fn slice_cells_into(
     field: Option<&Field>,
     mesh: &mut DerivedMesh,
 ) -> Result<SliceResult, OperatorError> {
+    needs_straight_cells(dataset)?;
     let (unit_normal, _) = validate_plane(plane)?;
     let (distances, tolerance) = plane_distances(dataset, plane)?;
     let mut slice = SliceResult::new(plane, unit_normal, field);

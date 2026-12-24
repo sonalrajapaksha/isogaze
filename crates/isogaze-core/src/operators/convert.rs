@@ -1,5 +1,6 @@
 use super::{
     OperatorError,
+    curved::refuse_turned,
     derived::cell_corners,
     filter::{FilterOutput, component, keep_going, measure},
     flat_section::{cell_dimension, dimension},
@@ -61,6 +62,7 @@ fn to_cells(
     let parts = field.components;
     let mut values = Vec::with_capacity(dataset.cells.types.len() * parts);
     let mut sums = vec![0.0; parts];
+    refuse_turned(dataset, 0..dataset.cells.types.len(), stop)?;
     for cell in 0..dataset.cells.types.len() {
         keep_going(cell, stop)?;
         sums.fill(0.0);
