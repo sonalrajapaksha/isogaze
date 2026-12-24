@@ -1,0 +1,8 @@
+{
+  "quantity": "pressure_drop_pa",
+  "unit": "Pa",
+  "value": 0.64,
+  "relative_tolerance": 0.02,
+  "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+  "set": "known"
+}

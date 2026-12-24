@@ -1,0 +1,8 @@
+{
+  "quantity": "pressure_drop_pa",
+  "unit": "Pa",
+  "value": 29.0097422,
+  "relative_tolerance": 0.01,
+  "source": "Shah and London, Laminar Flow Forced Convection in Ducts (1978), f Re = 56.908 for a square duct",
+  "set": "known"
+}

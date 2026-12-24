@@ -7,6 +7,7 @@ use super::{Icon, Metrics, Palette, focus_ring, paint_icon};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrustState<'a> {
     CheckedCurrent,
+    CheckedExperimental,
     CheckedWithWarnings(&'a str),
     NotChecked(&'a str),
     OutOfDate(&'a str),
@@ -17,6 +18,7 @@ impl<'a> TrustState<'a> {
     pub fn summary(self) -> String {
         match self {
             Self::CheckedCurrent => "Checked, up to date".to_owned(),
+            Self::CheckedExperimental => "Checked, experimental method".to_owned(),
             Self::CheckedWithWarnings("") => "Checked, with warnings".to_owned(),
             Self::CheckedWithWarnings(reason) => format!("Checked, with warnings: {reason}"),
             Self::NotChecked("") => "Not checked".to_owned(),
@@ -31,7 +33,9 @@ impl<'a> TrustState<'a> {
     pub const fn icon(self) -> Icon {
         match self {
             Self::CheckedCurrent => Icon::Check,
-            Self::CheckedWithWarnings(_) | Self::OutOfDate(_) => Icon::Warning,
+            Self::CheckedExperimental | Self::CheckedWithWarnings(_) | Self::OutOfDate(_) => {
+                Icon::Warning
+            }
             Self::NotChecked(_) => Icon::Info,
             Self::Failed(_) => Icon::Error,
         }
@@ -40,7 +44,9 @@ impl<'a> TrustState<'a> {
     pub const fn tone_color(self, colors: Palette) -> Color32 {
         match self {
             Self::CheckedCurrent => colors.pass,
-            Self::CheckedWithWarnings(_) | Self::OutOfDate(_) => colors.caution,
+            Self::CheckedExperimental | Self::CheckedWithWarnings(_) | Self::OutOfDate(_) => {
+                colors.caution
+            }
             Self::NotChecked(_) => colors.secondary,
             Self::Failed(_) => colors.fault,
         }

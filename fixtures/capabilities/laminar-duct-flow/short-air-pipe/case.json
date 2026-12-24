@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "problem": "laminar_pipe_flow",
+  "fluid": {
+    "regions": [
+      "fluid"
+    ],
+    "density_kg_m3": 1.2,
+    "kinematic_viscosity_m2_s": 1.5e-05
+  },
+  "boundaries": [
+    {
+      "region": "inlet",
+      "condition": "velocity_inlet",
+      "mean_velocity_m_s": 0.075,
+      "profile": "fully_developed"
+    },
+    {
+      "region": "outlet",
+      "condition": "pressure_outlet",
+      "gauge_pressure_pa": 0.0
+    },
+    {
+      "region": "wall",
+      "condition": "no_slip_wall"
+    }
+  ],
+  "solver": {
+    "iterations": 400,
+    "non_orthogonal_correctors": 1,
+    "pressure_relaxation": 0.3,
+    "velocity_relaxation": 0.7
+  }
+}

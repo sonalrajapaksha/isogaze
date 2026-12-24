@@ -1,0 +1,123 @@
+use crate::{CliError, EXIT_VERIFICATION_FAILED, USAGE, product_budgets};
+use isogaze_core::{graph::CancellationToken, resources::Resources};
+use isogaze_pipeline::{
+    CAPABILITIES, CASES_DIRECTORY, DISK_BYTES, Docker, EVIDENCE_FILE, MEMORY_BYTES,
+    RegisteredCapability, ResultStanding, read_present_evidence, record_evidence, registry,
+    run_capability,
+};
+use isogaze_verify::CaseEvidence;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        ["list"] => print(&json!({"capabilities": registry()})),
+        ["list", "--cases", cases] => {
+            let standings = CAPABILITIES
+                .iter()
+                .map(|capability| {
+                    read_present_evidence(Path::new(cases), capability.id)
+                        .map(|evidence| capability.standing(&evidence))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(CliError::from_case)?;
+            print(&json!({"capabilities": standings}))
+        }
+        ["show", id] => {
+            let capability = RegisteredCapability::find(id).map_err(CliError::from_case)?;
+            let evidence = capability.evidence();
+            print(&json!({
+                "capability": capability.standing(evidence),
+                "cases": evidence.cases.iter().map(view).collect::<Vec<_>>(),
+            }))
+        }
+        ["check", id, ref options @ ..] => check(id, options),
+        _ => Err(CliError::invalid(USAGE)),
+    }
+}
+
+fn view(case: &CaseEvidence) -> serde_json::Value {
+    let mut view = json!(case);
+    view["passed"] = case.passed().into();
+    view
+}
+
+fn print(value: &serde_json::Value) -> Result<(), CliError> {
+    println!("{value:#}");
+    Ok(())
+}
+
+fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
+    let capability = RegisteredCapability::find(id).map_err(CliError::from_case)?;
+    let (mut cases, mut record, mut only, mut wall_time) = (None, None, None, None);
+    for option in options.chunks(2) {
+        match option {
+            ["--cases", path] if cases.is_none() => cases = Some(PathBuf::from(path)),
+            ["--record", path] if record.is_none() => record = Some(PathBuf::from(path)),
+            ["--case", name] if only.is_none() => only = Some(*name),
+            ["--wall-time", seconds] if wall_time.is_none() => {
+                wall_time = Some(crate::parse_wall_time(seconds)?);
+            }
+            _ => return Err(CliError::invalid(USAGE)),
+        }
+    }
+    let cases = cases.unwrap_or_else(|| PathBuf::from(CASES_DIRECTORY));
+    let record = record.unwrap_or_else(|| cases.join(id).join(EVIDENCE_FILE));
+    let _lease = product_budgets()?
+        .reserve(
+            Resources {
+                memory: MEMORY_BYTES * 2,
+                disk: DISK_BYTES * 2,
+                shared: 0,
+            },
+            "capability cases",
+        )
+        .map_err(CliError::from_admission)?;
+    let run = Docker::local()
+        .and_then(|docker| {
+            run_capability(
+                capability,
+                &cases,
+                only,
+                wall_time.unwrap_or_default(),
+                &docker,
+                &CancellationToken::default(),
+                |case| {
+                    eprintln!(
+                        "{} {}",
+                        if case.passed() { "pass" } else { "FAIL" },
+                        case.name
+                    )
+                },
+            )
+        })
+        .map_err(CliError::from_case)?;
+    let evidence = record_evidence(&record, id, &run).map_err(CliError::from_case)?;
+    print(&json!({
+        "recorded": record,
+        "capability": capability.standing(&evidence),
+        "cases": run.cases.iter().map(view).collect::<Vec<_>>(),
+    }))?;
+    let failed = run.cases.iter().filter(|case| !case.passed()).count();
+    if failed > 0 {
+        return Err(CliError {
+            code: EXIT_VERIFICATION_FAILED,
+            message: format!("{failed} of {} cases failed", run.cases.len()),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn state_level(standing: &ResultStanding) {
+    let about = standing.capability.as_deref().unwrap_or("this result");
+    if standing.reasons.is_empty() {
+        eprintln!("{}: {about}", standing.level_text);
+    } else {
+        eprintln!(
+            "{}: {about}. {}",
+            standing.level_text,
+            standing.reasons.join("; ")
+        );
+    }
+}

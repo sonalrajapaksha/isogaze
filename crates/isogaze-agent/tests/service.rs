@@ -92,6 +92,16 @@ fn fixture_tools_return_summary_values_and_journal_requests() {
         assert_eq!(steps[2]["result"]["boundary_faces"], 6);
         let later = agent.call("operator_chain",json!({"path":cube,"steps":[{"operation":{"kind":"surface"},"input":3}]})).await.unwrap_err();
         assert_eq!(later.code,ErrorCode::InvalidInput);
+        let registry = agent.call("capability_list",json!({})).await.unwrap();
+        assert!(registry.data["capabilities"].as_array().unwrap().iter().any(|entry| entry["id"]=="linear-static-solid"));
+        let draft = json!({"draft":{"requirement":{"quantity":"tip_displacement_m","unit":"m","limit":{"at_most":0.003},"load_case":"full load","safety_factor":1.5,"source":"specification"}}});
+        let proposed = agent.call("product_propose",draft).await.unwrap();
+        assert_eq!((&proposed.data["id"],proposed.data.get("confirmed")),(&json!("requirement-1"),None));
+        let forged = json!({"draft":{"assumption":{"statement":"a","reason":"b","effect":"c","confirmed":{"engineer":"x","at":"now"}}}});
+        assert_eq!(agent.call("product_propose",forged).await.unwrap_err().code,ErrorCode::InvalidInput);
+        let claim = agent.call("product_propose",json!({"draft":{"claim":{"requirement":"requirement-1"}}})).await.unwrap_err();
+        assert!(claim.message.contains("has not confirmed"),"{}",claim.message);
+        assert_eq!(agent.call("product_read",json!({})).await.unwrap().data["entries"].as_array().unwrap().len(),1);
         let bad = agent.call("operator_slice",json!({"path":cube})).await.unwrap_err();
         assert_eq!(bad.code,ErrorCode::InvalidInput);
     });

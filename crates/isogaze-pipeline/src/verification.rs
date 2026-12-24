@@ -201,13 +201,14 @@ impl Solution {
                     "the solution has no evidence of a version 3 case".into(),
                 ));
             };
-            let report = VerificationReport::of_analysis(
+            let mut report = VerificationReport::of_analysis(
                 evidence.capability,
                 self.identity.clone(),
                 solver_provenance(case)?,
                 connector.checks(self, evidence)?,
                 connector.limitations(),
             )?;
+            report.capability = Some(case.capability_used_by(&self.provenance));
             return Ok(match admitted.mesh_quality_override() {
                 Some(accepted) => report.with_mesh_quality_override(accepted.clone())?,
                 None => report,
@@ -236,7 +237,10 @@ impl Solution {
                 )?)
             }
         };
-        let report = report(case, thresholds(case), inputs, self.identity.clone())?;
+        let report = VerificationReport {
+            capability: Some(case.capability_used_by(&self.provenance)),
+            ..report(case, thresholds(case), inputs, self.identity.clone())?
+        };
         match admitted.mesh_quality_override() {
             Some(accepted) => report.with_mesh_quality_override(accepted.clone()),
             None => Ok(report),

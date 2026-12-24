@@ -14,6 +14,13 @@ impl Template {
         }
     }
 
+    pub const fn capability(self) -> &'static str {
+        match self {
+            Self::LaminarPipe => "laminar-duct-flow",
+            Self::LinearCantilever => "linear-static-solid",
+        }
+    }
+
     pub const fn document(self) -> &'static str {
         match self {
             Self::LaminarPipe => include_str!("../../templates/laminar-pipe.json"),

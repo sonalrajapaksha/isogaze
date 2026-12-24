@@ -20,10 +20,12 @@ pub enum DockPane {
     VerificationReport,
     IterationComparison,
     AgentReview,
+    Requirements,
+    Capabilities,
 }
 
 impl DockPane {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Catalog,
         Self::Pipeline,
         Self::PipelineStatus,
@@ -34,6 +36,8 @@ impl DockPane {
         Self::VerificationReport,
         Self::IterationComparison,
         Self::AgentReview,
+        Self::Requirements,
+        Self::Capabilities,
     ];
 
     pub fn stable_id(self) -> &'static str {
@@ -48,6 +52,8 @@ impl DockPane {
             Self::VerificationReport => "isogaze.panel.verification_report",
             Self::IterationComparison => "isogaze.panel.iteration_comparison",
             Self::AgentReview => "isogaze.panel.agent_review",
+            Self::Requirements => "isogaze.panel.requirements",
+            Self::Capabilities => "isogaze.panel.capabilities",
         }
     }
 
@@ -63,6 +69,8 @@ impl DockPane {
             Self::VerificationReport => "Verification Report",
             Self::IterationComparison => "Iteration Comparison",
             Self::AgentReview => "Agent Review",
+            Self::Requirements => "Requirements",
+            Self::Capabilities => "Capabilities",
         }
     }
 }
@@ -115,6 +123,8 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
                 DockPane::VerificationReport,
                 DockPane::IterationComparison,
                 DockPane::AgentReview,
+                DockPane::Requirements,
+                DockPane::Capabilities,
             ];
             let mut ds = DockState::new(center);
             let tree = ds.main_surface_mut();
@@ -134,6 +144,8 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
                 DockPane::VerificationReport,
                 DockPane::IterationComparison,
                 DockPane::AgentReview,
+                DockPane::Requirements,
+                DockPane::Capabilities,
             ]);
             let tree = ds.main_surface_mut();
             let [center, _left] = tree.split_left(
@@ -153,6 +165,8 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
             DockPane::VerificationReport,
             DockPane::IterationComparison,
             DockPane::AgentReview,
+            DockPane::Requirements,
+            DockPane::Capabilities,
             DockPane::Inspector,
             DockPane::Plot,
             DockPane::Analysis,
@@ -570,7 +584,7 @@ mod tests {
             LayoutPreset::CompactConstrained,
         ] {
             let ds = build_dock_state(preset);
-            assert_eq!(ds.iter_all_tabs().count(), 10);
+            assert_eq!(ds.iter_all_tabs().count(), DockPane::ALL.len());
         }
     }
 

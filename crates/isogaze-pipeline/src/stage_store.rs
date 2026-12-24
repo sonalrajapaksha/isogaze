@@ -86,7 +86,7 @@ impl StageName {
             Self::Mesh => 3,
             Self::Case => 5,
             Self::Solve => 4,
-            Self::Verify => 9,
+            Self::Verify => 10,
         }
     }
 
@@ -707,15 +707,19 @@ pub(crate) fn revision(number: u64, stages: Vec<Stage>) -> Result<GraphRevision,
 }
 
 pub(crate) fn tree_sha256(directory: &Path) -> io::Result<String> {
-    let mut files = Vec::new();
-    collect_files(directory, "", &mut files)?;
-    files.sort_unstable();
     let mut listing = String::new();
-    for name in files {
+    for name in tree_files(directory)? {
         let digest = sha256_file(directory.join(&name))?;
         listing.push_str(&format!("{}:{name}:{digest}\n", name.len()));
     }
     Ok(sha256_bytes(listing.as_bytes()))
+}
+
+pub(crate) fn tree_files(directory: &Path) -> io::Result<Vec<String>> {
+    let mut files = Vec::new();
+    collect_files(directory, "", &mut files)?;
+    files.sort_unstable();
+    Ok(files)
 }
 
 fn collect_files(directory: &Path, prefix: &str, files: &mut Vec<String>) -> io::Result<()> {
