@@ -2,7 +2,7 @@
 
 ## Problem
 
-A bimetallic cantilever strip of length $L = 100\text{ mm}$ and width $b = 10\text{ mm}$ consists of bonded layers of Invar ($t_1 = 1\text{ mm}, E_1 = 141000\text{ MPa}, \alpha_1 = 1.2\times 10^{-6}\text{ K}^{-1}$) and Brass ($t_2 = 1\text{ mm}, E_2 = 110000\text{ MPa}, \alpha_2 = 1.9\times 10^{-5}\text{ K}^{-1}$), with brass below invar to bend in the positive z direction, heated uniformly by $\Delta T = +50\text{ K}$.
+A bimetallic cantilever strip of length $L = 100\text{ mm}$ and width $b = 0.4\text{ mm}$ consists of bonded layers of Invar ($t_1 = 1\text{ mm}, E_1 = 141000\text{ MPa}, \alpha_1 = 1.2\times 10^{-6}\text{ K}^{-1}$) and Brass ($t_2 = 1\text{ mm}, E_2 = 110000\text{ MPa}, \alpha_2 = 1.9\times 10^{-5}\text{ K}^{-1}$), with brass below invar to bend in the positive z direction, heated uniformly by $\Delta T = +50\text{ K}$.
 
 ## Derivation
 
@@ -11,9 +11,10 @@ $$\kappa = \frac{6(\alpha_2 - \alpha_1)\Delta T (1 + m)^2}{h\left[3(1+m)^2 + (1+
 
 ## Second-way verification
 
-`compute_reference.py` independently enforces axial force and bending moment equilibrium $\int \sigma(y)\,dy = 0$ and $\int y\sigma(y)\,dy = 0$ by solving the $2\times 2$ section linear system for $(\varepsilon_0, \kappa)$ and confirms agreement to $10^{-13}$.
+The width is 40% of the thinner layer thickness. Four elements through each layer and a 1 mm axial spacing resolve stress near the free surface. The section strain is ε₀ + sz with z measured upward from the interface. Integrating E(ε₀ + sz − αΔT) and its first moment gives two zero resultants. The script checks −s against Timoshenko’s curvature and evaluates the axial stress at the upper surface midway along the beam. The tip displacement is −sL²/2. Width is smaller than depth to allow transverse relaxation.
 
-## Tolerance and license
+## Tolerances and license
 
-- Relative tolerance: `0.025` (2.5%, allowing for 3D anticlastic curvature at free edges).
-- License: CC0-1.0.
+The tip displacement allows 2.5% for three-dimensional bending. The outer surface stress allows 3% for stress extrapolation and lateral contraction.
+
+CC0-1.0.
