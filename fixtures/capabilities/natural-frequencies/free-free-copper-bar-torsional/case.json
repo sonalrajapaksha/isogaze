@@ -1,0 +1,51 @@
+{
+  "version": 3,
+  "intent": "Find the first two torsional frequencies of a free shaft.",
+  "materials": [
+    {
+      "name": "copper",
+      "density_kg_m3": 8960,
+      "elastic": {
+        "young_modulus_pa": 117000000000.0,
+        "poisson_ratio": 0.34
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "rod",
+      "regions": [
+        "rod"
+      ],
+      "material": "copper"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 20,
+      "rigid_body_modes": 6,
+      "conditions": [
+        {
+          "region": "side",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "torsional_natural_frequency_mode_1",
+      "quantity": "natural_frequency",
+      "mode": 13,
+      "relative_accuracy": 0.01
+    },
+    {
+      "name": "torsional_natural_frequency_mode_2",
+      "quantity": "natural_frequency",
+      "mode": 19,
+      "relative_accuracy": 0.01
+    }
+  ]
+}

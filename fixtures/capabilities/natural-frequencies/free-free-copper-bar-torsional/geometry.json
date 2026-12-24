@@ -1,0 +1,41 @@
+{
+  "capability": "natural-frequencies",
+  "shape": "circular_cylinder",
+  "units": {
+    "length": "in",
+    "stress": "Pa",
+    "density": "kg/m^3",
+    "frequency": "Hz"
+  },
+  "dimensions": {
+    "length_in": 15.0,
+    "diameter_in": 0.75,
+    "length_m": 0.381,
+    "diameter_m": 0.019049999999999997
+  },
+  "material": {
+    "name": "Copper C11000",
+    "young_modulus_pa": 117000000000.0,
+    "poisson_ratio": 0.34,
+    "density_kg_m3": 8960.0
+  },
+  "boundary_conditions": [
+    {
+      "region": "all",
+      "type": "free"
+    }
+  ],
+  "mesh_study": {
+    "axial_divisions": [
+      20,
+      40,
+      80
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-elastodynamics-modal",
+    "step_type": "frequency",
+    "element_family": "C3D20"
+  }
+}

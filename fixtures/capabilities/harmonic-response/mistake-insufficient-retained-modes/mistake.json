@@ -1,4 +1,4 @@
 {
-  "mistake": "Modal superposition retains only 1 mode below excitation range, failing effective modal mass / static correction check.",
-  "flagged_by": "harmonic.modal-mass"
+  "mistake": "The frequency step keeps one mode, which lies below the frequency range of the response.",
+  "flagged_by": "harmonic.modes-cover-range"
 }

@@ -27,6 +27,7 @@ pub(crate) struct SurfaceMeasure {
     pub(crate) centroid: Vector,
     pub(crate) node_share: BTreeMap<usize, f64>,
     pub(crate) node_outward_area: BTreeMap<usize, Vector>,
+    node_arm: BTreeMap<usize, Vector>,
 }
 
 impl SurfaceMeasure {
@@ -43,6 +44,8 @@ impl SurfaceMeasure {
                     add(measure.outward_moment, cross(point.position, point.area));
                 moment = add(moment, scale(point.position, area));
                 for (&node, value) in face.iter().zip(point.shape) {
+                    let arm = measure.node_arm.entry(node).or_default();
+                    *arm = add(*arm, scale(point.position, value * area));
                     *measure.node_share.entry(node).or_default() += value * area;
                     let total = measure.node_outward_area.entry(node).or_default();
                     *total = add(*total, scale(point.area, *value));
@@ -53,8 +56,67 @@ impl SurfaceMeasure {
             *share /= measure.area;
         }
         measure.centroid = scale(moment, 1. / measure.area);
+        for (node, arm) in &mut measure.node_arm {
+            let area = measure.node_share[node] * measure.area;
+            *arm = subtract(*arm, scale(measure.centroid, area));
+        }
         measure
     }
+
+    pub(crate) fn moment_forces(
+        &self,
+        points: &[Vector],
+        moment: Vector,
+    ) -> BTreeMap<usize, Vector> {
+        let about_centroid = |rotation: Vector| {
+            self.node_arm.iter().fold([0.; 3], |sum, (&node, &arm)| {
+                let position = subtract(points[node], self.centroid);
+                add(sum, cross(position, cross(rotation, arm)))
+            })
+        };
+        let columns = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(about_centroid);
+        let rotation = solve(columns, moment);
+        self.node_arm
+            .iter()
+            .map(|(&node, &arm)| (node, cross(rotation, arm)))
+            .collect()
+    }
+}
+
+impl SurfaceMeasure {
+    pub(crate) fn of_line(points: &[Vector], nodes: &[usize], has_middle_nodes: bool) -> Self {
+        let mut node_share: BTreeMap<usize, f64> = BTreeMap::new();
+        let mut length = 0.;
+        let (stride, weights): (usize, &[f64]) = if has_middle_nodes {
+            (2, &[1. / 6., 4. / 6., 1. / 6.])
+        } else {
+            (1, &[0.5, 0.5])
+        };
+        for part in nodes.windows(stride + 1).step_by(stride) {
+            let size = norm(subtract(points[part[stride]], points[part[0]]));
+            length += size;
+            for (&node, weight) in part.iter().zip(weights) {
+                *node_share.entry(node).or_default() += weight * size;
+            }
+        }
+        for share in node_share.values_mut() {
+            *share /= length;
+        }
+        let centroid = node_share.iter().fold([0.; 3], |sum, (&node, &share)| {
+            add(sum, scale(points[node], share))
+        });
+        Self {
+            nodes: nodes.iter().copied().collect(),
+            centroid,
+            node_share,
+            ..Self::default()
+        }
+    }
+}
+
+fn solve([a, b, c]: [Vector; 3], right: Vector) -> Vector {
+    let determinant = dot(a, cross(b, c));
+    [cross(b, c), cross(c, a), cross(a, b)].map(|row| dot(row, right) / determinant)
 }
 
 pub(crate) fn integrate(points: &[Vector], face: &[usize], mut visit: impl FnMut(FacePoint)) {
@@ -162,6 +224,30 @@ mod tests {
             assert!((measure.outward_area[1] + chord).abs() < 1e-12);
             assert!((measure.area / std::f64::consts::FRAC_PI_4 - 1.).abs() < area_error);
             assert!((measure.node_share.values().sum::<f64>() - 1.).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn a_moment_becomes_forces_that_add_up_to_it_without_a_resultant() {
+        let points = vec![
+            [1., 0., 0.],
+            [1., 2., 0.],
+            [1., 2., 1.],
+            [1., 0., 1.],
+            [1., 1., 0.],
+            [1., 2., 0.5],
+            [1., 1., 1.],
+            [1., 0., 0.5],
+        ];
+        let measure = SurfaceMeasure::of(&points, &[(0..8).collect()]);
+        for moment in [[0., 0., 5.], [3., 0., 0.], [1., -2., 4.]] {
+            let forces = measure.moment_forces(&points, moment);
+            let resultant = forces.values().fold([0.; 3], |sum, &force| add(sum, force));
+            let found = forces.iter().fold([0.; 3], |sum, (&node, &force)| {
+                add(sum, cross(points[node], force))
+            });
+            assert!(norm(resultant) < 1e-12);
+            assert!(norm(subtract(found, moment)) < 1e-12);
         }
     }
 }

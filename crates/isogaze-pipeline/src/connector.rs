@@ -1,6 +1,7 @@
 use crate::{
     BuiltMesh, CaseError, GeneralCase, MeshQuality, Solution, SolveError, SolvedDataset, Solver,
     flow::FlowSetup,
+    general::{ConditionKind, Target},
     general_evidence::GeneralEvidence,
     mesh_budget::MeshBudget,
     polymesh::PolyMesh,
@@ -48,10 +49,21 @@ pub(crate) fn connect(
         Solver::Calculix => {
             let mesh = SolidMesh::read(mesh, token)?;
             case.check_regions(&mesh.regions())?;
+            require_areas(case, &mesh)?;
             let sha256 = mesh.sha256.clone();
             let connector: Arc<dyn Connector> = match case.capability() {
                 Capability::LinearStaticSolid => {
                     Arc::new(solid_analysis::Statics::new(case, mesh)?)
+                }
+                Capability::LargeDisplacement | Capability::MetalPlasticity => {
+                    Arc::new(solid_analysis::Nonlinear::new(case, mesh)?)
+                }
+                Capability::HarmonicResponse => {
+                    Arc::new(solid_analysis::Harmonic::new(case, mesh)?)
+                }
+                Capability::LinearBuckling => Arc::new(solid_analysis::Buckling::new(case, mesh)?),
+                Capability::NaturalFrequencies => {
+                    Arc::new(solid_analysis::Frequency::new(case, mesh)?)
                 }
                 Capability::SteadyConduction
                 | Capability::TransientConduction
@@ -103,6 +115,29 @@ pub(crate) fn connect(
             }
         }
     }
+}
+
+fn require_areas(case: &GeneralCase, mesh: &SolidMesh) -> Result<(), CaseError> {
+    let conditions = case.steps().iter().flat_map(|step| &step.conditions);
+    for condition in conditions {
+        let Target::Region(region) = &condition.target else {
+            continue;
+        };
+        let needs_area = matches!(
+            condition.kind,
+            ConditionKind::Moment { .. }
+                | ConditionKind::Pressure { .. }
+                | ConditionKind::HeatFlux { .. }
+                | ConditionKind::Convection { .. }
+        );
+        if needs_area && mesh.surface(region)?.sides.is_empty() {
+            return Err(CaseError::NoArea {
+                condition: condition.kind.name(),
+                region: region.to_string(),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn without_connector(capability: Capability) -> SolveError {
