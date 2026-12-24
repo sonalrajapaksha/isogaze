@@ -39,6 +39,13 @@ pub(super) struct BodyIntegrals {
     heat_capacity: Vec<f64>,
 }
 
+#[derive(Default)]
+struct AppliedHeat {
+    nodal: BTreeMap<usize, f64>,
+    net: f64,
+    magnitude: f64,
+}
+
 impl BodyIntegrals {
     pub(super) fn new(model: &SolidModel) -> Self {
         let cells: Vec<_> = model.mesh.elements.iter().collect();
@@ -81,15 +88,18 @@ impl BodyIntegrals {
         frames: &[FrdFrame],
         transient: bool,
     ) -> Result<(f64, f64), SolveError> {
+        let mut seen = BTreeSet::new();
         let fixed = step
             .conditions
             .iter()
             .filter(|condition| matches!(condition.kind, ConditionKind::Temperature { .. }))
-            .map(|condition| deck::condition_nodes(model, condition))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
+            .map(|condition| {
+                Ok(deck::condition_nodes(model, condition)?
+                    .into_iter()
+                    .filter(|&node| seen.insert(node))
+                    .collect::<Vec<_>>())
+            })
+            .collect::<Result<Vec<_>, SolveError>>()?;
         let mut previous_sample = None;
         let mut initial_energy = None;
         let mut input = 0.;
@@ -101,15 +111,19 @@ impl BodyIntegrals {
                 .then(|| frame_field(frame, &["RFL", "RFLUX"]))
                 .transpose()?;
             let applied = self.applied_heat(model, step, temperatures, frame.time)?;
-            let reaction = fixed.iter().map(|&node| {
-                fluxes
-                    .and_then(|field| field.values.value_f64(node))
-                    .unwrap_or(0.)
-                    - applied.get(&node).copied().unwrap_or(0.)
+            let reaction = fixed.iter().map(|nodes| {
+                nodes
+                    .iter()
+                    .map(|&node| {
+                        fluxes
+                            .and_then(|field| field.values.value_f64(node))
+                            .unwrap_or(0.)
+                            - applied.nodal.get(&node).copied().unwrap_or(0.)
+                    })
+                    .sum::<f64>()
             });
             let (net, magnitude) = reaction
-                .chain(applied.values().copied())
-                .fold((0., 0.), |(net, scale), power| {
+                .fold((applied.net, applied.magnitude), |(net, scale), power| {
                     (net + power, scale + power.abs())
                 });
             if !transient {
@@ -153,7 +167,7 @@ impl BodyIntegrals {
             let applied = self.applied_heat(model, step, temperature, frame.time)?;
             for &node in &deck::surface(model, condition)?.measure.nodes {
                 power += flux.values.value_f64(node).unwrap_or(f64::NAN)
-                    - applied.get(&node).copied().unwrap_or(0.);
+                    - applied.nodal.get(&node).copied().unwrap_or(0.);
             }
         } else {
             surface_heat(model, condition, temperature, frame.time, |_, heat| {
@@ -169,10 +183,14 @@ impl BodyIntegrals {
         step: &Step,
         temperatures: &Field,
         time: f64,
-    ) -> Result<BTreeMap<usize, f64>, SolveError> {
-        let mut applied = BTreeMap::new();
-        let mut add = |node, load| *applied.entry(node).or_insert(0.) += load;
+    ) -> Result<AppliedHeat, SolveError> {
+        let mut applied = AppliedHeat::default();
         for condition in &step.conditions {
+            let mut net = 0.;
+            let mut add = |node, load| {
+                *applied.nodal.entry(node).or_default() += load;
+                net += load;
+            };
             match condition.kind {
                 ConditionKind::HeatSource { heat_source_w_m3 } => {
                     let factor = load_factor(&condition.history, time);
@@ -187,6 +205,8 @@ impl BodyIntegrals {
                 }
                 _ => {}
             }
+            applied.net += net;
+            applied.magnitude += net.abs();
         }
         Ok(applied)
     }
