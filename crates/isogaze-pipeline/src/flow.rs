@@ -247,6 +247,20 @@ impl FlowSetup {
         }
     }
 
+    pub(crate) fn set_pipe_profile(&mut self, radial_cells: u32) -> Result<(), SolveError> {
+        let inlet = self
+            .patches
+            .iter_mut()
+            .find(|patch| patch.name == "inlet")
+            .ok_or_else(|| SolveError::InvalidCase("A pipe profile requires an inlet".into()))?;
+        let speeds = annular_average(self.initial_velocity[0], radial_cells);
+        inlet.role = PatchRole::Inlet {
+            velocity: InletVelocity::PerFace(speeds),
+            pressure: InletPressure::ExtrapolatedFromMomentum,
+        };
+        Ok(())
+    }
+
     pub(crate) fn structured(case: &Case) -> Option<Self> {
         let Physics::Pipe {
             radius_m,
@@ -485,5 +499,38 @@ impl FlowSetup {
             .iter()
             .find(|patch| wanted(&patch.role))
             .expect("a flow setup has one inlet and one outlet")
+    }
+}
+
+fn annular_average(mean_velocity_m_s: f64, radial_cells: u32) -> Vec<[f64; 3]> {
+    let n = f64::from(radial_cells);
+    (0..radial_cells)
+        .map(|i| {
+            let inner = f64::from(i) / n;
+            let outer = f64::from(i + 1) / n;
+            [
+                mean_velocity_m_s * (2. - inner * inner - outer * outer),
+                0.,
+                0.,
+            ]
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod pipe_tests {
+    #[test]
+    fn developed_faces_conserve_the_prescribed_mean() {
+        for cells in [4, 12, 24, 96] {
+            let speed = super::annular_average(0.02, cells);
+            let weighted = speed
+                .iter()
+                .enumerate()
+                .map(|(index, v)| (2. * index as f64 + 1.) * v[0])
+                .sum::<f64>()
+                / f64::from(cells).powi(2);
+            assert!((weighted - 0.02).abs() < 1e-14);
+            assert!(speed.windows(2).all(|v| v[0][0] > v[1][0] && v[1][0] > 0.));
+        }
     }
 }
