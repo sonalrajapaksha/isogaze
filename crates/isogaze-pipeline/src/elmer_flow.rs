@@ -142,7 +142,10 @@ pub(crate) fn write(
         case.fluid.density_kg_m3 * case.fluid.kinematic_viscosity_m2_s
     );
     sif.push_str(SOLVERS);
-    for (index, boundary) in case.boundaries.iter().enumerate() {
+    let mut ordered_boundaries = case.boundaries.iter().collect::<Vec<_>>();
+    ordered_boundaries
+        .sort_by_key(|boundary| matches!(boundary.condition, FlowCondition::VelocityInlet { .. }));
+    for (index, boundary) in ordered_boundaries.into_iter().enumerate() {
         let id = index + 1;
         let patch = mesh
             .patch(&boundary.region)
@@ -162,7 +165,7 @@ pub(crate) fn write(
                 if dot(direction, normal) > -0.999999 {
                     return Err(unsupported("the pressure outlet must oppose the inlet"));
                 }
-                format!("Pressure = Real {gauge_pressure_pa:e}")
+                format!("Normal Force = Real {:e}", -gauge_pressure_pa)
             }
             FlowCondition::NoSlipWall => {
                 "Velocity 1 = Real 0\n  Velocity 2 = Real 0\n  Velocity 3 = Real 0".into()

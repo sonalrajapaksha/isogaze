@@ -60,5 +60,20 @@
       "version": "Serial ElmerSolver 9.0 launched",
       "steady-conduction-slab": "All four midplane nodes were 350 K for Elmer and CalculiX. Absolute tolerance 0.001 K."
     }
+  },
+  {
+    "name": "elmer-9.0",
+    "version": "9.0",
+    "platform": "linux-aarch64",
+    "receipt_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+    "program_sha256": {
+      "ElmerSolver": "88312f780aabaf7be898f84e437c073d5a04402c55d0be39beb92ab2c1b2fe8d"
+    },
+    "build_container": "dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436",
+    "tests": {
+      "version": "ElmerSolver 9.0 started in the offline Linux Arm64 container",
+      "project-conduction": "64 W reaction within 0.5% and global energy balance passed after switching the project digest from the default CalculiX route.",
+      "project-duct": "Uniform inlet on the shared linear tetrahedral mesh. Elmer returned 3.9999999782e-7 cubic metres per second against 4e-7 and passed the flux and convergence checks."
+    }
   }
 ]

@@ -14,10 +14,10 @@ The cases of a capability are in `fixtures/capabilities/<capability-id>/<case-na
 | --- | --- |
 | `README.md` | The problem in words, the source of the reference value, the licence of the data |
 | `case.json` | The case document |
-| `mesh.json` | A mesh request with its geometry file beside it, or a built-in block mesh, which has a `block` entry. Instead of it, `mesh.inp` or `polyMesh/` can hold an exported mesh. A version 1 case has none of them |
+| `mesh.json` | A mesh request with its geometry file beside it, or a built-in mesh, which has no `geometry` entry. Instead of it, `mesh.inp` or `polyMesh/` can hold an exported mesh. A version 1 case has none of them |
 | `reference.json` | One reference or a list: `{"quantity", "unit", "value", "relative_tolerance", "source", "set"}`. `set` is `known` or `held_out` |
 
-`quantity` names a number in the `evidence` part of the solve result, for example `pressure_drop_pa`. A `/` goes into a list or an object, for example `frequencies_hz/0`. A version 3 case names its outputs, for example `outputs/tip_displacement/value`, and each name counts as its own quantity. A quantity that is not there fails the case.
+`quantity` names a number in the `evidence` part of the solve result, for example `pressure_drop_pa`. A `/` goes into a list or an object, for example `frequencies_hz/0`. A version 3 case names its outputs, for example `outputs/tip_displacement/value`. The name is only a label. The case document also declares the type of the output, such as `displacement`, `stress` or `temperature`, and Isogaze stores this type with the evidence. A quantity that is not there fails the case.
 
 A reference case passes when the solve finishes, no verification check fails, and every quantity is within its tolerance.
 
@@ -41,6 +41,26 @@ A reference case that also has `mesh-study.json` is a mesh study:
 
 At least three meshes run, from coarse to fine. `size` is any length that is proportional to the element size. With `"against": "reference"` the order is the slope of the error against `size` on logarithmic axes. With `"against": "differences"` it comes from the last three meshes alone, for a problem without an exact value. The study passes when the error or difference gets smaller with each mesh and the order is at least `expected_order - order_tolerance`.
 
+### Time study
+
+`time-study.json` has the same rules for the time step. It lists cases that differ in `time_step_s`, and all of them use the mesh of the main case:
+
+```json
+{
+  "quantity": "outputs/primary/value",
+  "against": "reference",
+  "expected_order": 1.0,
+  "order_tolerance": 0.5,
+  "cases": [
+    {"case": "case-dt-coarse.json", "time_step_s": 1.0},
+    {"case": "case-dt-medium.json", "time_step_s": 0.5},
+    {"case": "case.json", "time_step_s": 0.25}
+  ]
+}
+```
+
+A case with another time step than the study says is refused. `transient-conduction` needs a time study for level 2.
+
 ### Seeded mistake
 
 A folder with `mistake.json` holds a wrong analysis that the checks have to find:
@@ -61,7 +81,9 @@ isogaze capability check linear-static-solid --cases /path/to/held-out --record 
 
 Each solve may take 120 seconds. `--wall-time <seconds>` changes this limit for every solve of the command, including those of a mesh study.
 
-`check` runs each case in the solver, prints `pass` or `FAIL`, and writes `evidence.json` beside the cases or to the path after `--record`. It needs Docker and the solver images. It exits with 7 if a case failed, and it still records the failure. A run of a whole folder replaces the earlier evidence of its set, so a case that was deleted disappears from the evidence too. A run of one case replaces only that case.
+`--engine-sha256 <digest>` runs the cases on a native engine from the [engine store](engine-store.md) instead of the solver image. Docker is then needed only for cases with a mesh request. The evidence of each engine build is stored beside that of the others, so a rebuilt engine starts at level 1 and reaches level 2 with its own cases.
+
+`check` runs each case in the solver, prints `pass` or `FAIL`, and writes `evidence.json` beside the cases or to the path after `--record`. It needs Docker and the solver images. It exits with 7 if a case failed, and it still records the failure. A run of a whole folder replaces the earlier evidence of its set and engine, so a case that was deleted disappears from the evidence too. A run of one case replaces only that case, and removes evidence of any engine for older files of the case.
 
 The evidence is compiled into Isogaze. Build again after a run. An agent therefore cannot raise a level by writing a file.
 
@@ -79,13 +101,29 @@ isogaze capability show linear-static-solid
 | --- | --- |
 | 0 | No case ran from start to end |
 | 1 | A case ran, but a rule of level 2 is not met |
-| 2 | For one kind of analysis, at least five reference cases pass, five of them confirm the same quantity, one of them has a mesh study that shows its order, and no reference case fails inside the range. For the whole capability, at least three seeded mistakes are found by a refusal or by a check that needs no expected value, and none is missed |
+| 2 | For one kind of analysis, at least five reference cases pass, five of them confirm the same type of quantity, a mesh study of that type shows its order, and no reference case fails inside the range. For the whole capability, at least three seeded mistakes are found by a refusal or by a check that needs no expected value, and none is missed |
+
+Every type of quantity is judged alone. A capability can be at level 2 for `displacement` while `stress` is at level 1 in the same report. `standing.outputs` in a result lists each output with its level, and `ranges[].quantities` in `capability show` lists each type with its number of cases and its studies. An output also needs a case that confirms its type in the same way: at a point, or as the mean, minimum or maximum of a region. Results of versions 1 and 2 have fixed names, and there the name is the type.
 
 Levels 3 to 5 need experiments and shared cases with the reference tool. The registry cannot give them yet.
 
 Evidence counts only for the engine that made it: the same name, version and image digest. After an update the level is 1 until the cases have run again.
 
-The range is the span of the passing reference cases, with 1% for rounding. A kind is one set of equations with one family of elements. In the code it is the `setting` of the conditions. Each kind has its own range and needs its own five cases and its own mesh study. Cases of different kinds are not added up. Differences in shape are numbers in the range, such as slenderness. Every case of a kind should give the same numbers, because a result without one of them is outside the range. The ducts and beams of the first two capabilities also separate their shapes by setting, because no number describes the shape of a section. A mesh finer than the coarsest passing case and a duct longer than the shortest one are inside. A result outside is at level 1. So is a result whose shape Isogaze cannot compare with the cases, such as a bend or a bracket. A failed case outside the range stays in the list and does not lower the level.
+The range is the span of the passing reference cases, with 1% for rounding. A kind is one set of equations with one family of elements. In the code it is the `setting` of the conditions. Each kind has its own range and needs its own five cases and its own mesh study. Cases of different kinds are not added up. Differences in shape are numbers in the range, such as slenderness. Every case of a kind should give the same numbers, because a result without one of them is outside the range. The ducts and beams of the first two capabilities also separate their shapes by setting, because no number describes the shape of a section. The version 3 solid analyses keep the shape out of the setting. Instead a result must have a combination of `features` that at least one passing case has: the shape, the steps, the loads and their direction, the supports, one body or several, and the hardening law. So axial bars say nothing about a plate in bending. Isogaze recognises a block, a cylinder or a sector of one about the z axis, and an eighth of a hollow sphere, from the surface of the mesh. Any other part is not comparable and stays at level 1. The numbers of the range are:
+
+| Analysis | Numbers |
+| --- | --- |
+| All | Longest and middle side to the thinnest side, thinnest side to the longest element edge, scaled Jacobian, aspect ratio |
+| With stress or vibration | Poisson ratio, stiffness contrast between the bodies |
+| Natural frequencies and buckling | Number of modes. For buckling also the strain at the first buckling load |
+| Harmonic response | Damping ratio, highest frequency to the first natural frequency |
+| Large displacement and plasticity | Displacement to the longest side, stress to stiffness. For plasticity also the plastic strain |
+| Heat | Biot number with the thinnest side, conductivity contrast. For transient heat also the Fourier number of the whole time and of one time step |
+| Thermal stress | The numbers for steady heat, and the largest free thermal strain. A uniform temperature counts as Biot number 0 and conductivity contrast 1 |
+
+Some of these numbers are known only after the solve. Before it, the level is 1 and the reason names the missing number.
+
+A mesh finer than the coarsest passing case and a duct longer than the shortest one are inside. A result outside is at level 1. So is a result whose shape Isogaze cannot compare with the cases, such as a bend or a bracket. A failed case outside the range stays in the list and does not lower the level.
 
 A report stores the capability, the engine and the conditions of its result, and never a level. The level is worked out when the report is shown. A report without these facts, such as one from an older version, is at level 1.
 
@@ -101,4 +139,4 @@ A report stores the capability, the engine and the conditions of its result, and
 
 ## Add a capability
 
-Add a line to the list in `crates/isogaze-pipeline/src/capability/mod.rs` and an `evidence.json` without cases. Give the conditions of its results in `conditions.rs`. Each number there becomes a bound of the range.
+Add a line to the list in `crates/isogaze-pipeline/src/capability/mod.rs` and an `evidence.json` without cases. Give the conditions of its results in `conditions()` and `reached()` of its connector. Each number there becomes a bound of the range.

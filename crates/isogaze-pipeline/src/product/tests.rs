@@ -298,3 +298,18 @@ fn an_engineer_confirms_exactly_what_was_reviewed() {
         .entry;
     assert_eq!(withdrawn.state(), "withdrawn");
 }
+
+#[test]
+fn a_name_that_the_result_does_not_have_is_answered_with_the_names_it_has() {
+    let mut now = Situation::sound();
+    let mut wanted = requirement();
+    wanted.quantity = "outputs/deflection/value".into();
+    now.model.entries[0].content = ProductContent::Requirement(wanted);
+    now.value = None;
+    let message = now.judge().unwrap_err().to_string();
+    assert!(
+        message.contains("outputs/deflection/value")
+            && message.contains("outputs/tip/value (displacement)"),
+        "{message}"
+    );
+}

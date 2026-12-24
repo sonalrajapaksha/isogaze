@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "geometry": "solid.geo",
+  "solver": "open_foam",
+  "maximum_size_m": 0.008,
+  "boundaries": [
+    {
+      "name": "inlet",
+      "select": {
+        "by": "plane",
+        "axis": "x",
+        "at_m": 0
+      }
+    },
+    {
+      "name": "outlet",
+      "select": {
+        "by": "plane",
+        "axis": "x",
+        "at_m": 0.08
+      }
+    },
+    {
+      "name": "y_min",
+      "select": {
+        "by": "plane",
+        "axis": "y",
+        "at_m": 0
+      }
+    },
+    {
+      "name": "y_max",
+      "select": {
+        "by": "plane",
+        "axis": "y",
+        "at_m": 0.02
+      }
+    },
+    {
+      "name": "z_min",
+      "select": {
+        "by": "plane",
+        "axis": "z",
+        "at_m": 0
+      }
+    },
+    {
+      "name": "z_max",
+      "select": {
+        "by": "plane",
+        "axis": "z",
+        "at_m": 0.02
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "name": "fluid",
+      "select": {
+        "by": "remaining"
+      }
+    }
+  ]
+}

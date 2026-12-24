@@ -1,9 +1,9 @@
 use crate::{CliError, EXIT_VERIFICATION_FAILED, USAGE, product_budgets};
 use isogaze_core::{graph::CancellationToken, resources::Resources};
 use isogaze_pipeline::{
-    CAPABILITIES, CASES_DIRECTORY, DISK_BYTES, Docker, EVIDENCE_FILE, MEMORY_BYTES,
-    RegisteredCapability, ResultStanding, read_present_evidence, record_evidence, registry,
-    run_capability,
+    CAPABILITIES, CASES_DIRECTORY, CaseEngine, DISK_BYTES, Docker, EVIDENCE_FILE, EngineDigest,
+    MEMORY_BYTES, RegisteredCapability, ResultStanding, read_present_evidence, record_evidence,
+    registry, run_capability,
 };
 use isogaze_verify::CaseEvidence;
 use serde_json::json;
@@ -51,11 +51,15 @@ fn print(value: &serde_json::Value) -> Result<(), CliError> {
 fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
     let capability = RegisteredCapability::find(id).map_err(CliError::from_case)?;
     let (mut cases, mut record, mut only, mut wall_time) = (None, None, None, None);
+    let mut stored = None;
     for option in options.chunks(2) {
         match option {
             ["--cases", path] if cases.is_none() => cases = Some(PathBuf::from(path)),
             ["--record", path] if record.is_none() => record = Some(PathBuf::from(path)),
             ["--case", name] if only.is_none() => only = Some(*name),
+            ["--engine-sha256", digest] if stored.is_none() => {
+                stored = Some(EngineDigest::new((*digest).into()).map_err(CliError::from_case)?);
+            }
             ["--wall-time", seconds] if wall_time.is_none() => {
                 wall_time = Some(crate::parse_wall_time(seconds)?);
             }
@@ -74,29 +78,34 @@ fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
             "capability cases",
         )
         .map_err(CliError::from_admission)?;
-    let run = Docker::local()
-        .and_then(|docker| {
-            run_capability(
-                capability,
-                &cases,
-                only,
-                wall_time.unwrap_or_default(),
-                &docker,
-                &CancellationToken::default(),
-                |case| {
-                    eprintln!(
-                        "{} {}",
-                        if case.passed() { "pass" } else { "FAIL" },
-                        case.name
-                    )
-                },
+    let docker = match Docker::local() {
+        Err(_) if stored.is_some() => None,
+        docker => Some(docker.map_err(CliError::from_case)?),
+    };
+    let engine = CaseEngine {
+        docker: docker.as_ref(),
+        stored: stored.as_ref(),
+    };
+    let run = run_capability(
+        capability,
+        &cases,
+        only,
+        wall_time.unwrap_or_default(),
+        engine,
+        &CancellationToken::default(),
+        |case| {
+            eprintln!(
+                "{} {}",
+                if case.passed() { "pass" } else { "FAIL" },
+                case.name
             )
-        })
-        .map_err(CliError::from_case)?;
+        },
+    )
+    .map_err(CliError::from_case)?;
     let evidence = record_evidence(&record, id, &run).map_err(CliError::from_case)?;
     print(&json!({
         "recorded": record,
-        "capability": capability.standing(&evidence),
+        "capability": capability.standing_with(&evidence, engine.of(capability.solver)),
         "cases": run.cases.iter().map(view).collect::<Vec<_>>(),
     }))?;
     let failed = run.cases.iter().filter(|case| !case.passed()).count();

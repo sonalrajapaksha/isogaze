@@ -6,7 +6,10 @@ use crate::{
     tetmesh::TetMesh,
 };
 use isogaze_core::graph::CancellationToken;
-use std::path::Path;
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::Path,
+};
 
 const HEXAHEDRON_SIDES: [[usize; 8]; 6] = [
     [0, 3, 2, 1, 11, 10, 9, 8],
@@ -57,15 +60,32 @@ impl SolidMesh {
         Ok(TetMesh::read(path, token)?.into())
     }
 
-    pub(crate) fn element_volumes(&self) -> Vec<f64> {
-        let sides = match self.elements {
+    fn sides_per_element(&self) -> usize {
+        match self.elements {
             Elements::Hexahedra(_) | Elements::QuadraticHexahedra(_) => HEXAHEDRON_SIDES.len(),
             Elements::QuadraticTetrahedra(_) => TETRAHEDRON_SIDES.len(),
-        };
+        }
+    }
+
+    pub(crate) fn boundary_nodes(&self) -> BTreeSet<usize> {
+        let mut single: HashSet<Vec<usize>> = HashSet::new();
+        for element in 0..self.elements.len() {
+            for side in 0..self.sides_per_element() {
+                let mut nodes = side_nodes(&self.elements, element, side);
+                nodes.sort_unstable();
+                if !single.remove(&nodes) {
+                    single.insert(nodes);
+                }
+            }
+        }
+        single.into_iter().flatten().collect()
+    }
+
+    pub(crate) fn element_volumes(&self) -> Vec<f64> {
         (0..self.elements.len())
             .map(|element| {
                 let mut volume = 0.;
-                for side in 0..sides {
+                for side in 0..self.sides_per_element() {
                     let face = side_nodes(&self.elements, element, side);
                     integrate(&self.points, &face, |point| {
                         volume += dot(point.position, point.area) / 3.;

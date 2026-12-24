@@ -14,7 +14,7 @@ A project records what the product must do, what was assumed, and which requirem
 
 Every entry has an id, such as `requirement-1`, the name of the proposer and the time. It is `proposed` until an engineer confirms it. An engineer can withdraw an entry with a reason. Entries are never deleted or edited. To change a requirement, withdraw it and propose a new one.
 
-`quantity` names a number in the `evidence` part of the solve result, as in a [reference case](capabilities.md#reference-case). The unit must be the unit of the reference cases, because no units are converted.
+`quantity` names a number in the `evidence` part of the solve result, as in a [reference case](capabilities.md#reference-case). An output of a version 3 case is written as `outputs/<name>/value`. You choose the name in the case, and the claim is judged by the declared type of the output. If the result has no such name, the refusal lists the names it has. The unit must be the unit of the reference cases, because no units are converted.
 
 ## Propose an entry
 
@@ -67,7 +67,7 @@ Limits are above 0, and safety factors are at least 1.
 - The result is out of date, or Isogaze cannot confirm that it is current.
 - The result failed its verification.
 - The capability is below level 2 for this result, which includes a result outside the proven range and an engine whose cases have not run again.
-- Fewer than five reference cases confirm this quantity.
+- Fewer than five reference cases confirm this type of quantity, or no study of this type shows its order.
 - The unit differs from the unit of the reference cases.
 - The margin is smaller than the largest error in the passing reference cases.
 
