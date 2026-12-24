@@ -70,15 +70,7 @@ impl GeneralFlow {
                 .count()
         };
         let elmer_mesh = (source.is_tetrahedral()
-            && openings(|condition| {
-                matches!(
-                    condition,
-                    FlowCondition::VelocityInlet {
-                        profile: InletProfile::Uniform,
-                        ..
-                    }
-                )
-            }) == 1
+            && openings(|condition| matches!(condition, FlowCondition::VelocityInlet { .. })) == 1
             && openings(|condition| matches!(condition, FlowCondition::PressureOutlet { .. }))
                 == 1)
             .then(|| source.clone());
@@ -529,7 +521,7 @@ impl Connector for GeneralFlow {
 impl GeneralFlow {
     fn elmer_mesh(&self) -> Result<&PolyMesh, SolveError> {
         self.elmer_mesh.as_ref().ok_or_else(|| SolveError::Unsupported(
-            "Elmer needs a tetrahedral duct mesh with one uniform inlet and one pressure outlet".into()
+            "Elmer needs a tetrahedral duct mesh with one velocity inlet and one pressure outlet".into()
         ))
     }
 
