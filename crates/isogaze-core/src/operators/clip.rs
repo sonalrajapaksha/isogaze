@@ -3,7 +3,9 @@ use super::{
     cell_contour::tetrahedra,
     cell_shape::cell_shape,
     cross,
-    curved::{Pieces, Plan, cell_box, first_curved, refuse_turned, straighten, value_range},
+    curved::{
+        Pieces, Plan, cell_box, first_curved, reached_range, refuse_turned, straighten, value_range,
+    },
     derived::{Blend, DerivedMesh, POLYLINE, TRIANGLE, cell_corners, extract_cells},
     dot,
     filter::{FilterOutput, keep_going, measure},
@@ -453,9 +455,18 @@ fn keep_whole_plane_cells(
             .fold(0.0, f64::max);
         let tolerance = ON_THE_LEVEL * size;
         let values: Vec<f64> = corners.iter().map(|&id| distances[id as usize]).collect();
-        let [lowest, highest] = value_range(dataset.cells.types[cell], &values);
-        let any_above = highest > tolerance;
-        let any_below = lowest < -tolerance;
+        let kind = dataset.cells.types[cell];
+        let sides = |[lowest, highest]: [f64; 2]| [lowest < -tolerance, highest > tolerance];
+        let possible = sides(value_range(kind, &values));
+        let at_nodes = [
+            values.iter().any(|&value| value < -tolerance),
+            values.iter().any(|&value| value > tolerance),
+        ];
+        let [any_below, any_above] = if possible == at_nodes {
+            possible
+        } else {
+            sides(reached_range(kind, &values))
+        };
         let matches = match side {
             ClipSide::Inside => any_below || !any_above,
             ClipSide::Outside => any_above,

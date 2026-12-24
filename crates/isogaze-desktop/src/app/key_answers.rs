@@ -188,14 +188,9 @@ fn exact_field<'a>(
         .map(|(_, _, field)| field)
 }
 
-fn maximum_answer(
-    dataset: &Dataset,
-    field: &Field,
-    label: String,
-    solved: bool,
-) -> Option<KeyAnswer> {
+fn maximum_answer(dataset: &Dataset, field: &Field, label: String) -> Option<KeyAnswer> {
     let ext = field_extremes(dataset, field, VectorDisplay::Magnitude)?;
-    let unit = solved.then(|| field_unit(&field.name)).flatten();
+    let unit = field_unit(&field.name);
     let mut exact_tooltip = format!(
         "{}: {}",
         field.name,
@@ -453,9 +448,8 @@ pub(crate) fn summarize_dataset(
         ],
         &[1],
     );
-    let solved = source == Some(SourceKind::SolverResult);
     if let Some(stress) = stress
-        && let Some(answer) = maximum_answer(dataset, stress, "Highest stress".into(), solved)
+        && let Some(answer) = maximum_answer(dataset, stress, "Highest stress".into())
     {
         answers.push(answer);
     }
@@ -509,7 +503,7 @@ pub(crate) fn summarize_dataset(
             field_binding: None,
         });
     } else if let Some(disp) = movement
-        && let Some(answer) = maximum_answer(dataset, disp, "Max movement".into(), solved)
+        && let Some(answer) = maximum_answer(dataset, disp, "Max movement".into())
     {
         answers.push(answer);
     }
@@ -541,8 +535,7 @@ pub(crate) fn summarize_dataset(
     if answers.is_empty()
         && let Some((assoc, name)) = active_field
         && let Some(field) = dataset.field(*assoc, name)
-        && let Some(answer) =
-            maximum_answer(dataset, field, format!("Highest {}", field.name), solved)
+        && let Some(answer) = maximum_answer(dataset, field, format!("Highest {}", field.name))
     {
         answers.push(answer);
     }
@@ -672,6 +665,42 @@ mod review_tests {
             assert_eq!(answers.len(), 2);
             assert_result(&answers[0], "Highest stress", "33.5");
             assert_result(&answers[1], "Max movement", "2.213e-4");
+        }
+    }
+
+    #[test]
+    fn a_unit_in_a_field_name_is_shown_for_every_source() {
+        let mut dataset = isogaze_core::vtk_xml::parse_vtu_ascii(
+            include_str!("../../../../fixtures/phase-02/f-cube.vtu"),
+            1,
+        )
+        .unwrap();
+        let points = dataset.points.len();
+        let field = |name: &str, components: usize, value: f64| Field {
+            name: name.into(),
+            association: Association::Point,
+            components,
+            values: isogaze_core::NumericBuffer::F64(vec![value; points * components].into()),
+        };
+        dataset.fields = vec![
+            field("von_mises_pa", 1, 3.35e7),
+            field("displacement_m", 3, 0.001),
+        ]
+        .into();
+        for source in [
+            None,
+            Some(SourceKind::VtuAscii),
+            Some(SourceKind::SolverResult),
+        ] {
+            let answers = summarize_dataset(&dataset, None, None, source);
+            for (answer, label, unit) in [
+                (&answers[0], "Highest stress", " Pa"),
+                (&answers[1], "Max movement", " m"),
+            ] {
+                assert_eq!(answer.label, label);
+                assert!(answer.value_text.ends_with(unit), "{}", answer.value_text);
+                assert!(!answer.exact_tooltip.contains("does not give units"));
+            }
         }
     }
 

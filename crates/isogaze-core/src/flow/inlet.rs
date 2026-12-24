@@ -72,17 +72,20 @@ pub(super) fn labelled_seeds(
         }
         for face in element.faces {
             let ids: Vec<_> = face.iter().map(|&local| nodes[local]).collect();
-            if !ids.iter().copied().all(on_patch) {
+            let corners = &ids[..Element::face_corners(face).len()];
+            if !corners.iter().copied().all(on_patch) {
                 continue;
             }
-            let seed = if element.is_quadratic() {
+            let seed = if !ids.iter().copied().all(on_patch) {
+                None
+            } else if element.is_quadratic() {
                 curved_face_seed(mesh, element, nodes, &ids)
             } else {
                 let outside = centre(&ids);
                 let inside = centre(nodes);
                 Some(add(outside, scale(sub(inside, outside), 0.001)))
             };
-            record(ids, seed);
+            record(corners.to_vec(), seed);
         }
     }
     let candidates: Vec<_> = faces.into_values().flatten().collect();

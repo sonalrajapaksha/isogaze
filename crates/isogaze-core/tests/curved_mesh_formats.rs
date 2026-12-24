@@ -8,6 +8,26 @@ const DECK: &[u8] = include_bytes!("../../../fixtures/frd/quadratic/curved-stati
 const STATIC: &[u8] = include_bytes!("../../../fixtures/frd/quadratic/curved-static.frd");
 const BINARY: &[u8] = include_bytes!("../../../fixtures/frd/quadratic/curved-static-binary.frd");
 const MODAL: &[u8] = include_bytes!("../../../fixtures/frd/quadratic/curved-modal.frd");
+const LINES: [(&str, &str, &[u8], &[u8]); 3] = [
+    (
+        "T3D3",
+        include_str!("../../../fixtures/frd/lines/t3d3.inp"),
+        include_bytes!("../../../fixtures/frd/lines/t3d3.frd"),
+        include_bytes!("../../../fixtures/frd/lines/t3d3-binary.frd"),
+    ),
+    (
+        "B32",
+        include_str!("../../../fixtures/frd/lines/b32.inp"),
+        include_bytes!("../../../fixtures/frd/lines/b32.frd"),
+        include_bytes!("../../../fixtures/frd/lines/b32-binary.frd"),
+    ),
+    (
+        "B32R",
+        include_str!("../../../fixtures/frd/lines/b32r.inp"),
+        include_bytes!("../../../fixtures/frd/lines/b32r.frd"),
+        include_bytes!("../../../fixtures/frd/lines/b32r-binary.frd"),
+    ),
+];
 const SCALES: [f64; 3] = [1e-6, 1.0, 1e3];
 
 fn determinant([a, b, c]: [[f64; 3]; 3]) -> f64 {
@@ -165,7 +185,7 @@ fn inp_shells_and_bars_keep_curved_middle_nodes_including_reduced_aliases() {
     ];
     let nodes = b"*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,.5,0,.125\n6,1,.5,.25\n7,.5,1,.125\n8,0,.5,.25\n9,.5,.5,.375\n";
     let known = [
-        (21, "1,2,5", 0.125),
+        (21, "1,5,2", 0.125),
         (22, "1,2,4,5,9,8", 0.125),
         (23, "1,2,3,4,5,6,7,8", 0.125),
     ];
@@ -266,6 +286,55 @@ fn gmsh_quadratic_elements_keep_midsides_and_face_nodes_in_vtk_order() {
                     );
                 }
             }
+        }
+    }
+}
+
+fn check_line(dataset: &Dataset, name: &str) {
+    assert_eq!(dataset.cells.types.as_ref(), &[21], "{name}");
+    let shape = element(21).unwrap();
+    for scale in SCALES {
+        let points = coordinates(dataset, 0, scale);
+        for (at, height) in [(0.0, 0.0), (0.25, 2.5), (0.5, 5.0), (1.0, 10.0)] {
+            let place = shape.position(&points, [at, 0.0, 0.0]);
+            assert!(
+                (place[2] / scale - height).abs() < 1e-12,
+                "{name} at {at}: {place:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_calculix_truss_deck_has_its_middle_node_between_its_ends() {
+    let (name, deck, ..) = LINES[0];
+    check_line(
+        &read_mesh_bytes(deck.as_bytes(), Format::Inp, 1).unwrap(),
+        name,
+    );
+    for (name, deck, ..) in &LINES[1..] {
+        assert!(
+            read_mesh_bytes(deck.as_bytes(), Format::Inp, 1).is_err(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn calculix_line_results_have_the_middle_node_between_the_ends() {
+    for (name, _, ascii, binary) in LINES {
+        for bytes in [ascii, binary] {
+            let frames = read_frd_bytes(bytes, 1).unwrap();
+            let dataset = &frames[0].dataset;
+            check_line(dataset, name);
+            let moved = dataset.field(Association::Point, "DISP").unwrap();
+            let along = |node: usize| {
+                let id = dataset.cells.connectivity[node] as usize;
+                moved.values.value_f64(3 * id + 2).unwrap()
+            };
+            assert!(along(0).abs() < 1e-12, "{name}");
+            assert!((along(1) - 0.1).abs() < 5e-3, "{name}");
+            assert!((along(2) / along(1) - 0.5).abs() < 1e-3, "{name}");
         }
     }
 }

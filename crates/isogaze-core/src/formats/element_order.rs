@@ -88,6 +88,7 @@ pub(super) fn gmsh(kind: u32) -> Result<ElementLayout, FormatError> {
 pub(super) fn inp(kind: &str) -> Result<ElementLayout, FormatError> {
     use ElementLayout as Layout;
     Ok(Layout::vtk(match kind {
+        "T3D3" => return Ok(Layout::ordered(21, &[0, 2, 1])),
         "C3D4" => 10,
         "C3D8" | "C3D8R" => 12,
         "C3D6" => 13,
@@ -95,7 +96,6 @@ pub(super) fn inp(kind: &str) -> Result<ElementLayout, FormatError> {
         "S3" | "CPS3" | "CPE3" => 5,
         "S4" | "S4R" | "CPS4" | "CPE4" => 9,
         "T3D2" => 3,
-        "T3D3" => 21,
         "S6" | "S6R" | "CPS6" | "CPS6R" | "CPE6" | "CPE6R" => 22,
         "S8" | "S8R" | "S8R5" | "CPS8" | "CPS8R" | "CPE8" | "CPE8R" => 23,
         "C3D10" | "C3D10M" | "C3D10R" | "C3D10T" => 24,
@@ -124,7 +124,7 @@ pub(super) fn frd(kind: u64) -> Result<ElementLayout, FormatError> {
         9 => Layout::vtk(9),
         10 => Layout::vtk(23),
         11 => Layout::vtk(3),
-        12 => Layout::ordered(21, &[0, 2, 1]),
+        12 => Layout::vtk(21),
         _ => return Err(FormatError::Unsupported("unsupported FRD element type")),
     })
 }
