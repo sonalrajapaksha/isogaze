@@ -14,7 +14,7 @@ use std::{
 };
 
 const MANIFEST: &str = "checkpoint.json";
-const FIELDS: [&str; 3] = ["U", "p", "phi"];
+const FIELDS: [&str; 4] = ["U", "p", "phi", "uniform/time"];
 const FOOTER: &[u8] =
     b"// ************************************************************************* //";
 
@@ -172,6 +172,17 @@ impl<'a> Checkpoint<'a> {
         }
     }
 
+    pub(crate) fn require_completion(&self, work: &Path) -> Result<(), SolveError> {
+        if self.solver == Solver::OpenFoam
+            && !work.join(self.end.to_string()).symlink_metadata().is_ok_and(|entry| entry.is_dir())
+        {
+            return Err(SolveError::Failed(format!(
+                "OpenFOAM did not write its planned final iteration {}", self.end
+            )));
+        }
+        Ok(())
+    }
+
     pub(crate) fn continued_run(self) -> Option<ContinuedRun> {
         self.resumed
     }
@@ -186,7 +197,7 @@ impl<'a> Checkpoint<'a> {
             invalid(&format!("the checkpoint manifest is unreadable ({error})"))
         })?;
         let iteration = manifest.part.completed;
-        if manifest.version != 1
+        if manifest.version != 2
             || manifest.image != self.solver.image()
             || manifest.platform != self.platform
             || manifest.input_sha256 != self.input_sha256
@@ -296,7 +307,7 @@ impl<'a> Checkpoint<'a> {
         remaining: u64,
     ) -> Result<(), SolveError> {
         let manifest = Manifest {
-            version: 1,
+            version: 2,
             input_sha256: self.input_sha256.clone(),
             image: self.solver.image().into(),
             platform: self.platform.into(),
@@ -347,6 +358,10 @@ fn complete_field(path: &Path) -> io::Result<File> {
 }
 
 fn copy_field(source: &Path, destination: &Path, remaining: &mut u64) -> Result<(), SolveError> {
+    if !source.parent().unwrap().symlink_metadata()?.is_dir() {
+        return Err(invalid("checkpoint field directories must be regular directories"));
+    }
+    fs::create_dir_all(destination.parent().unwrap())?;
     let mut input = complete_field(source)?.take(remaining.saturating_add(1));
     let mut output = File::create_new(destination)?;
     let mut buffer = vec![0_u8; 64 * 1024];
