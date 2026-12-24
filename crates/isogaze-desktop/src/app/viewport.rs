@@ -98,7 +98,11 @@ impl DesktopTabViewer<'_> {
                 let mut title_font = egui::TextStyle::Body.resolve(ui.style());
                 title_font.size = Metrics::BODY;
                 let small_font = egui::TextStyle::Small.resolve(ui.style());
-                let field_title = wording::field_display_name(&stats.field_name);
+                let field_title = wording::field_display_label(
+                    &snap.dataset,
+                    stats.association,
+                    &stats.field_name,
+                );
                 painter.text(
                     origin + egui::vec2(12.0, 8.0),
                     egui::Align2::LEFT_TOP,
@@ -171,16 +175,34 @@ impl DesktopTabViewer<'_> {
 
                 let legend_hover_rect =
                     egui::Rect::from_min_size(origin, egui::vec2(box_w, legend_h));
+                let has_both = snap
+                    .dataset
+                    .field(Association::Point, &stats.field_name)
+                    .is_some()
+                    && snap
+                        .dataset
+                        .field(Association::Cell, &stats.field_name)
+                        .is_some();
+                let hover = if has_both {
+                    format!(
+                        "{field_title}\nRange: {} to {}\n{}",
+                        crate::review_text::number(min),
+                        crate::review_text::number(max),
+                        wording::association_note(stats.association),
+                    )
+                } else {
+                    format!(
+                        "{field_title}\nRange: {} to {}",
+                        crate::review_text::number(min),
+                        crate::review_text::number(max),
+                    )
+                };
                 ui.interact(
                     legend_hover_rect,
                     ui.scope_id().with("viewport_legend_hover"),
                     egui::Sense::hover(),
                 )
-                .on_hover_text(format!(
-                    "{field_title}\nRange: {} to {}",
-                    crate::review_text::number(min),
-                    crate::review_text::number(max)
-                ));
+                .on_hover_text(hover);
 
                 let trust_rect = egui::Rect::from_min_size(
                     egui::pos2(box_rect.left() + 1.0, box_rect.top() + legend_h),
@@ -319,17 +341,49 @@ impl DesktopTabViewer<'_> {
             let palette = panel_palette(ui);
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(ui.available_height() * 0.35);
                     if let Some((note, is_err)) = empty_viewport_note(
                         self.picture_state.as_ref(),
                         self.active_dataset.is_some(),
                     ) {
+                        ui.add_space(ui.available_height() * 0.35);
                         if is_err {
                             ui.colored_label(palette.fault, note);
                         } else {
                             ui.label(note);
                         }
+                    } else if let Some(error) = self.open_error {
+                        ui.add_space(ui.available_height() * 0.30);
+                        egui::Frame::new()
+                            .fill(palette.panel)
+                            .stroke(egui::Stroke::new(1.0, palette.divider))
+                            .corner_radius(Metrics::CORNER)
+                            .inner_margin(egui::Margin::symmetric(18, 14))
+                            .show(ui, |ui| {
+                                ui.set_max_width(440.0);
+                                ui.colored_label(
+                                    palette.fault,
+                                    egui::RichText::new(&error.summary)
+                                        .size(Metrics::HEADING)
+                                        .strong(),
+                                );
+                                ui.add_space(6.0);
+                                ui.colored_label(palette.secondary, &error.guidance);
+                                if error.detail != error.guidance {
+                                    ui.add_space(6.0);
+                                    ui.collapsing("Technical detail", |ui| {
+                                        ui.colored_label(
+                                            palette.secondary,
+                                            egui::RichText::new(&error.detail).small(),
+                                        );
+                                    });
+                                }
+                            });
+                        ui.add_space(Metrics::GAP * 2.0);
+                        if ui_control(ui, "Open…", ControlKind::Primary, true).clicked() {
+                            self.actions.open_modal = true;
+                        }
                     } else {
+                        ui.add_space(ui.available_height() * 0.35);
                         ui.label("Open a simulation result or project to view it in 3D.");
                         ui.add_space(Metrics::GAP);
                         if ui_control(ui, "Open…", ControlKind::Primary, true).clicked() {

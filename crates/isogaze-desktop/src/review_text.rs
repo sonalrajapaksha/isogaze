@@ -204,9 +204,7 @@ pub fn range_labels(min: f64, max: f64) -> [String; 2] {
         return [number(min), number(max)];
     }
     let scale = min.abs().max(max.abs());
-    let scientific = scale != 0.0
-        && (!(1e-3..1e5).contains(&scale)
-            || (min != 0.0 && max != 0.0 && (min.abs() < 1e-3 || max.abs() < 1e-3) && scale < 0.1));
+    let scientific = scale != 0.0 && !(1e-3..1e5).contains(&scale);
     let round = |value: f64, precision: usize| {
         format!("{value:.precision$e}")
             .parse::<f64>()
@@ -216,13 +214,15 @@ pub fn range_labels(min: f64, max: f64) -> [String; 2] {
         .find(|precision| min == max || round(min, *precision) < round(max, *precision))
         .unwrap_or(6);
     [min, max].map(|value| {
-        let value = round(value, precision);
         if value == 0.0 {
-            "0".to_owned()
-        } else if scientific {
-            format!("{value:e}")
+            return "0".to_owned();
+        }
+        let rounded = round(value, precision);
+        let non_zero = if rounded == 0.0 { value } else { rounded };
+        if scientific || non_zero.abs() < 1e-6 {
+            format!("{non_zero:e}")
         } else {
-            value.to_string()
+            non_zero.to_string()
         }
     })
 }
@@ -364,14 +364,25 @@ mod tests {
     fn range_labels_are_short_and_share_one_notation() {
         assert_eq!(
             range_labels(2.4768533591139e-4, 0.003969619982227531),
-            ["2.477e-4", "3.97e-3"]
+            ["0.0002477", "0.00397"]
         );
+        assert_eq!(
+            range_labels(6.6803221e-5, 0.016822906),
+            ["0.0000668", "0.01682"]
+        );
+        assert_eq!(
+            range_labels(1.05064e-5, 0.017495568),
+            ["0.00001051", "0.0175"]
+        );
+        assert_eq!(range_labels(1e-6, 5e-4), ["1e-6", "5e-4"]);
         assert_eq!(range_labels(0.0, 0.0626), ["0", "0.0626"]);
         assert_eq!(range_labels(1e-4, 13.5), ["0.0001", "13.5"]);
         assert_eq!(range_labels(0.0, 50000.0), ["0", "50000"]);
         assert_eq!(range_labels(0.0, 125000.0), ["0", "1.25e5"]);
         assert_eq!(range_labels(100.0, 170.26), ["100", "170.3"]);
         assert_eq!(range_labels(100.001, 100.002), ["100.001", "100.002"]);
+        let tiny = range_labels(1e-9, 0.05);
+        assert_ne!(tiny[0], "0");
         for [min, max] in [
             [-1.234567891e-300, 9.87654321e-300],
             [-123456.789012, 987654.321098],

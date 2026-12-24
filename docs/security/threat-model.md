@@ -60,6 +60,11 @@ decoding and fingerprinting. The in-memory reader keeps its smaller
 limits for input from plugins and partition workers. The confined VTK
 worker keeps its own output and process limits.
 
+The CalculiX FRD file reader bounds line lengths, steps, fields and
+components. It verifies record counts and sizes the decoded arrays before
+allocating geometry or result arrays. A second pass loads the arrays within
+those sizes. Both passes check cancellation.
+
 Opening a project can retain automation metadata for a later save. It
 does not invoke a user script, macro, or installed plugin. The agent cannot
 install or enable plugins, and its export destinations remain subject to

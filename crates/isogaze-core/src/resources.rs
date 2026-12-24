@@ -56,36 +56,75 @@ struct Account {
     refusals: u64,
 }
 
-#[derive(Debug, Clone)]
-pub struct Budget(Arc<Mutex<Account>>);
+#[derive(Debug, Default)]
+pub(crate) struct MemoryHeadroom {
+    pub memory: Option<u64>,
+    pub shared: Option<u64>,
+    pub host_free: Option<u64>,
+}
+
+pub(crate) struct ReservationFailure {
+    pub error: ResourceError,
+    pub limit: Resources,
+    pub used: Resources,
+    pub headroom: MemoryHeadroom,
+}
+
+#[derive(Clone)]
+pub struct Budget {
+    account: Arc<Mutex<Account>>,
+    refresh: Option<Arc<dyn Fn(Resources) -> MemoryHeadroom + Send + Sync>>,
+}
+
+impl std::fmt::Debug for Budget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Budget")
+            .field("snapshot", &self.snapshot())
+            .field("live", &self.refresh.is_some())
+            .finish()
+    }
+}
 
 impl Budget {
     pub fn new(limit: Resources) -> Self {
-        Self(Arc::new(Mutex::new(Account {
-            limit,
-            used: Resources::default(),
-            peak_used: Resources::default(),
-            active_leases: 0,
-            refusals: 0,
-        })))
+        Self {
+            account: Arc::new(Mutex::new(Account {
+                limit,
+                used: Resources::default(),
+                peak_used: Resources::default(),
+                active_leases: 0,
+                refusals: 0,
+            })),
+            refresh: None,
+        }
+    }
+
+    pub(crate) fn with_headroom(
+        mut self,
+        refresh: impl Fn(Resources) -> MemoryHeadroom + Send + Sync + 'static,
+    ) -> Self {
+        self.refresh = Some(Arc::new(refresh));
+        self
     }
 
     pub fn try_reserve(&self, amount: Resources) -> Result<Lease, ResourceError> {
-        self.try_reserve_with_headroom(amount, || (None, None))
-            .map_err(|(error, _)| error)
+        self.try_reserve_observed(amount)
+            .map_err(|failure| failure.error)
     }
 
-    pub(crate) fn try_reserve_with_headroom(
+    pub(crate) fn try_reserve_observed(
         &self,
         amount: Resources,
-        headroom: impl FnOnce() -> (Option<u64>, Option<u64>),
-    ) -> Result<Lease, (ResourceError, BudgetSnapshot)> {
-        let mut account = self.0.lock().unwrap();
-        let (memory, shared) = headroom();
-        if let Some(memory) = memory {
+    ) -> Result<Lease, ReservationFailure> {
+        let mut account = self.account.lock().unwrap();
+        let headroom = self
+            .refresh
+            .as_ref()
+            .map_or_else(MemoryHeadroom::default, |probe| probe(amount));
+        if let Some(memory) = headroom.memory {
             account.limit.memory = account.used.memory.saturating_add(memory);
         }
-        if let Some(shared) = shared {
+        if let Some(shared) = headroom.shared {
             account.limit.shared = account.used.shared.saturating_add(shared);
         }
         if amount.memory > account.limit.memory
@@ -93,14 +132,24 @@ impl Budget {
             || amount.shared > account.limit.shared
         {
             account.refusals = account.refusals.saturating_add(1);
-            return Err((ResourceError::TooLarge, account.snapshot()));
+            return Err(ReservationFailure {
+                error: ResourceError::TooLarge,
+                limit: account.limit,
+                used: account.used,
+                headroom,
+            });
         }
         if amount.memory > account.limit.memory - account.used.memory
             || amount.disk > account.limit.disk - account.used.disk
             || amount.shared > account.limit.shared - account.used.shared
         {
             account.refusals = account.refusals.saturating_add(1);
-            return Err((ResourceError::Busy, account.snapshot()));
+            return Err(ReservationFailure {
+                error: ResourceError::Busy,
+                limit: account.limit,
+                used: account.used,
+                headroom,
+            });
         }
         account.used.memory += amount.memory;
         account.used.disk += amount.disk;
@@ -110,21 +159,21 @@ impl Budget {
         account.peak_used.disk = account.peak_used.disk.max(account.used.disk);
         account.active_leases += 1;
         Ok(Lease {
-            account: Arc::clone(&self.0),
+            account: Arc::clone(&self.account),
             amount,
         })
     }
 
     pub fn used(&self) -> Resources {
-        self.0.lock().unwrap().used
+        self.account.lock().unwrap().used
     }
 
     pub fn limit(&self) -> Resources {
-        self.0.lock().unwrap().limit
+        self.account.lock().unwrap().limit
     }
 
     pub fn available(&self) -> Resources {
-        let a = self.0.lock().unwrap();
+        let a = self.account.lock().unwrap();
         Resources {
             memory: a.limit.memory.saturating_sub(a.used.memory),
             disk: a.limit.disk.saturating_sub(a.used.disk),
@@ -133,11 +182,11 @@ impl Budget {
     }
 
     pub fn peak_used(&self) -> Resources {
-        self.0.lock().unwrap().peak_used
+        self.account.lock().unwrap().peak_used
     }
 
     pub fn snapshot(&self) -> BudgetSnapshot {
-        self.0.lock().unwrap().snapshot()
+        self.account.lock().unwrap().snapshot()
     }
 }
 

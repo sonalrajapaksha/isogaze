@@ -16,7 +16,7 @@ use thiserror::Error;
 
 use crate::{CellBlock, DataError, Dataset, Field};
 
-pub use frd::FrdFrame;
+pub use frd::{FrdFrame, read_frd_file_admitted};
 pub use streamed::{ReadProgress, read_vtk_file_admitted};
 pub use writer::{write_dataset, write_vtu};
 pub(crate) use xml_payload::width as value_width;
@@ -289,6 +289,13 @@ pub fn read_mesh(path: &Path, format: Format, generation: u64) -> Result<Dataset
     ) {
         return parallel::read(path, format, generation);
     }
+    if format == Format::Frd {
+        return read_frd_frames(path, generation)?
+            .into_iter()
+            .next()
+            .map(|frame| frame.dataset.as_ref().clone())
+            .ok_or(FormatError::Malformed("FRD has no geometry"));
+    }
     read_mesh_bytes(&read_bounded(path, INPUT_LIMIT)?, format, generation)
 }
 
@@ -363,7 +370,9 @@ pub fn read_mesh_bytes(
 }
 
 pub fn read_frd_frames(path: &Path, generation: u64) -> Result<Vec<FrdFrame>, FormatError> {
-    read_frd_bytes(&read_bounded(path, INPUT_LIMIT)?, generation)
+    let budgets = crate::admission::ProductBudgets::detect(&std::env::temp_dir())?;
+    read_frd_file_admitted(path, generation, &budgets, &Default::default(), &mut |_| {})
+        .map(|(frames, _)| frames)
 }
 
 pub fn read_frd_bytes(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame>, FormatError> {

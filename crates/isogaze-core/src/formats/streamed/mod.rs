@@ -22,7 +22,7 @@ pub const FILE_BUFFER: usize = 64 * 1024;
 const FIXED_MEMORY: u64 = 24 * 1024 * 1024;
 const BAD: FormatError = FormatError::Malformed("invalid VTK array count, offset or length");
 
-fn vector<T>(count: usize) -> Result<Vec<T>, FormatError> {
+pub(super) fn vector<T>(count: usize) -> Result<Vec<T>, FormatError> {
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
