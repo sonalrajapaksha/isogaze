@@ -552,10 +552,7 @@ impl CadModel {
 
     pub fn title(&self, picked: &Picked) -> Option<String> {
         match picked {
-            Picked::Part(id) => self
-                .document
-                .part(id)
-                .map(|part| part_name(&part.name).to_owned()),
+            Picked::Part(id) => self.document.part(id).map(|part| part_name(&part.name)),
             Picked::Face(id) => self.face(id).map(|face| self.face_title(face)),
             Picked::Edge(id) => self.edge(id).map(|edge| self.edge_title(edge)),
         }
@@ -595,13 +592,13 @@ impl Units {
     }
 }
 
-pub fn part_name(name: &str) -> &str {
+pub fn part_name(name: &str) -> String {
     match name {
-        "" | "COMPOUND" | "SOLID" => "Unnamed part",
+        "" | "COMPOUND" | "SOLID" => "Unnamed part".into(),
         name => name
             .strip_prefix("Open CASCADE STEP translator ")
             .and_then(|rest| rest.split_once(' '))
-            .map_or(name, |(_, number)| number),
+            .map_or_else(|| name.to_owned(), |(_, number)| format!("Part {number}")),
     }
 }
 

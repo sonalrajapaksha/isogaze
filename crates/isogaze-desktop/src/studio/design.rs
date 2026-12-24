@@ -239,7 +239,12 @@ fn region_card(
             return false;
         }
         if assigned.is_none() && !row.faces.is_empty() {
-            let text = format!("Select it to see {}.", count(row.faces.len(), "candidate"));
+            let candidates = count(row.faces.len(), "candidate");
+            let text = if selected {
+                format!("The view marks {candidates}.")
+            } else {
+                format!("Select it to see {candidates}.")
+            };
             help(ui, &text);
         }
         let label = format!("Assign picked faces ({})", picked.len());
@@ -441,6 +446,10 @@ impl DesignState {
                 Facts::read(&project)
             }));
         }
+    }
+
+    pub fn look_again(&mut self) {
+        self.changed = None;
     }
 
     pub fn shape_key(&self) -> Option<PathBuf> {
@@ -730,7 +739,7 @@ impl DesignState {
                     card(ui, selected, |ui| {
                         let contact = &view.contact;
                         let title = format!(
-                            "Part {} and part {}",
+                            "{} and {}",
                             part_name(&contact.first_name),
                             part_name(&contact.second_name)
                         );

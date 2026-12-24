@@ -1133,9 +1133,46 @@ fn contacts_are_found_shown_and_decided_only_by_an_engineer() {
     let pair = &found[0].contact.pairs[0];
     assert!(marks.fades);
     assert!(marks.region.contains(&pair.first_face) && marks.region.contains(&pair.second_face));
+    let mut studio = StudioState {
+        tab: StudioTab::Design,
+        design,
+        ..StudioState::default()
+    };
+    let key = studio.design.shape_key().unwrap();
+    studio.shapes.ready.insert(key, Ok(block()));
+    let ctx = egui::Context::default();
+    ctx.set_global_style(Theme::Light.style(&FontSet::default()));
+    ctx.enable_accesskit();
+    let mut action = None;
+    let mut show = |events| {
+        let output = frame(&ctx, events, |ui| {
+            action = studio.ui(ui, ViewportBackground::Automatic, Some(&project));
+        });
+        output.platform_output.accesskit_update.unwrap()
+    };
+    show(Vec::new());
+    let update = show(Vec::new());
+    let (target_node, _) = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Review and decide"))
+        .expect("a button to decide");
+    show(vec![egui::Event::AccessKitActionRequest(
+        egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: *target_node,
+            data: None,
+        },
+    )]);
+    assert_eq!(
+        action,
+        Some(super::StudioAction::ReviewEntry(found[0].entry.clone()))
+    );
     let store = ProductStore::new(&project);
     let model = store.read().unwrap();
     let engineer = "Test Engineer";
+    assert!(model.entry(&found[0].entry).unwrap().confirmed.is_none());
     store
         .confirm(model.entry(&found[0].entry).unwrap(), engineer)
         .unwrap();

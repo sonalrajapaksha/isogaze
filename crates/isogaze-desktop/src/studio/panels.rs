@@ -137,7 +137,7 @@ pub fn properties(
                 .part_of(one)
                 .filter(|_| !matches!(one, Picked::Part(_)))
             {
-                fact(ui, "Part", part_name(&part.name));
+                fact(ui, "Part", &part_name(&part.name));
             }
             measures(ui, model, one);
             for finding in model.findings_of(one) {

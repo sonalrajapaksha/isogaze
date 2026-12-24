@@ -222,6 +222,7 @@ impl StudioState {
             self.design.poll(project);
             self.design.shape_key()
         } else {
+            self.design.look_again();
             drafted
         };
         if let Some(path) = &drafted
