@@ -46,5 +46,13 @@ Each row is a starting pull request or explicitly named PR series. Split a serie
 | **11A** Add customer-controlled remote execution | 09C | B08 on a real endpoint; authz, revocation and reconnect. |
 | **11B** Add connectors, sensitivity studies and extensions | 09C | Conformance suite, VER-03 reports, extension isolation. |
 | **11C** Release P1 | 11A, 11B, 10C | P1 support matrices and P0 regression suite. |
+| **12A** Build the capability registry and audit today's levels | 08D, ADR 0009 | B18 on the existing capabilities; the same level in CLI, desktop and agent. |
+| **12B** Raise solver limits to the granted cores, memory and time | 08D | B03 and B09 at the larger limits; a stopped solve continues. |
+| **12C** Add the general case model | 12A | Both existing templates give byte-identical solver input. |
+| **12D** Add natural frequencies with CalculiX | 12B, 12C | Level 2 with held-out cases and seeded mistakes. |
+| **12E** Add the engine store, native builds, materials, requirements and claims | 12A | One item per PR; B28 for two engines. |
+| **12F** Raise ten capabilities to level 2 and publish the forecast | 12D, 12E | Level evidence, effort for each capability, corrected matrix, first 50 exam problems. |
+
+Phases 13–21 get their packages when the phase before them exits, because the forecast from 12F may change them.
 
 For a merge reversal, revert the smallest change and rerun its required and downstream checks. Keep candidate-specific schema changes readable by the previous version or preserve a snapshot and documented migration recovery path. For an operational rollback use the release and protocol compatibility procedures for that phase.

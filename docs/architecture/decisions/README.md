@@ -10,6 +10,7 @@
 | [ADR 0006. gmsh version and distribution](0006-gmsh-version-and-distribution.md) | Accepted 22 December 2026 from Docker runs on arm64 and emulated amd64 | Phase 07 |
 | [ADR 0007. Drawing with the graphics card](0007-gpu-rendering.md) | Accepted 24 December 2026 from tests and measurements on an Apple M2 | ParaView parity |
 | [ADR 0008. Partitioned execution](0008-partitioned-execution.md) | Accepted for the bounded stdio subset with local process parity | Phase 11 |
+| [ADR 0009. Full engineering platform](0009-full-engineering-platform.md) | Proposed 24 December 2026 at the owner's request; amends ADR 0002 when accepted | Phase 12 |
 
 | Open decision | Evidence needed | Required by |
 | --- | --- | --- |

@@ -7,6 +7,7 @@ Detail specs written before the pivot cite sections of the [archived ParaView-al
 | Area | Specification |
 | --- | --- |
 | Product | [Release scope and workflows](product/scope.md), [Discovery and commercial validation](product/discovery.md), [Phase 02 implementation status](product/phase-02-status.md), [Phase 03 implementation status](product/phase-03-status.md), [Phase 04 closeout](product/phase-04-status.md), [Phase 07 status](product/phase-07-status.md), [Phase 08 status](product/phase-08-status.md) |
+| Full platform (proposed) | [Plan](product/full-platform/README.md), [Capability matrix](product/full-platform/capability-matrix.md), [Leads](product/full-platform/leads.md), [Architecture](product/full-platform/architecture.md), [Physics build-out](product/full-platform/physics.md), [Evidence](product/full-platform/evidence.md) |
 | Agent | [Agent tool interface and permissions](agent/interface.md), [Design proposals](agent/proposals.md), [Design study](agent/design-study.md), [Phase 05 agent evidence](product/phase-05-status.md), [Phase 06 isolation evidence](product/phase-06-status.md) |
 | Verification | [Verification checks and reports](science/verification.md) |
 | Pipeline | [Solver, mesher and case setup connectors](pipeline/connectors.md) |

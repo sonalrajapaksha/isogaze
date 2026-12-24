@@ -16,6 +16,16 @@ Work through the dependency order. Each phase contains bounded changes suitable 
 | [09](09-workstation.md) | Pilot and Workstation 1.0 | 08 | P0 Workstation 1.0 |
 | [10](10-geometry.md) | Geometry bridge and parametric CAD | 09 | Agent loop from a parametric model with stable boundary conditions |
 | [11](11-professional.md) | Customer-controlled clusters, more solvers, extensions | 10 | P1 Professional |
+| [12](12-engine-foundation.md) | Engine and evidence foundation (proposed) | 08, ADR 0009 | Ten capabilities verified and a forecast for the rest |
+| [13](13-geometry-and-meshing.md) | Geometry and meshing (proposed) | 10, 12 | Real CAD files and assemblies mesh without repair |
+| [14](14-structures.md) | Structures (proposed) | 13 | Daily work of a structural analyst, checked by two engines |
+| [15](15-fluids-and-heat.md) | Fluids and heat (proposed) | 13 | Daily work of a flow analyst, validated with experiments |
+| [16](16-results-beyond-paraview.md) | Results beyond ParaView (proposed) | 12 | Recorded ParaView tasks done faster in Isogaze |
+| [17](17-coupled-physics.md) | Coupled physics, motion, impact and electromagnetics (proposed) | 14, 15 | Each remaining physics row verified or bridged |
+| [18](18-own-engines-and-scale.md) | Own engines and scale (proposed) | 11, 14, 15 | Measured speed at equal error, and models beyond one computer |
+| [19](19-design-search.md) | Design search and uncertainty (proposed) | 14, 15 | Verified best designs with honest ranges |
+| [20](20-design-to-manufacture.md) | Drawings, manufacture and release (proposed) | 13, 14 | A part made from the released files and tested |
+| [21](21-assurance-and-ecosystem.md) | Assurance and ecosystem (proposed) | 17–20 | All ten leads measured by outsiders and published |
 
 Phases 00–04 were planned for the earlier post-processing direction and are complete as recorded. [ADR 0002](../docs/architecture/decisions/0002-local-agentic-simulation-platform.md) replaced Phases 05–11. Distributed execution, in-situ coupling and domain packs are in the [Phase 11 backlog](11-professional.md#backlog).
 
@@ -29,4 +39,4 @@ The [pull request sequence](work-packages.md) breaks each phase into mergeable c
 
 Before each phase, record its entrance dependencies and any open decisions affecting that phase. If work is split or reordered, update dependency edges, requirement and benchmark coverage, and the end-to-end exit. Maintain historical result evidence for approved changes. A proposed scope reduction needs product approval and an update to the master, support matrix and gates.
 
-Workstation 1.0 completes the initial commercial product. P1 completes the roadmap. P2 items enter a phase only through a decision record.
+Workstation 1.0 completes the initial commercial product. P1 completes the roadmap. P2 items enter a phase only through a decision record. Phases 12–21 are proposed in [ADR 0009](../docs/architecture/decisions/0009-full-engineering-platform.md). They follow the [full platform plan](../docs/product/full-platform/README.md) and have no calendar until Phase 12 measures the rate of work.
