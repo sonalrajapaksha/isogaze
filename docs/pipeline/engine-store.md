@@ -45,7 +45,7 @@ These are single-engine rebuild results. B28 also requires an independent engine
 
 Set the project pipeline entry's `engine_sha256` to the verified receipt digest. A different digest invalidates the solve stage. A missing or changed installed build is refused. Remove the digest to use the pinned Docker route. For a standalone case, pass `--engine-sha256 <installed-digest>` to `isogaze solve`.
 
-Native execution uses the existing filesystem and process supervisor with a one-core solver grant. The verified program and its runtime files are copied into private read-only runtime staging. Case input is generated into private staging. The supervisor monitors wall time, memory, output size and cancellation. Native checkpoint and resume are unavailable.
+Native execution applies the configured solver grant through the existing filesystem and process supervisor. The grant sets the threading limits of the verified programs and their numerical libraries. Linux also restricts process affinity to the granted core count. On macOS the core grant uses these verified engine and library thread limits. The OpenFOAM connector runs serially. The verified program and its runtime files are copied into private read-only runtime staging. Case input is generated into private staging. The supervisor monitors wall time, memory, output size and cancellation. Native checkpoint and resume are unavailable.
 
 On case-insensitive macOS filesystems, set `TMPDIR` to a case-sensitive build volume before rebuilding OpenFOAM. The source includes headers whose names differ from system headers only by case.
 

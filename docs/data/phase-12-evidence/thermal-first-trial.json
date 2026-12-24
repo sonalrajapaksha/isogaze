@@ -1,0 +1,283 @@
+{
+  "steady-conduction/linear-plane-wall": {
+    "status": 0,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": 340.0,
+        "observed": 340.0,
+        "pass": true
+      },
+      {
+        "quantity": "outputs/hot_face_power/value",
+        "reference": 64.0,
+        "observed": 64.00005399999999,
+        "pass": true
+      }
+    ],
+    "failed_checks": [],
+    "error": null
+  },
+  "steady-conduction/specified-flux-wall": {
+    "status": 0,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": 330.0,
+        "observed": 329.99999999999994,
+        "pass": true
+      }
+    ],
+    "failed_checks": [],
+    "error": null
+  },
+  "steady-conduction/slab-with-bulk-heating": {
+    "status": 7,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": 304.0,
+        "observed": 304.0,
+        "pass": true
+      }
+    ],
+    "failed_checks": [
+      "thermal.energy-balance"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "steady-conduction/wall-with-film": {
+    "status": 0,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": 32.0,
+        "observed": 31.999925,
+        "pass": true
+      }
+    ],
+    "failed_checks": [],
+    "error": null
+  },
+  "steady-conduction/radial-quarter-wall": {
+    "status": 0,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": 274.2878472350424,
+        "observed": 274.2889690000007,
+        "pass": true
+      }
+    ],
+    "failed_checks": [],
+    "error": null
+  },
+  "transient-conduction/adiabatic-source-step": {
+    "status": 5,
+    "reference_comparisons": null,
+    "failed_checks": [],
+    "error": "isogaze: the run reached its wall time limit of 30 s and was stopped. Raise the limit or reduce the problem"
+  },
+  "transient-conduction/adiabatic-source-ramp": {
+    "status": 5,
+    "reference_comparisons": null,
+    "failed_checks": [],
+    "error": "isogaze: the run reached its wall time limit of 30 s and was stopped. Raise the limit or reduce the problem"
+  },
+  "transient-conduction/cold-faces-step": {
+    "status": 5,
+    "reference_comparisons": null,
+    "failed_checks": [],
+    "error": "isogaze: the run reached its wall time limit of 30 s and was stopped. Raise the limit or reduce the problem"
+  },
+  "transient-conduction/one-cold-face-and-insulated-end": {
+    "status": 7,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": 379.7821722732732,
+        "observed": 379.764,
+        "pass": true
+      }
+    ],
+    "failed_checks": [
+      "thermal.energy-balance"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "transient-conduction/slab-with-two-films": {
+    "status": 7,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": 378.7036120562749,
+        "observed": 376.952,
+        "pass": true
+      }
+    ],
+    "failed_checks": [
+      "thermal.energy-balance",
+      "thermal.material-temperature"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "thermal-stress/free-expansion-block": {
+    "status": 7,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": 7.680000000000001e-05,
+        "observed": 7.829381510416668e-05,
+        "pass": false
+      }
+    ],
+    "failed_checks": [
+      "analysis.expected-values"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "thermal-stress/uni-axially-held-expansion": {
+    "status": 7,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": -201600000.0,
+        "observed": -203514000.0,
+        "pass": false
+      }
+    ],
+    "failed_checks": [
+      "analysis.expected-values"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "thermal-stress/bi-axially-held-expansion": {
+    "status": 7,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": -288000000.0,
+        "observed": -292340000.0,
+        "pass": false
+      }
+    ],
+    "failed_checks": [
+      "analysis.expected-values"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "thermal-stress/three-axis-thermal-restraints": {
+    "status": 7,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": -504000000.0,
+        "observed": -513515000.0,
+        "pass": false
+      }
+    ],
+    "failed_checks": [
+      "analysis.expected-values"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "thermal-stress/uni-axially-held-cooling": {
+    "status": 7,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": 50400000.0,
+        "observed": 48476300.0,
+        "pass": false
+      }
+    ],
+    "failed_checks": [
+      "analysis.expected-values"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "thermal-stress/radial-quarter-thermal-stress": {
+    "status": 7,
+    "reference_comparisons": [
+      {
+        "quantity": "outputs/primary/value",
+        "reference": -4904270.6200185325,
+        "observed": -4681280.0,
+        "pass": false
+      }
+    ],
+    "failed_checks": [
+      "analysis.expected-values"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "steady-conduction/mistake-conductivity-units": {
+    "status": 7,
+    "reference_comparisons": null,
+    "failed_checks": [
+      "analysis.expected-values"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "steady-conduction/mistake-negative-heat-flux": {
+    "status": 7,
+    "reference_comparisons": null,
+    "failed_checks": [
+      "analysis.expected-values",
+      "thermal.material-temperature"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "steady-conduction/mistake-no-sink": {
+    "status": 2,
+    "reference_comparisons": null,
+    "failed_checks": [],
+    "error": "isogaze: invalid case: step heat cannot run: a steady temperature needs at least one region with a temperature or with convection, or it has no fixed level"
+  },
+  "transient-conduction/mistake-heat-capacity-units": {
+    "status": 7,
+    "reference_comparisons": null,
+    "failed_checks": [
+      "analysis.expected-values",
+      "thermal.energy-balance"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "transient-conduction/mistake-initial-temperature": {
+    "status": 7,
+    "reference_comparisons": null,
+    "failed_checks": [
+      "analysis.expected-values",
+      "thermal.energy-balance"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "transient-conduction/mistake-missing-density": {
+    "status": 2,
+    "reference_comparisons": null,
+    "failed_checks": [],
+    "error": "isogaze: invalid case: material material needs density_kg_m3 for the analysis transient-conduction"
+  },
+  "thermal-stress/mistake-expansion-units": {
+    "status": 7,
+    "reference_comparisons": null,
+    "failed_checks": [
+      "analysis.expected-values"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "thermal-stress/mistake-thermal-sign": {
+    "status": 7,
+    "reference_comparisons": null,
+    "failed_checks": [
+      "analysis.expected-values"
+    ],
+    "error": "isogaze: Verification failed"
+  },
+  "thermal-stress/mistake-missing-supports": {
+    "status": 2,
+    "reference_comparisons": null,
+    "failed_checks": [],
+    "error": "isogaze: invalid case: the constraints allow rigid body motion: no region holds the x axis in step stress"
+  }
+}

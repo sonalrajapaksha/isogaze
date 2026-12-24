@@ -1,0 +1,8 @@
+{
+  "ram_bytes": 8589934592,
+  "nominal_fixture_bytes": 17609365913,
+  "strict_minimum_fixture_bytes": 17179869185,
+  "safety_remaining_bytes": 8589934592,
+  "available_bytes": 23994687488,
+  "would_preserve_headroom": false
+}
