@@ -140,6 +140,20 @@ Writing a STEP file can change a free-form shape a little. On two of the sample 
 - OpenCASCADE loses the sign of a lower limit. Isogaze writes it as negative. When the file has a lower limit above the nominal size, the limits are left out and listed in `not_read`.
 - Angular dimensions, datums, drawn notes, materials, joints and triangle geometry are not read.
 
+## Time
+
+Each job checks all 357 MB of installed packages before it loads them. This takes about 2 seconds, and loading them takes about 1 second. The rest depends on the file. The table shows the time for the fault checks and the document, without this fixed part, on an 8 GB laptop with other work running. Times differ by a factor of up to two between runs.
+
+| File of the visible set | Faces | Before | Now |
+| --- | --- | --- | --- |
+| Assembly 036 | 593 | At least 51 s | 9 s |
+| Assembly 035 | 3,672 | 50 s | 13 s |
+| Part 162 | 249 | 2.4 s | 1.3 s |
+
+The earlier versions ran the exact self-intersection test on every face and built the map of edges and faces twice. The documents of five files were compared before and after the second change and are the same byte for byte. The first change finds less than the exact test did, as described under [limits](#limits).
+
+An accepted change measures the whole body again. Assembly 035 has 212 slivers, and accepting all of them takes longer than the 30 seconds of the corpus test.
+
 ## Evidence
 
 `cargo test -p isogaze-pipeline --lib cad::` runs the service on the files in [fixtures/phase13/geometry](../../fixtures/phase13/geometry). The files are made by `python3 tools/generate_phase13_geometry.py`.
