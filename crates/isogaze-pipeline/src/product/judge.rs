@@ -1,5 +1,5 @@
 use super::{ProductError, ProductModel, Requirement};
-use crate::{ResultCurrency, capability::Capability};
+use crate::{ResultCurrency, capability::RegisteredCapability};
 use isogaze_core::project::sha256_bytes;
 use isogaze_verify::{CapabilityEvidence, CapabilityUse, Level, Verdict, VerificationReport};
 use schemars::JsonSchema;
@@ -38,8 +38,8 @@ pub(crate) struct ResultFacts<'a> {
 pub(crate) fn stored_evidence(
     used: &CapabilityUse,
 ) -> Result<&'static CapabilityEvidence, ProductError> {
-    Capability::find(&used.capability)
-        .map(Capability::evidence)
+    RegisteredCapability::find(&used.capability)
+        .map(RegisteredCapability::evidence)
         .map_err(|error| ProductError::ClaimRefused(vec![error.to_string()]))
 }
 

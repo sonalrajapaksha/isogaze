@@ -1,4 +1,4 @@
-use super::Capability;
+use super::RegisteredCapability;
 use crate::{
     CaseDocument, Docker, MeshJob, PreparedCase, Solution, SolveError, SolveLimits, Solver,
     WallTime,
@@ -92,7 +92,7 @@ pub(crate) fn case_sha256(directory: &Path) -> io::Result<String> {
 }
 
 pub fn run_capability(
-    capability: &Capability,
+    capability: &RegisteredCapability,
     cases: &Path,
     only: Option<&str>,
     docker: &Docker,
@@ -135,7 +135,7 @@ pub fn run_capability(
 }
 
 struct Runner<'a> {
-    capability: &'a Capability,
+    capability: &'a RegisteredCapability,
     docker: &'a Docker,
     token: &'a CancellationToken,
 }

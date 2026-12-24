@@ -20,7 +20,7 @@ pub const EVIDENCE_FILE: &str = "evidence.json";
 pub const CASES_DIRECTORY: &str = "fixtures/capabilities";
 
 #[derive(Debug, Clone, Copy)]
-pub struct Capability {
+pub struct RegisteredCapability {
     pub id: &'static str,
     pub title: &'static str,
     pub solver: Solver,
@@ -28,10 +28,10 @@ pub struct Capability {
 }
 
 macro_rules! capabilities {
-    ($($id:literal, $title:literal, $solver:ident;)*) => {
-        pub const CAPABILITIES: &[Capability] = &[$(Capability {
-            id: $id,
-            title: $title,
+    ($($name:ident, $id:literal, $solver:ident;)*) => {
+        pub const CAPABILITIES: &[RegisteredCapability] = &[$(RegisteredCapability {
+            id: isogaze_verify::Capability::$name.id(),
+            title: isogaze_verify::Capability::$name.title(),
             solver: Solver::$solver,
             evidence: include_str!(concat!(
                 "../../../../fixtures/capabilities/", $id, "/evidence.json"
@@ -41,21 +41,21 @@ macro_rules! capabilities {
 }
 
 capabilities! {
-    "linear-static-solid", "Linear static stress in one part", Calculix;
-    "natural-frequencies", "Natural frequencies and mode shapes", Calculix;
-    "linear-buckling", "Linear buckling", Calculix;
-    "harmonic-response", "Harmonic response", Calculix;
-    "large-displacement", "Large displacement and rotation", Calculix;
-    "metal-plasticity", "Metal plasticity", Calculix;
-    "steady-conduction", "Steady heat conduction", Calculix;
-    "transient-conduction", "Transient heat conduction", Calculix;
-    "thermal-stress", "Thermal stress", Calculix;
-    "laminar-duct-flow", "Laminar flow in one duct", OpenFoam;
-    "laminar-flow-general", "Laminar flow with several inlets and outlets", OpenFoam;
-    "natural-convection", "Natural convection", OpenFoam;
+    LinearStaticSolid, "linear-static-solid", Calculix;
+    NaturalFrequencies, "natural-frequencies", Calculix;
+    LinearBuckling, "linear-buckling", Calculix;
+    HarmonicResponse, "harmonic-response", Calculix;
+    LargeDisplacement, "large-displacement", Calculix;
+    MetalPlasticity, "metal-plasticity", Calculix;
+    SteadyConduction, "steady-conduction", Calculix;
+    TransientConduction, "transient-conduction", Calculix;
+    ThermalStress, "thermal-stress", Calculix;
+    LaminarDuctFlow, "laminar-duct-flow", OpenFoam;
+    LaminarFlowGeneral, "laminar-flow-general", OpenFoam;
+    NaturalConvection, "natural-convection", OpenFoam;
 }
 
-impl Capability {
+impl RegisteredCapability {
     pub fn find(id: &str) -> Result<&'static Self, SolveError> {
         CAPABILITIES
             .iter()
@@ -187,7 +187,7 @@ impl ResultStanding {
                 unknown("the report does not record which capability made the result".into()),
             );
         };
-        let assessment = match Capability::find(&used.capability) {
+        let assessment = match RegisteredCapability::find(&used.capability) {
             Ok(capability) => capability.evidence().assess_use(used),
             Err(error) => unknown(error.to_string()),
         };

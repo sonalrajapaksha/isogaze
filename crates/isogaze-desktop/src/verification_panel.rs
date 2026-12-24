@@ -817,6 +817,7 @@ pub fn result_kind_label(kind: ResultKind) -> &'static str {
     match kind {
         ResultKind::SimpleFoamLaminarDuct => "OpenFOAM Laminar Duct",
         ResultKind::CalculixLinearCantilever => "CalculiX Linear Cantilever",
+        ResultKind::Analysis(capability) => capability.title(),
     }
 }
 

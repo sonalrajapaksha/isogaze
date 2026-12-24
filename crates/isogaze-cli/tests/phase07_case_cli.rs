@@ -110,3 +110,42 @@ fn case_write_accepts_version_one_without_a_mesh() {
             .contains("C3D8I")
     );
 }
+
+#[test]
+fn case_convert_writes_a_version_three_case_with_the_same_solver_input() {
+    let root = Scratch::new("convert");
+    let at = |name: &str| root.path().join(name);
+    let original =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase06/cantilever.json");
+    let (case, mesh) = (at("case.json"), at("mesh.json"));
+    let convert = |options: &[&Path]| {
+        let mut args: Vec<&Path> = vec!["case".as_ref(), "convert".as_ref(), &original];
+        args.extend(options);
+        isogaze(&args)
+    };
+
+    let (code, _, message) = convert(&["--out".as_ref(), &case]);
+    assert_eq!(code, 2);
+    assert!(message.contains("--mesh-out"), "{message}");
+    assert!(!case.exists());
+
+    let both: [&Path; 4] = ["--out".as_ref(), &case, "--mesh-out".as_ref(), &mesh];
+    let (code, summary, message) = convert(&both);
+    assert_eq!(code, 0, "{message}");
+    assert!(summary.contains("linear-static-solid"), "{summary}");
+    assert_eq!(convert(&both).0, 5);
+
+    let (old, new) = (at("old"), at("new"));
+    let write = |args: &[&Path]| {
+        let mut all: Vec<&Path> = vec!["case".as_ref(), "write".as_ref()];
+        all.extend(args);
+        let (code, _, message) = isogaze(&all);
+        assert_eq!(code, 0, "{message}");
+    };
+    write(&[&original, "--out".as_ref(), &old]);
+    write(&[&case, "--mesh".as_ref(), &mesh, "--out".as_ref(), &new]);
+    assert_eq!(
+        fs::read(old.join("beam.inp")).unwrap(),
+        fs::read(new.join("beam.inp")).unwrap()
+    );
+}

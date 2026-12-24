@@ -1,0 +1,87 @@
+mod shared;
+pub mod statics;
+
+pub use shared::{
+    ExpectedValue, expected_values, finite_element_mesh, finite_volume_mesh, solver_finished,
+};
+
+use crate::{
+    Capability, CheckOutcome, Coverage, ReportCheck, ReportError, ResultIdentity, ResultKind,
+    SolverProvenance, Verdict, VerificationReport,
+};
+use serde::Serialize;
+
+const SHARED_CHECKS: [&str; 3] = [
+    "analysis.solver-finished",
+    "analysis.mesh-quality",
+    "analysis.expected-values",
+];
+
+impl Capability {
+    pub const fn own_checks(self) -> &'static [&'static str] {
+        match self {
+            Self::LinearStaticSolid => &["statics.force-balance", "statics.small-displacement"],
+            _ => &[],
+        }
+    }
+
+    pub fn required_checks(self) -> impl Iterator<Item = &'static str> {
+        SHARED_CHECKS
+            .into_iter()
+            .chain(self.own_checks().iter().copied())
+    }
+}
+
+impl ReportCheck {
+    pub fn new(
+        id: &'static str,
+        version: u32,
+        method: &'static str,
+        thresholds: impl Serialize,
+        outcome: CheckOutcome,
+    ) -> Result<Self, ReportError> {
+        Ok(Self {
+            id: id.into(),
+            version,
+            method: method.into(),
+            thresholds: serde_json::to_value(thresholds)?,
+            outcome,
+        })
+    }
+}
+
+impl VerificationReport {
+    pub fn of_analysis(
+        capability: Capability,
+        result: ResultIdentity,
+        provenance: SolverProvenance,
+        checks: Vec<ReportCheck>,
+        limitations: Vec<String>,
+    ) -> Result<Self, ReportError> {
+        crate::report::require_identity(&result, &provenance)?;
+        let coverage = Coverage {
+            not_applicable_checks: checks
+                .iter()
+                .filter(|check| check.outcome.verdict == Verdict::NotApplicable)
+                .map(|check| check.id.clone())
+                .collect(),
+            limitations: std::iter::once(crate::report::SCOPE_OF_CHECKS.into())
+                .chain(limitations)
+                .collect(),
+        };
+        let report = Self {
+            schema_version: crate::report::REPORT_VERSION,
+            kind: ResultKind::Analysis(capability),
+            result,
+            provenance,
+            verdict: crate::report::worst(&checks),
+            checks,
+            coverage,
+            plots: Vec::new(),
+            mesh_quality_override: None,
+            capability: None,
+        };
+        report.validate()?;
+        Ok(report)
+    }
+}

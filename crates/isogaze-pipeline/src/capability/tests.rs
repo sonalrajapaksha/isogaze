@@ -284,3 +284,15 @@ fn the_stored_evidence_belongs_to_the_case_files() {
         }
     }
 }
+
+#[test]
+fn the_registry_holds_every_capability_once() {
+    let mut registered: Vec<_> = CAPABILITIES.iter().map(|known| known.id).collect();
+    let mut all: Vec<_> = isogaze_verify::Capability::ALL
+        .iter()
+        .map(|capability| capability.id())
+        .collect();
+    registered.sort_unstable();
+    all.sort_unstable();
+    assert_eq!(registered, all);
+}

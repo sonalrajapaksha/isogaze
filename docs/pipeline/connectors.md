@@ -33,7 +33,7 @@ The [solver ADR](../architecture/decisions/0005-solver-versions-and-distribution
 
 ## Case document
 
-A case document is JSON of at most 16 KiB. Its `version` selects the format. Version 1 builds its own structured mesh. Version 2 attaches materials and conditions to the named regions of an exported mesh.
+A case document is JSON of at most 1 MiB. Its `version` selects the format. Version 1 builds its own structured mesh. Version 2 attaches materials and conditions to the named regions of an exported mesh. Version 3 is the [general case model](case-model.md), which every new analysis uses. `isogaze case convert` turns version 1 and 2 into version 3 without a change of the solver input.
 
 ### Version 1
 
@@ -225,7 +225,7 @@ OpenFOAM exports go to `constant/polyMesh` with one patch per boundary region an
 
 ### Limits
 
-A request is limited to 16 KiB, a STEP file to 16 MiB, a `.geo` file to 1 MiB and a request to 64 regions. The run has the same memory, staging and network policy as a solver. Hybrid meshes, boundary layers and local size control are not supported.
+A request is limited to 1 MiB, a STEP file to 16 MiB, a `.geo` file to 1 MiB and a request to 4,096 regions. The run has the same memory, staging and network policy as a solver. Hybrid meshes, boundary layers and local size control are not supported.
 
 ## Pipeline stages
 

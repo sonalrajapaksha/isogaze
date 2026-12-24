@@ -1,16 +1,20 @@
 mod agent_journal;
 mod beam_accuracy;
 mod boundary_flow;
+mod built_mesh;
 mod calculix;
 mod capability;
 mod case;
+mod connector;
 mod docker;
 pub mod durability;
 mod engineer_override;
 #[cfg(test)]
 mod equilibrium_tests;
+mod faces;
 mod flow;
 mod flow_accuracy;
+mod general_evidence;
 mod geometry;
 mod gmsh;
 mod interior_drop;
@@ -30,6 +34,8 @@ mod quality;
 mod result_fields;
 mod section;
 mod solid;
+mod solid_analysis;
+mod solid_mesh;
 mod solution;
 mod solved_dataset;
 mod stage_inspect;
@@ -42,6 +48,9 @@ mod verification;
 mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
+pub use built_mesh::{
+    Block, BlockFace, BuiltMesh, CylinderSector, HexahedronOrder, Layer, PipeWedge, SectorFace,
+};
 pub use capability::*;
 pub use case::*;
 pub use docker::{Docker, RecoveredStaging};
@@ -51,6 +60,7 @@ pub use durability::{
     safe_open_pipeline_project,
 };
 pub use engineer_override::OverrideStore;
+pub use general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue, StaticEvidence};
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
@@ -128,6 +138,12 @@ pub enum SolveError {
     Failed(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl From<isogaze_verify::ReportError> for SolveError {
+    fn from(error: isogaze_verify::ReportError) -> Self {
+        Self::Failed(error.to_string())
+    }
 }
 
 impl From<CaseError> for SolveError {
@@ -386,6 +402,7 @@ pub enum Evidence {
         root_stress_pa: f64,
         root_reaction_n: [f64; 3],
     },
+    General(GeneralEvidence),
 }
 
 fn publish_directory(

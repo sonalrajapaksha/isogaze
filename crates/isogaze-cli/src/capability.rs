@@ -1,8 +1,9 @@
 use crate::{CliError, EXIT_VERIFICATION_FAILED, USAGE, product_budgets};
 use isogaze_core::{graph::CancellationToken, resources::Resources};
 use isogaze_pipeline::{
-    CAPABILITIES, CASES_DIRECTORY, Capability, DISK_BYTES, Docker, EVIDENCE_FILE, MEMORY_BYTES,
-    ResultStanding, read_present_evidence, record_evidence, registry, run_capability,
+    CAPABILITIES, CASES_DIRECTORY, DISK_BYTES, Docker, EVIDENCE_FILE, MEMORY_BYTES,
+    RegisteredCapability, ResultStanding, read_present_evidence, record_evidence, registry,
+    run_capability,
 };
 use isogaze_verify::CaseEvidence;
 use serde_json::json;
@@ -24,7 +25,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             print(&json!({"capabilities": standings}))
         }
         ["show", id] => {
-            let capability = Capability::find(id).map_err(CliError::from_case)?;
+            let capability = RegisteredCapability::find(id).map_err(CliError::from_case)?;
             let evidence = capability.evidence();
             print(&json!({
                 "capability": capability.standing(evidence),
@@ -48,7 +49,7 @@ fn print(value: &serde_json::Value) -> Result<(), CliError> {
 }
 
 fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
-    let capability = Capability::find(id).map_err(CliError::from_case)?;
+    let capability = RegisteredCapability::find(id).map_err(CliError::from_case)?;
     let (mut cases, mut record, mut only) = (None, None, None);
     for option in options.chunks(2) {
         match option {

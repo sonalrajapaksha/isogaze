@@ -64,7 +64,7 @@ Rules:
 - Units are part of each value. Conversion happens once, at the edge.
 - An engine declares which parts of the model it supports. A case outside that set is refused before anything starts, with the reason and the routes that could run it.
 - Nothing is dropped silently. If a connector approximates something, such as a rigid bolt head, the approximation becomes an assumption in the product model.
-- Size limits follow the machine. The 16 KiB mesh request and the 64 regions of today cannot describe an assembly.
+- Size limits follow the machine. Phase 12 raised the mesh request from 16 KiB to 1 MiB and from 64 to 4,096 regions.
 
 ### Bringing existing work in
 

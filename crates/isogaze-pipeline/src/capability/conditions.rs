@@ -1,5 +1,5 @@
 use crate::{
-    PreparedCase, Provenance,
+    CaseDocument, PreparedCase, Provenance,
     capability::engine,
     flow::{FlowMesh, FlowSetup},
     flow_accuracy,
@@ -8,21 +8,25 @@ use crate::{
     verification::declared_volume_flow,
 };
 use isogaze_verify::{
-    CapabilityUse, Conditions, Covered, FlowElement, FlowPattern, Parameter, ReferenceBeam,
+    Capability, CapabilityUse, Conditions, Covered, FlowElement, FlowPattern, Parameter,
+    ReferenceBeam,
 };
 
 impl PreparedCase {
     pub(crate) fn capability_id(&self) -> &'static str {
-        match &self.setup {
-            Setup::Flow(_) => "laminar-duct-flow",
-            Setup::Solid(_) => "linear-static-solid",
+        match (&self.document, &self.setup) {
+            (CaseDocument::General(case), _) => case.capability(),
+            (_, Setup::Flow(_)) => Capability::LaminarDuctFlow,
+            (_, Setup::Solid(_) | Setup::General(_)) => Capability::LinearStaticSolid,
         }
+        .id()
     }
 
     pub(crate) fn conditions(&self) -> Conditions {
         match &self.setup {
             Setup::Flow(flow) => flow_conditions(flow),
             Setup::Solid(solid) => solid_conditions(solid),
+            Setup::General(connector) => connector.conditions(),
         }
     }
 
@@ -146,6 +150,7 @@ fn flow_conditions(flow: &FlowSetup) -> Conditions {
 fn solid_conditions(solid: &SolidSetup) -> Conditions {
     let mesh = match solid.elements {
         Elements::Hexahedra(_) => "linear hexahedra",
+        Elements::QuadraticHexahedra(_) => "quadratic hexahedra",
         Elements::QuadraticTetrahedra(_) => "quadratic tetrahedra",
     };
     let shape = |beam: &ReferenceBeam| {

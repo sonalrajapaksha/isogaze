@@ -528,10 +528,9 @@ pub(crate) fn verify_signature_inputs(
     case: &CaseDocument,
     admitted: &AdmittedCase,
 ) -> Result<Vec<Vec<u8>>, SolveError> {
-    let thresholds = verification::thresholds(admitted.case());
     Ok(vec![
         json(case)?,
-        json(&thresholds)?,
+        verification::limits(admitted.case())?,
         json(&admitted.mesh_quality_override())?,
     ])
 }

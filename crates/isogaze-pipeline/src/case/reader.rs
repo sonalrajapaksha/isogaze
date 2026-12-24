@@ -1,11 +1,11 @@
 use super::CaseError;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 #[derive(Debug, Clone)]
 pub(super) enum Node {
     Null,
-    Bool,
+    Bool(bool),
     Number(f64),
     Text(String),
     List(Vec<Node>),
@@ -26,8 +26,8 @@ impl<'de> Deserialize<'de> for Node {
                 Ok(Node::Null)
             }
 
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Node, E> {
-                Ok(Node::Bool)
+            fn visit_bool<E: de::Error>(self, value: bool) -> Result<Node, E> {
+                Ok(Node::Bool(value))
             }
 
             fn visit_i64<E: de::Error>(self, value: i64) -> Result<Node, E> {
@@ -110,15 +110,11 @@ impl Value {
             entries,
             requested: Vec::new(),
         };
-        for (index, (name, _)) in fields.entries.iter().enumerate() {
-            if fields.entries[..index]
-                .iter()
-                .any(|(other, _)| other == name)
-            {
-                return Err(CaseError::DuplicateField {
-                    field: fields.join(name),
-                });
-            }
+        let mut seen = BTreeSet::new();
+        if let Some((name, _)) = fields.entries.iter().find(|(name, _)| !seen.insert(name)) {
+            return Err(CaseError::DuplicateField {
+                field: fields.join(name),
+            });
         }
         Ok(fields)
     }
@@ -135,6 +131,17 @@ impl Value {
                 node,
             })
             .collect())
+    }
+
+    pub(super) fn is_null(&self) -> bool {
+        matches!(self.node, Node::Null)
+    }
+
+    pub(super) fn flag(self) -> Result<bool, CaseError> {
+        match self.node {
+            Node::Bool(flag) => Ok(flag),
+            _ => Err(self.wrong_type("true or false")),
+        }
     }
 
     pub(super) fn text(self) -> Result<String, CaseError> {
@@ -267,7 +274,10 @@ impl Fields {
     }
 }
 
-const UNIT_SUFFIXES: [&str; 6] = ["_kg_m3", "_m2_s", "_m_s", "_pa", "_m", "_n"];
+const UNIT_SUFFIXES: [&str; 17] = [
+    "_kg_m3", "_m2_s", "_m_s2", "_m_s", "_w_m2_k", "_w_m_k", "_j_kg_k", "_per_k", "_w_m2", "_w_m3",
+    "_hz", "_pa", "_m", "_n", "_k", "_s", "_w",
+];
 
 fn shares_quantity(found: &str, known: &str) -> bool {
     UNIT_SUFFIXES
