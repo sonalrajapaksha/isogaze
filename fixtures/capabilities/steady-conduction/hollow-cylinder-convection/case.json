@@ -1,0 +1,81 @@
+{
+  "version": 3,
+  "intent": "Find radial heat rate and outer surface temperature of a 90-degree hollow ceramic cylinder sector with outer convection.",
+  "materials": [
+    {
+      "name": "ceramic",
+      "thermal": {
+        "conductivity_w_m_k": 2.5
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "pipe",
+      "regions": [
+        "body"
+      ],
+      "material": "ceramic"
+    }
+  ],
+  "steps": [
+    {
+      "name": "conduction",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "inner",
+          "condition": "temperature",
+          "temperature_k": 500.0
+        },
+        {
+          "region": "outer",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 25.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "sym1",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "sym2",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "bot",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "top",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "sector_heat_rate",
+      "quantity": "heat_flow",
+      "region": "inner",
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": 66.564417,
+        "relative_tolerance": 0.015,
+        "source": "Exact cylindrical conduction with Robin BC"
+      }
+    },
+    {
+      "name": "outer_surface_temperature",
+      "quantity": "temperature",
+      "region": "outer",
+      "statistic": "mean",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 441.25408,
+        "relative_tolerance": 0.01,
+        "source": "Exact cylindrical conduction with Robin BC"
+      }
+    }
+  ]
+}

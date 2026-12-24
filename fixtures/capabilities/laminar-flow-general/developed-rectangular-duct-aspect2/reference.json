@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/pressure-loss/value",
+    "unit": "Pa",
+    "set": "known",
+    "value": 0.41979751594341896,
+    "relative_tolerance": 0.03,
+    "source": "Exact no-slip rectangular Poiseuille solution from the separation-of-variables series."
+  }
+]

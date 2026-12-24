@@ -28,7 +28,7 @@ Refine mesh across three structured levels ($h_0, h_0/2, h_0/4$) with boundary-l
 | `tall-vertical-slot-air-conduction-regime` | Tall vertical slot ($H/W=20$) | Air ($\text{Pr}=0.71$) | SI (m, K, s) | Peak buoyancy velocity, $\text{Nu}_W$ |
 | `de-vahl-davis-cavity-ra1e3` | Square cavity ($\text{Ra}=10^3$) | Air ($\text{Pr}=0.71$) | SI (m, K, s) | $\overline{\text{Nu}}$, $u_{\max}^*$, $v_{\max}^*$ |
 | `de-vahl-davis-cavity-ra1e4` | Square cavity ($\text{Ra}=10^4$) | Air ($\text{Pr}=0.71$) | SI (m, K, s) | $\overline{\text{Nu}}$, $u_{\max}^*$, $v_{\max}^*$ |
-| `vertical-isothermal-plate-water-similarity` | Vertical plate ($\text{Ra}_L=10^6$) | Water ($\text{Pr}=7.0$) | mm, K, s | Average $\overline{\text{Nu}}_L$, $-\theta'(0)$ |
+| `square-cavity-water-ra1e4` | Square cavity ($\text{Ra}=10^4$) | Water ($\text{Pr}=7.0$) | SI (m, K, s) | Average $\overline{\text{Nu}}$, hot wall heat flux |
 | `tall-vertical-slot-water-pr7` | Tall vertical slot ($H/W=20$) | Water ($\text{Pr}=7.0$) | US customary -> SI | Peak velocity, wall shear stress |
 
 ## Declared kind

@@ -1,0 +1,154 @@
+{
+  "version": 3,
+  "intent": "Find peak axial stress and residual plastic strain after uniaxial loading and unloading of Structural steel.",
+  "materials": [
+    {
+      "name": "metal",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 250000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 350000000.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "metal"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.1,
+        "smallest": 0.001,
+        "largest": 0.25,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "end_a",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "end_b",
+          "condition": "displacement",
+          "displacement_m": [
+            0.002,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unload",
+      "after": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.2,
+        "smallest": 0.01,
+        "largest": 0.5,
+        "limit": 50
+      },
+      "conditions": [
+        {
+          "region": "end_a",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "end_b",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "peak_axial_stress",
+      "step": "load",
+      "quantity": "stress",
+      "point_m": [
+        0.1,
+        0.01,
+        0.01
+      ],
+      "component": "xx",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 267326732.6733,
+        "relative_tolerance": 0.005,
+        "source": "Exact 1D J2 plasticity"
+      }
+    },
+    {
+      "name": "residual_plastic_strain",
+      "step": "unload",
+      "quantity": "plastic_strain",
+      "point_m": [
+        0.1,
+        0.01,
+        0.01
+      ],
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 0.008663366,
+        "relative_tolerance": 0.005,
+        "source": "Exact 1D J2 plasticity"
+      }
+    }
+  ]
+}

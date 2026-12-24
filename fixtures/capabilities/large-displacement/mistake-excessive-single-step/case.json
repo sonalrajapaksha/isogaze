@@ -1,0 +1,65 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: single-increment limit=1 fails nonlinear convergence on strongly nonlinear elastica.",
+  "materials": [
+    {
+      "name": "al",
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "al"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "large",
+      "increments": {
+        "first": 1.0,
+        "smallest": 0.5,
+        "largest": 1.0,
+        "limit": 1
+      },
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            27.9045
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_vertical_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.02
+    }
+  ]
+}

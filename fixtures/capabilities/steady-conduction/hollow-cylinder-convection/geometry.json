@@ -1,0 +1,19 @@
+{
+  "capability": "steady-conduction",
+  "shape": "hollow_cylinder",
+  "dimensions": {
+    "inner_radius_m": 0.03,
+    "outer_radius_m": 0.06,
+    "length_m": 0.2,
+    "angle_deg": 90.0
+  },
+  "material": {
+    "name": "Alumina ceramic",
+    "conductivity_w_mk": 2.5
+  },
+  "kind": {
+    "equations": "linear-steady-heat-conduction",
+    "step_type": "heat-transfer-steady",
+    "element_family": "DC3D20"
+  }
+}

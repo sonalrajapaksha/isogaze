@@ -1,0 +1,103 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: severely under-iterated natural convection cavity fails residuals.",
+  "materials": [
+    {
+      "name": "air",
+      "density_kg_m3": 1.2,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.56e-05,
+        "prandtl_number": 0.71,
+        "volume_expansion_per_k": 0.00333
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "fluid",
+      "regions": [
+        "fluid"
+      ],
+      "material": "air"
+    }
+  ],
+  "steps": [
+    {
+      "name": "convection",
+      "analysis": "natural_convection",
+      "gravity_m_s2": [
+        0.0,
+        -9.81,
+        0.0
+      ],
+      "reference_temperature_k": 300.0,
+      "conditions": [
+        {
+          "region": "hot",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "hot",
+          "condition": "temperature",
+          "temperature_k": 305.0
+        },
+        {
+          "region": "cold",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "cold",
+          "condition": "temperature",
+          "temperature_k": 295.0
+        },
+        {
+          "region": "bottom",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "bottom",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "top",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "top",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "front_back",
+          "condition": "slip_wall"
+        },
+        {
+          "region": "front_back",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "mean_nusselt_number",
+      "quantity": "nusselt_number",
+      "region": "hot",
+      "length_m": 0.04,
+      "temperature_difference_k": 10.0,
+      "relative_accuracy": 0.025,
+      "expected": {
+        "value": 2.243,
+        "relative_tolerance": 0.025,
+        "source": "de Vahl Davis"
+      }
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 5,
+      "non_orthogonal_correctors": 0,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}

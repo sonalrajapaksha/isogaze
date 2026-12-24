@@ -1,0 +1,4 @@
+{
+  "mistake": "Flow at Re = 50000 requested with laminar-flow-general solver outside declared laminar range.",
+  "flagged_by": "refusal"
+}

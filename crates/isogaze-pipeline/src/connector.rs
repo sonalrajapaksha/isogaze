@@ -86,8 +86,14 @@ pub(crate) fn connect(
             match case.capability() {
                 Capability::LaminarFlowGeneral => {
                     let flow = case.as_duct_flow()?;
-                    let setup = FlowSetup::external(&flow, mesh, &mut budget)?;
-                    Ok((Setup::Flow(setup), sha256))
+                    let connector =
+                        crate::general_flow::GeneralFlow::new(case, flow, mesh, &mut budget)?;
+                    Ok((Setup::General(Arc::new(connector)), sha256))
+                }
+                Capability::NaturalConvection => {
+                    let connector =
+                        crate::natural_convection::NaturalConvection::new(case, mesh, &mut budget)?;
+                    Ok((Setup::General(Arc::new(connector)), sha256))
                 }
                 other => Err(without_connector(other)),
             }

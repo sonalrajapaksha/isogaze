@@ -1,4 +1,4 @@
 {
-  "mistake": "Follower force applied instead of dead vertical tip load on elastica cantilever.",
-  "flagged_by": "fea.boundary-consistency"
+  "mistake": "Mixed small and large displacement steps in one case must be refused.",
+  "flagged_by": "refusal"
 }

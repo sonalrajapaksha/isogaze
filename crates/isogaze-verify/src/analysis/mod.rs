@@ -1,3 +1,4 @@
+pub mod flow;
 mod shared;
 pub mod statics;
 pub mod thermal;
@@ -41,6 +42,13 @@ impl Capability {
                 "thermal.radiation-screen",
                 "thermal.material-temperature",
                 "thermal.mechanical-balance",
+            ],
+            Self::LaminarFlowGeneral => {
+                &["analysis.flow-mass-balance", "analysis.flow-convergence"]
+            }
+            Self::NaturalConvection => &[
+                "analysis.convection-heat-balance",
+                "analysis.convection-convergence",
             ],
             _ => &[],
         }

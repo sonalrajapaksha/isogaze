@@ -1,0 +1,118 @@
+{
+  "version": 3,
+  "intent": "Find top-surface biaxial thermal stress in a rotation-constrained copper plate with linear through-thickness temperature gradient.",
+  "materials": [
+    {
+      "name": "copper",
+      "elastic": {
+        "young_modulus_pa": 117000000000.0,
+        "poisson_ratio": 0.34
+      },
+      "thermal": {
+        "conductivity_w_m_k": 385.0
+      },
+      "expansion": {
+        "coefficient_per_k": 1.65e-05,
+        "stress_free_temperature_k": 293.15
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "body"
+      ],
+      "material": "copper"
+    }
+  ],
+  "steps": [
+    {
+      "name": "heat",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "bot",
+          "condition": "temperature",
+          "temperature_k": 263.15
+        },
+        {
+          "region": "top",
+          "condition": "temperature",
+          "temperature_k": 323.15
+        },
+        {
+          "region": "x0",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "x1",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "y0",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "y1",
+          "condition": "adiabatic"
+        }
+      ]
+    },
+    {
+      "name": "stress",
+      "after": "heat",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x0",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y0",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "bot",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "top_surface_biaxial_stress",
+      "step": "stress",
+      "quantity": "stress",
+      "point_m": [
+        0.07619999999999999,
+        0.07619999999999999,
+        0.00635
+      ],
+      "component": "xx",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": -87750000.0,
+        "relative_tolerance": 0.01,
+        "source": "Exact thermoelastic clamped plate"
+      }
+    }
+  ]
+}

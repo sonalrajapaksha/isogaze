@@ -9,6 +9,7 @@ mod checkpoint_calculix;
 mod connector;
 mod docker;
 pub mod durability;
+mod engine_store;
 mod engineer_override;
 #[cfg(test)]
 mod equilibrium_tests;
@@ -16,13 +17,17 @@ mod faces;
 mod flow;
 mod flow_accuracy;
 mod general_evidence;
+mod general_flow;
 mod geometry;
 mod gmsh;
 mod interior_drop;
+pub mod materials;
 mod mesh;
 mod mesh_budget;
 mod mesh_export;
 mod mesh_quality;
+mod native_engine;
+mod natural_convection;
 mod openfoam;
 mod pipeline;
 mod polymesh;
@@ -61,6 +66,7 @@ pub use durability::{
     PipelineSafeOpenReport, recover_pipeline_project, relink_pipeline_input,
     safe_open_pipeline_project,
 };
+pub use engine_store::EngineDigest;
 pub use engineer_override::OverrideStore;
 pub use general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue, StaticEvidence};
 pub use gmsh::{
@@ -395,7 +401,7 @@ impl ProgressParser {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Patch {
     pub name: String,
     pub faces: u64,

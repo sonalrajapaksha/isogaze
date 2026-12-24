@@ -1,0 +1,74 @@
+{
+  "version": 3,
+  "intent": "Find pressure drop and volume flow rate of hydraulic oil in a laminar planar Poiseuille channel.",
+  "materials": [
+    {
+      "name": "oil",
+      "density_kg_m3": 870.0,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 4.597701149425287e-05
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "fluid",
+      "regions": [
+        "fluid"
+      ],
+      "material": "oil"
+    }
+  ],
+  "steps": [
+    {
+      "name": "flow",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inlet",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.25,
+          "profile": "uniform"
+        },
+        {
+          "region": "outlet",
+          "condition": "pressure_outlet",
+          "gauge_pressure_pa": 0.0
+        },
+        {
+          "region": "walls",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "sides",
+          "condition": "slip_wall"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "pressure_drop",
+      "quantity": "pressure_drop",
+      "from": "inlet",
+      "to": "outlet",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 240.0,
+        "relative_tolerance": 0.02,
+        "source": "Exact planar Poiseuille"
+      }
+    },
+    {
+      "name": "volume_flow",
+      "quantity": "volume_flow",
+      "region": "outlet",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 2.5e-05,
+        "relative_tolerance": 0.01,
+        "source": "Exact planar Poiseuille"
+      }
+    }
+  ]
+}
