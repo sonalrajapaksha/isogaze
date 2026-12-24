@@ -26,7 +26,7 @@ A face number is only an index into the recorded shape. The number of a face in 
 
 1. A face with the same place, shape and size is the same face.
 2. A face on the same surface was cut, extended, split or joined. The same surface means the same plane, axis or centre.
-3. A face with the same shape and size at another place was moved. Several equal faces must move together, or each by less than a quarter of their distance.
+3. A face with the same shape and size at another place was moved. Several equal faces must move together, or each by less than a quarter of their distance. A round face counts as moved only if no other round face of the same direction is unexplained or closer to the new place.
 4. A flat face that changed both its size and its place is found by its neighbours. At least three quarters of them, and at least three, must agree. Two are enough for an outer face of the part.
 
 The kind of surface, the direction, and whether it is a hole or a shaft must always agree. Two pieces of evidence that point to different faces make the region ambiguous.
@@ -52,7 +52,7 @@ Add `regions` to the `pipeline` entry of the project:
 "regions": {"record": "regions.json", "geometry": "geometry.json", "origins": "origins.json"}
 ```
 
-`geometry` is the geometry document of the CAD file that the mesh request names. Its checksum must match that file. In the mesh request, select a recorded region by its name:
+`geometry` is the geometry document of the CAD file that the mesh request names. Its `shape_sha256` must be the checksum of that file. In the mesh request, select a recorded region by its name:
 
 ```json
 {"name": "bearing", "select": {"by": "region"}}
