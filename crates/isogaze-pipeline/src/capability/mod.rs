@@ -135,6 +135,7 @@ pub(crate) fn engine(solver: Solver, version: &str, build: &str) -> Engine {
         name: match solver {
             Solver::OpenFoam => "OpenFOAM",
             Solver::Calculix => "CalculiX",
+            Solver::Elmer => "Elmer",
         }
         .into(),
         version: version.into(),

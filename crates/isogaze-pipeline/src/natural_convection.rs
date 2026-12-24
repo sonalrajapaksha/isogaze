@@ -1,11 +1,12 @@
 use crate::{
-    CaseError, GeneralCase, MeshQuality, Progress, Solution, SolveError,
+    CaseError, GeneralCase, MeshQuality, Solution, SolveError,
     connector::{Connector, ConnectorResult},
     general::{Analysis, ConditionKind, Quantity, Target},
     general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue},
-    geometry::{Vector, dot, norm, polygon_area_and_centre, scale, subtract},
+    geometry::{Vector, dot, norm, polygon_area_and_centre, scale, subtract, unit},
     mesh_budget::MeshBudget,
     openfoam::{dictionary, internal_field, vector},
+    openfoam_velocity_check,
     polymesh::PolyMesh,
     verification::{FLOW_MESH_LIMITS, ResultSources},
 };
@@ -14,14 +15,13 @@ use isogaze_verify::{
     MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_volume_mesh,
-        flow::{HEAT_IMBALANCE_LIMIT, RESIDUAL_LIMIT, convergence, heat_balance},
+        flow::{HEAT_IMBALANCE_LIMIT, RESIDUAL_LIMIT, heat_balance},
         solver_finished,
     },
 };
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 const EXPANSION_LIMIT: f64 = 0.1;
-const TRANSVERSE_ROUNDOFF: f64 = 64. * f64::EPSILON;
 const SCRIPT: &str = r#"
 set +e
 source /usr/lib/openfoam/openfoam2412/etc/bashrc
@@ -56,7 +56,7 @@ pub(crate) struct NaturalConvection {
     conductivity: Option<f64>,
     reference_temperature: f64,
     gravity: Vector,
-    depth_axis: Option<usize>,
+    velocity_scale_m_s: f64,
 }
 
 impl NaturalConvection {
@@ -132,13 +132,20 @@ impl NaturalConvection {
             match &output.quantity {
                 Quantity::NusseltNumber { region, .. }
                     if walls.get(region.as_str()).and_then(|wall| wall.temperature).is_some() => {}
-                Quantity::HeatFlow { region } if conductivity.is_some() && walls.contains_key(region.as_str()) => {}
+                Quantity::HeatFlow { region, .. } if conductivity.is_some() && walls.contains_key(region.as_str()) => {}
                 _ => return Err(CaseError::UnsupportedAnalysis(
                     "this natural convection output. Nusselt number needs an isothermal wall and heat flow needs thermal conductivity".into(),
                 ).into()),
             }
         }
-        let depth_axis = depth_axis(&mesh, &walls, gravity_m_s2);
+        let down = unit(gravity_m_s2).expect("gravity is nonzero");
+        let (top, bottom) = mesh.points().iter().map(|&point| dot(point, down)).fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(top, bottom), point| (top.min(point), bottom.max(point)),
+        );
+        let height = bottom - top;
+        let buoyant_speed = (norm(gravity_m_s2) * expansion_ratio * height).sqrt();
+        let velocity_scale_m_s = buoyant_speed.max(fluid.kinematic_viscosity_m2_s / height);
         Ok(Self {
             case: case.clone(),
             mesh,
@@ -151,8 +158,15 @@ impl NaturalConvection {
             conductivity,
             reference_temperature: reference_temperature_k,
             gravity: gravity_m_s2,
-            depth_axis,
+            velocity_scale_m_s,
         })
+    }
+
+    fn iterations(&self) -> u32 {
+        self.case
+            .engine()
+            .open_foam
+            .map_or(1000, |settings| settings.iterations)
     }
 
     fn field(
@@ -275,10 +289,11 @@ impl Connector for NaturalConvection {
             "type calculated; value uniform 0;".into()
         })?;
         let settings = self.case.engine().open_foam;
-        let iterations = settings.map_or(1000, |value| value.iterations);
+        let iterations = self.iterations();
+        let convergence = openfoam_velocity_check::function(iterations);
         dictionary(directory, "system/controlDict", "dictionary", &format!(
             "application buoyantBoussinesqSimpleFoam; startFrom startTime; startTime 0; stopAt endTime; endTime {iterations};
-            deltaT 1; writeControl timeStep; writeInterval {iterations}; writeFormat ascii; writePrecision 12; runTimeModifiable false;"
+            deltaT 1; writeControl timeStep; writeInterval {iterations}; writeFormat ascii; writePrecision 12; runTimeModifiable false; functions {{ {convergence} }}"
         ))?;
         dictionary(
             directory,
@@ -298,6 +313,11 @@ interpolationSchemes { default linear; }
 snGradSchemes { default corrected; }
 "#,
         )?;
+        let pressure_solver = if self.mesh.cell_count() > 8192 {
+            "solver GAMG; smoother DICGaussSeidel;"
+        } else {
+            "solver PCG; preconditioner DIC;"
+        };
         dictionary(
             directory,
             "system/fvSolution",
@@ -305,7 +325,7 @@ snGradSchemes { default corrected; }
             &format!(
                 r#"
 solvers {{
-    p_rgh {{ solver PCG; preconditioner DIC; tolerance 1e-10; relTol 0.01; }}
+    p_rgh {{ {pressure_solver} tolerance 1e-10; relTol 0.01; }}
     "(U|T)" {{ solver PBiCGStab; preconditioner DILU; tolerance 1e-10; relTol 0.01; }}
 }}
 SIMPLE {{ nNonOrthogonalCorrectors {}; pRefCell 0; pRefValue 0; }}
@@ -368,8 +388,12 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
                         let (gradient_integral, area) = flux[region.as_str()];
                         gradient_integral.abs() / area * length_m / temperature_difference_k
                     }
-                    Quantity::HeatFlow { region } => {
-                        flux[region.as_str()].0 * self.conductivity.expect("checked before writing")
+                    Quantity::HeatFlow { region, .. } => {
+                        let (integral, area) = flux[region.as_str()];
+                        output.quantity.heat_flow_value(
+                            integral * self.conductivity.expect("checked before writing"),
+                            area,
+                        )
                     }
                     _ => unreachable!("unsupported outputs were refused before solve"),
                 };
@@ -401,13 +425,19 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
                     ],
                 )?
                 .into(),
-            sources: ResultSources::single(sha256_bytes(hashes.as_bytes())),
+            sources: ResultSources::single(sha256_bytes(hashes.as_bytes()))
+                .with_previous_velocity(work, self.iterations())?,
             evidence: GeneralEvidence {
                 capability: self.case.capability(),
                 outputs,
                 details: AnalysisEvidence::NaturalConvection {
                     heat_imbalance,
                     peak_velocity_components_m_s,
+                    velocity_change: openfoam_velocity_check::sample(
+                        work,
+                        self.iterations(),
+                        self.mesh.cell_count(),
+                    )?,
                 },
             },
         })
@@ -420,32 +450,22 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
     ) -> Result<Vec<ReportCheck>, SolveError> {
         let AnalysisEvidence::NaturalConvection {
             heat_imbalance,
-            peak_velocity_components_m_s,
+            velocity_change,
+            ..
         } = evidence.details
         else {
             return Err(SolveError::Failed(
                 "missing natural convection evidence".into(),
             ));
         };
-        let peak = peak_velocity_components_m_s.into_iter().fold(0., f64::max);
-        let transverse = self
-            .depth_axis
-            .filter(|&axis| peak_velocity_components_m_s[axis] <= peak * TRANSVERSE_ROUNDOFF)
-            .map(|axis| ["Ux", "Uy", "Uz"][axis]);
-        let residuals = ["p_rgh", "Ux", "Uy", "Uz", "T"].map(|equation| {
-            solution
-                .progress
-                .iter()
-                .rev()
-                .find_map(|progress| match progress {
-                    Progress::Residual {
-                        equation: name,
-                        initial,
-                        ..
-                    } if name == equation => Some(*initial),
-                    _ => None,
-                })
-        });
+        let convergence = openfoam_velocity_check::check(
+            "analysis.convection-convergence",
+            solution,
+            self.iterations(),
+            &["p_rgh", "T"],
+            velocity_change,
+            self.velocity_scale_m_s,
+        )?;
         let outputs = self.case.expected_values(&evidence.outputs);
         Ok(vec![
             solver_finished(
@@ -454,23 +474,92 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             )?,
             finite_volume_mesh(Some(self.mesh.quality()), &FLOW_MESH_LIMITS)?,
             heat_balance(heat_imbalance)?,
-            convergence(
-                "analysis.convection-convergence",
-                ["p_rgh", "Ux", "Uy", "Uz", "T"]
-                    .into_iter()
-                    .zip(residuals)
-                    .filter(|&(equation, _)| Some(equation) != transverse),
-            )?,
+            convergence,
             expected_values(&outputs)?,
         ])
     }
 
     fn limits(&self) -> serde_json::Value {
-        serde_json::json!({"heat_imbalance": HEAT_IMBALANCE_LIMIT, "initial_residual": RESIDUAL_LIMIT, "expansion": EXPANSION_LIMIT, "transverse_roundoff_ratio": TRANSVERSE_ROUNDOFF})
+        serde_json::json!({"heat_imbalance": HEAT_IMBALANCE_LIMIT, "initial_residual": RESIDUAL_LIMIT, "expansion": EXPANSION_LIMIT})
     }
 
     fn limitations(&self) -> Vec<String> {
-        vec!["Steady Boussinesq flow with constant transport properties and isothermal or adiabatic walls. Heat flux uses the wall temperature and adjacent cell centre. For a one-layer extrusion with parallel adiabatic slip faces and tangent gravity, a transverse velocity at round-off scale is exempt from the normalized residual check.".into()]
+        vec!["Steady Boussinesq flow with constant transport properties and isothermal or adiabatic walls. Heat flux uses the wall temperature and adjacent cell centre. Velocity convergence uses the buoyancy speed or viscous velocity scale, whichever is larger.".into()]
+    }
+
+    fn conditions(&self) -> isogaze_verify::Conditions {
+        use crate::flow_range::{Enclosure, range, separate};
+        let mesh = &self.mesh;
+        let unsupported = || {
+            separate(
+                "the cavity range needs opposing uniform temperatures, insulated sides and one layer with slip depth faces",
+            )
+        };
+        let Some(bounds) = Enclosure::of(mesh) else {
+            return unsupported();
+        };
+        let mut plates = BTreeMap::new();
+        let mut slip_planes = [false; 6];
+        for patch in &mesh.patches {
+            let wall = &self.walls[patch.name.as_str()];
+            for face in patch.faces.clone() {
+                let Some((axis, side)) = bounds.plane(mesh, face) else {
+                    return unsupported();
+                };
+                if let Some(temperature) = wall.temperature {
+                    if wall.slip
+                        || plates
+                            .insert((axis, side), temperature)
+                            .is_some_and(|old| old != temperature)
+                    {
+                        return unsupported();
+                    }
+                } else if wall.slip {
+                    slip_planes[2 * axis + side] = true;
+                }
+            }
+        }
+        let Some((&(axis, 0), &low)) = plates.first_key_value() else {
+            return unsupported();
+        };
+        let Some(&high) = plates.get(&(axis, 1)) else {
+            return unsupported();
+        };
+        let Some(depth) = (0..3).find(|&direction| {
+            direction != axis
+                && self.gravity[direction] == 0.
+                && bounds.one_layer(mesh, direction)
+                && slip_planes[2 * direction]
+                && slip_planes[2 * direction + 1]
+        }) else {
+            return unsupported();
+        };
+        if plates.len() != 2
+            || low == high
+            || slip_planes.iter().filter(|&&value| value).count() != 2
+        {
+            return unsupported();
+        }
+        let separation = bounds.span(axis);
+        let gravity = norm(self.gravity);
+        let rayleigh =
+            gravity * self.expansion * (high - low).abs() * separation.powi(3) * self.prandtl
+                / self.viscosity.powi(2);
+        range(
+            "two-dimensional enclosure with opposing isothermal walls and insulated sides",
+            [
+                ("rayleigh_number", rayleigh),
+                ("prandtl_number", self.prandtl),
+                (
+                    "transverse_to_thermal_span",
+                    bounds.span(3 - axis - depth) / separation,
+                ),
+                (
+                    "hot_to_cold_gravity_cosine",
+                    (low - high).signum() * self.gravity[axis] / gravity,
+                ),
+            ],
+        )
     }
 
     fn mesh_quality(&self) -> Option<MeshQuality> {
@@ -496,14 +585,4 @@ fn uniform_field(text: &str, components: usize, cells: usize) -> Option<Vec<f32>
         .collect::<Result<Vec<f32>, _>>()
         .ok()?;
     (values.len() == components).then(|| values.repeat(cells))
-}
-
-fn depth_axis(mesh: &PolyMesh, walls: &BTreeMap<String, Wall>, gravity: Vector) -> Option<usize> {
-    mesh.one_layer_depth(
-        |patch| {
-            let wall = &walls[patch.name.as_str()];
-            wall.slip && wall.temperature.is_none()
-        },
-        |axis| gravity[axis] == 0.,
-    )
 }

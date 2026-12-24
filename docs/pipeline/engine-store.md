@@ -62,3 +62,14 @@ The macOS OpenFOAM build passed source extraction and reached compilation of the
 On Linux Arm64, the network-disabled OpenFOAM bootstrap built the selected programs from the cached 2412 release archive using the pinned base image's release libraries. Receipt `cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741` verified. The rebuilt `blockMesh`, `checkMesh` and `simpleFoam` completed the Phase 06 pipe case in the isolated container. The pressure drop was 0.323424 Pa versus 0.320000 Pa, a 1.07% relative difference against the fixed 8% tolerance. The inlet and outlet flows balanced at the printed precision. This bootstrap evidence covers recompiling the programs with cached release libraries. The full library rebuild remains open.
 
 The serial Linux Arm64 Elmer build succeeded in the network-disabled toolchain container. Receipt `ee241e8ca39cf09c01b01eeaa36ca5e5dc29d68e56b35438ca595ad3062cfee8` includes the heat and result-output modules and solver version smoke result. The [standalone conduction comparison](../../fixtures/phase12/engine-comparison/README.md) gave 350 K at all four midplane nodes for Elmer and CalculiX. Isogaze project routing for Elmer remains open.
+
+## B28 rebuild drill
+
+The following elapsed times use the recipe-copy and receipt timestamps from the local installed entries. They include the successful build, smoke tests and store publication. The upstream source hosts were unavailable to each build because its sandbox or container denied networking. Unsuccessful attempts are outside the timings.
+
+| Engine and route | Cached inputs | Elapsed | Evidence and remaining qualification |
+| --- | --- | --- | --- |
+| CalculiX 2.23, macOS Arm64 | CalculiX 2.23, SPOOLES 2.2 and ARPACK-NG archives | 3 min 59 s | The static displacements and eigenvalues matched the upstream references. The cantilever project passed on this build and on the pinned CalculiX Docker image. |
+| CalculiX 2.23, Linux Arm64 | The same archives and the pinned Linux toolchain image | 3 min 52 s | Both upstream beam jobs wrote result files. Numeric comparison in that original recipe run is unverified. |
+| OpenFOAM 2412, Linux Arm64 bootstrap | The OpenFOAM release source archive and the pinned OpenCFD image with release libraries | 3 min 31 s | The selected programs were rebuilt and passed the pipe case. A rebuild of the library set from source remains open. |
+| Elmer 9.0, Linux Arm64 | The Elmer 9.0 source archive and the pinned Linux toolchain image | 1 min 57 s | The serial solver and selected thermal modules built. Elmer and CalculiX each returned 350 K at all four slab midplane nodes. The project route remains open. |

@@ -113,7 +113,10 @@ pub struct Measure {
 impl Measure {
     fn named(quantity: &str) -> Self {
         Self {
-            kind: quantity.split('/').next().unwrap_or(quantity).into(),
+            kind: match output_name(quantity) {
+                Some(name) => format!("outputs/{name}"),
+                None => quantity.split('/').next().unwrap_or(quantity).into(),
+            },
             place: None,
         }
     }

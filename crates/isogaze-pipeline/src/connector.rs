@@ -35,6 +35,23 @@ pub(crate) trait Connector: Debug + Send + Sync {
 
     fn limitations(&self) -> Vec<String>;
 
+    fn write_elmer(&self, _directory: &Path) -> Result<&'static str, SolveError> {
+        Err(SolveError::Unsupported(
+            "Elmer is unavailable for this analysis".into(),
+        ))
+    }
+
+    fn read_elmer(
+        &self,
+        _work: &Path,
+        _log: &str,
+        _generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        Err(SolveError::Unsupported(
+            "Elmer is unavailable for this analysis".into(),
+        ))
+    }
+
     fn conditions(&self) -> Conditions {
         Conditions {
             not_comparable: Some("the range of this analysis is not described yet".into()),
@@ -57,6 +74,7 @@ pub(crate) fn connect(
     token: &CancellationToken,
 ) -> Result<(Setup, String), SolveError> {
     match case.solver() {
+        Solver::Elmer => unreachable!("the digest selects Elmer after preparing the case"),
         Solver::Calculix => {
             let mesh = SolidMesh::read(mesh, token)?;
             case.check_regions(&mesh.regions())?;

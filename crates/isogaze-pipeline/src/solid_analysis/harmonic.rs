@@ -32,6 +32,7 @@ const LIMITS: HarmonicLimits = HarmonicLimits {
     amplitude_to_size: 0.1,
 };
 const ALMOST_STATIC: f64 = 1e-3;
+const SIX_PRINTED_DIGITS: f64 = 1e-5;
 
 #[derive(Debug, Clone, Copy)]
 struct Sweep {
@@ -107,6 +108,10 @@ impl Response {
             component,
         ))
     }
+}
+
+fn is_printed_as(hz: f64, printed_hz: f64) -> bool {
+    (printed_hz - hz).abs() <= SIX_PRINTED_DIGITS * hz
 }
 
 fn amplitude(real: Vector, imaginary: Vector, component: VectorComponent) -> f64 {
@@ -270,7 +275,7 @@ impl Connector for Harmonic {
             .map(|block| Response::read(block, points))
             .collect::<Result<Vec<_>, _>>()?;
         let almost_static_hz = self.almost_static_hz();
-        let is_at = |response: &Response, hz: f64| (response.frequency_hz - hz).abs() <= 1e-6 * hz;
+        let is_at = |response: &Response, hz: f64| is_printed_as(hz, response.frequency_hz);
         let almost_static = responses.pop().ok_or_else(missing)?;
         if !is_at(&almost_static, almost_static_hz) {
             return Err(missing());
@@ -454,6 +459,12 @@ impl Connector for Harmonic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frequency_printed_with_six_digits_is_recognized() {
+        assert!(is_printed_as(0.030937332, 0.0309373));
+        assert!(!is_printed_as(0.030937332, 0.0309383));
+    }
 
     #[test]
     fn the_amplitude_of_a_circular_motion_is_its_radius() {

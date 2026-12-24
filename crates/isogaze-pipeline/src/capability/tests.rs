@@ -296,6 +296,17 @@ fn an_output_is_judged_by_its_type_and_not_by_its_name() {
 }
 
 #[test]
+fn outputs_recorded_without_a_type_do_not_support_each_other() {
+    let mut evidence = verified();
+    for (index, case) in evidence.cases.iter_mut().enumerate() {
+        if let CaseOutcome::Reference { comparisons, .. } = &mut case.outcome {
+            comparisons[0].reference.quantity = format!("outputs/label_{index}/value");
+        }
+    }
+    assert_eq!(evidence.assess(&engine()).level, Level::Runs);
+}
+
+#[test]
 fn a_study_of_another_type_proves_nothing() {
     let mut evidence = verified();
     declare(&mut evidence, "displacement");

@@ -4,12 +4,12 @@
     "radius_m": 0.025,
     "length_m": 0.5,
     "element": "hexahedron20",
-    "core_divisions": 6,
-    "rim_divisions": 6,
+    "core_divisions": 3,
+    "rim_divisions": 3,
     "layers": [
       {
         "name": "body",
-        "divisions": 20
+        "divisions": 10
       }
     ],
     "faces": {

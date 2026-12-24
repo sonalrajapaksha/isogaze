@@ -56,10 +56,12 @@
       "region": "outer",
       "relative_accuracy": 0.015,
       "expected": {
-        "value": 39.269908125,
+        "value": 314.159265,
         "relative_tolerance": 0.015,
-        "source": "Exact spherical steady conduction (1/8 octant)"
-      }
+        "source": "Exact spherical steady conduction with Robin BC"
+      },
+      "direction": "outward",
+      "symmetry_copies": 8
     },
     {
       "name": "outer_surface_temperature",

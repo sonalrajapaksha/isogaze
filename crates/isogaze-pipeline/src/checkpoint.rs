@@ -99,10 +99,16 @@ impl<'a> Checkpoint<'a> {
         let input = staging.input();
         let work = staging.work();
         let configuration = match solver {
+            Solver::Elmer => {
+                return Err(SolveError::Unsupported(
+                    "Elmer checkpoint and resume are unavailable".into(),
+                ));
+            }
             Solver::OpenFoam => read_control_dict(&input)?,
             Solver::Calculix => ccx::deck(&input, limits.disk_bytes.get())?,
         };
         let end = match solver {
+            Solver::Elmer => unreachable!("Elmer continuation was refused"),
             Solver::OpenFoam => foam_end(&configuration)?,
             Solver::Calculix => ccx::resume_points(&configuration)?,
         };
@@ -119,6 +125,7 @@ impl<'a> Checkpoint<'a> {
             checkpoint.load(source, &work, limits.disk_bytes.get())?;
         }
         match solver {
+            Solver::Elmer => unreachable!("Elmer continuation was refused"),
             Solver::OpenFoam => checkpoint.configure_foam(&input, configuration)?,
             Solver::Calculix => ccx::write(
                 &configuration,
@@ -154,6 +161,7 @@ impl<'a> Checkpoint<'a> {
 
     fn unit(&self) -> CheckpointUnit {
         match self.solver {
+            Solver::Elmer => unreachable!("Elmer continuation was refused"),
             Solver::OpenFoam => CheckpointUnit::Iteration,
             Solver::Calculix => CheckpointUnit::AnalysisStep,
         }
@@ -220,6 +228,7 @@ impl<'a> Checkpoint<'a> {
             ));
         }
         match self.solver {
+            Solver::Elmer => unreachable!("Elmer continuation was refused"),
             Solver::OpenFoam => {
                 let fields = source.join(iteration.to_string());
                 if manifest.fields.len() != FIELDS.len() || !fields.symlink_metadata()?.is_dir() {

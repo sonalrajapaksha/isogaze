@@ -39,8 +39,8 @@ pub fn checks(found: &ThermalEvidence) -> Result<Vec<ReportCheck>, ReportError> 
     };
     let unit = if found.transient { "J" } else { "W" };
     checks.push(ReportCheck::new(
-        "thermal.energy-balance", 1,
-        "Sum prescribed heat, convective heat and temperature reactions. For transient heat, integrate power from the first saved increment through the final increment and compare it with stored heat over that interval.",
+        "thermal.energy-balance", 2,
+        "Sum prescribed heat, convective heat and temperature reactions. For transient heat, integrate successive saved power samples with the trapezoidal rule and compare with the stored heat change over the same interval.",
         tolerance,
         match found.thermal_balance {
             Some((imbalance, scale)) => outcome(

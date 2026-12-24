@@ -29,5 +29,7 @@
     "equations": "small-strain-j2-elastoplasticity",
     "step_type": "static-plasticity",
     "element_family": "C3D20R"
-  }
+  },
+  "applied_torque_n_m": 3519.313961736485,
+  "elastic_core_fraction": 0.65
 }

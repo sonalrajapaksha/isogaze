@@ -10,6 +10,7 @@ mod checkpoint_calculix;
 mod connector;
 mod docker;
 pub mod durability;
+mod elmer_flow;
 mod engine_store;
 mod engineer_override;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod equilibrium_tests;
 mod faces;
 mod flow;
 mod flow_accuracy;
+mod flow_range;
 mod general_evidence;
 mod general_flow;
 mod geometry;
@@ -30,6 +32,7 @@ mod mesh_quality;
 mod native_engine;
 mod natural_convection;
 mod openfoam;
+mod openfoam_velocity_check;
 mod pipeline;
 mod polymesh;
 mod polymesh_quality;
@@ -193,6 +196,7 @@ pub(crate) fn list(failures: &[isogaze_verify::MeshFailure]) -> String {
 pub enum Solver {
     OpenFoam,
     Calculix,
+    Elmer,
 }
 
 impl Solver {
@@ -201,6 +205,7 @@ impl Solver {
             Self::OpenFoam => {
                 "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
             }
+            Self::Elmer => GMSH_IMAGE,
             Self::Calculix => {
                 "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
             }
@@ -211,6 +216,7 @@ impl Solver {
         match self {
             Self::OpenFoam => "2412",
             Self::Calculix => "2.23",
+            Self::Elmer => "9.0",
         }
     }
 }

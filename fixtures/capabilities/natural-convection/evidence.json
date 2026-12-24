@@ -1,5 +1,399 @@
 {
   "version": 1,
   "capability": "natural-convection",
-  "cases": []
+  "cases": [
+    {
+      "name": "de-vahl-davis-cavity-ra1e3",
+      "set": "known",
+      "case_sha256": "5ebedba6d0a7676cd7400df7c6d1b9bd74271d5aa1af6b77474758f85888ea0d",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:01:23Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 1000.0000000000357,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 1.118,
+              "relative_tolerance": 0.02,
+              "source": "de Vahl Davis (1983) IJNMF 3:249-264 Table I, Ra=1e3",
+              "set": "known"
+            },
+            "measured": 1.1186795442722517
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/mean_nusselt_number/value",
+          "against": "reference",
+          "reference": 1.118,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.002,
+              "measured": 1.1303804687503551
+            },
+            {
+              "size": 0.001,
+              "measured": 1.1213745703132096
+            },
+            {
+              "size": 0.0005,
+              "measured": 1.1186795442722517
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "de-vahl-davis-cavity-ra1e4",
+      "set": "known",
+      "case_sha256": "4d9b39490af90477470a48388b6686b31beaef82e869c9a7be2e7bc39998aaeb",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T07:56:47Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 10000.000302901875,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 2.243,
+              "relative_tolerance": 0.025,
+              "source": "de Vahl Davis (1983) IJNMF 3:249-264 Table I, Ra=1e4",
+              "set": "known"
+            },
+            "measured": 2.2529693350800035
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/mean_nusselt_number/value",
+          "against": "reference",
+          "reference": 2.243,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.0033333333333333335,
+              "measured": 2.3670847908302424
+            },
+            {
+              "size": 0.0016666666666666668,
+              "measured": 2.2781293202662964
+            },
+            {
+              "size": 0.0008333333333333334,
+              "measured": 2.2529693350800035
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "de-vahl-davis-cavity-ra1e5",
+      "set": "known",
+      "case_sha256": "f03ddd1efb538e8d682c46dc04d76541d5c7f4666730812e153bdddfe80d1e5e",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T07:57:13Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 99999.9999999942,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 4.519,
+              "relative_tolerance": 0.02,
+              "source": "de Vahl Davis (1983), Table I, Ra=1e5.",
+              "set": "known"
+            },
+            "measured": 4.521775048693832
+          }
+        ]
+      }
+    },
+    {
+      "name": "de-vahl-davis-cavity-ra1e6",
+      "set": "known",
+      "case_sha256": "a3681a28bac192b69068386ad6c6ffc1df213718967acb1cf84c63fda6c744fe",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T07:59:54Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 1000000.0000000359,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 8.8,
+              "relative_tolerance": 0.02,
+              "source": "de Vahl Davis (1983), Table I, Ra=1e6.",
+              "set": "known"
+            },
+            "measured": 8.83884979335224
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-boussinesq-range-exceeded",
+      "set": "known",
+      "case_sha256": "c978f94c95a4a805f1bd9a9e7c962b5130a11a5e900223a92c038c7ea4bc4652",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:02:14Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Missing thermal condition on a natural_convection wall must be refused.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step convection cannot run: each region needs a wall condition and a heat condition, such as no_slip_wall and adiabatic"
+      }
+    },
+    {
+      "name": "mistake-hot-cold-energy-imbalance",
+      "set": "known",
+      "case_sha256": "90c6b74e79d33f38e657a665d826fc2a3a47f7379527534e31ad49fadd5f953c",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:02:14Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 60996.14201183434,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Unconverged buoyancy run fails hot-wall to cold-wall heat balance and residual thresholds.",
+        "flagged_by": "analysis.convection-heat-balance",
+        "found": true,
+        "detail": "analysis.convection-heat-balance: The heat flows across the cavity walls do not balance.; analysis.convection-convergence: The run is incomplete, velocity samples are missing, or a final convergence measure exceeds its limit.; analysis.expected-values: mean_nusselt_number is 2.552740e0 1 and 2.243000e0 was expected within 2.5%"
+      }
+    },
+    {
+      "name": "mistake-zero-gravity-buoyancy",
+      "set": "known",
+      "case_sha256": "9450f33889162da0f8b9d8b307434b0eefa4b03956157afb3360414d7c16084c",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:02:14Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Zero gravity vector in natural_convection must be refused.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: steps[0].gravity_m_s2 must be three numbers with at least one nonzero"
+      }
+    },
+    {
+      "name": "stably-stratified-square-cavity",
+      "set": "known",
+      "case_sha256": "97aeaa06978d800a2459d80cd3609d18abfc163a3936a4da87511fbea823bb57",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:02:00Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "hot_to_cold_gravity_cosine": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 51593.33333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 1.0,
+              "relative_tolerance": 0.01,
+              "source": "One-dimensional exact Fourier conduction in a stably stratified closed cavity.",
+              "set": "known"
+            },
+            "measured": 0.9997558593749991
+          }
+        ]
+      }
+    }
+  ]
 }

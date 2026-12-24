@@ -28,10 +28,16 @@ pub enum AnalysisEvidence {
     Thermal(isogaze_verify::analysis::thermal::ThermalEvidence),
     Flow {
         patches: Vec<crate::Patch>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        velocity_change: Option<isogaze_verify::analysis::flow::VelocityChange>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elmer_residual: Option<f64>,
     },
     NaturalConvection {
         heat_imbalance: f64,
         peak_velocity_components_m_s: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        velocity_change: Option<isogaze_verify::analysis::flow::VelocityChange>,
     },
 }
 

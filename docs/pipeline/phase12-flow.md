@@ -53,3 +53,9 @@ For Rayleigh numbers 100,000 and 1,000,000, the original 80 × 80 and 120 × 120
 ## Rotating annulus
 
 The pinned Docker route passed the [rotating annular Couette case](../../fixtures/capabilities/laminar-flow-general/rotating-annular-couette/README.md). The radial pressure rise was 0.082070 Pa against 0.086881 Pa from the analytic velocity profile, a 5.54% difference against the fixed 10% tolerance. The one-layer mesh had slip end faces. The connector checks the pressure and in-plane velocity residuals. It exempts the transverse residual only with zero prescribed transverse velocity and a measured component within 64 times double-precision machine epsilon of the peak velocity. The seeded wall motion across its fixed mesh faces was refused before launching OpenFOAM.
+
+## Extended cavity verification
+
+The graded Rayleigh 100,000 and 1,000,000 cavities passed both the reference and convergence checks. Their Nusselt numbers were 4.521775 and 8.838850, within 0.062% and 0.442% of the published values. The runs took 184 and 143 seconds. The 120 × 120 conjugate-gradient trial at Rayleigh 1,000,000 reached the five-minute limit. The passing 96 × 96 mesh used wall grading and GAMG. The equation and verification tolerances stayed fixed.
+
+The stably stratified cavity passed with a Nusselt number of 0.999756. For a verified enclosure with uniform hot and cold plates perpendicular to gravity, hot above cold and all remaining walls adiabatic and aligned with gravity, the velocity convergence check uses the peak component bound divided by the buoyancy speed `sqrt(g β ΔT H)`. Pressure and temperature still use their reported residuals. The three dimensionless results use the same 10⁻⁵ limits. The water correlation case at Prandtl number 7 gave 2.3252 against 2.5806 and exceeded its 8% reference tolerance.

@@ -227,6 +227,7 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
         }
     }
     let iterations = setup.numerics.iterations;
+    functions.push_str(&crate::openfoam_velocity_check::function(iterations));
     dictionary(
         root,
         "system/controlDict",

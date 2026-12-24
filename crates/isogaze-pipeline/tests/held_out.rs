@@ -169,7 +169,7 @@ fn mesh_and_solve(
     mesh.export(&export, &[]).unwrap();
     let file = match solver {
         Solver::OpenFoam => "constant/polyMesh",
-        Solver::Calculix => "mesh.inp",
+        Solver::Calculix | Solver::Elmer => "mesh.inp",
     };
     let case = PreparedCase::new(
         CaseDocument::parse(document.to_string().as_bytes()).unwrap(),

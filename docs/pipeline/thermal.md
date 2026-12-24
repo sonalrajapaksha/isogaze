@@ -6,6 +6,8 @@ Thermal stress adds constant elastic and expansion properties. It can use a pres
 
 The report records an energy residual, computed temperatures and the range of supplied material properties. For transient runs it also compares the saved final time with the requested one. A 600 K screen prompts a radiation review. The stress result adds a translational force balance. Requested point stresses on constrained nodes are refused, and comparisons with hand calculations use the expected values and tolerances in the case. Temperature values requested at a transient time need a saved increment.
 
+Prescribed-temperature boundary power is the nodal thermal reaction after removal of applied sources and surface loads at the same nodes. For a transient solve, the constrained heat-capacity rows also contribute to the power needed to enforce the boundary temperature. CalculiX reports the conductive part of the nodal reaction. The connector integrates the product of the constrained and full interpolation functions at the element quadrature points to recover the missing storage term. The energy balance uses the end-of-increment heat input and the change in stored energy over the same saved interval. A requested heat rate can report either the inward or outward direction, cover a stated number of equal symmetry sectors, or be averaged over surface area.
+
 The fixtures use quadratic hexahedra and include a radially heated sector, a convecting slab, prescribed heat flux, a volumetric source, one- and two-sided cooling, and restrained expansion. The input generator writes the predeclared analytic references, mesh and time-step requests, and seeded mistakes. To rerun this set with the built CLI:
 
 ```sh

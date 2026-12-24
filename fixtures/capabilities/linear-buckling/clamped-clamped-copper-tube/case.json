@@ -44,6 +44,13 @@
         },
         {
           "region": "top",
+          "condition": "uniform_displacement",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "top",
           "condition": "surface_force",
           "force_n": [
             0.0,

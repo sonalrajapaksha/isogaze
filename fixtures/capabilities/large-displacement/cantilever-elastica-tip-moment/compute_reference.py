@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def main():
-    e_mod, length, width, height = 200e9, 1.0, 0.02, 0.004
+    e_mod, length, width, height = 200e9, 1.0, 0.03, 0.006
     inertia = width * (height ** 3) / 12.0
     moment = 0.5 * math.pi * e_mod * inertia / length
     ux_exact = 2.0 * length / math.pi - length

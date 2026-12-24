@@ -6,7 +6,7 @@
       "name": "model-fluid",
       "density_kg_m3": 1.2,
       "fluid": {
-        "kinematic_viscosity_m2_s": 1.5e-05,
+        "kinematic_viscosity_m2_s": 0.000015,
         "prandtl_number": 0.71,
         "volume_expansion_per_k": 0.0033333333333333335
       }
@@ -94,8 +94,8 @@
   ],
   "engine": {
     "open_foam": {
-      "iterations": 1000,
-      "non_orthogonal_correctors": 1,
+      "iterations": 3000,
+      "non_orthogonal_correctors": 0,
       "pressure_relaxation": 0.3,
       "velocity_relaxation": 0.7
     }
