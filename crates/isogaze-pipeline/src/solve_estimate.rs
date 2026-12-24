@@ -1,4 +1,6 @@
-use crate::{PreparedCase, Progress, Provenance, SolveError, SolveLimits, docker::platform};
+use crate::{
+    EngineDigest, PreparedCase, Progress, Provenance, SolveError, SolveLimits, docker::platform,
+};
 use isogaze_core::sidecar::open_regular;
 use serde::Deserialize;
 use std::{fs::OpenOptions, io::Read, path::Path};
@@ -25,15 +27,32 @@ pub fn read_solve_provenance(path: &Path) -> Result<Provenance, SolveError> {
     })
 }
 
-pub fn solve_estimate(case: &PreparedCase, limits: SolveLimits, from: Option<&Path>) -> Progress {
+pub fn solve_estimate(
+    case: &PreparedCase,
+    limits: SolveLimits,
+    from: Option<&Path>,
+    engine: Option<&EngineDigest>,
+) -> Progress {
     let solver = case.solver();
     let historical = from
         .and_then(|path| read_solve_provenance(path).ok())
         .filter(|previous| {
+            let same_route = match engine {
+                Some(engine) => {
+                    previous.engine_sha256.as_ref() == Some(engine)
+                        && previous.platform
+                            == format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+                }
+                None => {
+                    previous.engine_sha256.is_none()
+                        && previous.image == solver.image()
+                        && previous.platform == platform(solver)
+                }
+            };
             previous.exit_code == 0
                 && previous.version == solver.version()
-                && previous.image == solver.image()
-                && previous.platform == platform(solver)
+                && previous.continuation.is_none()
+                && same_route
                 && previous.host_os == std::env::consts::OS
                 && serde_json::to_value(&previous.case).is_ok_and(|value| {
                     serde_json::to_value(case.document()).is_ok_and(|current| value == current)

@@ -361,7 +361,8 @@ impl<R: FnMut(Progress) + Send> NativeRun<'_, R> {
 }
 
 fn transfer_temperatures(work: &Path) -> Result<(), SolveError> {
-    let invalid = || SolveError::Failed("CalculiX returned an incomplete nodal temperature table".into());
+    let invalid =
+        || SolveError::Failed("CalculiX returned an incomplete nodal temperature table".into());
     let mut deck = BufReader::new(File::open(work.join("heat.inp"))?).lines();
     let expected = loop {
         match deck.next().transpose()? {
@@ -386,8 +387,12 @@ fn transfer_temperatures(work: &Path) -> Result<(), SolveError> {
             None => return Err(invalid()),
         }
     }
-    let mut include = BufWriter::new(OpenOptions::new().write(true).create_new(true)
-        .open(work.join("temperature.inc"))?);
+    let mut include = BufWriter::new(
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(work.join("temperature.inc"))?,
+    );
     writeln!(include, "*TEMPERATURE")?;
     let mut seen = 0;
     for line in lines {
