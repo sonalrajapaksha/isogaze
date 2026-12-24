@@ -4,6 +4,12 @@ use serde::Serialize;
 
 #[derive(Debug, Serialize)]
 pub enum ReducedMesh {
+    Sheet {
+        points_m: Vec<[f64; 3]>,
+        triangles: Vec<[usize; 3]>,
+        skins: Vec<[super::FaceId; 2]>,
+        thickness_m: f64,
+    },
     Shell {
         points_m: Vec<[f64; 3]>,
         quads: Vec<[usize; 4]>,
@@ -20,7 +26,7 @@ impl ReducedMesh {
     pub fn require_solver(&self) -> Result<(), SolveError> {
         Err(SolveError::Unsupported(
             match self {
-                Self::Shell { .. } => {
+                Self::Shell { .. } | Self::Sheet { .. } => {
                     "The static connector has no shell formulation. Use solid elements."
                 }
                 Self::Beam { .. } => {
