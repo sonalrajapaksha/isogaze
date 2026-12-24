@@ -61,6 +61,9 @@ pub enum ContactModel {
 #[serde(rename_all = "snake_case")]
 pub enum ContactState {
     Proposed,
+    Accepted,
+    Refused,
+    OutOfDate,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

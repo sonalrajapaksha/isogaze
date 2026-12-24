@@ -3,6 +3,7 @@ mod matching;
 mod motion;
 #[cfg(test)]
 mod tests;
+mod views;
 
 use crate::{
     DISK_BYTES, SolveError,
@@ -19,6 +20,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
 };
+pub use views::*;
 
 pub const REGION_DOCUMENT_VERSION: u32 = 1;
 const REASON_CHARACTERS: usize = 4000;
@@ -332,6 +334,36 @@ impl RegionDocument {
         } else {
             RegionOutcome::Kept { faces }
         })
+    }
+
+    pub fn assign(
+        &self,
+        geometry: GeometryDocument,
+        origins: FaceOrigins,
+        assigned: &BTreeMap<String, Vec<FaceId>>,
+        engineer: &str,
+        reason: &str,
+    ) -> Result<Self, SolveError> {
+        if assigned.is_empty() {
+            return Err(SolveError::InvalidCase("name at least one region".into()));
+        }
+        let (known, new): (BTreeMap<_, _>, BTreeMap<_, _>) = assigned
+            .iter()
+            .map(|(name, faces)| (name.clone(), faces.clone()))
+            .partition(|(name, _)| self.regions.iter().any(|region| region.name == *name));
+        let mut document = self.reassign(geometry, origins, &known, engineer, reason)?;
+        for (name, faces) in new {
+            document.assignments.push(Assignment {
+                region: name.clone(),
+                faces: faces.clone(),
+                geometry_sha256: document.geometry.source.shape_sha256.clone(),
+                engineer: engineer.into(),
+                reason: reason.into(),
+            });
+            document.regions.push(Region { name, faces });
+        }
+        document.validate()?;
+        Ok(document)
     }
 
     pub fn reassign(

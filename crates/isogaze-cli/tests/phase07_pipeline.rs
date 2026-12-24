@@ -938,21 +938,32 @@ fn requested_accuracy_solves_a_hole_and_a_reentrant_plate_on_successive_meshes()
     ] {
         let project = Project::new("cantilever", &case.to_string());
         fs::write(project.path("part.geo"),format!("SetFactory(\"OpenCASCADE\");\nBox(1) = {{0,0,0,0.12,0.08,0.02}};\n{cutter}\nBooleanDifference(3) = {{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }};\n")).unwrap();
-        project.edit("mesh.json",|request|{
-            request["geometry"]=json!("part.geo");
-            request["maximum_size_m"]=json!(0.012);
-            request["boundaries"][1]["select"]["at_m"]=json!(0.12);
+        project.edit("mesh.json", |request| {
+            request["geometry"] = json!("part.geo");
+            request["maximum_size_m"] = json!(0.012);
+            request["boundaries"][1]["select"]["at_m"] = json!(0.12);
         });
-        project.edit("project.json",|manifest|{
-            manifest["pipeline"]["accuracy"]=json!({"relative_target":0.05,"max_cells":150000,"max_solves":3});
+        project.edit("project.json", |manifest| {
+            manifest["pipeline"]["accuracy"] =
+                json!({"relative_target":0.05,"max_cells":150000,"max_solves":3});
         });
-        let (output,launches)=project.attempt();
-        assert!(output.status.success(),"{cutter}: {}",String::from_utf8_lossy(&output.stderr));
-        let summary:Value=serde_json::from_slice(&output.stdout).unwrap();
-        let history=summary["accuracy"].as_array().unwrap();
-        assert!(history.len()>=2 && history.len()<=3);
-        assert_eq!(launches.iter().filter(|launch|launch.as_str()==CALCULIX).count(),history.len());
+        let (output, launches) = project.attempt();
+        assert!(
+            output.status.success(),
+            "{cutter}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let history = summary["accuracy"].as_array().unwrap();
+        assert!(history.len() >= 2 && history.len() <= 3);
+        assert_eq!(
+            launches
+                .iter()
+                .filter(|launch| launch.as_str() == CALCULIX)
+                .count(),
+            history.len()
+        );
         assert!(history.last().unwrap()["next_size_m"].is_null());
-        println!("{cutter}: {}",summary["accuracy"]);
+        println!("{cutter}: {}", summary["accuracy"]);
     }
 }
