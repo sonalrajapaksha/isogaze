@@ -26,7 +26,7 @@
       "name": "cool",
       "analysis": "transient_heat",
       "duration_s": 100.0,
-      "time_step_s": 2.0,
+      "time_step_s": 0.5,
       "conditions": [
         {
           "region": "left",
