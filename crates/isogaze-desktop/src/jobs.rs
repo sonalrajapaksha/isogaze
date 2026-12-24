@@ -191,6 +191,10 @@ pub enum JobEvent {
         job_id: u64,
         artifacts: Vec<ExportArtifact>,
     },
+    SolveResourcesRefused {
+        job_id: u64,
+        error: String,
+    },
     ProjectReviewed {
         job_id: u64,
         project_path: PathBuf,
@@ -1019,7 +1023,8 @@ impl JobManager {
             JobEvent::Cancelled { job_id, .. } => {
                 self.finish_record(*job_id, JobState::Cancelled, None);
             }
-            JobEvent::Failed { job_id, error, .. } => {
+            JobEvent::SolveResourcesRefused { job_id, error }
+            | JobEvent::Failed { job_id, error, .. } => {
                 self.finish_record(*job_id, JobState::Failed(error.clone()), None);
             }
             JobEvent::CatalogDiscovered { .. } => {}

@@ -16,7 +16,7 @@ pub struct ResourceEditor {
     memory_bytes: String,
     disk_bytes: String,
     wall_time: String,
-    error: Option<String>,
+    pub(crate) error: Option<String>,
     observed: Option<ResourceUse>,
 }
 
@@ -103,7 +103,7 @@ impl ResourceEditor {
         .flatten()
     }
 
-    fn request(&self) -> Result<SaveResources, String> {
+    pub(crate) fn request(&self) -> Result<SaveResources, String> {
         let grant = SolveGrant {
             cores: self
                 .cores
