@@ -148,7 +148,7 @@ mod tests {
                 let context = egui::Context::default();
                 let mut time = last;
                 let mut used = 0.0;
-                let _ = context.run_ui(egui::RawInput::default(), |ui| {
+                let mut output = context.run_ui(egui::RawInput::default(), |ui| {
                     ui.set_max_width(width);
                     used = ui
                         .scope(|ui| time_row(ui, &mut time, -last..=last))
@@ -156,6 +156,7 @@ mod tests {
                         .rect
                         .width();
                 });
+                output.textures_delta.clear();
                 assert!(used <= width + 0.5, "{width} {last}: {used}");
             }
         }
