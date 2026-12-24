@@ -78,7 +78,7 @@ pub(crate) use clip::CurvedPieces;
 pub use clip::{Clip, ClipShape, ClipSide};
 pub use convert::convert;
 pub use curved::Approximation;
-pub(crate) use curved::{Pieces, curved_contour_pieces, curved_slice_pieces, first_curved};
+pub(crate) use curved::{curved_contour_pieces, curved_slice_pieces, first_curved};
 pub use derivative::{Derivative, DerivativeKind};
 pub use integrate::{
     IntegralSamples, collect_integral_samples, combine_integral_samples, integrate,

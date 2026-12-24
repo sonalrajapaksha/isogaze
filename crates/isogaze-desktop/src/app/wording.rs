@@ -346,6 +346,7 @@ mod tests {
     #[test]
     fn field_display_label_disambiguates_point_and_cell_pairs() {
         let ds = Dataset {
+            pieces_of: None,
             schema_version: 1,
             source_generation: 1,
             points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into(),

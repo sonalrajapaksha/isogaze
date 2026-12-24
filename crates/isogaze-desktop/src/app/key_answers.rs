@@ -711,6 +711,7 @@ mod review_tests {
     #[test]
     fn key_results_stay_fixed_when_coloring_switches_between_point_and_cell() {
         let ds = Dataset {
+            pieces_of: None,
             schema_version: 1,
             source_generation: 1,
             points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into(),
