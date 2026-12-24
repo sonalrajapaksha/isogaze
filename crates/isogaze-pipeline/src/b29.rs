@@ -731,6 +731,7 @@ impl Docker {
                     if evaluate_metrics(&initial, limits).0 || result.worst_tetrahedron().is_none()
                     {
                         budget()?;
+                        simplifications.extend(straight_edges(&result, copies));
                         return Ok(initial);
                     }
                     let refined = match job.refine_worst(&result, allowance) {
@@ -738,6 +739,7 @@ impl Docker {
                         Err(SolveError::InvalidMesh(reason)) => {
                             refinement_blocked = Some(reason);
                             budget()?;
+                            simplifications.extend(straight_edges(&result, copies));
                             return Ok(initial);
                         }
                         Err(error) => return Err(error),
@@ -771,6 +773,7 @@ impl Docker {
                     let metrics =
                         measure_mesh(document, &result, source_volume_m3, source_area_m2)?;
                     budget()?;
+                    simplifications.extend(straight_edges(&result, copies));
                     Ok::<_, SolveError>(metrics)
                 })();
                 let (metrics, error) = match attempt {
@@ -875,6 +878,20 @@ impl Docker {
             failure_reason,
         })
     }
+}
+
+fn straight_edges(result: &crate::MeshResult, copies: u64) -> Option<B29Simplification> {
+    let straight = result.straight_edges?;
+    Some(B29Simplification {
+        kind: "StraightEdges".into(),
+        description: format!(
+            "Curved cell edges made straight, largest move {} m. Volume and area are measured on corner nodes and do not include it",
+            straight.largest_move_m
+        ),
+        count: straight.edges as usize * copies as usize,
+        volume_delta_m3: 0.,
+        area_delta_m2: 0.,
+    })
 }
 
 fn measure_mesh(

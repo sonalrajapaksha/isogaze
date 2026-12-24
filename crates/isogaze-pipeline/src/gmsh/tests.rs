@@ -802,6 +802,27 @@ fn log_text_becomes_typed_progress_only() {
     );
 }
 
+const CUSP: &str = "SetFactory(\"OpenCASCADE\");\nPoint(1) = {0, 0, 0};\nPoint(2) = {1, 0, 0};\nPoint(3) = {1, 1, 0};\nPoint(4) = {0, 1, 0};\nLine(1) = {1, 2};\nLine(2) = {2, 3};\nCircle(3) = {3, 4, 1};\nCurve Loop(1) = {1, 2, 3};\nPlane Surface(1) = {1};\nExtrude {0, 0, 0.3} { Surface{1}; }\n";
+
+#[test]
+fn an_arc_that_touches_a_line_gets_straight_edges_and_says_so() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("cusp.geo"), CUSP).unwrap();
+    let request = serde_json::from_str(
+        r#"{"version":1,"geometry":"cusp.geo","solver":"calculix","maximum_size_m":0.15,
+            "boundaries":[],"volumes":[{"name":"part","select":{"by":"remaining"}}],
+            "edges_per_turn":24}"#,
+    )
+    .unwrap();
+    let mut job = MeshJob::new(request, root.path()).unwrap();
+    job.solid_quality = Some([0.05, 50.]);
+    let straight = run(&docker, &job).unwrap().straight_edges.unwrap();
+    let sagitta = 1. - 7.5_f64.to_radians().cos();
+    assert!(straight.edges > 0);
+    assert!(straight.largest_move_m > 0. && straight.largest_move_m <= sagitta * 1.01);
+}
+
 #[test]
 fn a_missing_runtime_reports_gmsh_unavailable() {
     let root = tempfile::tempdir().unwrap();
