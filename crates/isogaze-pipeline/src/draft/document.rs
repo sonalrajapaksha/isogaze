@@ -288,6 +288,7 @@ fn write_starter_design(design: &Path) -> Result<(), SolveError> {
         sweep: None,
         edges_per_turn: None,
         region_sizes_m: Default::default(),
+        refined_places: Vec::new(),
         joins_bodies: false,
     };
     fs::write(design.join("mesh.json"), json!(mesh).to_string() + "\n")?;

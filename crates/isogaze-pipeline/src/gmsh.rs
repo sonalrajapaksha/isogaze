@@ -45,6 +45,10 @@ pub(crate) const INVALID_REQUEST_EXIT: i32 = 65;
 const MESHER: &str = concat!(
     include_str!("gmsh/relocate.py"),
     "\n",
+    include_str!("gmsh/curved.py"),
+    "\n",
+    include_str!("gmsh/places.py"),
+    "\n",
     include_str!("gmsh/mesh.py")
 );
 const SCRIPT: &str = r#"
@@ -61,6 +65,8 @@ pub struct MeshRequest {
     pub maximum_size_m: f64,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub region_sizes_m: std::collections::BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refined_places: Vec<crate::RefinedPlace>,
     #[serde(default = "default_selection_tolerance")]
     pub selection_tolerance_m: f64,
     #[serde(default)]
@@ -194,6 +200,19 @@ impl MeshRequest {
             {
                 return Err(SolveError::InvalidMesh("Local mesh sizes need a selected region and a positive size up to the bulk limit on an unswept volume".into()));
             }
+        }
+        if !self.refined_places.is_empty()
+            && (self.sweep.is_some()
+                || self.refined_places.len() > crate::refined_places::MOST_PLACES
+                || !self
+                    .refined_places
+                    .iter()
+                    .all(|place| place.is_valid(self.maximum_size_m)))
+        {
+            return Err(SolveError::InvalidMesh(format!(
+                "refined_places takes up to {} places on an unswept volume, each with a finite place, a reach of zero or more and a positive size up to maximum_size_m",
+                crate::refined_places::MOST_PLACES
+            )));
         }
         if self.boundaries.len() + self.volumes.len() > MAX_REGIONS {
             return Err(SolveError::InvalidMesh(format!(
@@ -347,6 +366,10 @@ pub struct MeshJob {
 }
 
 impl MeshJob {
+    pub(crate) fn shape_sha256(&self) -> String {
+        sha256_bytes(&self.staged)
+    }
+
     pub fn read(path: &Path) -> Result<Self, SolveError> {
         Self::read_hashed(path).map(|(job, _)| job)
     }
@@ -483,6 +506,13 @@ impl MeshJob {
         for local in self.request.region_sizes_m.values_mut() {
             *local *= ratio;
         }
+        for place in &mut self.request.refined_places {
+            place.size_m *= ratio;
+        }
+        if let Some(edges) = &mut self.request.edges_per_turn {
+            let finer = (f64::from(*edges) / ratio).round() as u32;
+            *edges = finer.clamp(*EDGES_PER_TURN.start(), *EDGES_PER_TURN.end());
+        }
         self.request.maximum_size_m = size;
         self.request.validate()?;
         Ok(self)
@@ -554,6 +584,7 @@ impl MeshJob {
             element_order: u8,
             maximum_size_m: f64,
             region_sizes_m: &'a std::collections::BTreeMap<String, f64>,
+            refined_places: &'a [crate::RefinedPlace],
             selection_tolerance_m: f64,
             require_every_boundary: bool,
             boundary_names: &'a [String],
@@ -577,6 +608,7 @@ impl MeshJob {
             element_order: self.request.element().order(),
             maximum_size_m: self.request.maximum_size_m,
             region_sizes_m: &self.request.region_sizes_m,
+            refined_places: &self.request.refined_places,
             selection_tolerance_m: self.request.selection_tolerance_m,
             require_every_boundary: self.request.solver == Solver::OpenFoam,
             boundary_names: &self.boundary_names,

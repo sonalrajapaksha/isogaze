@@ -51,6 +51,12 @@ pub enum ProductError {
     Copy(std::io::Error),
     #[error("the agent journal cannot be written, so nothing was changed: {0}")]
     Audit(std::io::Error),
+    #[error("the region record cannot be written, so nothing was changed: {0}")]
+    Record(std::io::Error),
+    #[error(
+        "the decision is stored, but the region record could not be replaced: {0}. The regions may still use their old faces. Withdraw the entry and propose it again"
+    )]
+    RecordKept(std::io::Error),
     #[error(transparent)]
     Project(#[from] ProjectError),
     #[error(transparent)]

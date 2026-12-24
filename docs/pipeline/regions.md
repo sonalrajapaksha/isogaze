@@ -20,7 +20,7 @@ A face number is only an index into the recorded shape. The number of a face in 
 
 ## How a region is found
 
-**With feature history.** If both shapes have origins and the region has every face of its features, it gets every face that the same features made in the new shape. This also works when the size and the place of a feature change together. A feature that made no face is lost.
+**With feature history.** If both shapes have origins and the region has every face of its features, it gets every face that the same features made in the new shape. This also works when the size and the place of a feature change together. A feature that made no face is lost. If a feature made fewer faces than before, the region is kept only when the shape shows that the missing faces were joined. Otherwise the region is ambiguous.
 
 **Without feature history.** Isogaze compares all faces of both shapes, in this order:
 
@@ -111,7 +111,7 @@ Each new shape of a draft is compared with the last one that was built. A region
 | `refused` | The engineer withdrew it, with a reason | None |
 | `out_of_date` | The shape changed after the contact was found | Refused if it was accepted. Find the contacts again and withdraw the old entry |
 
-A bonded pair is not joined by itself. The case must name the bond, and `joins_bodies` gives both bodies one mesh with shared cells at the common face. It joins all bodies that touch, not only the accepted pairs.
+A bonded pair is not joined by itself. The case must name the bond, and `joins_bodies` gives both bodies one mesh with shared cells at the common face. It joins all bodies that touch, not only the accepted pairs. A load or support on a face that another body partly covers acts on the free part of that face. A face that is covered completely is refused.
 
 `isogaze solve` and the agent tool `solve_run` take a case file without a project, so they do not know the contacts.
 

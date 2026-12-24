@@ -128,7 +128,7 @@ impl GeometryDocument {
         let delta = subtract(b.centre_m, a.centre_m);
         let axis = unit(delta).ok_or_else(reject)?;
         let tolerance = body.tolerance_m.max(1e-9);
-        if self.source.shape_sha256 != view.source_sha256
+        if self.source.sha256 != view.source_sha256
             || !self.not_read.is_empty()
             || !matches!(a.surface, Surface::Plane {})
             || !matches!(b.surface, Surface::Plane {})

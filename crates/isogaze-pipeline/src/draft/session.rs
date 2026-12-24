@@ -622,7 +622,8 @@ fn make(
         setup,
         requirements: &start.requirements,
         edges_per_turn: change.edges_per_turn,
-        limits: analysis::time_left(limits, started)?,
+        limits,
+        started,
         token,
     }
     .run(change.mesh_size_mm, start.accuracy(change)?)?;
@@ -640,8 +641,7 @@ fn make(
     result["solved"] = json!(true);
     result["worst"] = json!(solved.worst);
     result["place"] = json!(solved.worst.at_mm);
-    result["mesh"] =
-        json!({"size_mm": solved.mesh_size_mm, "cells": solved.cells,"local":solved.sampling});
+    result["mesh"] = json!({"size_mm": solved.mesh_size_mm, "cells": solved.cells,"local":solved.sampling,"refined_places":solved.refined_places.len()});
     if let Some(check) = &solved.mesh_check {
         result["mesh"]["check"] = json!(check);
     }

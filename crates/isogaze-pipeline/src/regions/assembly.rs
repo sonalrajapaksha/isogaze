@@ -208,6 +208,7 @@ impl fmt::Display for FluidRefusal {
 #[derive(Serialize)]
 struct Known<'a> {
     id: &'a str,
+    body: &'a str,
     size: f64,
     centre_m: [f64; 3],
 }
@@ -366,6 +367,7 @@ impl GeometryDocument {
             .map(|body| match (body.kind, body.volume_m3) {
                 (BodyKind::Solid, Some(size)) => Ok(Known {
                     id: &body.id.0,
+                    body: &body.id.0,
                     size,
                     centre_m: body.centre_m,
                 }),
@@ -524,6 +526,7 @@ impl Docker {
                 .iter()
                 .map(|face| Known {
                     id: &face.id.0,
+                    body: &face.body.0,
                     size: face.area_m2,
                     centre_m: face.centre_m,
                 })
@@ -533,6 +536,7 @@ impl Docker {
                 .iter()
                 .map(|edge| Known {
                     id: &edge.id.0,
+                    body: &edge.body.0,
                     size: edge.length_m,
                     centre_m: edge.centre_m,
                 })

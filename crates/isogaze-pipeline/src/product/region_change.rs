@@ -3,10 +3,15 @@ use super::{
     store::new_entry, text,
 };
 use crate::{FaceId, ProjectRegions, SolveError};
-use isogaze_core::sidecar::write_atomic;
+use isogaze_core::sidecar::sync_replaced;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -43,12 +48,42 @@ impl RegionChange {
             .map_err(invalid)
     }
 
-    pub(super) fn apply(&self, project: &Path, engineer: &str) -> Result<(), ProductError> {
+    pub(super) fn stage(
+        &self,
+        project: &Path,
+        engineer: &str,
+    ) -> Result<StagedRecord, ProductError> {
         let found = ProjectRegions::of_project(project).map_err(invalid)?;
         let record = serde_json::to_vec_pretty(&self.applied(&found, engineer)?)
             .map_err(|error| ProductError::Damaged(error.to_string()))?;
-        write_atomic(&found.record_path, &record)
-            .map_err(|error| ProductError::Invalid(format!("the region record: {error}")))
+        StagedRecord::write(found.record_path, &record).map_err(ProductError::Record)
+    }
+}
+
+pub(super) struct StagedRecord {
+    file: tempfile::TempPath,
+    record: PathBuf,
+}
+
+impl StagedRecord {
+    fn write(record: PathBuf, bytes: &[u8]) -> io::Result<Self> {
+        let directory = record.parent().unwrap_or(Path::new("."));
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        file.write_all(bytes)?;
+        file.as_file()
+            .set_permissions(fs::metadata(&record)?.permissions())?;
+        file.as_file().sync_all()?;
+        Ok(Self {
+            file: file.into_temp_path(),
+            record,
+        })
+    }
+
+    pub(super) fn publish(self) -> Result<(), ProductError> {
+        self.file
+            .persist(&self.record)
+            .map_err(|error| ProductError::RecordKept(error.error))?;
+        sync_replaced(&self.record).map_err(ProductError::RecordKept)
     }
 }
 

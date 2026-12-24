@@ -78,7 +78,10 @@ impl StaticStudy {
         {
             let sample = match local {
                 Some(measured) => measured.clone(),
-                None => crate::MeshSampling::displacement(data, tip_displacement_m.abs())?,
+                None => crate::MeshSampling::displacement_of_one_material(
+                    data,
+                    tip_displacement_m.abs(),
+                )?,
             };
             return self.compare(sample, size_m, cells, None);
         }
@@ -105,7 +108,10 @@ impl StaticStudy {
         };
         let mut sample = match local {
             Some(local) => local.clone(),
-            None => crate::MeshSampling::displacement(data, step.maximum_displacement_m)?,
+            None => crate::MeshSampling::displacement_of_one_material(
+                data,
+                step.maximum_displacement_m,
+            )?,
         };
         if local.is_none()
             && let Some(peak) = &step.stress_peak

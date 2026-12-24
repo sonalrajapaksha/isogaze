@@ -6,9 +6,10 @@ use super::{
 use crate::{
     Body, BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker, Edge,
     EdgeId, EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, GeometryView, MeshJob,
-    MeshRequest, PreparedCase, SolveError, SolveLimits, SolveResult, Solver, StaticStudy, Surface,
-    VolumeSelection, VolumeSelector, calculix,
+    MeshRequest, MeshResult, PreparedCase, RefinedPlace, SolveError, SolveLimits, SolveResult,
+    Solver, StaticStudy, Surface, VolumeSelection, VolumeSelector, calculix,
     geometry::{Vector, dot, norm, subtract},
+    refined_places,
     solid_analysis::results::von_mises,
     solid_mesh::SolidMesh,
 };
@@ -23,8 +24,12 @@ use std::{
 };
 
 const MOST_CELLS: f64 = 150_000.;
-const MESH_RETRIES: u32 = 3;
-const FINER: f64 = 0.75;
+const OTHER_SIZES: [f64; 4] = [0.95, 1.05, 0.88, 0.75];
+const SLIGHTLY_COARSER: f64 = 1.03;
+const MESH_MARGIN: f64 = 0.96;
+const MOST_ADAPTED: f64 = 1.15;
+const FINER_MESHES: usize = 5;
+const CLOSE_ENOUGH: f64 = 0.92;
 const MOST_SOLVES: u32 = 3;
 const EDGES_PER_TURN: u32 = 16;
 const POSSIBLE_EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 8..=64;
@@ -74,6 +79,8 @@ pub struct MeshCheck {
 #[derive(Debug)]
 pub struct Analysed {
     pub sampling: crate::MeshSampling,
+    pub(super) refinement: Vec<refined_places::Cell>,
+    pub(super) refined_places: Vec<RefinedPlace>,
     pub result: SolveResult,
     pub judged: Vec<Judged>,
     pub worst: Worst,
@@ -129,6 +136,7 @@ pub(super) fn mesh_request(
     case: &GeneralCase,
     size_mm: Option<f64>,
     edges_per_turn: Option<u32>,
+    aimed_cells: f64,
 ) -> Result<MeshRequest, SolveError> {
     let edges_per_turn = edges_per_turn.unwrap_or(EDGES_PER_TURN);
     if !POSSIBLE_EDGES_PER_TURN.contains(&edges_per_turn) {
@@ -145,7 +153,7 @@ pub(super) fn mesh_request(
                 "a mesh size of {size} mm is not possible"
             )));
         }
-        None => usual_size(document),
+        None => usual_size(document, aimed_cells),
     };
     let volume: f64 = document
         .bodies
@@ -211,6 +219,7 @@ pub(super) fn mesh_request(
         sweep: None,
         edges_per_turn: Some(edges_per_turn),
         region_sizes_m: BTreeMap::new(),
+        refined_places: Vec::new(),
         joins_bodies: document.bodies.len() > 1,
     })
 }
@@ -234,7 +243,7 @@ fn body_of<'a>(document: &'a GeometryDocument, name: &str) -> Result<&'a Body, S
     }
 }
 
-fn usual_size(document: &GeometryDocument) -> f64 {
+fn usual_size(document: &GeometryDocument, aimed_cells: f64) -> f64 {
     let thinnest = document
         .bodies
         .iter()
@@ -245,7 +254,7 @@ fn usual_size(document: &GeometryDocument) -> f64 {
         .iter()
         .filter_map(|body| body.volume_m3)
         .sum();
-    let affordable = (volume * CELLS_PER_CUBE / USUAL_CELLS).cbrt();
+    let affordable = (volume * CELLS_PER_CUBE / aimed_cells).cbrt();
     (diagonal(document) / SIZES_PER_DIAGONAL)
         .min(SIZES_PER_WALL * thinnest)
         .max(affordable)
@@ -263,15 +272,26 @@ fn diagonal(document: &GeometryDocument) -> f64 {
     norm(subtract(high, low))
 }
 
-pub(super) fn time_left(limits: SolveLimits, started: Instant) -> Result<SolveLimits, SolveError> {
-    let wall_time = limits.wall_time.saturating_sub(started.elapsed());
-    if wall_time.is_zero() {
-        return Err(limits.exceeded());
+struct Finer {
+    size_mm: f64,
+    kept: Vec<RefinedPlace>,
+    places: Vec<RefinedPlace>,
+    coarse_cells: usize,
+    aimed: f64,
+    most_cells: f64,
+}
+
+enum Spacing {
+    Even(Option<f64>, f64),
+    Finer(Finer),
+}
+
+fn near_peak(nearness: &mut [f64], stress: &[f64], peak: f64) {
+    for (near, &value) in nearness.iter_mut().zip(stress) {
+        if value <= peak && peak > 0. {
+            *near = near.max(value / peak);
+        }
     }
-    Ok(SolveLimits {
-        wall_time,
-        ..limits
-    })
 }
 
 pub(super) struct Analysis<'a> {
@@ -283,6 +303,7 @@ pub(super) struct Analysis<'a> {
     pub requirements: &'a [NamedRequirement],
     pub edges_per_turn: Option<u32>,
     pub limits: SolveLimits,
+    pub started: Instant,
     pub token: &'a CancellationToken,
 }
 
@@ -292,18 +313,38 @@ impl Analysis<'_> {
         size_mm: Option<f64>,
         accuracy: Option<f64>,
     ) -> Result<Analysed, SolveError> {
-        let started = Instant::now();
-        let mut solved = self.solve(size_mm, self.limits)?;
+        let aimed = match accuracy {
+            Some(_) => refined_places::first_cells(self.limits.memory_bytes.get()).min(USUAL_CELLS),
+            None => USUAL_CELLS,
+        };
+        let mut solved = self.solve(Spacing::Even(size_mm, aimed))?;
         let Some(target) = accuracy.filter(|_| solved.failed_checks.is_empty()) else {
             return Ok(solved);
         };
+        let affordable = self.affordable_cells(&solved);
+        if let Some(plan) = refined_places::adapted(&solved.refinement, affordable) {
+            let adapted = Spacing::Finer(Finer {
+                size_mm: solved.mesh_size_mm,
+                kept: Vec::new(),
+                places: plan.places,
+                coarse_cells: solved.cells,
+                aimed: plan.cells,
+                most_cells: plan.cells * MOST_ADAPTED,
+            });
+            match self.solve(adapted) {
+                Ok(adapted) if adapted.failed_checks.is_empty() => solved = adapted,
+                Err(error) if self.token.is_cancelled() => return Err(error),
+                _ => {}
+            }
+        }
         let document = &self.built.geometry.document;
         let mut study = StaticStudy::new(target, MOST_CELLS as u64, MOST_SOLVES)?;
         let mut previous: Option<(f64, Vec<Judged>, usize)> = None;
+        let mut step = solved.mesh_size_mm * 1e-3;
         loop {
             let decision = study.observe_local(
                 &solved.result,
-                solved.mesh_size_mm * 1e-3,
+                step,
                 solved.cells as u64,
                 Some(document),
                 Some(&solved.sampling),
@@ -345,10 +386,31 @@ impl Analysis<'_> {
             let Some(next) = decision.next_size_m else {
                 return Ok(solved);
             };
+            step = next;
+            let affordable = self.affordable_cells(&solved);
+            let plan = refined_places::plan(&solved.refinement, affordable);
+            if !plan.is_enough() {
+                solved.mesh_check = Some(MeshCheck {
+                    reason: format!(
+                        "The memory for one solve allows about {affordable:.0} cells, and this mesh has {}. That leaves no room for a mesh that is {} times finer where the results are decided. Start with a larger mesh_size_mm or fewer edges_per_turn. {}",
+                        solved.cells,
+                        crate::local_refinement::MINIMUM_REFINEMENT,
+                        check.reason
+                    ),
+                    ..check
+                });
+                return Ok(solved);
+            }
             previous = Some((stress, solved.judged.clone(), solved.cells));
-            let finer = time_left(self.limits, started)
-                .and_then(|limits| self.solve(Some(next * 1e3), limits));
-            match finer {
+            let finer = Spacing::Finer(Finer {
+                size_mm: solved.mesh_size_mm,
+                kept: solved.refined_places.clone(),
+                places: plan.places,
+                coarse_cells: solved.cells,
+                aimed: plan.cells.min(affordable * MESH_MARGIN),
+                most_cells: affordable,
+            });
+            match self.solve(finer) {
                 Ok(finer) if finer.failed_checks.is_empty() => solved = finer,
                 Err(error) if self.token.is_cancelled() => return Err(error),
                 unusable => {
@@ -358,8 +420,7 @@ impl Analysis<'_> {
                     };
                     solved.mesh_check = Some(MeshCheck {
                         reason: format!(
-                            "The solve with a mesh size of {:.2} mm did not work, so this result is from the coarser mesh: {why}. {}",
-                            next * 1e3,
+                            "The solve on a mesh that is finer where the results are decided did not work, so this result is from the coarser mesh: {why}. {}",
                             check.reason
                         ),
                         ..check
@@ -370,60 +431,161 @@ impl Analysis<'_> {
         }
     }
 
-    fn solve(&self, size_mm: Option<f64>, limits: SolveLimits) -> Result<Analysed, SolveError> {
+    fn affordable_cells(&self, solved: &Analysed) -> f64 {
+        refined_places::affordable_cells(
+            solved.cells,
+            solved.result.solution.provenance.container_peak_bytes,
+            self.limits.memory_bytes.get(),
+        )
+    }
+
+    fn time_left(&self) -> Result<SolveLimits, SolveError> {
+        let wall_time = self.limits.wall_time.saturating_sub(self.started.elapsed());
+        if wall_time.is_zero() {
+            return Err(self.limits.exceeded());
+        }
+        Ok(SolveLimits {
+            wall_time,
+            ..self.limits
+        })
+    }
+
+    fn meshed(
+        &self,
+        request: &MeshRequest,
+    ) -> Result<(MeshResult, Vec<isogaze_verify::MeshFailure>), SolveError> {
+        let job = MeshJob::new(request.clone(), self.directory)?;
+        let mesh = self.docker.mesh(
+            &job.stage()?,
+            &job,
+            self.directory,
+            self.time_left()?,
+            self.token,
+        )?;
+        let failures = mesh.quality.failures(mesh.mesh.element());
+        Ok((mesh, failures))
+    }
+
+    fn distorted(
+        &self,
+        request: &MeshRequest,
+        mesh: &MeshResult,
+        failures: &[isogaze_verify::MeshFailure],
+    ) -> SolveError {
+        SolveError::InvalidMesh(format!(
+            "the mesh of this shape is too distorted to solve, also with a mesh size of {:.2} mm and {} cells: {}. {}Remove very thin places and very short edges there, or change mesh_size_mm",
+            request.maximum_size_m * 1e3,
+            mesh.mesh.cells().len(),
+            crate::list(failures),
+            mesh.worst_tetrahedron()
+                .map(|worst| place_of(self.built, worst.centre_m, request.maximum_size_m))
+                .unwrap_or_default()
+        ))
+    }
+
+    fn even_mesh(
+        &self,
+        case: &GeneralCase,
+        size_mm: Option<f64>,
+        aimed: f64,
+    ) -> Result<(MeshRequest, MeshResult), SolveError> {
+        let request = |size_mm| {
+            mesh_request(
+                &self.built.geometry.document,
+                self.faces,
+                case,
+                size_mm,
+                self.edges_per_turn,
+                aimed,
+            )
+        };
+        let mut current = request(size_mm)?;
+        let first_mm = current.maximum_size_m * 1e3;
+        let mut others = OTHER_SIZES.into_iter();
+        loop {
+            let (mesh, failures) = self.meshed(&current)?;
+            if failures.is_empty() {
+                return Ok((current, mesh));
+            }
+            let next = others
+                .next()
+                .filter(|_| (mesh.mesh.cells().len() as f64) < USUAL_CELLS)
+                .and_then(|factor| request(Some(first_mm * factor)).ok());
+            current = next.ok_or_else(|| self.distorted(&current, &mesh, &failures))?;
+        }
+    }
+
+    fn finer_mesh(
+        &self,
+        case: &GeneralCase,
+        finer: &Finer,
+    ) -> Result<(MeshRequest, MeshResult), SolveError> {
+        let mut request = mesh_request(
+            &self.built.geometry.document,
+            self.faces,
+            case,
+            Some(finer.size_mm),
+            self.edges_per_turn,
+            USUAL_CELLS,
+        )?;
+        let mut factor = 1.;
+        let mut best: Option<(MeshRequest, MeshResult)> = None;
+        let mut refusal = None;
+        for _ in 0..FINER_MESHES {
+            request.refined_places = [
+                finer.kept.clone(),
+                refined_places::coarser(&finer.places, factor, request.maximum_size_m),
+            ]
+            .concat();
+            let (mesh, failures) = self.meshed(&request)?;
+            let cells = mesh.mesh.cells().len();
+            let fits = cells as f64 <= finer.most_cells;
+            let next = refined_places::next_factor(factor, finer.coarse_cells, cells, finer.aimed);
+            if !failures.is_empty() {
+                refusal = Some(self.distorted(&request, &mesh, &failures));
+                factor = if fits {
+                    factor * SLIGHTLY_COARSER
+                } else {
+                    next
+                };
+                continue;
+            }
+            if !fits {
+                refusal = Some(SolveError::Budget(format!(
+                    "The finer mesh has {cells} cells, and the memory for one solve allows about {:.0}",
+                    finer.most_cells
+                )));
+            } else if best
+                .as_ref()
+                .is_none_or(|(_, kept)| kept.mesh.cells().len() < cells)
+            {
+                best = Some((request.clone(), mesh));
+            }
+            if fits && cells as f64 >= finer.aimed * CLOSE_ENOUGH {
+                break;
+            }
+            factor = next;
+        }
+        best.ok_or_else(|| {
+            refusal.unwrap_or_else(|| SolveError::InvalidMesh("No finer mesh was made".into()))
+        })
+    }
+
+    fn solve(&self, spacing: Spacing) -> Result<Analysed, SolveError> {
         let Self {
             docker,
             directory,
             built,
-            faces,
             setup,
             requirements,
-            edges_per_turn,
             token,
             ..
         } = *self;
-        let started = Instant::now();
         let case = setup.parsed()?;
         let document = &built.geometry.document;
-        let mut request = mesh_request(document, faces, &case, size_mm, edges_per_turn)?;
-        let mut retries = 0;
-        let mesh = loop {
-            let job = MeshJob::new(request.clone(), directory)?;
-            let mesh = docker.mesh(
-                &job.stage()?,
-                &job,
-                directory,
-                time_left(limits, started)?,
-                token,
-            )?;
-            let failures = mesh.quality.failures(mesh.mesh.element());
-            if failures.is_empty() {
-                break mesh;
-            }
-            let size_mm = request.maximum_size_m * 1e3;
-            let cells = mesh.mesh.cells().len();
-            let finer = mesh_request(
-                document,
-                faces,
-                &case,
-                Some(size_mm * FINER),
-                edges_per_turn,
-            );
-            match finer {
-                Ok(finer) if retries < MESH_RETRIES && (cells as f64) < USUAL_CELLS => {
-                    request = finer;
-                }
-                _ => {
-                    return Err(SolveError::InvalidMesh(format!(
-                        "the mesh of this shape is too distorted to solve, also with a mesh size of {size_mm:.2} mm and {cells} cells: {}. {}Remove very thin places and very short edges there, or change mesh_size_mm",
-                        crate::list(&failures),
-                        mesh.worst_tetrahedron()
-                            .map(|worst| place_of(built, worst.centre_m, request.maximum_size_m))
-                            .unwrap_or_default()
-                    )));
-                }
-            }
-            retries += 1;
+        let (request, mesh) = match &spacing {
+            Spacing::Even(size_mm, aimed) => self.even_mesh(&case, *size_mm, *aimed)?,
+            Spacing::Finer(finer) => self.finer_mesh(&case, finer)?,
         };
         let mesh_size_mm = request.maximum_size_m * 1e3;
         let export = tempfile::tempdir_in(directory)?;
@@ -438,11 +600,11 @@ impl Analysis<'_> {
                 &stage,
                 &admitted,
                 directory,
-                time_left(limits, started)?,
+                self.time_left()?,
                 token,
                 |_| {},
             )
-            .map_err(|error| too_large(error, mesh.mesh.cells().len(), mesh_size_mm, limits))?
+            .map_err(|error| too_large(error, mesh.mesh.cells().len(), mesh_size_mm, self.limits))?
             .verify(&admitted)?;
         let solid = SolidMesh::read(&path, token)?;
         let stress = node_stress(&result.solution.dataset)?;
@@ -466,41 +628,47 @@ impl Analysis<'_> {
             ),
         ];
         let data = &result.solution.dataset;
+        let model = crate::solid_analysis::SolidModel::new(&case, solid);
+        let energies = crate::local_refinement::strain_energies(data, model.elastic_of_cells())?;
         let mut sampling = crate::MeshSampling::displacement(
             data,
             evidence["maximum_displacement_m"]
                 .as_f64()
                 .ok_or_else(|| SolveError::InvalidCase("Missing peak displacement".into()))?,
+            &energies,
         )?;
-        let model = judged
-            .iter()
-            .any(|item| item.quantity.starts_with("outputs/"))
-            .then(|| crate::solid_analysis::SolidModel::new(&case, solid));
+        let mut nearness = vec![0_f64; data.points.len()];
         for item in &judged {
             let name = item.quantity.as_str();
             match name {
                 MASS | "maximum_displacement_m" => {
                     sampling.values.insert(name.into(), item.value);
                 }
-                STRESS_OUTSIDE_SUPPORTS => sampling.add(name, data, &[site].into(), item.value)?,
+                STRESS_OUTSIDE_SUPPORTS => {
+                    near_peak(&mut nearness, &stress, item.value);
+                    sampling.add(name, data, &[site].into(), item.value)?;
+                }
                 "maximum_von_mises_stress_pa" => {
                     let peak = (0..stress.len())
                         .max_by(|&a, &b| stress[a].total_cmp(&stress[b]))
                         .ok_or_else(|| SolveError::InvalidMesh("Missing stress".into()))?;
+                    near_peak(&mut nearness, &stress, item.value);
                     sampling.add(name, data, &[peak].into(), item.value)?;
                 }
                 _ => {
-                    let prepared = model
-                        .as_ref()
-                        .ok_or_else(|| SolveError::InvalidCase(format!("Cannot locate {name}.")))?;
                     let nodes =
-                        crate::local_refinement::output_nodes(prepared, name, data, item.value)?;
+                        crate::local_refinement::output_nodes(&model, name, data, item.value)?;
+                    for &node in &nodes {
+                        nearness[node] = 1.;
+                    }
                     sampling.add(name, data, &nodes, item.value)?;
                 }
             }
         }
         Ok(Analysed {
             sampling,
+            refinement: refined_places::measured(data, &energies, &nearness)?,
+            refined_places: request.refined_places,
             cells: result.solution.dataset.cells.types.len(),
             result,
             judged,

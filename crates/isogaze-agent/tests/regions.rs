@@ -142,6 +142,26 @@ fn an_agent_sees_lost_regions_and_only_the_engineer_puts_them_back() {
     let store = ProductStore::new(&design.project);
     let reviewed = store.read().unwrap().entries[0].clone();
     assert_eq!(entry["id"], reviewed.id);
+    let record = design.folder.path().join("regions.json");
+    let before = fs::read(&record).unwrap();
+    let journal = PathBuf::from(format!("{}.agent.jsonl", design.project.display()));
+    let aside = design.folder.path().join("aside.jsonl");
+    fs::rename(&journal, &aside).unwrap();
+    fs::create_dir(&journal).unwrap();
+    assert!(store.confirm(&reviewed, "A. Engineer").is_err());
+    assert!(store.read().unwrap().entries[0].confirmed.is_none());
+    assert_eq!(fs::read(&record).unwrap(), before);
+    let left = fs::read_dir(design.folder.path()).unwrap().flatten();
+    let left: Vec<_> = left.map(|entry| entry.file_name()).collect();
+    assert!(
+        !left
+            .iter()
+            .any(|name| name.to_string_lossy().contains("regions.json.")),
+        "{left:?}"
+    );
+    fs::remove_dir(&journal).unwrap();
+    fs::rename(&aside, &journal).unwrap();
+
     store.confirm(&reviewed, "A. Engineer").unwrap();
     let agent = Agent::open(&design.project).unwrap();
     let seen = wait(async { agent.call("region_read", json!({})).await.unwrap().data });
