@@ -1,0 +1,4 @@
+{
+  "mistake": "Follower force applied instead of dead vertical tip load on elastica cantilever.",
+  "flagged_by": "fea.boundary-consistency"
+}

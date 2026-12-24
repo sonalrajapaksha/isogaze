@@ -1,0 +1,10 @@
+{
+  "capability": "steady-conduction",
+  "kind": {
+    "equations": "linear-steady-heat-conduction",
+    "step_type": "heat-transfer-steady",
+    "element_family": "DC3D20"
+  },
+  "seeded_mistake": "mistake-conductivity-unit-mismatch",
+  "description": "Thermal conductivity entered in W/(m*K) on a millimeter mesh without unit conversion."
+}

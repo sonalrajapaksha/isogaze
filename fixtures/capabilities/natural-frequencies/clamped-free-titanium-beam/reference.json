@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "bending_natural_frequency_mode_1",
+    "quantity": "outputs/bending_natural_frequency_mode_1/value",
     "unit": "Hz",
     "value": 26.199892,
     "relative_tolerance": 0.02,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "bending_natural_frequency_mode_2",
+    "quantity": "outputs/bending_natural_frequency_mode_2/value",
     "unit": "Hz",
     "value": 164.191923,
     "relative_tolerance": 0.02,

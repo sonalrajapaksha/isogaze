@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "tip_horizontal_displacement",
+    "quantity": "outputs/tip_horizontal_displacement/value",
     "unit": "m",
     "value": -0.12721,
     "relative_tolerance": 0.02,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "tip_vertical_displacement",
+    "quantity": "outputs/tip_vertical_displacement/value",
     "unit": "m",
     "value": 0.301627,
     "relative_tolerance": 0.02,
@@ -16,7 +16,7 @@
     "set": "known"
   },
   {
-    "quantity": "tip_rotation",
+    "quantity": "outputs/tip_rotation/value",
     "unit": "rad",
     "value": 0.986017,
     "relative_tolerance": 0.02,

@@ -21,5 +21,10 @@
       80
     ],
     "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-steady-state-harmonic-dynamics",
+    "step_type": "steady-state-dynamics",
+    "element_family": "C3D20"
   }
 }

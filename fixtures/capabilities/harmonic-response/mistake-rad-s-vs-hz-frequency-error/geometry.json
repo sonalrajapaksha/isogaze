@@ -1,0 +1,10 @@
+{
+  "capability": "harmonic-response",
+  "kind": {
+    "equations": "linear-steady-state-harmonic-dynamics",
+    "step_type": "steady-state-dynamics",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-rad-s-vs-hz-frequency-error",
+  "description": "Excitation frequency supplied in rad/s instead of Hz (shifted by 2*pi)."
+}

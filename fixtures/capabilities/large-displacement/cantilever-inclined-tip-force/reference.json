@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "tip_horizontal_displacement",
+    "quantity": "outputs/tip_horizontal_displacement/value",
     "unit": "m",
     "value": -0.122175,
     "relative_tolerance": 0.02,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "tip_vertical_displacement",
+    "quantity": "outputs/tip_vertical_displacement/value",
     "unit": "m",
     "value": 0.296204,
     "relative_tolerance": 0.02,

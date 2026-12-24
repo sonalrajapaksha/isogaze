@@ -30,5 +30,10 @@
       40
     ],
     "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-transient-heat-conduction",
+    "step_type": "heat-transfer-transient",
+    "element_family": "DC3D20"
   }
 }

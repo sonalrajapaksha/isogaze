@@ -1,0 +1,10 @@
+{
+  "capability": "natural-convection",
+  "kind": {
+    "equations": "steady-laminar-boussinesq-natural-convection",
+    "step_type": "steady-buoyant-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  },
+  "seeded_mistake": "mistake-hot-cold-energy-imbalance",
+  "description": "Unconverged buoyancy run fails hot-wall to cold-wall heat balance and residual thresholds."
+}
