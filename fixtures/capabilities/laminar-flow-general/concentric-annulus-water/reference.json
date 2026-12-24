@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "volume_flow_rate",
+    "unit": "m^3/s",
+    "value": 6.256521e-05,
+    "relative_tolerance": 0.015,
+    "source": "Exact cylindrical annular Poiseuille solution",
+    "set": "known"
+  },
+  {
+    "quantity": "peak_axial_velocity",
+    "unit": "m/s",
+    "value": 0.057406,
+    "relative_tolerance": 0.015,
+    "source": "Exact cylindrical annular Poiseuille solution",
+    "set": "known"
+  }
+]

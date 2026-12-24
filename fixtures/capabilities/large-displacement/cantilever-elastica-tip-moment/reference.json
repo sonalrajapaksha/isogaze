@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "tip_horizontal_displacement",
+    "unit": "m",
+    "value": -0.36338,
+    "relative_tolerance": 0.015,
+    "source": "Exact Euler elastica pure bending quarter-circle",
+    "set": "known"
+  },
+  {
+    "quantity": "tip_vertical_displacement",
+    "unit": "m",
+    "value": 0.63662,
+    "relative_tolerance": 0.015,
+    "source": "Exact Euler elastica pure bending quarter-circle",
+    "set": "known"
+  },
+  {
+    "quantity": "tip_rotation",
+    "unit": "rad",
+    "value": 1.570796,
+    "relative_tolerance": 0.015,
+    "source": "Exact Euler elastica pure bending quarter-circle",
+    "set": "known"
+  }
+]

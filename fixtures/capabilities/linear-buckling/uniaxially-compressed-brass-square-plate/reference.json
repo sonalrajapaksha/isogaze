@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "critical_edge_load_per_width",
+    "unit": "N/m",
+    "value": 204593.789409,
+    "relative_tolerance": 0.02,
+    "source": "Exact Bryan/Timoshenko simply supported square plate",
+    "set": "known"
+  },
+  {
+    "quantity": "critical_total_compressive_load",
+    "unit": "N",
+    "value": 102296.894704,
+    "relative_tolerance": 0.02,
+    "source": "Exact Bryan/Timoshenko simply supported square plate",
+    "set": "known"
+  }
+]

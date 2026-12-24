@@ -1,0 +1,35 @@
+{
+  "capability": "large-displacement",
+  "shape": "two_bar_truss",
+  "units": {
+    "length": "mm",
+    "stress": "MPa",
+    "area": "mm^2",
+    "force": "N"
+  },
+  "dimensions": {
+    "half_span_mm": 500.0,
+    "initial_rise_mm": 50.0,
+    "bar_area_mm2": 100.0
+  },
+  "material": {
+    "name": "Titanium",
+    "young_modulus_mpa": 110000.0,
+    "poisson_ratio": 0.34
+  },
+  "loads": [
+    {
+      "region": "apex",
+      "type": "vertical_force_n",
+      "value": 2095.979547
+    }
+  ],
+  "mesh_study": {
+    "elements_per_bar": [
+      1,
+      2,
+      4
+    ],
+    "expected_order": 2
+  }
+}

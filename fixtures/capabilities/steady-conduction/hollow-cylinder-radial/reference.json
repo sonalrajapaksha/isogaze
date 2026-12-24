@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "total_heat_rate",
+    "unit": "W",
+    "value": 42240.328474,
+    "relative_tolerance": 0.01,
+    "source": "Exact cylindrical steady conduction",
+    "set": "known"
+  },
+  {
+    "quantity": "mid_radius_temperature",
+    "unit": "K",
+    "value": 324.290766,
+    "relative_tolerance": 0.005,
+    "source": "Exact cylindrical steady conduction",
+    "set": "known"
+  }
+]

@@ -1,0 +1,32 @@
+{
+  "capability": "thermal-stress",
+  "shape": "rectangular_plate",
+  "units": {
+    "length": "in",
+    "stress": "Pa",
+    "moment_per_width": "N*m/m",
+    "temperature": "K"
+  },
+  "dimensions": {
+    "thickness_in": 0.25,
+    "width_in": 6.0,
+    "length_in": 6.0
+  },
+  "material": {
+    "name": "Copper C11000",
+    "young_modulus_pa": 117000000000.0,
+    "poisson_ratio": 0.34,
+    "alpha_1_k": 1.65e-05
+  },
+  "thermal_load": {
+    "through_thickness_delta_t_k": 60.0
+  },
+  "mesh_study": {
+    "through_thickness_divisions": [
+      2,
+      4,
+      8
+    ],
+    "expected_order": 2
+  }
+}
