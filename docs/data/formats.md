@@ -94,14 +94,20 @@ loads ASCII or binary records in chunks, with progress and cancellation in
 both passes. Result steps share geometry and their field arrays stay in
 memory for time selection. Files above 4 GiB are refused.
 
+Binary STL and the supported binary PLY geometry subset also stream under
+the memory budget. STL checks the facet count against the file length. PLY
+checks the vertex widths and face counts before allocating arrays. Both
+readers report progress and accept cancellation. Files above 4 GiB are
+refused.
+
 The bounded in-memory mesh reader, including buffers received from plugins
 and partitions, retains the 16 MiB input limit, 500,000-point limit and
-2,000,000-index limit. Gmsh, STL, PLY and the other mesh readers that do
-not stream use those limits. Point tables allow up to 64 columns and
+2,000,000-index limit. Gmsh 2.2 and 4.1, ASCII STL and PLY, and the other
+mesh readers that do not stream use those limits. Point tables allow up to 64 columns and
 2,000,000 numeric values. STL retains three points per facet. Surface writers
 discard scientific arrays, and the CSV writer discards fields and topology.
 The native VTU writer streams ASCII output. The imported source fingerprint
-for binary VTU, legacy VTK and FRD reads the file in chunks up to the 4 GiB
+for binary VTU, legacy VTK, FRD, STL and PLY reads the file in chunks up to the 4 GiB
 project input limit.
 
 The additional VTK adapter entries require filesystem confinement. The

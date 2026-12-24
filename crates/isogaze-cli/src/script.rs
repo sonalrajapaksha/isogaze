@@ -11,7 +11,10 @@ use isogaze_core::{
     },
     export::{ExportProvenance, OverwritePolicy, write_rgb_png},
     filters::{FIRST_FILTER_ID, FilterChain, SavedFilter},
-    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_mesh, write_dataset},
+    formats::{
+        DECODE_RESERVATION, Format, is_extended_vtu, read_mesh, read_surface_file_admitted,
+        write_dataset,
+    },
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
     project::{PreviewProject, sha256_file},
     resources::Resources,
@@ -408,10 +411,14 @@ pub(super) fn open(
         Format::Vtu | Format::Pvd | Format::Vtk | Format::Frd
     ) {
         match open_source_admitted_cancellable(path, budgets, token) {
-            Ok((source, admission)) => {
+            Ok((source, mut admission)) => {
                 let dataset = source
                     .frame_dataset(frame)
                     .ok_or_else(|| issue("frame index is outside the source timeline"))?;
+                if format == Format::Frd {
+                    drop(source);
+                    admission.finish_reading([dataset.as_ref()]);
+                }
                 return Ok((dataset, admission));
             }
             Err(isogaze_core::workflow::WorkflowError::Admission(AdmissionError::Vtu(error)))
@@ -421,6 +428,12 @@ pub(super) fn open(
     }
     if frame != 0 {
         return Err(issue("frame selection requires a PVD or FRD time series"));
+    }
+    if let Some((dataset, admission)) =
+        read_surface_file_admitted(path, format, 1, budgets, token, &mut |_| {})
+            .map_err(file_formats::format_error)?
+    {
+        return Ok((Arc::new(dataset), admission));
     }
     let (dataset, _decode) = if let Some(format) = AdapterFormat::detect_from_path(path) {
         let config = AdapterConfig::discover_default().map_err(issue)?;

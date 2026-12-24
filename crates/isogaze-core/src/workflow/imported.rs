@@ -4,7 +4,7 @@ use crate::{
     admission::SourceEstimate,
     formats::{
         DECODE_RESERVATION, Format, ReadProgress, read_frd_file_admitted, read_mesh,
-        read_vtk_file_admitted,
+        read_surface_file_admitted, read_vtk_file_admitted,
     },
     project_source::{AdapterBlock, SourceSelection},
     resources::Resources,
@@ -75,15 +75,24 @@ pub fn open_imported_source_with_progress(
     selection.validate(path)?;
     let before = selection.fingerprint_cancellable(path, cancellation)?;
     if matches!(selection, SourceSelection::Native { .. })
-        && matches!(format, Format::Vtu | Format::Vtk)
-        && let Some((dataset, admission)) =
-            read_vtk_file_admitted(path, format, generation, budgets, cancellation, progress)
-                .map_err(|error| match error {
-                    crate::formats::FormatError::Admission(error) => {
-                        WorkflowError::Admission(error)
-                    }
-                    other => failed(other),
-                })?
+        && let Some((dataset, admission)) = match format {
+            Format::Vtu | Format::Vtk => {
+                read_vtk_file_admitted(path, format, generation, budgets, cancellation, progress)
+            }
+            Format::Stl | Format::Ply => read_surface_file_admitted(
+                path,
+                format,
+                generation,
+                budgets,
+                cancellation,
+                progress,
+            ),
+            _ => Ok(None),
+        }
+        .map_err(|error| match error {
+            crate::formats::FormatError::Admission(error) => WorkflowError::Admission(error),
+            other => failed(other),
+        })?
     {
         check_current(&selection, path, cancellation, &before)?;
         let series = TimeSeries {
