@@ -35,9 +35,9 @@ No check finds an engineering curve that was entered as a true curve, because bo
 | `uniaxial-tension-unload-steel` | Prismatic bar | Structural steel | SI (m, Pa) | Peak stress, residual plastic strain |
 | `uniaxial-tension-hardening-titanium` | Prismatic bar | Ti-6Al-4V | SI | Uniaxial hardening response |
 | `thick-walled-cylinder-internal-pressure-al` | Hollow cylinder (plane strain) | Al 6061-T6 | mm-MPa | Peak equivalent plastic strain |
-| `elastoplastic-bending-rectangular-titanium-beam` | Rectangular beam (`moment`) | Ti-6Al-4V | mm-MPa-N | Midspan outer-fiber plastic strain |
+| `elastoplastic-bending-rectangular-titanium-beam` | Rectangular beam with prescribed end rotation | Ti-6Al-4V | mm-MPa-N | Midspan outer-fiber plastic strain |
 | `elastoplastic-torsion-circular-brass-shaft` | Solid circular shaft (`solid_cylinder`, `moment`) | Cartridge brass | SI (m, Pa, N·m) | Midspan tangential displacement |
-| `pressurized-hollow-sphere-copper` | Hollow sphere (`hollow_sphere`) | Copper C11000 | US customary -> SI | Outer-surface von Mises stress |
+| `pressurized-hollow-sphere-copper` | Hollow sphere (`hollow_sphere`) | Copper C11000 | US customary -> SI | Outer-surface von Mises stress and bore plastic strain |
 
 ## Declared kind
 
