@@ -108,7 +108,17 @@ impl CaseDocument {
                     solid.reference.map(|r| r.relative_tolerance)
                 }
             },
-            Self::General(_) => None,
+            Self::General(case) => case
+                .outputs
+                .iter()
+                .find(|output| {
+                    matches!(
+                        output.quantity,
+                        crate::general::Quantity::PressureDrop { .. }
+                    )
+                })
+                .and_then(|output| output.expected.as_ref())
+                .map(|expected| expected.relative_tolerance),
         }
     }
 }

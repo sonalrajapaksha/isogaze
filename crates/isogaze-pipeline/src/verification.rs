@@ -41,10 +41,19 @@ pub(crate) fn declared_volume_flow(flow: &FlowSetup) -> f64 {
     };
     match &flow.mesh {
         FlowMesh::Wedge { radius_m, .. } => {
-            let InletVelocity::Uniform(velocity) = velocity else {
-                unreachable!("a wedge inlet has a uniform velocity")
+            let mean = match velocity {
+                InletVelocity::Uniform(value) => value[0],
+                InletVelocity::PerFace(values) => {
+                    let n = values.len() as f64;
+                    values
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| (2. * i as f64 + 1.) * v[0])
+                        .sum::<f64>()
+                        / (n * n)
+                }
             };
-            0.5 * radius_m.powi(2) * WEDGE_ANGLE_DEG.to_radians().sin() * velocity[0]
+            0.5 * radius_m.powi(2) * WEDGE_ANGLE_DEG.to_radians().sin() * mean
         }
         FlowMesh::External(mesh) => {
             let faces = mesh
