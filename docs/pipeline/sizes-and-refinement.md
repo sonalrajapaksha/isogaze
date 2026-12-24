@@ -59,7 +59,7 @@ A version that also moved nodes along cylinders left more bad cells in the pump,
 
 A quadratic cell beside a round hole can fail although its corners are good, because its curved edge cuts deep into it. `mesh.py` measures the finished quadratic mesh with the rule of the pipeline, which is the corner Jacobian times the curvature ratio, and the angle limit. It acts only when that fails.
 
-1. It spreads the curvature into the neighbour cells with the `HighOrderElastic` step of Gmsh. Nodes on the surface stay.
+1. It spreads the curvature into the neighbour cells with the `HighOrderElastic` step of Gmsh. Nodes on the surface stay. This step needs much memory, so a mesh with more than 40,000 cells skips it.
 2. If the mesh still fails, it starts again with Frontal-Delaunay surfaces and repeats the repair and the first step.
 
 Measured with 16 divisions per turn. Every shape passes at the last step.

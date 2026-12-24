@@ -350,6 +350,7 @@ impl Analysis<'_> {
                 break mesh;
             }
             let size_mm = request.maximum_size_m * 1e3;
+            let cells = mesh.mesh.cells().len();
             let finer = mesh_request(
                 document,
                 faces,
@@ -358,10 +359,12 @@ impl Analysis<'_> {
                 edges_per_turn,
             );
             match finer {
-                Ok(finer) if retries < MESH_RETRIES => request = finer,
+                Ok(finer) if retries < MESH_RETRIES && (cells as f64) < USUAL_CELLS => {
+                    request = finer;
+                }
                 _ => {
                     return Err(SolveError::InvalidMesh(format!(
-                        "the mesh of this shape is too distorted to solve, also with a mesh size of {size_mm:.2} mm: {}. {}Remove very thin places and very short edges there, or change mesh_size_mm",
+                        "the mesh of this shape is too distorted to solve, also with a mesh size of {size_mm:.2} mm and {cells} cells: {}. {}Remove very thin places and very short edges there, or change mesh_size_mm",
                         crate::list(&failures),
                         mesh.worst_tetrahedron()
                             .map(|worst| place_of(built, worst.centre_m, request.maximum_size_m))
