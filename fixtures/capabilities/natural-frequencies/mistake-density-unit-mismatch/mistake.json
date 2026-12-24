@@ -1,4 +1,4 @@
 {
   "mistake": "Density entered in g/cm\u00b3 in the field for kg/m\u00b3, which makes every frequency about 32 times too high.",
-  "flagged_by": "frequency.effective-mass"
+  "flagged_by": "material.plausible"
 }
