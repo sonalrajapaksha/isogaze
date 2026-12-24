@@ -125,10 +125,10 @@ impl StoredEngine {
         })
     }
 
-    pub(crate) fn snapshot(&self, staging: &Path) -> Result<TempDir, SolveError> {
+    pub(crate) fn snapshot(&self, staging: &crate::docker::Staging) -> Result<TempDir, SolveError> {
         let runtime = tempfile::Builder::new()
             .prefix("isogaze-engine-")
-            .tempdir_in(staging)?;
+            .tempdir_in(staging.runtime_root())?;
         for (name, expected) in &self.files {
             let path = Path::new(name);
             if !matches!(
@@ -233,4 +233,28 @@ fn verify_tree(
 
 fn changed(path: &Path) -> SolveError {
     SolveError::Unsupported(format!("engine file changed: {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_engine_snapshot_is_removed_with_its_solve() {
+        let run = tempfile::tempdir().unwrap();
+        let engine = StoredEngine {
+            digest: EngineDigest::new("a".repeat(64)).unwrap(),
+            platform: "linux-aarch64".into(),
+            solver: Solver::Elmer,
+            containerized: true,
+            entry: run.path().to_owned(),
+            files: BTreeMap::new(),
+        };
+        let solve = crate::docker::Staging::new(run.path(), "isogaze-solve-").unwrap();
+        let snapshot = engine.snapshot(&solve).unwrap().keep();
+        assert!(snapshot.starts_with(run.path().canonicalize().unwrap().join(solve.name())));
+        drop(solve);
+        assert!(!snapshot.exists());
+        assert_eq!(fs::read_dir(run.path()).unwrap().count(), 0);
+    }
 }

@@ -55,7 +55,7 @@ impl StoredEngine {
         }
         let work = staging.work().canonicalize()?;
         let private = work.parent().expect("work is under its staging directory");
-        let snapshot = self.snapshot(private)?;
+        let snapshot = self.snapshot(staging)?;
         let runtime = snapshot.path().to_path_buf();
         let mut run = NativeRun {
             filesystem: FilesystemConfinement {
