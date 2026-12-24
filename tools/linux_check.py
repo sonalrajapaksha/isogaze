@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -59,6 +61,7 @@ def artifacts(binary, cli, base):
     window_log = out / "desktop-smoke.log"
     env = os.environ | {
         "WGPU_BACKEND": "vulkan", "XDG_SESSION_TYPE": "x11", "ISOGAZE_SOFTWARE_GPU": "1",
+        "LP_NUM_THREADS": "2",
     }
     with window_log.open("w") as stream:
         run(binary, "--smoke", stdout=stream, stderr=subprocess.STDOUT,
@@ -152,7 +155,12 @@ def inside():
 def host(args):
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    picture(args.mac_cli.resolve(), args.demo.resolve(), out / "mac-cli.png")
+    (ROOT / "target").mkdir(exist_ok=True)
+    mac_picture = out / "mac-cli.png"
+    if args.mac_cli:
+        picture(args.mac_cli.resolve(), args.demo.resolve(), mac_picture)
+    elif args.mac_reference.resolve() != mac_picture:
+        shutil.copyfile(args.mac_reference, mac_picture)
     suffix = args.cache_suffix or uuid.uuid4().hex[:10]
     if not re.fullmatch(r"[a-z0-9]+", suffix):
         raise ValueError("cache suffix must use lowercase ASCII letters and digits")
@@ -166,20 +174,29 @@ def host(args):
         "--mount", mount(args.demo.resolve(), "/input/posts.vtu"),
         "--mount", f"type=bind,source={out},target=/evidence",
         "--mount", f"type=volume,source={build},target=/build",
+        "--mount", f"type=volume,source={build},target=/src/target",
         "--mount", f"type=volume,source={cargo},target=/usr/local/cargo/registry",
         "-w", "/src", "-e", "CARGO_TARGET_DIR=/build", "-e", "CARGO_PROFILE_DEV_DEBUG=0",
         "-e", "CARGO_INCREMENTAL=0", "-e", "DEBIAN_FRONTEND=noninteractive",
         "-e", "ISOGAZE_MEMORY_BUDGET_BYTES=1073741824",
     ]
     packages = " ".join(PACKAGES)
+    runner = shlex.quote('target."cfg(unix)".runner=["runuser","-u","nobody","--"]')
     stages = [
         ("packages", f"apt-get update && apt-get install -y --no-install-recommends {packages}"),
         ("build", "cargo build --locked --workspace -j 2"),
-        ("tests", "cargo test --locked -j 2 --no-fail-fast -p isogaze-core -p isogaze-render "
-                  "-p isogaze -p isogaze-agent -p isogaze-desktop -- --test-threads=2"),
         ("graphics", "install -d -m 700 /tmp/xdg-isogaze && "
                      "XDG_RUNTIME_DIR=/tmp/xdg-isogaze xvfb-run -a -s '-screen 0 1280x800x24' "
                      "python3 -B /src/tools/linux_check.py --inside"),
+        ("tests", "chmod 1777 /build && touch /run/docker.sock && "
+                  f"cargo --config {runner} "
+                  "test --locked -j 2 --no-fail-fast -p isogaze-core -p isogaze-render "
+                  "-p isogaze -p isogaze-agent -p isogaze-desktop -- --test-threads=2"),
+        ("software GPU tests", "install -d -m 700 /tmp/xdg-isogaze && "
+                               "XDG_RUNTIME_DIR=/tmp/xdg-isogaze WGPU_BACKEND=vulkan "
+                               "ISOGAZE_SOFTWARE_GPU=1 ISOGAZE_REQUIRE_TEST_TOOLS=1 LP_NUM_THREADS=2 "
+                               "cargo test --locked -j 2 -p isogaze-render --lib gpu::tests -- --test-threads=1"),
+
     ]
     pending = "; ".join(
         f"printf '\n== {name} ==\n'; "
@@ -205,7 +222,9 @@ def main():
         return
     parser = argparse.ArgumentParser(description="Run Linux acceptance in Docker on the local machine")
     parser.add_argument("--demo", type=Path, required=True, help="Posts-demo VTU source, mounted read-only")
-    parser.add_argument("--mac-cli", type=Path, required=True, help="Mac isogaze binary from the same revision")
+    mac = parser.add_mutually_exclusive_group(required=True)
+    mac.add_argument("--mac-cli", type=Path, help="Mac isogaze binary from the same revision")
+    mac.add_argument("--mac-reference", type=Path, help="Existing Mac PNG rendered with the same data and settings")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--heavy", type=Path, default=ROOT.parent / "parity-handoff" / "heavy")
     parser.add_argument("--cache-suffix", help="Reuse these volumes from this check's previous build")

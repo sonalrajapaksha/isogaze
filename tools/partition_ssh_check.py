@@ -26,7 +26,7 @@ def launched(pid):
         print(pid, file=log)
 
 if behavior == "stopped":
-    child = subprocess.Popen(args, stdin=subprocess.PIPE)
+    child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     os.kill(child.pid, signal.SIGSTOP)
     launched(child.pid)
 
@@ -39,9 +39,13 @@ if behavior == "stopped":
             pass
         finally:
             child.stdin.close()
+            Path(f"/test/input-ended-{child.pid}").touch()
 
     threading.Thread(target=forward, daemon=True).start()
+    reply = child.stdout.read()
     status = child.wait()
+    Path(f"/test/reply-bytes-{child.pid}").write_text(str(len(reply)))
+    sys.stdout.buffer.write(reply)
     sys.exit(128 - status if status < 0 else status)
 
 launched(os.getpid())
@@ -152,7 +156,11 @@ def launches(worker):
 
 
 def running(worker, pid):
-    return subprocess.run(["docker", "exec", worker, "test", "-e", f"/proc/{pid}/stat"]).returncode == 0
+    return exists(worker, f"/proc/{pid}/stat")
+
+
+def exists(container, path):
+    return subprocess.run(["docker", "exec", container, "test", "-e", path]).returncode == 0
 
 
 def stopped_remote(worker, previous):
@@ -231,8 +239,11 @@ def scenarios(coordinator, workers, aliases, network):
     put(worker, "/test/behavior", b"version\n")
     finish(job(coordinator, single, "version"), "version", "unsupported partition protocol version", coordinator)
     put(worker, "/test/behavior", b"normal\n")
+    previous = launches(worker)
     finish(job(coordinator, [remote(alias, hosts="wrong_hosts")], "wrong-key"),
            "wrong-key", "HOST IDENTIFICATION HAS CHANGED", coordinator)
+    if launches(worker) != previous:
+        raise RuntimeError("the wrong host key started a remote worker")
 
     previous = launches(worker)
     put(worker, "/test/behavior", b"stopped\n")
@@ -250,12 +261,18 @@ def scenarios(coordinator, workers, aliases, network):
     process = job(coordinator, single, "cancel")
     pid = stopped_remote(worker, previous)
     coordinator_pid = get(coordinator, "/test/cancel.pid").strip().decode()
+    lifeline = f"/test/input-ended-{pid}"
+    if exists(worker, lifeline):
+        raise RuntimeError("the coordinator closed the worker lifeline while it was still running")
     inside(coordinator, "kill", "-TERM", coordinator_pid)
+    until(lambda: exists(worker, lifeline), "the remote worker did not receive EOF on cancellation")
     resume(worker, pid)
     out, _ = process.communicate(timeout=25)
     if not process.returncode or out:
         raise RuntimeError("coordinator cancellation published a result")
     until(lambda: not running(worker, pid), "worker survived coordinator cancellation")
+    if get(worker, f"/test/reply-bytes-{pid}") != b"0":
+        raise RuntimeError("the remote worker returned a reply after cancellation")
     inside(coordinator, "test", "!", "-e", "/test/cancel.vtu")
     print("cancel: coordinator and remote worker exited; no output published", flush=True)
 
