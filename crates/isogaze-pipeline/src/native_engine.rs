@@ -53,11 +53,6 @@ impl StoredEngine {
                 "native engine execution requires a regular account on Linux".into(),
             ));
         }
-        if limits.cores.get() != 1 {
-            return Err(SolveError::Unsupported(
-                "native engine execution requires a one-core resource grant".into(),
-            ));
-        }
         let work = staging.work().canonicalize()?;
         let private = work.parent().expect("work is under its staging directory");
         let snapshot = self.snapshot(private)?;
@@ -267,6 +262,7 @@ impl<R: FnMut(Progress) + Send> NativeRun<'_, R> {
         let library_path = env_search_path(&self.runtime)?;
         let filesystem = &self.filesystem;
         let runtime = &self.runtime;
+        let thread_limit = limits.cores.to_string();
         let (result, stop, peak) = std::thread::scope(|scope| {
             let stop_token = &termination;
             let watch = scope.spawn(move || {
@@ -316,12 +312,13 @@ impl<R: FnMut(Progress) + Send> NativeRun<'_, R> {
                         .env("HOME", work)
                         .env("TMPDIR", work)
                         .env("LC_ALL", "C")
-                        .env("OMP_NUM_THREADS", "1")
-                        .env("OPENBLAS_NUM_THREADS", "1")
-                        .env("VECLIB_MAXIMUM_THREADS", "1")
-                        .env("CCX_NPROC_RESULTS", "1")
-                        .env("CCX_NPROC_EQUATION_SOLVER", "1")
-                        .env("CCX_NPROC_STIFFNESS", "1")
+                        .env("OMP_NUM_THREADS", &thread_limit)
+                        .env("OMP_THREAD_LIMIT", &thread_limit)
+                        .env("OPENBLAS_NUM_THREADS", &thread_limit)
+                        .env("VECLIB_MAXIMUM_THREADS", &thread_limit)
+                        .env("CCX_NPROC_RESULTS", &thread_limit)
+                        .env("CCX_NPROC_EQUATION_SOLVER", &thread_limit)
+                        .env("CCX_NPROC_STIFFNESS", &thread_limit)
                         .env("LD_LIBRARY_PATH", &library_path)
                         .env("DYLD_LIBRARY_PATH", &library_path)
                         .env("WM_PROJECT_DIR", runtime)
@@ -468,12 +465,22 @@ fn constrain_process(command: &mut Command, limits: SolveLimits) {
                 if libc::sched_getaffinity(0, size, &mut cores) != 0 {
                     return Err(io::Error::last_os_error());
                 }
-                let core = (0..libc::CPU_SETSIZE as usize)
-                    .find(|&core| libc::CPU_ISSET(core, &cores))
-                    .ok_or_else(|| io::Error::other("no allowed core for a native engine"))?;
-                libc::CPU_ZERO(&mut cores);
-                libc::CPU_SET(core, &mut cores);
-                if libc::sched_setaffinity(0, size, &cores) != 0 {
+                let mut selected: libc::cpu_set_t = std::mem::zeroed();
+                let requested = limits.cores.get() as usize;
+                let mut count = 0;
+                for core in (0..libc::CPU_SETSIZE as usize)
+                    .filter(|&core| libc::CPU_ISSET(core, &cores))
+                    .take(requested)
+                {
+                    libc::CPU_SET(core, &mut selected);
+                    count += 1;
+                }
+                if count != requested {
+                    return Err(io::Error::other(
+                        "the native process affinity cannot fit the granted cores",
+                    ));
+                }
+                if libc::sched_setaffinity(0, size, &selected) != 0 {
                     return Err(io::Error::last_os_error());
                 }
             }
