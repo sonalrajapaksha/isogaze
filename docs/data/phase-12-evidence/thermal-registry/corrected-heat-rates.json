@@ -1,0 +1,82 @@
+{
+  "convective-fin-titanium": {
+    "outputs": {
+      "fin_heat_flow": {
+        "relative_accuracy": 0.02,
+        "unit": "W",
+        "value": 9.62828082
+      },
+      "fin_tip_temperature": {
+        "relative_accuracy": 0.015,
+        "unit": "K",
+        "value": 313.87575
+      }
+    },
+    "energy_residual": {
+      "quantity": "thermal_residual",
+      "unit": "W",
+      "value": 0.00021839500001781574
+    },
+    "verification_verdict": "pass"
+  },
+  "hollow-sphere-convection": {
+    "outputs": {
+      "outer_surface_temperature": {
+        "relative_accuracy": 0.01,
+        "unit": "K",
+        "value": 400.00266665408145
+      },
+      "total_heat_rate": {
+        "relative_accuracy": 0.015,
+        "unit": "W",
+        "value": 314.1496915173846
+      }
+    },
+    "energy_residual": {
+      "quantity": "thermal_residual",
+      "unit": "W",
+      "value": 7.356032708172311e-05
+    },
+    "verification_verdict": "pass"
+  },
+  "semi-infinite-concrete-wall-step": {
+    "outputs": {
+      "surface_heat_flux_at_1800s": {
+        "relative_accuracy": 0.015,
+        "unit": "W/m^2",
+        "value": 2247.0064
+      },
+      "temperature_at_50mm_1800s": {
+        "relative_accuracy": 0.01,
+        "unit": "K",
+        "value": 321.467
+      }
+    },
+    "energy_residual": {
+      "quantity": "thermal_residual",
+      "unit": "J",
+      "value": 142.69862266680866
+    },
+    "verification_verdict": "pass"
+  },
+  "slab-uniform-heat-generation": {
+    "outputs": {
+      "face_heat_flow": {
+        "relative_accuracy": 0.005,
+        "unit": "W",
+        "value": 31.999983333333336
+      },
+      "max_centerline_temperature": {
+        "relative_accuracy": 0.005,
+        "unit": "K",
+        "value": 322.395
+      }
+    },
+    "energy_residual": {
+      "quantity": "thermal_residual",
+      "unit": "W",
+      "value": 3.3333333174345725e-05
+    },
+    "verification_verdict": "pass"
+  }
+}

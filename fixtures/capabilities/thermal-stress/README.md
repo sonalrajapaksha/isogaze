@@ -32,16 +32,23 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$).
 
 | Case | Shape | Material | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
-| `fully-constrained-steel-bar` | Prismatic bar | Steel | SI (m, Pa, K) | Axial stress, lateral strain |
-| `free-expanding-aluminum-cube` | Rectangular block | Al 6061-T6 | mm-MPa-K | Thermal expansion $\Delta L_x$, max stress (=0) |
-| `bimetallic-cantilever-strip` | Two-layer strip | Invar + Brass | mm-MPa-K | Curvature, tip deflection |
-| `thick-walled-cylinder-radial-temp` | Hollow cylinder | Ti-6Al-4V | SI (m, Pa, K) | Inner & outer hoop stress |
-| `clamped-plate-through-thickness-gradient` | Clamped flat plate | Copper | US customary -> SI | Surface stress, bending moment/width |
+| `fully-constrained-steel-bar` | Prismatic bar | Steel | SI (m, Pa, K) | Axial stress, lateral displacement |
+| `free-expanding-aluminum-cube` | Rectangular block | Al 6061-T6 | mm-MPa-K | Thermal expansion $\Delta L_x$ |
+| `bimetallic-cantilever-strip` | Two-layer strip | Invar + Brass | mm-MPa-K | Tip deflection |
+| `clamped-plate-through-thickness-gradient` | Clamped flat plate | Copper | US customary -> SI | Surface stress |
+
+## Builder cases
+
+The known reference cases above were written by the examiner. These builder cases add coverage.
+
+- `three-axis-thermal-restraints`. Uniform heating restrained in all three axes.
+- `uni-axially-held-cooling`. Tensile stress from restrained cooling.
+- `radial-quarter-thermal-stress`. Interior stress sampled at 45° in a thermally loaded quarter cylinder.
 
 ## Declared kind
 
 - **Equations:** `one-way-linear-thermoelasticity`
 - **Step type:** `static-thermal-stress`
 - **Element family:** `C3D20`
-- **Mesh study case:** `thick-walled-cylinder-radial-temp` (`mesh-study.json`)
-- **Seeded mistake folders:** `mistake-wrong-reference-temperature`, `mistake-overconstrained-free-expansion`, `mistake-alpha-ppm-unit-error`
+- **Mesh study case:** `radial-quarter-thermal-stress` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-missing-supports`, `mistake-stress-at-support`, `mistake-stress-material-temperature`

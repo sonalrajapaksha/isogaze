@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/pressure_drop/value",
+    "unit": "Pa",
+    "value": 40.0,
+    "relative_tolerance": 0.03,
+    "source": "Exact Couette-Poiseuille Navier-Stokes solution",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/volume_flow_rate/value",
+    "unit": "m\u00b3/s",
+    "value": 2.9166667e-05,
+    "relative_tolerance": 0.01,
+    "source": "Exact Couette-Poiseuille Navier-Stokes solution",
+    "set": "known"
+  }
+]

@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "capability": "steady-conduction",
+  "cases": [
+    {
+      "name": "mistake-missing-conductivity",
+      "set": "known",
+      "case_sha256": "a6767b714c512bbb74bd3ab72d67ba7a54fdaf083309eae001c80a3a9dd4f914",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:26:05Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The thermal material has no conductivity, so the steady heat equation is undefined.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: missing field materials[0].thermal.conductivity_w_m_k"
+      }
+    },
+    {
+      "name": "mistake-no-sink",
+      "set": "known",
+      "case_sha256": "7b1294c646f6d622a27cd3216d9476e43015be80f9c41f687beb55330f01bfe0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:26:05Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The steady solve has no temperature or convection boundary to fix its absolute temperature.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step heat cannot run: a steady temperature needs at least one region with a temperature or with convection, or it has no fixed level"
+      }
+    },
+    {
+      "name": "mistake-steady-material-temperature",
+      "set": "known",
+      "case_sha256": "274be2ec3fe392b3adf987675d141a842d2c104510637a4ca574e2256e1c0eda",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:26:05Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The imposed sink temperature is above the declared material temperature range.",
+        "flagged_by": "thermal.material-temperature",
+        "found": true,
+        "detail": "thermal.material-temperature: Compare the temperature envelope with declared material limits."
+      }
+    },
+    {
+      "name": "specified-flux-wall",
+      "set": "known",
+      "case_sha256": "a5bfa3d8fe6714887b6078293bf794b4b8b145ea459657ba2b41d0060e29cadc",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:26:07Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "K",
+              "value": 330.0,
+              "relative_tolerance": 0.005,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": 329.99999999999994
+          }
+        ]
+      }
+    }
+  ]
+}

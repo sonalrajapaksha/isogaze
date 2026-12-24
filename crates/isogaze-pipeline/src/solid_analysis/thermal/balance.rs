@@ -1,9 +1,11 @@
 use super::{super::SolidModel, deck, frame_field};
 use crate::{
     SolveError,
-    general::{ConditionKind, HistoryPoint, Step},
-    geometry::{Vector, cross, dot},
+    faces::integrate,
+    general::{Condition, ConditionKind, HistoryPoint, Step},
+    geometry::{Vector, cross, dot, norm},
     mesh::tetrahedron_volume,
+    solid_mesh::side_nodes,
 };
 use isogaze_core::{Field, formats::FrdFrame};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,6 +37,13 @@ const HEX_NODES: [Vector; 20] = [
 pub(super) struct BodyIntegrals {
     body_weights: Vec<BTreeMap<usize, f64>>,
     heat_capacity: Vec<f64>,
+}
+
+#[derive(Default)]
+struct AppliedHeat {
+    nodal: BTreeMap<usize, f64>,
+    net: f64,
+    magnitude: f64,
 }
 
 impl BodyIntegrals {
@@ -79,27 +88,19 @@ impl BodyIntegrals {
         frames: &[FrdFrame],
         transient: bool,
     ) -> Result<(f64, f64), SolveError> {
+        let mut seen = BTreeSet::new();
         let fixed = step
             .conditions
             .iter()
             .filter(|condition| matches!(condition.kind, ConditionKind::Temperature { .. }))
-            .map(|condition| deck::condition_nodes(model, condition))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
-        let free_volumes = self
-            .body_weights
-            .iter()
-            .map(|weights| {
-                weights
-                    .iter()
-                    .filter(|&(node, _)| !fixed.contains(node))
-                    .map(|(_, weight)| weight)
-                    .sum::<f64>()
+            .map(|condition| {
+                Ok(deck::condition_nodes(model, condition)?
+                    .into_iter()
+                    .filter(|&node| seen.insert(node))
+                    .collect::<Vec<_>>())
             })
-            .collect::<Vec<_>>();
-        let mut previous_time = None;
+            .collect::<Result<Vec<_>, SolveError>>()?;
+        let mut previous_sample = None;
         let mut initial_energy = None;
         let mut input = 0.;
         let mut scale = 0.;
@@ -109,47 +110,31 @@ impl BodyIntegrals {
             let fluxes = (!fixed.is_empty())
                 .then(|| frame_field(frame, &["RFL", "RFLUX"]))
                 .transpose()?;
-            let reaction = fixed.iter().map(|&node| {
-                fluxes
-                    .and_then(|field| field.values.value_f64(node))
-                    .unwrap_or(0.)
+            let applied = self.applied_heat(model, step, temperatures, frame.time)?;
+            let reaction = fixed.iter().map(|nodes| {
+                nodes
+                    .iter()
+                    .map(|&node| {
+                        fluxes
+                            .and_then(|field| field.values.value_f64(node))
+                            .unwrap_or(0.)
+                            - applied.nodal.get(&node).copied().unwrap_or(0.)
+                    })
+                    .sum::<f64>()
             });
-            let (mut net, mut magnitude) = reaction.fold((0., 0.), |(net, scale), power| {
-                (net + power, scale + power.abs())
-            });
-            for condition in &step.conditions {
-                let factor = load_factor(&condition.history, frame.time);
-                let power = match condition.kind {
-                    ConditionKind::HeatSource { heat_source_w_m3 } => {
-                        free_volumes[deck::body_index(model, &condition.target)?]
-                            * heat_source_w_m3
-                            * factor
-                    }
-                    ConditionKind::HeatFlux { heat_flux_w_m2 } => {
-                        let area = &deck::surface(model, condition)?.measure;
-                        let free_fraction = area
-                            .node_share
-                            .iter()
-                            .filter(|&(node, _)| !fixed.contains(node))
-                            .map(|(_, weight)| weight)
-                            .sum::<f64>();
-                        area.area * free_fraction * heat_flux_w_m2 * factor
-                    }
-                    ConditionKind::Convection { .. } => {
-                        surface_power(model, condition, temperatures, factor)?
-                    }
-                    _ => 0.,
-                };
-                net += power;
-                magnitude += power.abs();
-            }
+            let (net, magnitude) = reaction
+                .fold((applied.net, applied.magnitude), |(net, scale), power| {
+                    (net + power, scale + power.abs())
+                });
             if !transient {
                 return Ok((net.abs(), magnitude));
             }
-            if let Some(previous) = previous_time.replace(frame.time) {
-                let step_s = frame.time - previous;
-                input += net * step_s;
-                scale += magnitude * step_s;
+            if let Some((previous_time, previous_net, previous_magnitude)) =
+                previous_sample.replace((frame.time, net, magnitude))
+            {
+                let step_s = frame.time - previous_time;
+                input += (previous_net + net) * 0.5 * step_s;
+                scale += (previous_magnitude + magnitude) * 0.5 * step_s;
             }
             let energy = self
                 .heat_capacity
@@ -167,37 +152,112 @@ impl BodyIntegrals {
             scale.max(energy_change.abs()),
         ))
     }
+
+    pub(super) fn boundary_power(
+        &self,
+        model: &SolidModel,
+        step: &Step,
+        condition: &Condition,
+        frame: &FrdFrame,
+    ) -> Result<f64, SolveError> {
+        let temperature = frame_field(frame, &["NDTEMP", "TEMP"])?;
+        let mut power = 0.;
+        if matches!(condition.kind, ConditionKind::Temperature { .. }) {
+            let flux = frame_field(frame, &["RFL", "RFLUX"])?;
+            let applied = self.applied_heat(model, step, temperature, frame.time)?;
+            for &node in &deck::surface(model, condition)?.measure.nodes {
+                power += flux.values.value_f64(node).unwrap_or(f64::NAN)
+                    - applied.nodal.get(&node).copied().unwrap_or(0.);
+            }
+        } else {
+            surface_heat(model, condition, temperature, frame.time, |_, heat| {
+                power += heat
+            })?;
+        }
+        Ok(power)
+    }
+
+    fn applied_heat(
+        &self,
+        model: &SolidModel,
+        step: &Step,
+        temperatures: &Field,
+        time: f64,
+    ) -> Result<AppliedHeat, SolveError> {
+        let mut applied = AppliedHeat::default();
+        for condition in &step.conditions {
+            let mut net = 0.;
+            let mut add = |node, load| {
+                *applied.nodal.entry(node).or_default() += load;
+                net += load;
+            };
+            match condition.kind {
+                ConditionKind::HeatSource { heat_source_w_m3 } => {
+                    let factor = load_factor(&condition.history, time);
+                    for (&node, &weight) in
+                        &self.body_weights[deck::body_index(model, &condition.target)?]
+                    {
+                        add(node, weight * heat_source_w_m3 * factor);
+                    }
+                }
+                ConditionKind::HeatFlux { .. } | ConditionKind::Convection { .. } => {
+                    surface_heat(model, condition, temperatures, time, &mut add)?;
+                }
+                _ => {}
+            }
+            applied.net += net;
+            applied.magnitude += net.abs();
+        }
+        Ok(applied)
+    }
 }
 
-pub(super) fn surface_power(
+fn surface_heat(
     model: &SolidModel,
-    condition: &crate::general::Condition,
+    condition: &Condition,
     temperatures: &Field,
-    factor: f64,
-) -> Result<f64, SolveError> {
-    let area = &deck::surface(model, condition)?.measure;
-    Ok(match condition.kind {
-        ConditionKind::HeatFlux { heat_flux_w_m2 } => area.area * heat_flux_w_m2 * factor,
+    time: f64,
+    mut add: impl FnMut(usize, f64),
+) -> Result<(), SolveError> {
+    let surface = deck::surface(model, condition)?;
+    let factor = load_factor(&condition.history, time);
+    match condition.kind {
+        ConditionKind::HeatFlux { heat_flux_w_m2 } => {
+            for (&node, &share) in &surface.measure.node_share {
+                add(node, surface.measure.area * share * heat_flux_w_m2 * factor);
+            }
+        }
         ConditionKind::Convection {
             film_coefficient_w_m2_k,
             ambient_temperature_k,
         } => {
-            let mean = area
-                .node_share
-                .iter()
-                .map(|(&node, &weight)| {
-                    temperatures.values.value_f64(node).unwrap_or(f64::NAN) * weight
-                })
-                .sum::<f64>();
-            area.area * film_coefficient_w_m2_k * (ambient_temperature_k * factor - mean)
+            for &(element, side) in &surface.sides {
+                let face = side_nodes(&model.mesh.elements, element, side);
+                integrate(&model.mesh.points, &face, |point| {
+                    let temperature = face
+                        .iter()
+                        .zip(point.shape)
+                        .map(|(&node, shape)| {
+                            temperatures.values.value_f64(node).unwrap_or(f64::NAN) * shape
+                        })
+                        .sum::<f64>();
+                    let power = norm(point.area)
+                        * film_coefficient_w_m2_k
+                        * (ambient_temperature_k * factor - temperature);
+                    for (&node, &shape) in face.iter().zip(point.shape) {
+                        add(node, shape * power);
+                    }
+                });
+            }
         }
-        ConditionKind::Adiabatic => 0.,
+        ConditionKind::Adiabatic => {}
         _ => {
             return Err(SolveError::Unsupported(
                 "surface heat flow needs a heat flux, film, or prescribed temperature".into(),
             ));
         }
-    })
+    }
+    Ok(())
 }
 
 pub(super) fn load_factor(history: &[HistoryPoint], time_s: f64) -> f64 {

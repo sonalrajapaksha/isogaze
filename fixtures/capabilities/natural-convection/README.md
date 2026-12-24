@@ -5,7 +5,7 @@ Steady laminar buoyancy-driven natural convection under the Boussinesq approxima
 ## Declared valid range
 
 - **Physics:** Steady incompressible laminar Navier-Stokes coupled with energy equation, Boussinesq buoyancy $\mathbf{f}_b = -\rho_0 \beta (T - T_0) \mathbf{g}$ with $\beta \Delta T \le 0.05$.
-- **Rayleigh number:** $\text{Ra} \in [10^3, 10^5]$ (steady laminar regime).
+- **Rayleigh number:** Differentially heated square air cavities use $\text{Ra}$ from $10^3$ to $10^6$. Tall slots use the low-Rayleigh conduction limit based on gap width. The corresponding tests are geometry-specific.
 - **Prandtl number:** $\text{Pr} \in [0.71, 7.0]$ (air and water, $\rho \in [1.2, 998]\text{ kg/m}^3$).
 - **Geometry:** Closed tall vertical slots ($H/W = 20$) and differentially heated square cavities with isothermal and adiabatic walls.
 
@@ -14,7 +14,7 @@ Steady laminar buoyancy-driven natural convection under the Boussinesq approxima
 - **Shapes:** External open vertical/horizontal plates, concentric annuli, tilted enclosures, and 3D plumes (open far-field boundaries are explicitly out of scope).
 - **Loads & physics:** Unsteady/oscillatory natural convection, turbulent natural convection, surface radiation, conjugate solid-fluid walls, and non-Boussinesq variable-density compressible flow.
 - **Materials:** Liquid metals ($\text{Pr} \ll 0.7$) and high-Prandtl oils ($\text{Pr} > 7.0$).
-- **Ranges:** High Rayleigh numbers ($\text{Ra} > 10^5$) and large density variations ($\beta \Delta T > 0.05$).
+- **Ranges:** High Rayleigh numbers ($\text{Ra} > 10^6$) and large density variations ($\beta \Delta T > 0.05$).
 
 ## Mesh study specification
 
@@ -35,8 +35,9 @@ Refine mesh across three structured levels ($h_0, h_0/2, h_0/4$) with boundary-l
 | `tall-vertical-slot-air-conduction-regime` | Tall vertical slot ($H/W=20$) | Air ($\text{Pr}=0.71$) | SI (m, K, s) | Peak buoyancy velocity, $\text{Nu}_W$ |
 | `de-vahl-davis-cavity-ra1e3` | Square cavity ($\text{Ra}=10^3$) | Air ($\text{Pr}=0.71$) | SI (m, K, s) | $\overline{\text{Nu}}$, $u_{\max}^*$, $v_{\max}^*$ |
 | `de-vahl-davis-cavity-ra1e4` | Square cavity ($\text{Ra}=10^4$) | Air ($\text{Pr}=0.71$) | SI (m, K, s) | $\overline{\text{Nu}}$, $u_{\max}^*$, $v_{\max}^*$ |
-| `square-cavity-water-ra1e4` | Square cavity ($\text{Ra}=10^4$) | Water ($\text{Pr}=7.0$) | SI (m, K, s) | Average $\overline{\text{Nu}}$, hot wall heat flux |
 | `tall-vertical-slot-water-pr7` | Tall vertical slot ($H/W=20$) | Water ($\text{Pr}=7.0$) | US customary -> SI | Peak velocity, wall shear stress |
+
+The suite also includes the square air cavity at $\text{Ra}=10^5$ and $10^6$, and a stably stratified cavity heated from above. The high-Rayleigh cases are under numerical refinement.
 
 ## Declared kind
 

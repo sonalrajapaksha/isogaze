@@ -12,7 +12,7 @@ The desktop groups all engineering surfaces into three clear work areas selected
 | --- | --- | --- |
 | **Set up** | Project & Run (`PipelineStatus`), Data & Blocks (`Catalog`), Export (`Analysis`) | Configure project inputs, inspect dataset blocks/catalog, run shared workflows, and export exact artifacts. |
 | **Results** (default) | Model tree & Properties (`Pipeline`), 3D Viewport (`Viewport`), optional Chart split (`Plot`) | Inspect results in 3D, add filters, drag slice/clip planes, read key answers, edit color maps, and plot profiles/histories. |
-| **Review** | Verification (`VerificationReport`), Comparison (`IterationComparison`), Agent Review (`AgentReview`) | Review verification evidence, compare iterations, and approve or reject agent proposals. |
+| **Review** | Verification (`VerificationReport`), Comparison (`IterationComparison`), Agent Review (`AgentReview`), Requirements (`Requirements`), Capabilities (`Capabilities`) | Review verification evidence, compare iterations, approve or reject agent proposals, confirm requirements, assumptions and claims, and read the level of each capability. |
 
 In **Results**, the right side is closed by default so the 3D viewport stays as large as possible. Verification, comparison, and agent review can also be opened on the right via the **Evidence** toggle or by clicking the trust status beside the legend.
 

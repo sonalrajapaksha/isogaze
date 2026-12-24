@@ -3,6 +3,7 @@ mod beam_accuracy;
 mod boundary_flow;
 mod built_mesh;
 mod calculix;
+mod capability;
 mod case;
 mod checkpoint;
 mod checkpoint_calculix;
@@ -35,6 +36,7 @@ mod pipeline;
 mod polymesh;
 mod polymesh_quality;
 mod prepared;
+mod product;
 mod project_evidence;
 mod proposal;
 mod quality;
@@ -62,6 +64,7 @@ pub use built_mesh::{
     Annulus, Block, BlockFace, BlockLine, BuiltMesh, CylinderSector, HexahedronOrder, HollowSphere,
     Layer, LineAxis, PipeWedge, SectorFace, SphereFace,
 };
+pub use capability::*;
 pub use case::*;
 pub use checkpoint::{CheckpointPart, CheckpointUnit, Continuation, ContinuedRun};
 pub use docker::{Docker, RecoveredStaging};
@@ -92,6 +95,7 @@ pub use pipeline::{
     Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
 };
 pub use prepared::{CaseSummary, PreparedCase};
+pub use product::*;
 pub use project_evidence::ProjectEvidence;
 pub use proposal::{
     ApprovalConflict, ChangeRequest, ConflictInput, DecidedProposal, Decision, DesignDocument,

@@ -3,30 +3,37 @@ import math
 from pathlib import Path
 
 
-def simpson(func, a, b, n):
-    h = (b - a) / n
-    total = func(a) + func(b)
-    for i in range(1, n):
-        total += (4.0 if i % 2 == 1 else 2.0) * func(a + i * h)
-    return total * h / 3.0
+inner, front, outer, yield_stress = .0254, .0381, .0508, 140e6
+response = yield_stress * (front / outer)**3
+step = (front - inner) / 4000
+plastic_drop = step * sum(2 * yield_stress / (inner + (i + .5) * step) for i in range(4000))
+elastic_drop = (2 / 3) * (yield_stress - response)
+case = json.loads(Path(__file__).with_name("case.json").read_text())
+assert math.isclose(plastic_drop + elastic_drop, next(c["pressure_pa"] for c in case["steps"][0]["conditions"] if "pressure_pa" in c), rel_tol=1e-7)
+assert math.isclose(response * outer**3, yield_stress * front**3)
 
+reference = json.loads(Path(__file__).with_name("reference.json").read_text())[0]
+assert math.isclose(reference["value"], response, rel_tol=1e-9)
+print(f"OK {response:.10g}")
 
-def main():
-    ri, ro, c, sy = 0.0254, 0.0508, 0.0381, 140e6
-    py = (2.0 * sy / 3.0) * (1.0 - (ri / ro) ** 3)
-    pc = 2.0 * sy * math.log(c / ri) + (2.0 * sy / 3.0) * (1.0 - (c / ro) ** 3)
-    pcol = 2.0 * sy * math.log(ro / ri)
+young, poisson = 117e9, .34
+radial_at_front = -elastic_drop
+radial_at_bore = -plastic_drop - elastic_drop
 
-    dp_plastic = simpson(lambda r: 2.0 * sy / r, ri, c, 200)
-    sr_c_elastic = -(2.0 * sy / 3.0) * (1.0 - (c / ro) ** 3)
-    assert abs((dp_plastic - sr_c_elastic) - pc) / pc < 1e-9
+def elastic_hoop_strain(radial):
+    hoop = radial + yield_stress
+    return (hoop - poisson * (hoop + radial)) / young
 
-    refs = json.loads((Path(__file__).parent / "reference.json").read_text(encoding="utf-8"))
-    assert abs(refs[0]["value"] - py) / py < 1e-5
-    assert abs(refs[1]["value"] - pc) / pc < 1e-5
-    assert abs(refs[2]["value"] - pcol) / pcol < 1e-5
-    print("OK", round(py, 2), round(pc, 2), round(pcol, 2))
+def volumetric_integrand(radius):
+    radial = radial_at_front + 2 * yield_stress * math.log(radius / front)
+    return radius**2 * (1 - 2 * poisson) * (3 * radial + 2 * yield_stress) / young
 
-
-if __name__ == "__main__":
-    main()
+displacement_at_front = front * elastic_hoop_strain(radial_at_front)
+integral = step * sum(volumetric_integrand(inner + (i + .5) * step) for i in range(4000))
+hoop_strain_at_bore = (front**2 * displacement_at_front - integral) / inner**3
+strain_check = 2 * (hoop_strain_at_bore - elastic_hoop_strain(radial_at_bore))
+closed_form = 2 * (1 - poisson) * yield_stress / young * ((front / inner)**3 - 1)
+assert math.isclose(strain_check, closed_form, rel_tol=1e-7)
+strain_reference = json.loads(Path(__file__).with_name("reference.json").read_text())[1]
+assert math.isclose(strain_reference["value"], closed_form, rel_tol=1e-9)
+print(f"OK {closed_form:.10g}")

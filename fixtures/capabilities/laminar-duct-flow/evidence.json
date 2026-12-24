@@ -1,0 +1,606 @@
+{
+  "version": 1,
+  "capability": "laminar-duct-flow",
+  "cases": [
+    {
+      "name": "fast-pipe",
+      "set": "known",
+      "case_sha256": "e1b84cc329d372ec6cb9e0b4a6e0e53485da94e9af2ca49367a1bc32afc2260b",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:31:34Z",
+      "conditions": {
+        "setting": {
+          "mesh": "swept prisms",
+          "shape": "straight round pipe, developed inlet"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 19.974354275317275,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 12.03710638179393,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 996.9173337331277,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 15.32928,
+              "relative_tolerance": 0.01,
+              "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+              "set": "known"
+            },
+            "measured": 15.25703940074
+          }
+        ]
+      }
+    },
+    {
+      "name": "faster-water-pipe-on-tetrahedra",
+      "set": "known",
+      "case_sha256": "c4f0fc329a31326196228afa276629bac945faf0bfba38d71915640161c91c1b",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:59:14Z",
+      "conditions": {
+        "setting": {
+          "mesh": "median dual of tetrahedra",
+          "shape": "duct"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 12.368894515545925,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 199.38346674662571,
+            "unit": "1",
+            "covered": "between"
+          }
+        },
+        "not_comparable": "the duct is not shown to be straight"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 0.64,
+              "relative_tolerance": 0.02,
+              "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+              "set": "known"
+            },
+            "measured": 0.6302155747
+          }
+        ]
+      }
+    },
+    {
+      "name": "fastest-pipe",
+      "set": "known",
+      "case_sha256": "5d6048d3d7faecbbec93842664d5ccff3df8bb7b40e4f2c83547f6b1a70a01a3",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:33:47Z",
+      "conditions": {
+        "setting": {
+          "mesh": "swept prisms",
+          "shape": "straight round pipe, developed inlet"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 27.716957736312622,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 10.015756637927995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 1497.6402225267261,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 4.7904,
+              "relative_tolerance": 0.01,
+              "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+              "set": "known"
+            },
+            "measured": 4.77226739788
+          }
+        ],
+        "mesh_study": {
+          "quantity": "pressure_drop_pa",
+          "against": "reference",
+          "reference": 4.7904,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.05,
+              "measured": 4.720654178186
+            },
+            {
+              "size": 0.025,
+              "measured": 4.76343041726
+            },
+            {
+              "size": 0.017857142857142856,
+              "measured": 4.77226739788
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mistake-diameter-as-radius",
+      "set": "known",
+      "case_sha256": "a5ea8c18eab6244b1103289c2a1286fbb9492ad0c8fc222abbb8f60fc0ad60ff",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:35:38Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The diameter of the drawing is entered as the radius",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: reference.radius_m does not describe this case: the inlet area is 7.725425e-5 m² and the reference circle is 3.141593e-4 m², but the flat edges of the mesh explain a difference of at most 6.5e-7 m²"
+      }
+    },
+    {
+      "name": "mistake-forgotten-wall",
+      "set": "known",
+      "case_sha256": "a2c358b99a7e8179171f1ef5bc59c01363cbcd76472fab0d0b3ebb2a27ef30a3",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:35:43Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The wall has no condition",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: boundary region wall has no condition"
+      }
+    },
+    {
+      "name": "mistake-too-few-iterations",
+      "set": "known",
+      "case_sha256": "e7fb7a3eeed37a8b61f88b571642075785d1ae4e34486a83ab659042028dedbe",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:35:49Z",
+      "conditions": {
+        "setting": {
+          "mesh": "swept prisms",
+          "shape": "straight round pipe, developed inlet"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 10.420965696729397,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 10.12465125788003,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 19.753766811902757,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The solver stops after 20 iterations",
+        "flagged_by": "cfd.residuals",
+        "found": true,
+        "detail": "cfd.residuals: Residual or monitor evidence is missing, invalid, or outside the declared limits."
+      }
+    },
+    {
+      "name": "mistake-turbulent-flow",
+      "set": "known",
+      "case_sha256": "c55e36923db717638bd2847b8a908de740155c1c27fca70d6f83ae8fecd2f284",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:35:56Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The velocity gives a Reynolds number of 5000 and the model is laminar",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: Reynolds number from reference.radius_m is 5000, outside the supported range below 2000"
+      }
+    },
+    {
+      "name": "oil-pipe",
+      "set": "known",
+      "case_sha256": "df0edf69e56447aaca07e4f8f4f25a6cf8daf5286f8f0a397a1f94181de9fb83",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:43:22Z",
+      "conditions": {
+        "setting": {
+          "mesh": "swept prisms",
+          "shape": "straight round pipe, developed inlet"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 27.716957736312622,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 10.015756637927995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 99.84268150178157,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 27.84,
+              "relative_tolerance": 0.01,
+              "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+              "set": "known"
+            },
+            "measured": 27.8208399987
+          }
+        ],
+        "mesh_study": {
+          "quantity": "pressure_drop_pa",
+          "against": "reference",
+          "reference": 27.84,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.05,
+              "measured": 27.838704674400002
+            },
+            {
+              "size": 0.025,
+              "measured": 27.805065811200002
+            },
+            {
+              "size": 0.017857142857142856,
+              "measured": 27.8208399987
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "short-air-pipe",
+      "set": "known",
+      "case_sha256": "ca3eddeef49d977fda3722f488f41d86049c6f63a7b1ee1002ac872cf0fec281",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:35:56Z",
+      "conditions": {
+        "setting": {
+          "mesh": "swept prisms",
+          "shape": "straight round pipe, developed inlet"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 19.97435427531728,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 5.015460992414134,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 199.3834667466253,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 0.0054,
+              "relative_tolerance": 0.01,
+              "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+              "set": "known"
+            },
+            "measured": 0.0053796305796
+          }
+        ]
+      }
+    },
+    {
+      "name": "square-duct",
+      "set": "known",
+      "case_sha256": "7ed045ae569fa59a4e0686c634633af22ed36d48bbb3df6841e6bb86d73788f4",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:36:12Z",
+      "conditions": {
+        "setting": {
+          "mesh": "swept prisms",
+          "shape": "straight duct of another section, developed inlet"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 21.54065922853804,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 14.999999999999947,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 50.000000000000114,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 29.0097422,
+              "relative_tolerance": 0.01,
+              "source": "Shah and London, Laminar Flow Forced Convection in Ducts (1978), f Re = 56.908 for a square duct",
+              "set": "known"
+            },
+            "measured": 28.6626511722
+          }
+        ]
+      }
+    },
+    {
+      "name": "viscous-pipe",
+      "set": "known",
+      "case_sha256": "3d58c7ebde987f7ddfea9b3866f3a862749ac492a73c0f3dc87f39cd304f943c",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:37:15Z",
+      "conditions": {
+        "setting": {
+          "mesh": "swept prisms",
+          "shape": "straight round pipe, developed inlet"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 20.16428901691281,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 20.061843969656525,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 0.9969173337331291,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 60984.0,
+              "relative_tolerance": 0.01,
+              "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+              "set": "known"
+            },
+            "measured": 61010.9382708
+          }
+        ]
+      }
+    },
+    {
+      "name": "water-pipe",
+      "set": "known",
+      "case_sha256": "cf43c5fee37004373dbe9b320aa2ad683c2024bf53767fe8a4b547895980c5cf",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:38:13Z",
+      "conditions": {
+        "setting": {
+          "mesh": "swept prisms",
+          "shape": "straight round pipe, developed inlet"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 19.974354275317275,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 10.030921984828266,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 19.93834667466255,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 0.064,
+              "relative_tolerance": 0.01,
+              "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+              "set": "known"
+            },
+            "measured": 0.06396541710999999
+          }
+        ]
+      }
+    },
+    {
+      "name": "water-pipe-on-tetrahedra",
+      "set": "known",
+      "case_sha256": "b6aeaa75e4765d342384a757c1222909cbe99b0d91e61c1140ecb6d35c02af4e",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:55:51Z",
+      "conditions": {
+        "setting": {
+          "mesh": "median dual of tetrahedra",
+          "shape": "duct"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 12.368894515545925,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 19.93834667466256,
+            "unit": "1",
+            "covered": "between"
+          }
+        },
+        "not_comparable": "the duct is not shown to be straight"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 0.064,
+              "relative_tolerance": 0.02,
+              "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+              "set": "known"
+            },
+            "measured": 0.06301508813
+          }
+        ],
+        "mesh_study": {
+          "quantity": "pressure_drop_pa",
+          "against": "reference",
+          "reference": 0.064,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.0016,
+              "measured": 0.06073010203
+            },
+            {
+              "size": 0.0012,
+              "measured": 0.06196043718
+            },
+            {
+              "size": 0.0008,
+              "measured": 0.06301508813
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

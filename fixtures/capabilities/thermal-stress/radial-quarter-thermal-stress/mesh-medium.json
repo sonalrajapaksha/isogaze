@@ -6,13 +6,13 @@
     "angle_deg": 90,
     "length_m": 0.05,
     "divisions": [
-      4,
-      8
+      6,
+      12
     ],
     "layers": [
       {
         "name": "solid",
-        "divisions": 4
+        "divisions": 2
       }
     ],
     "element": "hexahedron20",

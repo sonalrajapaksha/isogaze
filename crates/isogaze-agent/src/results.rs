@@ -324,6 +324,7 @@ record!(CaseResult {
     solver: isogaze_pipeline::Solver,
     solver_version: String,
     mesh_sha256: Option<String>,
+    standing: isogaze_pipeline::ResultStanding,
 });
 
 record!(ProposalView {
@@ -350,3 +351,15 @@ pub enum CompletedData {
     Mesh(Box<MeshResult>),
     Case(CaseResult),
 }
+
+record!(CapabilityListResult {
+    capabilities: Vec<isogaze_pipeline::CapabilityStanding>,
+});
+record!(ClaimStateResult {
+    claim: String,
+    status: isogaze_pipeline::ClaimState,
+});
+record!(ProductResult {
+    entries: Vec<isogaze_pipeline::ProductEntry>,
+    claims: Vec<ClaimStateResult>,
+});

@@ -1,5 +1,6 @@
 mod check;
 mod library;
+mod plausible;
 
 use isogaze_core::project::sha256_bytes;
 use schemars::JsonSchema;
@@ -8,6 +9,7 @@ use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
 pub use check::{MaterialCheckInput, check_general_case_materials, check_material_validity};
 pub use library::{builtin_library, find_builtin};
+pub use plausible::check_material_plausibility;
 
 const MAX_MATERIAL_FILE_BYTES: u64 = 262_144;
 

@@ -632,9 +632,13 @@ impl GeneralCase {
                 Analysis::SteadyHeat | Analysis::NaturalConvection { .. } => time_s.is_none(),
                 _ => false,
             },
-            Quantity::HeatFlow { .. } => {
-                analysis.is_heat() || matches!(analysis, Analysis::NaturalConvection { .. })
-            }
+            Quantity::HeatFlow { time_s, .. } => match analysis {
+                Analysis::TransientHeat { duration_s, .. } => {
+                    time_s.is_none_or(|time| time <= *duration_s)
+                }
+                Analysis::SteadyHeat | Analysis::NaturalConvection { .. } => time_s.is_none(),
+                _ => false,
+            },
             Quantity::VolumeFlow { .. } | Quantity::PressureDrop { .. } => {
                 matches!(analysis, Analysis::SteadyFlow)
             }
@@ -757,7 +761,7 @@ impl Quantity {
     pub fn regions(&self) -> Vec<&RegionName> {
         match self {
             Self::ReactionForce { region, .. }
-            | Self::HeatFlow { region }
+            | Self::HeatFlow { region, .. }
             | Self::VolumeFlow { region }
             | Self::NusseltNumber { region, .. } => vec![region],
             Self::PressureDrop { from, to } => vec![from, to],

@@ -1,10 +1,11 @@
 {
-  "quantity": "outputs/mean_nusselt_number/value",
+  "quantity": "pressure_drop_pa",
   "against": "reference",
   "expected_order": 2.0,
   "order_tolerance": 0.5,
   "meshes": [
     {
+<<<<<<<< HEAD:fixtures/capabilities/natural-convection/de-vahl-davis-cavity-ra1e3/mesh-study.json
       "mesh": "polyMesh-coarse",
       "size": 0.002
     },
@@ -15,6 +16,18 @@
     {
       "mesh": "polyMesh",
       "size": 0.0005
+========
+      "mesh": "mesh-coarse.json",
+      "size": 0.0016
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 0.0012
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.0008
+>>>>>>>> origin/feat/phase-12:fixtures/capabilities/laminar-duct-flow/water-pipe-on-tetrahedra/mesh-study.json
     }
   ]
 }

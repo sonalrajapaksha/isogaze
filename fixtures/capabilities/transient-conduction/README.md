@@ -4,14 +4,14 @@ Linear isotropic transient heat conduction ($\rho c_p \frac{\partial T}{\partial
 
 ## Declared valid range
 
-- **Physics:** Transient heat conduction with constant isotropic $k, \rho, c_p$ ($\alpha = k / (\rho c_p)$), uniform initial temperature, fixed-temperature, adiabatic, and convective boundary conditions.
-- **Materials:** Solids within $k \in [1.4, 385]\text{ W/(m·K)}$, $\rho \in [2300, 8960]\text{ kg/m}^3$, $c_p \in [385, 896]\text{ J/(kg·K)}$ (concrete, titanium, steel, aluminum, copper).
+- **Physics:** Transient heat conduction with constant isotropic $k, \rho, c_p$ ($\alpha = k / (\rho c_p)$), uniform initial temperature, fixed-temperature, adiabatic, and convective boundary conditions, and spatially uniform volumetric heating.
+- **Materials:** Solids within $k \in [1.4, 167]\text{ W/(m·K)}$, $\rho \in [2300, 7850]\text{ kg/m}^3$, $c_p \in [385, 896]\text{ J/(kg·K)}$ (concrete, titanium, steel, aluminum).
 - **Fourier and Biot numbers:** $\text{Fo} \in [0.02, 2.0]$, $\text{Bi} \in [0.001, \infty)$.
 
 ## Not covered by these cases
 
-- **Shapes:** Solid cylinders (pending `solid_cylinder` mesh), solid spheres, hollow spheres, and multi-material assemblies.
-- **Loads & physics:** Time-varying boundary temperatures/fluxes, internal heat generation pulses, surface radiation, and phase change (Stefan problems).
+- **Shapes:** Solid spheres, hollow spheres, and multi-material assemblies.
+- **Loads & physics:** Time-varying boundary temperatures/fluxes, spatially varying heat generation, surface radiation, and phase change (Stefan problems).
 - **Materials:** Temperature-dependent $k(T)$ or $c_p(T)$ and anisotropic solids.
 - **Ranges:** Ultra-short thermal shock ($\text{Fo} < 0.02$) and long-time steady limits ($\text{Fo} > 2.0$).
 
@@ -30,18 +30,17 @@ Refine spatial element size $h$ and time step $\Delta t$ across three levels ($h
 
 ## Known reference cases
 
-| Case | Shape | Material | Unit system | Quantities |
-| --- | --- | --- | --- | --- |
-| `lumped-capacitance-copper-cube` | Small cube | Copper | SI (m, W, K, s) | $T(300\text{ s})$, $T(900\text{ s})$ |
-| `slab-step-surface-temperature-steel` | Planar slab | Steel | SI (m, W, K, s) | Centerline $T(100\text{ s})$ |
-| `semi-infinite-concrete-wall-step` | Thick wall | Concrete | SI (m, W, K, s) | $T(0.05\text{ m}, 1800\text{ s})$, surface flux |
-| `slab-convective-cooling-aluminum` | Planar slab | Al 6061 | mm, W, K, s | Centerline & surface $T(20\text{ s})$ |
-| `slab-step-surface-titanium` | Planar slab | Ti-6Al-4V | US customary -> SI | Centerline $T(60\text{ s})$ |
+| Case | Model | Comparison |
+| --- | --- | --- |
+| `slab-convective-cooling-aluminum` | Aluminum wall with convective cooling | Center and surface temperatures |
+| `semi-infinite-concrete-wall-step` | Thick concrete wall under a surface temperature step | Interior temperature and surface heat flux |
+| `slab-step-surface-temperature-steel` | Steel wall under a surface temperature step | Centerline temperature |
+| `solid-cylinder-step-surface-titanium` | Titanium rod with fixed outer surface temperature | Centerline temperature |
 
 ## Declared kind
 
 - **Equations:** `linear-transient-heat-conduction`
 - **Step type:** `heat-transfer-transient`
 - **Element family:** `DC3D20`
-- **Mesh study case:** `slab-step-surface-temperature-steel` (`mesh-study.json`)
+- **Mesh study case:** `cold-faces-step` (`mesh-study.json`)
 - **Seeded mistake folders:** `mistake-zero-specific-heat`, `mistake-diffusivity-unit-mismatch`, `mistake-coarse-time-step-oscillation`

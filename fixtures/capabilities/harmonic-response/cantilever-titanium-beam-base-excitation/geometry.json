@@ -1,0 +1,39 @@
+{
+  "capability": "harmonic-response",
+  "shape": "rectangular_prism",
+  "units": {
+    "length": "m",
+    "stress": "Pa",
+    "acceleration": "m/s^2",
+    "frequency": "Hz"
+  },
+  "dimensions": {
+    "length_m": 0.4,
+    "width_m": 0.015,
+    "height_m": 0.008
+  },
+  "material": {
+    "name": "Ti-6Al-4V",
+    "young_modulus_pa": 113800000000.0,
+    "density_kg_m3": 4430.0,
+    "modal_damping_ratio": 0.03
+  },
+  "excitation": {
+    "type": "base_acceleration",
+    "amplitude_m_s2": 10.0,
+    "frequency_hz": 40.937332
+  },
+  "mesh_study": {
+    "axial_divisions": [
+      20,
+      40,
+      80
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-steady-state-harmonic-dynamics",
+    "step_type": "steady-state-dynamics",
+    "element_family": "C3D20"
+  }
+}
