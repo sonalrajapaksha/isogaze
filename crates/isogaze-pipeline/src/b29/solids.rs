@@ -1,4 +1,4 @@
-use super::{B29Metrics, SolveError};
+use super::{B29FailureCause, B29Metrics, SolveError};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -9,7 +9,17 @@ pub struct SolidResult {
     pub size_m: f64,
     pub estimated_cells: u64,
     pub metrics: Option<B29Metrics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_cause: Option<B29FailureCause>,
     pub error: Option<String>,
+}
+
+pub(super) fn first_failure(solids: &[SolidResult]) -> Option<(B29FailureCause, String)> {
+    solids.iter().find_map(|solid| {
+        let cause = solid.failure_cause?;
+        let detail = solid.error.as_deref().unwrap_or("missing mesh");
+        Some((cause, format!("{}: {detail}", solid.bodies.join(", "))))
+    })
 }
 
 pub(super) fn combine(
@@ -65,6 +75,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn first_solid_error_survives_aggregation() {
+        let failed = |name: &str, error: SolveError| SolidResult {
+            bodies: vec![name.into()],
+            sha256: "a".repeat(64),
+            target_m: 0.01,
+            size_m: 0.02,
+            estimated_cells: 10,
+            metrics: None,
+            failure_cause: Some(B29FailureCause::MeshGenerationError.classify_error(&error)),
+            error: Some(error.to_string()),
+        };
+        let a = failed("a", SolveError::Budget("container memory".into()));
+        let b = failed("b", SolveError::Unavailable("container".into()));
+        assert_eq!(b.failure_cause, Some(B29FailureCause::ContainerError));
+        let solids = [a, b];
+        assert!(combine(&solids, 1., 1.).is_err());
+        let (cause, reason) = first_failure(&solids).unwrap();
+        assert_eq!(cause, B29FailureCause::MemoryBudgetExceeded);
+        assert!(reason.starts_with("a: "));
+        assert!(reason.contains("container memory"));
+    }
+
+    #[test]
     fn repeated_parts_pay_for_each_copy_and_keep_the_worst_quality() {
         let mut part = SolidResult {
             bodies: vec!["first".into(), "second".into()],
@@ -79,6 +112,7 @@ mod tests {
                 minimum_scaled_jacobian: Some(0.3),
                 ..Default::default()
             }),
+            failure_cause: None,
             error: None,
         };
         let mut results = vec![part.clone()];
