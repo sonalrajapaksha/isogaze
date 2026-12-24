@@ -50,7 +50,15 @@ pub(crate) fn pressure_history(
 pub(crate) fn check(
     history: &BTreeMap<String, Vec<f64>>,
     outputs: &[crate::general::Output],
+    patches: &[crate::Patch],
 ) -> Result<ReportCheck, ReportError> {
+    let mut pressures = patches.iter().filter_map(|patch| patch.mean_pressure_pa);
+    let pressure_floor = pressures.next().map_or(0., |first| {
+        let (min, max) = pressures.fold((first, first), |(min, max), value| {
+            (min.min(value), max.max(value))
+        });
+        (max - min) * 1e-6
+    });
     let mut verdict = Verdict::NotApplicable;
     let mut reason =
         "This run has no monitored OpenFOAM pressure loss or wall heat flow.".to_string();
@@ -64,7 +72,12 @@ pub(crate) fn check(
         let limit = output.relative_accuracy / 4.;
         let min = values.iter().copied().fold(f64::INFINITY, f64::min);
         let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let scale = min.abs().max(max.abs());
+        let floor = if matches!(output.quantity, Quantity::PressureDrop { .. }) {
+            pressure_floor
+        } else {
+            0.
+        };
+        let scale = min.abs().max(max.abs()).max(floor);
         let range = if scale == 0. {
             0.
         } else {
@@ -101,7 +114,7 @@ pub(crate) fn check(
     ReportCheck::new(
         "flow.output-settled",
         1,
-        "Compare the range of five samples in the last quarter with their largest absolute value.",
+        "Compare five samples in the last quarter with their largest magnitude, using a floor of one millionth of the patch pressure span for pressure differences.",
         0.25,
         CheckOutcome {
             verdict,
@@ -137,8 +150,26 @@ mod tests {
             vec![1.10346354, 1.10346354, 1.10976156, 1.10976156, 1.10976156],
         )]
         .into();
-        let result = check(&history, &[output]).unwrap();
+        let result = check(&history, &[output], &[]).unwrap();
         assert_eq!(result.outcome.verdict, Verdict::Fail);
+    }
+
+    #[test]
+    fn equal_pressure_inlets_ignore_only_roundoff() {
+        let patches = [("inlet", 100010.), ("outlet", 100010.), ("other", 100000.)].map(
+            |(name, pressure)| crate::Patch {
+                name: name.into(),
+                faces: 1,
+                area_m2: 1.,
+                outward_flow_m3_s: None,
+                mean_pressure_pa: Some(pressure),
+            },
+        );
+        for (noise, expected) in [(1e-12, Verdict::Pass), (1e-7, Verdict::Fail)] {
+            let history = [("drop".into(), vec![noise, -noise, 0., 0., 0.])].into();
+            let result = check(&history, &[requested("drop", 0.01)], &patches).unwrap();
+            assert_eq!(result.outcome.verdict, expected);
+        }
     }
 
     #[test]
@@ -146,7 +177,10 @@ mod tests {
         let history = [("drop".into(), vec![100., 100., 100.4, 100., 100.])].into();
         for (accuracy, verdict) in [(0.01, Verdict::Fail), (0.02, Verdict::Pass)] {
             let output = requested("drop", accuracy);
-            assert_eq!(check(&history, &[output]).unwrap().outcome.verdict, verdict);
+            assert_eq!(
+                check(&history, &[output], &[]).unwrap().outcome.verdict,
+                verdict
+            );
         }
     }
 }

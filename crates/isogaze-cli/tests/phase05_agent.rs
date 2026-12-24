@@ -1083,6 +1083,42 @@ fn solver_results_match_cli_and_mcp() {
 }
 
 #[test]
+fn a_scope_above_the_host_is_reduced_and_still_solves() {
+    let _docker = DOCKER_SOLVES.lock().unwrap();
+    if !solver_available(isogaze_pipeline::Solver::Calculix) {
+        return;
+    }
+    let project = Project::new();
+    authorize_solves(&project);
+    let above_every_host = 1_u64 << 42;
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    let budget = &mut manifest["agent_scope"]["budget"];
+    budget["memory_bytes"] = json!(above_every_host);
+    budget["disk_bytes"] = json!(above_every_host);
+    budget["concurrent_processes"] = json!(4);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let mut client = Client::open_with(&project, |command| {
+        command.env("ISOGAZE_MEMORY_BUDGET_BYTES", above_every_host.to_string());
+    });
+    let path = fixtures().join("phase06/cantilever.json");
+    let destination = project.root.join("large-scope.json");
+    let job = client.tool("solve_run", json!({"path":path,"destination":destination}));
+    let outcome = client.complete_with_timeout(job, Duration::from_secs(120));
+    assert_eq!(outcome["state"], "completed", "{outcome}");
+    let artifact: Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
+    let provenance = &artifact["provenance"];
+    println!(
+        "granted {} bytes of memory and {} bytes of disk",
+        provenance["container_memory_limit_bytes"], provenance["staging_limit_bytes"]
+    );
+    assert!(
+        provenance["container_memory_limit_bytes"].as_u64().unwrap()
+            >= isogaze_pipeline::MEMORY_BYTES
+    );
+}
+
+#[test]
 fn a_solver_result_that_the_locked_project_cannot_store_is_not_complete() {
     let _docker = DOCKER_SOLVES.lock().unwrap();
     if !solver_available(isogaze_pipeline::Solver::Calculix) {

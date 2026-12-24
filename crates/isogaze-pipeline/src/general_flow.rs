@@ -404,7 +404,7 @@ impl Connector for GeneralFlow {
             finite_volume_mesh(Some(self.quality()), &FLOW_MESH_LIMITS)?,
             mass_balance(imbalance, inflow_error, balance.wrong_direction)?,
             convergence,
-            crate::flow_settling::check(output_history, self.case.outputs())?,
+            crate::flow_settling::check(output_history, self.case.outputs(), patches)?,
             crate::flow_range::resolution_check(
                 self.conditions(),
                 self.case

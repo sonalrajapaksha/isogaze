@@ -676,6 +676,27 @@ exit "$status""#,
         if limits.cores.get() == 1 && limits.memory_bytes.get() <= MEMORY_BYTES {
             return Ok(());
         }
+        let [cores, memory] = self.capacity(config, cancellation)?;
+        if u64::from(limits.cores.get()) > cores || limits.memory_bytes.get() > memory {
+            return Err(SolveError::Budget(format!(
+                "the solve requests {} cores and {} bytes of memory but Docker has {cores} cores and {memory} bytes of memory",
+                limits.cores, limits.memory_bytes
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn memory_bytes(&self, cancellation: &CancellationToken) -> Result<u64, SolveError> {
+        let config = tempfile::tempdir()?;
+        self.capacity(config.path(), cancellation)
+            .map(|[_, memory]| memory)
+    }
+
+    fn capacity(
+        &self,
+        config: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<[u64; 2], SolveError> {
         let mut command = self.command(config);
         command.args(["info", "--format", "{{.NCPU}} {{.MemTotal}}"]);
         let (exit, output) = bounded_command(command, cancellation, "Docker capacity inspection")?;
@@ -688,7 +709,7 @@ exit "$status""#,
                 "could not read Docker capacity".into(),
             ));
         };
-        let [cores, memory] = capacity.as_slice() else {
+        let Ok(capacity) = <[u64; 2]>::try_from(capacity) else {
             return Err(SolveError::Unavailable(
                 "could not read Docker capacity".into(),
             ));
@@ -698,13 +719,7 @@ exit "$status""#,
                 "could not inspect Docker capacity".into(),
             ));
         }
-        if u64::from(limits.cores.get()) > *cores || limits.memory_bytes.get() > *memory {
-            return Err(SolveError::Budget(format!(
-                "the solve requests {} cores and {} bytes of memory but Docker has {cores} cores and {memory} bytes of memory",
-                limits.cores, limits.memory_bytes
-            )));
-        }
-        Ok(())
+        Ok(capacity)
     }
 
     fn remove_container(&self, config: &Path, name: &str) -> Result<bool, SolveError> {
