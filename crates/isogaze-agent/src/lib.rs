@@ -110,6 +110,15 @@ record!(ProposalSubmitArgs {
     changes: Vec<isogaze_pipeline::ChangeRequest>,
     rationale: String,
 });
+mod modelling;
+
+record!(PartArgs {
+    draft: String,
+    reason: String,
+    part: Option<isogaze_pipeline::draft::Part>,
+    undo: Option<usize>,
+});
+
 record!(ProductProposeArgs {
     draft: isogaze_pipeline::ProductDraft
 });
@@ -274,6 +283,7 @@ tools! {
     ProposalStatus: ProposalStatusArgs, "proposal_status", Bounded, None, ProposalStatusResult;
     Capabilities: ProjectArgs, "capability_list", Instant, None, CapabilityListResult;
     ProductRead: ProjectArgs, "product_read", Bounded, None, ProductResult;
+    PartEdit: PartArgs, "part_edit", Bounded, WritesOutputs, Value;
     ProductPropose: ProductProposeArgs, "product_propose", Bounded, WritesOutputs, isogaze_pipeline::ProductEntry;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;
