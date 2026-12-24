@@ -61,11 +61,11 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T05:31:53Z",
+      "recorded_at": "2026-12-24T05:59:14Z",
       "conditions": {
         "setting": {
           "mesh": "median dual of tetrahedra",
-          "shape": "duct that is not straight"
+          "shape": "duct"
         },
         "parameters": {
           "cells_across_section": {
@@ -78,7 +78,8 @@
             "unit": "1",
             "covered": "between"
           }
-        }
+        },
+        "not_comparable": "the duct is not shown to be straight"
       },
       "outcome": {
         "kind": "reference",
@@ -261,6 +262,77 @@
         "flagged_by": "refusal",
         "found": true,
         "detail": "invalid case: Reynolds number from reference.radius_m is 5000, outside the supported range below 2000"
+      }
+    },
+    {
+      "name": "oil-pipe",
+      "set": "known",
+      "case_sha256": "df0edf69e56447aaca07e4f8f4f25a6cf8daf5286f8f0a397a1f94181de9fb83",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T05:43:22Z",
+      "conditions": {
+        "setting": {
+          "mesh": "swept prisms",
+          "shape": "straight round pipe, developed inlet"
+        },
+        "parameters": {
+          "cells_across_section": {
+            "value": 27.716957736312622,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 10.015756637927995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 99.84268150178157,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "pressure_drop_pa",
+              "unit": "Pa",
+              "value": 27.84,
+              "relative_tolerance": 0.01,
+              "source": "Hagen-Poiseuille, 8 mu U L / R^2",
+              "set": "known"
+            },
+            "measured": 27.8208399987
+          }
+        ],
+        "mesh_study": {
+          "quantity": "pressure_drop_pa",
+          "against": "reference",
+          "reference": 27.84,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.05,
+              "measured": 27.838704674400002
+            },
+            {
+              "size": 0.025,
+              "measured": 27.805065811200002
+            },
+            {
+              "size": 0.017857142857142856,
+              "measured": 27.8208399987
+            }
+          ]
+        }
       }
     },
     {
@@ -472,11 +544,11 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T05:38:31Z",
+      "recorded_at": "2026-12-24T05:55:51Z",
       "conditions": {
         "setting": {
           "mesh": "median dual of tetrahedra",
-          "shape": "duct that is not straight"
+          "shape": "duct"
         },
         "parameters": {
           "cells_across_section": {
@@ -489,7 +561,8 @@
             "unit": "1",
             "covered": "between"
           }
-        }
+        },
+        "not_comparable": "the duct is not shown to be straight"
       },
       "outcome": {
         "kind": "reference",
