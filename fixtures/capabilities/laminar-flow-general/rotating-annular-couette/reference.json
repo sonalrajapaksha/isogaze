@@ -3,7 +3,7 @@
     "quantity": "outputs/radial-pressure/value",
     "unit": "Pa",
     "value": 0.08688100246757505,
-    "relative_tolerance": 0.1,
+    "relative_tolerance": 0.03,
     "source": "Exact annular Couette velocity profile integrated in the radial momentum equation.",
     "set": "known"
   }

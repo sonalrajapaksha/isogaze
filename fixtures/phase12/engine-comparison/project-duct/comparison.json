@@ -1,0 +1,353 @@
+[
+  {
+    "provenance": {
+      "solver": "open_foam",
+      "version": "2412",
+      "image": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483",
+      "mesh_sha256": "e31822654d13aa0a6cc6238fc6543bc26b6a97167904fd0e0998b189035f3f5a",
+      "solver_wall_ms": 2515
+    },
+    "outputs": {
+      "pressure-loss": {
+        "unit": "Pa",
+        "value": 0.48933528409999993,
+        "relative_accuracy": 0.01
+      },
+      "volume-flow": {
+        "unit": "m³/s",
+        "value": 4.000000002e-07,
+        "relative_accuracy": 0.005
+      }
+    },
+    "stages": [
+      {
+        "reused": true,
+        "stage": "geometry",
+        "wall_ms": 0
+      },
+      {
+        "reused": true,
+        "stage": "mesh",
+        "wall_ms": 0
+      },
+      {
+        "reused": false,
+        "stage": "case",
+        "wall_ms": 40
+      },
+      {
+        "reused": false,
+        "stage": "solve",
+        "wall_ms": 4101
+      },
+      {
+        "reused": false,
+        "stage": "verify",
+        "wall_ms": 30
+      }
+    ],
+    "checks": [
+      {
+        "id": "analysis.solver-finished",
+        "verdict": "pass",
+        "evidence": []
+      },
+      {
+        "id": "analysis.mesh-quality",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "minimum_volume",
+            "unit": "m³",
+            "value": 1.1548145473835755e-08
+          },
+          {
+            "quantity": "maximum_non_orthogonality",
+            "unit": "deg",
+            "value": 46.67010459782877
+          },
+          {
+            "quantity": "maximum_skewness",
+            "unit": "1",
+            "value": 1.6081875807294603
+          },
+          {
+            "quantity": "maximum_aspect_ratio",
+            "unit": "1",
+            "value": 6.424533027981796
+          }
+        ]
+      },
+      {
+        "id": "analysis.flow-mass-balance",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "relative_flux_imbalance",
+            "unit": "1",
+            "value": 5.000001076928654e-10
+          },
+          {
+            "quantity": "relative_inflow_error",
+            "unit": "1",
+            "value": 2.220446049250313e-16
+          }
+        ]
+      },
+      {
+        "id": "analysis.flow-convergence",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "p",
+            "unit": "1",
+            "value": 7.583538714e-11
+          },
+          {
+            "quantity": "Ux",
+            "unit": "1",
+            "value": 1.574038697e-16
+          },
+          {
+            "quantity": "Uy",
+            "unit": "1",
+            "value": 9.364828183e-17
+          },
+          {
+            "quantity": "Uz",
+            "unit": "1",
+            "value": 8.424269717e-17
+          },
+          {
+            "quantity": "problem_velocity_scale",
+            "unit": "m/s",
+            "value": 0.0009999999999999998
+          },
+          {
+            "quantity": "Ux_peak_over_scale",
+            "unit": "1",
+            "value": 2.2690292320000003
+          },
+          {
+            "quantity": "Ux_change_over_scale",
+            "unit": "1",
+            "value": 0.0
+          },
+          {
+            "quantity": "Uy_peak_over_scale",
+            "unit": "1",
+            "value": 0.3495381129000001
+          },
+          {
+            "quantity": "Uy_change_over_scale",
+            "unit": "1",
+            "value": 0.0
+          },
+          {
+            "quantity": "Uz_peak_over_scale",
+            "unit": "1",
+            "value": 0.3608470887000001
+          },
+          {
+            "quantity": "Uz_change_over_scale",
+            "unit": "1",
+            "value": 0.0
+          }
+        ]
+      },
+      {
+        "id": "analysis.expected-values",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "volume-flow",
+            "unit": "m³/s",
+            "value": 4.000000002e-07
+          },
+          {
+            "quantity": "volume-flow.expected",
+            "unit": "m³/s",
+            "value": 4e-07
+          },
+          {
+            "quantity": "volume-flow.relative_error",
+            "unit": "1",
+            "value": 5.000000413701855e-10
+          },
+          {
+            "quantity": "pressure-loss",
+            "unit": "Pa",
+            "value": 0.48933528409999993
+          }
+        ]
+      },
+      {
+        "id": "material.plausible",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "fluid.density_kg_m3",
+            "unit": "kg/m^3",
+            "value": 1000.0
+          },
+          {
+            "quantity": "fluid.kinematic_viscosity_m2_s",
+            "unit": "m^2/s",
+            "value": 0.0001
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "provenance": {
+      "solver": "elmer",
+      "version": "9.0",
+      "image": "stored:sha256:d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+      "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+      "mesh_sha256": "e31822654d13aa0a6cc6238fc6543bc26b6a97167904fd0e0998b189035f3f5a",
+      "solver_wall_ms": 174
+    },
+    "outputs": {
+      "pressure-loss": {
+        "unit": "Pa",
+        "value": 0.5724709696038011,
+        "relative_accuracy": 0.01
+      },
+      "volume-flow": {
+        "unit": "m³/s",
+        "value": 3.999999978207882e-07,
+        "relative_accuracy": 0.005
+      }
+    },
+    "stages": [
+      {
+        "reused": true,
+        "stage": "geometry",
+        "wall_ms": 0
+      },
+      {
+        "reused": true,
+        "stage": "mesh",
+        "wall_ms": 0
+      },
+      {
+        "reused": true,
+        "stage": "case",
+        "wall_ms": 0
+      },
+      {
+        "reused": false,
+        "stage": "solve",
+        "wall_ms": 1413
+      },
+      {
+        "reused": false,
+        "stage": "verify",
+        "wall_ms": 23
+      }
+    ],
+    "checks": [
+      {
+        "id": "analysis.solver-finished",
+        "verdict": "pass",
+        "evidence": []
+      },
+      {
+        "id": "analysis.mesh-quality",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "minimum_volume",
+            "unit": "m³",
+            "value": 1.1548145473835755e-08
+          },
+          {
+            "quantity": "maximum_non_orthogonality",
+            "unit": "deg",
+            "value": 46.67010459782877
+          },
+          {
+            "quantity": "maximum_skewness",
+            "unit": "1",
+            "value": 1.6081875807294603
+          },
+          {
+            "quantity": "maximum_aspect_ratio",
+            "unit": "1",
+            "value": 6.424533027981796
+          }
+        ]
+      },
+      {
+        "id": "analysis.flow-mass-balance",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "relative_flux_imbalance",
+            "unit": "1",
+            "value": 5.44802962525816e-09
+          },
+          {
+            "quantity": "relative_inflow_error",
+            "unit": "1",
+            "value": 4.440892098500626e-16
+          }
+        ]
+      },
+      {
+        "id": "analysis.flow-convergence",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "elmer_nonlinear_relative_change",
+            "unit": "1",
+            "value": 9.56249654352996e-12
+          }
+        ]
+      },
+      {
+        "id": "analysis.expected-values",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "volume-flow",
+            "unit": "m³/s",
+            "value": 3.999999978207882e-07
+          },
+          {
+            "quantity": "volume-flow.expected",
+            "unit": "m³/s",
+            "value": 4e-07
+          },
+          {
+            "quantity": "volume-flow.relative_error",
+            "unit": "1",
+            "value": 5.448029471999405e-09
+          },
+          {
+            "quantity": "pressure-loss",
+            "unit": "Pa",
+            "value": 0.5724709696038011
+          }
+        ]
+      },
+      {
+        "id": "material.plausible",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "fluid.density_kg_m3",
+            "unit": "kg/m^3",
+            "value": 1000.0
+          },
+          {
+            "quantity": "fluid.kinematic_viscosity_m2_s",
+            "unit": "m^2/s",
+            "value": 0.0001
+          }
+        ]
+      }
+    ]
+  }
+]

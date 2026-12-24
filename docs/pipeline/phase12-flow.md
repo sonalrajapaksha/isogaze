@@ -52,10 +52,17 @@ For Rayleigh numbers 100,000 and 1,000,000, the original 80 × 80 and 120 × 120
 
 ## Rotating annulus
 
-The pinned Docker route passed the [rotating annular Couette case](../../fixtures/capabilities/laminar-flow-general/rotating-annular-couette/README.md). The radial pressure rise was 0.082070 Pa against 0.086881 Pa from the analytic velocity profile, a 5.54% difference against the fixed 10% tolerance. The one-layer mesh had slip end faces. The connector checks the pressure and in-plane velocity residuals. It exempts the transverse residual only with zero prescribed transverse velocity and a measured component within 64 times double-precision machine epsilon of the peak velocity. The seeded wall motion across its fixed mesh faces was refused before launching OpenFOAM.
+The [rotating annular Couette case](../../fixtures/capabilities/laminar-flow-general/rotating-annular-couette/README.md) gave 0.08546534 Pa against 0.08688100 Pa, a 1.63% error at a fixed 3% tolerance. The 144 × 52 × 1 mesh took 195 seconds using relaxation factors of 0.2 for pressure and 0.82 for velocity. The 176 × 72 × 1 trial had an initial x-velocity residual of 1.32 × 10⁻⁵ after 6,700 iterations and failed. The translating-wall case gave 40.08843 Pa against 40 Pa. The symmetric tee sent 2.5 × 10⁻⁷ m³/s to each outlet. All three use the shared component check.
 
 ## Extended cavity verification
 
 The graded Rayleigh 100,000 and 1,000,000 cavities passed both the reference and convergence checks. Their Nusselt numbers were 4.521775 and 8.838850, within 0.062% and 0.442% of the published values. The runs took 184 and 143 seconds. The 120 × 120 conjugate-gradient trial at Rayleigh 1,000,000 reached the five-minute limit. The passing 96 × 96 mesh used wall grading and GAMG. The equation and verification tolerances stayed fixed.
 
 The stably stratified cavity passed with a Nusselt number of 0.999756. The maximum change in velocity divided by the buoyancy speed was about 5.95 × 10⁻¹¹. The water correlation case at Prandtl number 7 gave 2.3252 against 2.5806 and exceeded its 8% tolerance. The recorded Level 2 range covers the tested air enclosures.
+
+
+## Published comparisons
+
+The [natural convection ledger](../../fixtures/capabilities/natural-convection/evidence.json) covers the four air cavities and the stable conduction limit. The [duct ledger](../../fixtures/capabilities/laminar-flow-general/evidence.json) covers five rectangular sections. The registry found all three seeded errors in each suite. Both suites reached Level 2 in the documented ranges. The translating wall and symmetric cross also passed their direct checks.
+
+The same velocity check also passed the previously authored 3:1 duct and three-port tee. These cases supplied additional runs outside the five-case duct series. The tetrahedral [duct migration](../../fixtures/phase12/engine-comparison/project-duct/README.md) checks volume conservation on two engines. Its pressure difference needs a separate mesh study.

@@ -3,6 +3,49 @@
   "capability": "laminar-flow-general",
   "cases": [
     {
+      "name": "couette-poiseuille-channel-oil",
+      "set": "known",
+      "case_sha256": "2164ccb2e089e8c37d71e0c69904ca3280974948dc4bb4e0ca35b70ba7e6bc41",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:22:06Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 40.0,
+              "relative_tolerance": 0.03,
+              "source": "Exact Couette-Poiseuille Navier-Stokes solution",
+              "set": "known"
+            },
+            "measured": 40.0884318423
+          },
+          {
+            "reference": {
+              "quantity": "outputs/volume_flow_rate/value",
+              "unit": "m³/s",
+              "value": 0.000029166667,
+              "relative_tolerance": 0.01,
+              "source": "Exact Couette-Poiseuille Navier-Stokes solution",
+              "set": "known"
+            },
+            "measured": 0.00002916666667
+          }
+        ]
+      }
+    },
+    {
       "name": "developed-rectangular-duct-aspect1",
       "set": "known",
       "case_sha256": "c9d4e773ece79cb17a8bef4e1c15589c7dd82e25d48c17c407e6d9e731c4f32a",
@@ -320,6 +363,49 @@
         "flagged_by": "refusal",
         "found": true,
         "detail": "invalid case: region inner cannot carry its condition: wall motion must be tangent to each face and at most 100 m/s"
+      }
+    },
+    {
+      "name": "symmetric-four-port-cross",
+      "set": "known",
+      "case_sha256": "e9999ffd60fd92838895512e3bcf7eb46bb8fe9bf40ccded161d0d98f4fbbe96",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:22:20Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/east/value",
+              "unit": "m³/s",
+              "value": 5e-7,
+              "relative_tolerance": 0.005,
+              "source": "Conservation and reflection symmetry of the four-port cross.",
+              "set": "known"
+            },
+            "measured": 4.985280793e-7
+          },
+          {
+            "reference": {
+              "quantity": "outputs/west/value",
+              "unit": "m³/s",
+              "value": 5e-7,
+              "relative_tolerance": 0.005,
+              "source": "Conservation and reflection symmetry of the four-port cross.",
+              "set": "known"
+            },
+            "measured": 5.014719207e-7
+          }
+        ]
       }
     }
   ]
