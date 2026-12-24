@@ -108,7 +108,7 @@ A `rim_face` is a face with exactly one hole. Otherwise give the edges of one fl
 
 | Refusal | Meaning |
 | --- | --- |
-| The space is not closed | The message gives the narrowest place on the widest way out and its approximate width. One leak is reported at a time |
+| The space is not closed | The message gives the narrowest place on the widest way out, and a width that the passage has at least. The real passage can be several times wider. One leak is reported at a time |
 | The openings do not lead to one volume | The message shows which openings belong together. Ask for each volume on its own |
 | An open shell | A body without a closed surface has no inside |
 
