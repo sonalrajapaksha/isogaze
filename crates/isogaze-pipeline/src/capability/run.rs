@@ -2,6 +2,7 @@ use super::{RegisteredCapability, engine};
 use crate::{
     CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError, SolveLimits,
     Solver, WallTime, case,
+    engine_store::StoredEngine,
     engineer_override::utc_time,
     general::{Analysis, ConditionKind, Place, Quantity, Target},
     list,
@@ -34,6 +35,7 @@ const MESHES: [&str; 3] = ["mesh.json", "mesh.inp", "polyMesh"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CapabilityRun {
+    pub engine: Engine,
     pub cases: Vec<CaseEvidence>,
     pub is_whole_set: bool,
 }
@@ -92,15 +94,18 @@ pub struct CaseEngine<'a> {
 }
 
 impl CaseEngine<'_> {
-    pub fn of(self, solver: Solver) -> Engine {
-        match self.stored {
-            Some(digest) => engine(
-                solver,
-                solver.version(),
-                &format!("stored:sha256:{}", digest.as_str()),
-            ),
+    fn identity(self, solver: Solver) -> Result<Engine, SolveError> {
+        Ok(match self.stored {
+            Some(digest) => {
+                let installed = StoredEngine::open(digest, solver)?.solver;
+                engine(
+                    installed,
+                    installed.version(),
+                    &format!("stored:sha256:{}", digest.as_str()),
+                )
+            }
             None => solver.engine(),
-        }
+        })
     }
 
     fn docker(&self) -> Result<&Docker, SolveError> {
@@ -201,12 +206,14 @@ pub fn run_capability(
                 .unwrap_or_default()
         )));
     }
+    let identity = engine.identity(capability.solver)?;
     let mut evidence = Vec::new();
     for (name, folder) in folders {
         let case = Runner {
             capability,
             wall_time,
             engine,
+            identity: &identity,
             token,
         }
         .run(name, &folder)?;
@@ -214,6 +221,7 @@ pub fn run_capability(
         evidence.push(case);
     }
     Ok(CapabilityRun {
+        engine: identity,
         cases: evidence,
         is_whole_set: only.is_none(),
     })
@@ -223,6 +231,7 @@ struct Runner<'a> {
     capability: &'a RegisteredCapability,
     wall_time: WallTime,
     engine: CaseEngine<'a>,
+    identity: &'a Engine,
     token: &'a CancellationToken,
 }
 
@@ -236,7 +245,7 @@ impl Runner<'_> {
             name,
             set: CaseSet::Known,
             case_sha256: case_sha256(folder)?,
-            engine: self.engine.of(self.capability.solver),
+            engine: self.identity.clone(),
             recorded_at: utc_time(SystemTime::now()),
             conditions: None,
             outcome: CaseOutcome::Mistake {
