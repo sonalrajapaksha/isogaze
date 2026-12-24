@@ -199,6 +199,11 @@ impl DesktopApp {
 
     pub(super) fn poll_multiblock_leaf(&mut self) {
         self.multiblock_browser.poll();
+        if self.another_open_is_pending() {
+            self.multiblock_browser.take_selected_leaf();
+            self.session.incoming_leaf = None;
+            return;
+        }
         if let Some(leaf) = self.multiblock_browser.take_selected_leaf()
             && self.source_kind == Some(SourceKind::VtmMultiblock)
             && self.source_path.as_deref() == Some(leaf.path.as_path())
@@ -215,6 +220,9 @@ impl DesktopApp {
         let Some(leaf) = self.session.incoming_leaf.take() else {
             return;
         };
+        if self.another_open_is_pending() {
+            return;
+        }
         let ds = leaf.dataset;
         self.active_admission = Some(leaf.admission);
         let default_project =

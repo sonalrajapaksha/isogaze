@@ -1040,7 +1040,6 @@ impl DesktopApp {
                 Some(path) if path == project => self.review_project(path),
                 _ => self.check_health(),
             },
-            NoticeAction::FindSource => self.trigger_native_open(),
             NoticeAction::Recover => {
                 match self.jobs.submit_recover_project(project.to_path_buf()) {
                     Ok(job_id) => {

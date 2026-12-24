@@ -24,9 +24,10 @@ pub struct SourceWatch {
 struct Stamp {
     size: u64,
     modified: Option<SystemTime>,
+    #[cfg(not(unix))]
     created: Option<SystemTime>,
     #[cfg(unix)]
-    identity: (u64, u64, i64, i64),
+    identity: (u64, u64),
 }
 
 impl Stamp {
@@ -40,14 +41,10 @@ impl Stamp {
         Some(Self {
             size: metadata.len(),
             modified: metadata.modified().ok(),
+            #[cfg(not(unix))]
             created: metadata.created().ok(),
             #[cfg(unix)]
-            identity: (
-                metadata.dev(),
-                metadata.ino(),
-                metadata.ctime(),
-                metadata.ctime_nsec(),
-            ),
+            identity: (metadata.dev(), metadata.ino()),
         })
     }
 }
@@ -102,5 +99,24 @@ impl SourceWatch {
             return Some(SourceChange::Changed(self.root.clone()));
         }
         None
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::project_persistence::tests::Folder;
+
+    #[test]
+    fn a_new_hard_link_does_not_mark_the_source_changed() {
+        let folder = Folder::new("source-watch-metadata");
+        let source = folder.0.join("source.vtu");
+        fs::write(&source, b"data").unwrap();
+        let watch = SourceWatch::capture(&source, None);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::hard_link(&source, folder.0.join("link.vtu")).unwrap();
+        assert_eq!(watch.check(), None);
+        fs::write(&source, b"updated").unwrap();
+        assert_eq!(watch.check(), Some(SourceChange::Changed(source)));
     }
 }

@@ -443,6 +443,41 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_late_leaf_cannot_clear_an_opening_project() {
+        let folder = Folder::new("leaf-during-project-open");
+        let file = folder.save("saved");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        let budgets = isogaze_core::admission::ProductBudgets::detect(&folder.0).unwrap();
+        let (source, admission) =
+            isogaze_core::workflow::open_source_admitted(&fixture, &budgets).unwrap();
+        let mut app = started();
+        assert!(app.load_source(
+            folder.0.join("cube.vtu"),
+            Duration::ZERO,
+            Some(OpeningProject {
+                project: folder.project("saved"),
+                file: Some(file),
+                autosave: None,
+            }),
+        ));
+        assert!(app.session.opening.is_some());
+        app.session.incoming_leaf = Some(crate::multiblock_browser::SelectedLeaf {
+            path: fixture.clone(),
+            dataset: source.frame_dataset(0).unwrap(),
+            source_watch: Arc::new(SourceWatch::capture(&fixture, Some(&source))),
+            source: Arc::new(source),
+            admission: Arc::new(admission),
+        });
+        app.show_multiblock_leaf();
+        assert!(app.session.opening.is_some());
+        assert!(app.session.incoming_leaf.is_none());
+        poll_until(&mut app, |app| !app.jobs.has_active_job());
+        assert!(app.session.file.is_some());
+        assert_eq!(app.workflow_project.as_ref().unwrap().name, "saved");
+    }
+
     fn shows_error(app: &DesktopApp, slot: Option<ComparisonSlot>) -> Option<bool> {
         match slot {
             Some(_) => {

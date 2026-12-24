@@ -293,6 +293,13 @@ fn open_file_row(
     let avail_w = ui.available_width().max(200.0);
     let height = if folder.is_empty() { 28.0 } else { 42.0 };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(avail_w, height), egui::Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            ui.is_enabled(),
+            path.display().to_string(),
+        )
+    });
     if resp.is_pointer_button_down_on() {
         ui.painter()
             .rect_filled(rect, Metrics::CORNER, colors.pressed);
@@ -348,4 +355,31 @@ fn open_file_row(
     focus_ring(ui, &resp, colors);
     resp.clone().on_hover_text(path.display().to_string());
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_file_row_exposes_a_named_button() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            open_file_row(
+                ui,
+                Path::new("/runs/baseline/channel.vtu"),
+                None,
+                crate::design::Theme::Light.palette(),
+            );
+        });
+        output.textures_delta.clear();
+        let tree = output.platform_output.accesskit_update.unwrap();
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.role() == egui::accesskit::Role::Button
+                && node.label().is_some_and(|label| {
+                    label.contains("channel.vtu") && label.contains("baseline")
+                })
+        }));
+    }
 }
