@@ -2,7 +2,7 @@
 
 ## Problem
 
-A slender steel strip ($E = 200\text{ GPa}$, $\nu = 0.30$, $L = 1.0\text{ m}$, $b = 0.02\text{ m}$, $h = 0.004\text{ m}$, $I = b h^3 / 12$) is clamped at $x=0$ and loaded at the free tip by a pure bending moment $M = \frac{\pi E I}{2 L} = 33.510322\text{ N·m}$.
+A slender steel strip ($E = 200\text{ GPa}$, $\nu = 0.30$, $L = 1.0\text{ m}$, $b = 0.03\text{ m}$, $h = 0.006\text{ m}$, $I = b h^3 / 12$) is clamped at $x=0$ and loaded at the free tip by a pure bending moment $M = \frac{\pi E I}{2 L} = 169.646003\text{ N·m}$.
 
 ## Derivation
 
@@ -10,7 +10,7 @@ Under pure bending moment $M$, the curvature is uniform along the arc length $s 
 Thus the deformed centerline is an exact circular arc of radius $R = 2L/\pi$ spanning $\theta(L) = \pi/2$:
 $$x(L) = R \sin(\pi/2) = \frac{2L}{\pi}, \qquad u_x = \frac{2L}{\pi} - L, \qquad u_z = R(1 - \cos(\pi/2)) = \frac{2L}{\pi}$$
 
-The analytical tip rotation is 1.570796 rad. The comparison uses the two tip displacements. The connector uses full integration for elements next to the moment-loaded face.
+The analytical tip rotation is 1.570796 rad. The comparison uses the two tip displacements. The mesh has two elements across the width and two through the thickness to resolve the pressure couple on the rotating tip.
 
 ## Second-way verification
 
