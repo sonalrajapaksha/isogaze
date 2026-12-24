@@ -8,6 +8,7 @@ mod model;
 mod modes;
 mod nonlinear;
 mod outputs;
+pub(crate) mod result_size;
 mod results;
 mod shape;
 mod statics;

@@ -115,13 +115,9 @@ fn require_few_pieces(mesh: &PolyMesh) -> Result<(), SolveError> {
 
 pub(crate) fn require_room(mesh: &PolyMesh, limit: u64) -> Result<(), SolveError> {
     require_few_pieces(mesh)?;
-    let mut size = ByteCount(0);
-    serde_json::to_writer(
-        &mut size,
-        &(mesh.points(), StoredSolvedCells::of(mesh, &[], &[])),
-    )
-    .map_err(|error| SolveError::Failed(error.to_string()))?;
-    let least = size.0 + mesh.cell_count() as u64 * VALUES_PER_CELL * SHORTEST_VALUE;
+    let stored = (mesh.points(), StoredSolvedCells::of(mesh, &[], &[]));
+    let least =
+        stored_bytes(&stored)? + mesh.cell_count() as u64 * VALUES_PER_CELL * SHORTEST_VALUE;
     if least > limit {
         return Err(SolveError::Budget(format!(
             "the result would need at least {} MiB, and one file may have {} MiB, so the case was not solved. Use larger cells",
@@ -130,6 +126,17 @@ pub(crate) fn require_room(mesh: &PolyMesh, limit: u64) -> Result<(), SolveError
         )));
     }
     Ok(())
+}
+
+fn stored_bytes(value: &impl Serialize) -> Result<u64, SolveError> {
+    let mut size = ByteCount(0);
+    serde_json::to_writer(&mut size, value)
+        .map_err(|error| SolveError::Failed(error.to_string()))?;
+    Ok(size.0)
+}
+
+pub(crate) fn stored_mesh_bytes(points: &[Vector], cells: &CellBlock) -> Result<u64, SolveError> {
+    stored_bytes(&(points, StoredPieces::of(cells)))
 }
 
 struct ByteCount(u64);
@@ -171,6 +178,16 @@ struct StoredPieces<'a> {
     types: Cow<'a, [u8]>,
     offsets: Cow<'a, [u64]>,
     connectivity: Cow<'a, [u64]>,
+}
+
+impl<'a> StoredPieces<'a> {
+    fn of(cells: &'a CellBlock) -> Self {
+        Self {
+            types: Cow::Borrowed(&cells.types),
+            offsets: Cow::Borrowed(&cells.offsets),
+            connectivity: Cow::Borrowed(&cells.connectivity),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -227,11 +244,7 @@ impl Serialize for SolvedDataset {
             ),
             None => (
                 &*dataset.points,
-                Some(StoredPieces {
-                    types: Cow::Borrowed(&dataset.cells.types),
-                    offsets: Cow::Borrowed(&dataset.cells.offsets),
-                    connectivity: Cow::Borrowed(&dataset.cells.connectivity),
-                }),
+                Some(StoredPieces::of(&dataset.cells)),
                 None,
                 dataset
                     .fields

@@ -1,3 +1,4 @@
+use super::result_size::StoredFields;
 use super::{
     SolidModel, deck,
     frequency::{mass_check, require_quadratic},
@@ -5,7 +6,7 @@ use super::{
 };
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
-    CaseError, GeneralCase, MeshQuality, Solution, SolveError,
+    CaseError, GeneralCase, MeshQuality, Solution, SolveError, Solver,
     connector::{Connector, ConnectorResult},
     general::{Analysis, Place, Quantity, Statistic, Step, VectorComponent},
     general_evidence::{AnalysisEvidence, GeneralEvidence, HarmonicEvidence},
@@ -269,6 +270,17 @@ impl Connector for Harmonic {
         self.loads(&mut text);
         text.push_str("*NODE FILE\nU\n*END STEP\n");
         deck::save(&text, directory)
+    }
+
+    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
+        self.model.require_storable_result(
+            StoredFields {
+                mode_shapes: self.modes,
+                movements: 1,
+                ..Default::default()
+            },
+            limit,
+        )
     }
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {

@@ -1,6 +1,6 @@
 use crate::{
-    Case, CaseDocument, CaseError, ExternalCase, Problem, ResultStanding, SolveError, Solver,
-    calculix,
+    Case, CaseDocument, CaseError, DISK_BYTES, ExternalCase, Problem, ResultStanding, SolveError,
+    Solver, calculix,
     connector::{Connector, connect},
     docker::platform,
     flow::FlowSetup,
@@ -9,6 +9,7 @@ use crate::{
     polymesh::PolyMesh,
     publish_directory,
     solid::SolidSetup,
+    solid_analysis::result_size::{StoredFields, require_room},
     tetmesh::TetMesh,
     verification::FLOW_MESH_LIMITS,
 };
@@ -166,6 +167,24 @@ impl PreparedCase {
             solver_version: self.solver().version(),
             mesh_sha256: self.mesh_sha256.clone(),
             standing: ResultStanding::of_use(Some(&self.capability_use())),
+        }
+    }
+
+    pub(crate) fn require_storable_result(&self, solver: Solver) -> Result<(), SolveError> {
+        match &self.setup {
+            Setup::Flow(setup) => setup.require_storable_result(),
+            Setup::Solid(setup) => require_room(
+                &setup.points,
+                &setup.elements,
+                setup.constrained_nodes().values(),
+                StoredFields {
+                    movements: 1,
+                    values_per_point: 9,
+                    ..Default::default()
+                },
+                DISK_BYTES,
+            ),
+            Setup::General(connector) => connector.require_storable_result(solver, DISK_BYTES),
         }
     }
 

@@ -1,3 +1,4 @@
+use super::result_size::StoredFields;
 use super::{
     SolidModel, deck,
     outputs::{stress_component, vector_component},
@@ -5,7 +6,7 @@ use super::{
 };
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
-    GeneralCase, MeshQuality, Solution, SolveError, calculix,
+    GeneralCase, MeshQuality, Solution, SolveError, Solver, calculix,
     connector::{Connector, ConnectorResult},
     general::Quantity,
     general_evidence::{AnalysisEvidence, GeneralEvidence, StaticEvidence},
@@ -40,9 +41,7 @@ impl Statics {
         model.require_places()?;
         Ok(Self { model })
     }
-}
 
-impl Statics {
     fn stress_in_bodies(&self, solution: &Solution) -> Result<BTreeMap<String, f64>, SolveError> {
         let stress = calculix::point_field(&solution.dataset, "stress_pa", 6)?;
         let at = |index| stress.values.value_f64(index).unwrap_or(f64::NAN);
@@ -68,6 +67,17 @@ impl Connector for Statics {
         text.push_str("*NODE PRINT,NSET=_NODES\nRF\n");
         text.push_str("*NODE FILE\nU,RF\n*EL FILE\nS\n*END STEP\n");
         deck::save(&text, directory)
+    }
+
+    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
+        self.model.require_storable_result(
+            StoredFields {
+                movements: 1,
+                values_per_point: 9,
+                ..Default::default()
+            },
+            limit,
+        )
     }
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {

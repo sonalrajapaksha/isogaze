@@ -1,5 +1,6 @@
+use super::result_size::{StoredFields, require_room};
 use crate::{
-    CaseError, GeneralCase, MeshQuality, calculix,
+    CaseError, GeneralCase, MeshQuality, SolveError, calculix,
     general::{Condition, ConditionKind, Material, Step, Target},
     geometry::*,
     solid::{Support, extent, require_supported_bodies},
@@ -218,6 +219,27 @@ impl SolidModel {
             }
         }
         masses
+    }
+
+    pub(crate) fn require_storable_result(
+        &self,
+        fields: StoredFields,
+        limit: u64,
+    ) -> Result<(), SolveError> {
+        let steps = self.case.steps();
+        let stored = if fields.mode_shapes > 0 {
+            0
+        } else {
+            steps.len() - 1
+        };
+        let held = self.held_axes(&steps[stored]);
+        require_room(
+            &self.mesh.points,
+            &self.mesh.elements,
+            held.values(),
+            fields,
+            limit,
+        )
     }
 
     pub(crate) fn largest_in_bodies(&self, value: impl Fn(usize) -> f64) -> BTreeMap<String, f64> {

@@ -1,7 +1,8 @@
+use super::result_size::StoredFields;
 use super::{SolidModel, deck, element_weights::element_weights, modes, results};
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
-    CaseError, GeneralCase, MeshQuality, Solution, SolveError,
+    CaseError, GeneralCase, MeshQuality, Solution, SolveError, Solver,
     connector::{Connector, ConnectorResult},
     general::{Analysis, Quantity, Step},
     general_evidence::{AnalysisEvidence, FrequencyEvidence, GeneralEvidence},
@@ -139,6 +140,16 @@ impl Connector for Frequency {
         )
         .unwrap();
         deck::save(&text, directory)
+    }
+
+    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
+        self.model.require_storable_result(
+            StoredFields {
+                mode_shapes: self.modes,
+                ..Default::default()
+            },
+            limit,
+        )
     }
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {

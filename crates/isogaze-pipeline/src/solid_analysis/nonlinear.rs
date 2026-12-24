@@ -1,3 +1,4 @@
+use super::result_size::StoredFields;
 use super::{
     SolidModel, deck, modes,
     outputs::{stress_component, vector_component},
@@ -5,7 +6,7 @@ use super::{
 };
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
-    CaseError, GeneralCase, MeshQuality, Solution, SolveError, calculix,
+    CaseError, GeneralCase, MeshQuality, Solution, SolveError, Solver, calculix,
     connector::{Connector, ConnectorResult},
     faces::integrate,
     general::{
@@ -423,6 +424,17 @@ impl Connector for Nonlinear {
             text.push_str(self.requests());
         }
         deck::save(&text, directory)
+    }
+
+    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
+        self.model.require_storable_result(
+            StoredFields {
+                movements: 1,
+                values_per_point: 6 + u32::from(self.is_plastic()),
+                ..Default::default()
+            },
+            limit,
+        )
     }
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {

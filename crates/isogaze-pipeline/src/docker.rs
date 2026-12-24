@@ -284,9 +284,7 @@ impl Docker {
         if let Some(docker) = docker {
             docker.discover(solver, cancellation)?;
         }
-        if let Setup::Flow(setup) = &case.setup {
-            setup.require_storable_result()?;
-        }
+        case.require_storable_result(solver)?;
         let staging = Staging::new(staging_root, SOLVE_STAGING_PREFIX)?;
         let work = staging.work();
         let script = if solver == Solver::Elmer {
