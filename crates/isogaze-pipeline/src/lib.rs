@@ -18,6 +18,7 @@ mod equilibrium_tests;
 mod faces;
 mod flow;
 mod flow_accuracy;
+mod flow_range;
 mod general_evidence;
 mod general_flow;
 mod geometry;

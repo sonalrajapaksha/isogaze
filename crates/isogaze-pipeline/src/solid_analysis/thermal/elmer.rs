@@ -24,6 +24,7 @@ Solver 1
   Equation = Heat Equation
   Procedure = "HeatSolve" "HeatSolver"
   Variable = Temperature
+  Calculate Loads = Logical True
   Linear System Solver = Iterative
   Linear System Iterative Method = BiCGStab
   Linear System Max Iterations = 500
@@ -206,7 +207,18 @@ pub(super) fn read(
         .ok_or_else(|| SolveError::Failed("Elmer returned no nodal temperature".into()))?;
     let mut temperature = temperature.clone();
     temperature.name = "NDTEMP".into();
-    dataset.fields = vec![temperature].into();
+    let mut loads = dataset
+        .fields
+        .iter()
+        .find(|field| {
+            field.association == Association::Point
+                && field.name.eq_ignore_ascii_case("temperature loads")
+                && field.components == 1
+        })
+        .ok_or_else(|| SolveError::Failed("Elmer returned no nodal temperature reactions".into()))?
+        .clone();
+    loads.name = "RFL".into();
+    dataset.fields = vec![temperature, loads].into();
     Ok((
         path,
         FrdFrame {

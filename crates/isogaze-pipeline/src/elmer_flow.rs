@@ -167,6 +167,16 @@ pub(crate) fn write(
             FlowCondition::NoSlipWall => {
                 "Velocity 1 = Real 0\n  Velocity 2 = Real 0\n  Velocity 3 = Real 0".into()
             }
+            FlowCondition::MovingWall { velocity_m_s } => {
+                let normal = patch_normal(mesh, &boundary.region)?;
+                if dot(velocity_m_s, normal).abs() > 1e-10 * norm(velocity_m_s) {
+                    return Err(unsupported("wall motion needs to be tangential"));
+                }
+                let [u, v, w] = velocity_m_s;
+                format!(
+                    "Velocity 1 = Real {u:e}\n  Velocity 2 = Real {v:e}\n  Velocity 3 = Real {w:e}"
+                )
+            }
             FlowCondition::SlipWall => {
                 let normal = patch_normal(mesh, &boundary.region)?;
                 let axis = normal.iter().position(|value| value.abs() >= 0.999999)
@@ -174,7 +184,11 @@ pub(crate) fn write(
                     .ok_or_else(|| unsupported("a slip wall must be an axis-aligned plane parallel to the inlet velocity"))?;
                 format!("Velocity {} = Real 0", axis + 1)
             }
-            _ => return Err(unsupported("use stationary no-slip or slip walls")),
+            _ => {
+                return Err(unsupported(
+                    "use a uniform inlet and stationary or translating walls",
+                ));
+            }
         };
         writeln!(
             sif,

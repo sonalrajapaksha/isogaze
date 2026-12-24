@@ -444,6 +444,79 @@ impl Connector for GeneralFlow {
         vec!["Steady isothermal Newtonian fluid with no-slip, slip, translating or rotating walls and a uniform pressure on each outlet. Opening fluxes are positive outward.".into()]
     }
 
+    fn conditions(&self) -> isogaze_verify::Conditions {
+        use crate::flow_range::{Enclosure, range, separate};
+        let mesh = self.mesh();
+        let unsupported = || {
+            separate(
+                "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls",
+            )
+        };
+        let Some(bounds) = Enclosure::of(mesh) else {
+            return unsupported();
+        };
+        let mut inlet = None;
+        let mut outlet = None;
+        for patch in &self.setup.patches {
+            let Some(face) = mesh
+                .patches
+                .iter()
+                .find(|face| face.name.as_str() == patch.name)
+            else {
+                return unsupported();
+            };
+            let plane = bounds.plane(mesh, face.faces.start);
+            match patch.role {
+                PatchRole::Inlet {
+                    velocity: InletVelocity::PerFace(_),
+                    ..
+                } if inlet.is_none() => inlet = plane,
+                PatchRole::Outlet { .. } if outlet.is_none() => outlet = plane,
+                PatchRole::Wall => continue,
+                _ => return unsupported(),
+            }
+            if !face
+                .faces
+                .clone()
+                .all(|index| bounds.plane(mesh, index) == plane)
+            {
+                return unsupported();
+            }
+        }
+        let (Some((axis, end)), Some((other, opposite))) = (inlet, outlet) else {
+            return unsupported();
+        };
+        if axis != other
+            || end == opposite
+            || !self.case.steps()[0].conditions.iter().any(|condition| {
+                matches!(
+                    condition.kind,
+                    crate::general::ConditionKind::VelocityInlet {
+                        profile: InletProfile::FullyDeveloped,
+                        ..
+                    }
+                )
+            })
+        {
+            return unsupported();
+        }
+        let a = bounds.span((axis + 1) % 3);
+        let b = bounds.span((axis + 2) % 3);
+        let diameter = 2. * a * b / (a + b);
+        let speed = self.declared_inflow / (a * b);
+        range(
+            "straight rectangular duct with a developed inlet and stationary walls",
+            [
+                (
+                    "reynolds_number",
+                    speed * diameter / self.setup.kinematic_viscosity_m2_s,
+                ),
+                ("aspect_ratio", a.max(b) / a.min(b)),
+                ("length_to_hydraulic_diameter", bounds.span(axis) / diameter),
+            ],
+        )
+    }
+
     fn mesh_quality(&self) -> Option<MeshQuality> {
         Some(MeshQuality::OpenFoam(self.quality()))
     }

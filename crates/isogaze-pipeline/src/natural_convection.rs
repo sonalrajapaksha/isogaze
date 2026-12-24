@@ -487,6 +487,81 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
         vec!["Steady Boussinesq flow with constant transport properties and isothermal or adiabatic walls. Heat flux uses the wall temperature and adjacent cell centre. Velocity convergence uses the buoyancy speed or viscous velocity scale, whichever is larger.".into()]
     }
 
+    fn conditions(&self) -> isogaze_verify::Conditions {
+        use crate::flow_range::{Enclosure, range, separate};
+        let mesh = &self.mesh;
+        let unsupported = || {
+            separate(
+                "the cavity range needs opposing uniform temperatures, insulated sides and one layer with slip depth faces",
+            )
+        };
+        let Some(bounds) = Enclosure::of(mesh) else {
+            return unsupported();
+        };
+        let mut plates = BTreeMap::new();
+        let mut slip_planes = [false; 6];
+        for patch in &mesh.patches {
+            let wall = &self.walls[patch.name.as_str()];
+            for face in patch.faces.clone() {
+                let Some((axis, side)) = bounds.plane(mesh, face) else {
+                    return unsupported();
+                };
+                if let Some(temperature) = wall.temperature {
+                    if wall.slip
+                        || plates
+                            .insert((axis, side), temperature)
+                            .is_some_and(|old| old != temperature)
+                    {
+                        return unsupported();
+                    }
+                } else if wall.slip {
+                    slip_planes[2 * axis + side] = true;
+                }
+            }
+        }
+        let Some((&(axis, 0), &low)) = plates.first_key_value() else {
+            return unsupported();
+        };
+        let Some(&high) = plates.get(&(axis, 1)) else {
+            return unsupported();
+        };
+        let Some(depth) = (0..3).find(|&direction| {
+            direction != axis
+                && self.gravity[direction] == 0.
+                && bounds.one_layer(mesh, direction)
+                && slip_planes[2 * direction]
+                && slip_planes[2 * direction + 1]
+        }) else {
+            return unsupported();
+        };
+        if plates.len() != 2
+            || low == high
+            || slip_planes.iter().filter(|&&value| value).count() != 2
+        {
+            return unsupported();
+        }
+        let separation = bounds.span(axis);
+        let gravity = norm(self.gravity);
+        let rayleigh =
+            gravity * self.expansion * (high - low).abs() * separation.powi(3) * self.prandtl
+                / self.viscosity.powi(2);
+        range(
+            "two-dimensional enclosure with opposing isothermal walls and insulated sides",
+            [
+                ("rayleigh_number", rayleigh),
+                ("prandtl_number", self.prandtl),
+                (
+                    "transverse_to_thermal_span",
+                    bounds.span(3 - axis - depth) / separation,
+                ),
+                (
+                    "hot_to_cold_gravity_cosine",
+                    (low - high).signum() * self.gravity[axis] / gravity,
+                ),
+            ],
+        )
+    }
+
     fn mesh_quality(&self) -> Option<MeshQuality> {
         Some(MeshQuality::OpenFoam(self.mesh.quality()))
     }
