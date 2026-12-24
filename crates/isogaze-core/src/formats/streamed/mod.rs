@@ -232,8 +232,17 @@ impl MeshPlan {
             .and_then(|n| n.checked_add((indices as u64).checked_mul(8)?))
             .and_then(|n| n.checked_add(field_bytes))
             .ok_or(BAD)?;
+        let largest_copied = self
+            .fields
+            .iter()
+            .map(|field| field.array.bytes().map(|bytes| bytes as u64))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .chain([points as u64 * 24, cells as u64 * 8, indices as u64 * 8])
+            .max()
+            .unwrap_or(0);
         let memory = stored
-            .checked_mul(2)
+            .checked_add(largest_copied)
             .and_then(|n| n.checked_add(FIXED_MEMORY))
             .ok_or(BAD)?;
         Ok((

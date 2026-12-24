@@ -45,6 +45,8 @@ The last model is above the aim of 50 ms and below 100 ms. A frame of its simple
 
 In the release window, opening an ASCII file with 1.0 million cells showed the picture 2.6 to 3.0 seconds after the start of the app, and added no gap of 50 ms or more between frames in three warm runs. The start of the app has two gaps of 200 to 430 ms, also without a model. A first run after a build was slower: 4.3 seconds, with one gap of 128 ms while the model opened.
 
+Binary files with 5.0 million cells, with other builds running and the computer deep in swap: with raised memory limits, the full picture came after 19 seconds for hexahedra and 14 seconds for quadrilaterals, with a peak footprint of 1.4 and 2.8 GB. The quadrilaterals then had one gap of 333 ms, which is above the aim of 100 ms. With the limit that the app chose itself, the quadrilaterals were shown as the simpler model after 7.5 seconds with a peak of 0.8 GB, and the hexahedra were refused because 0.85 GB was needed and 0.58 GB was allowed.
+
 ## Dependencies
 
 All were already in `Cargo.lock`. `isogaze-render` now names them directly.
