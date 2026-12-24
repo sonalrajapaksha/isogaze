@@ -832,6 +832,61 @@ mod tests {
     }
 
     #[test]
+    fn the_full_picture_replaces_a_simpler_one_when_memory_returns() {
+        let mut app = opened("f-cube.vtu");
+        let dataset = Arc::new(sheet(500_000));
+        let rough_allowance = RenderSnapshot::most_rough_bytes() + (1 << 20);
+        let full_allowance = RenderSnapshot::expected_bytes(&dataset) * 2 + rough_allowance;
+        let budgets = Arc::new(ProductBudgets::with_limits(Resources {
+            shared: full_allowance,
+            ..Resources::default()
+        }));
+        let held = budgets
+            .reserve(
+                Resources {
+                    shared: full_allowance - rough_allowance,
+                    ..Resources::default()
+                },
+                "temporary work",
+            )
+            .unwrap();
+        app.jobs = JobManager::with_budgets(16, Ok(budgets)).unwrap();
+        app.committed_outputs = None;
+        app.active_admission = None;
+        app.active_dataset = Some(Arc::clone(&dataset));
+        app.active_field = field("pressure");
+        app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
+
+        assert_eq!(app.picture_work.state(), Some(PictureState::Simplified));
+        let rough = app.render_snapshot.as_ref().unwrap();
+        assert!(rough.is_simpler());
+        assert!(Arc::ptr_eq(&rough.dataset, &dataset));
+        let shown_range = rough.color_domain.range;
+        let picked =
+            crate::render::pick_primitive(rough, (rough.triangles.len() / 2) as u32).unwrap();
+        let end = dataset.cells.offsets[picked.cell_id as usize] as usize;
+        let expected = dataset.cells.connectivity[end - 4..end]
+            .iter()
+            .map(|&vertex| {
+                let [x, y, z] = dataset.points[vertex as usize];
+                x * y + z
+            })
+            .sum::<f64>()
+            / 4.0;
+        assert!((picked.field_value_f64.unwrap() - expected).abs() < 1e-12);
+
+        drop(held);
+        app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
+        assert_eq!(app.picture_work.state(), None);
+        let full = app.render_snapshot.as_ref().unwrap();
+        assert!(!full.is_simpler());
+        assert_eq!(full.color_domain.range, shown_range);
+        assert!(Arc::ptr_eq(&full.dataset, &dataset));
+    }
+
+    #[test]
     fn a_picture_beyond_all_memory_gives_a_plain_reason() {
         let mut app = opened("f-cube.vtu");
         app.jobs = JobManager::with_budgets(
