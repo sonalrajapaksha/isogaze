@@ -55,6 +55,11 @@ isogaze export "$out/cube.isogaze.json" \
   --slice-csv "$out/slice.csv" --figure-png "$out/history.png"
 ```
 
+When a project has multiple non-empty slices, select the slice in the desktop outline
+or give its node ID to the exporter. Use `--slice-node 9` with `--slice-csv` on the
+command line, `slice_node=9` in Python's `Session.export_slice_csv`, or
+`"slice_node": 9` in the agent's `export_result` request.
+
 The calculator creates `scaled`, the gradient is (0.1, 0.2, 0.4), and conversion adds a cell value. Integration reports volume 0.5 before the separate warp. The warp shifts the source by pressure times 0.001 along Z. Its original outline and scale are visible in the desktop. For a contour of a cell field, add **Cell data to point data** before contouring. Failed branches have a reason in the model tree, and other branches can still run.
 
 ## Follow flow and compare time samples

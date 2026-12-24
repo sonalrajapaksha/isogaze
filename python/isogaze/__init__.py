@@ -121,6 +121,19 @@ class Session:
     def run_project(self, path, *, solver=False):
         return self._request("run_project", path=os.fspath(path), solver=solver)
 
+    def export_slice_csv(self, project, destination, *, slice_node=None, overwrite=False):
+        command = [
+            self._executable, "export", os.fspath(project), "--slice-csv", os.fspath(destination),
+        ]
+        if slice_node is not None:
+            command.extend(["--slice-node", str(slice_node)])
+        if overwrite:
+            command.append("--overwrite")
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+        if result.returncode:
+            raise IsogazeError(result.stderr.strip())
+        return json.loads(result.stdout)
+
     def read_report(self, path):
         return self._request("read_report", path=os.fspath(path))
 

@@ -478,6 +478,66 @@ mod tests {
         assert_eq!(app.workflow_project.as_ref().unwrap().name, "saved");
     }
 
+    #[test]
+    fn exact_csv_uses_the_slice_selected_in_the_outline() {
+        use isogaze_core::filters::{FilterChain, SavedFilter};
+
+        let folder = Folder::new("export-selected-slice");
+        let mut project = folder.project("saved");
+        FilterChain {
+            removed: vec![3],
+            nodes: [(7, 0.25), (9, 0.75)]
+                .into_iter()
+                .map(|(id, offset)| SavedFilter {
+                    id,
+                    input: 1,
+                    operation: Operation::Slice {
+                        field: "pressure".into(),
+                        normal: [0.0, 0.0, 1.0],
+                        offset,
+                    },
+                })
+                .collect(),
+            ..FilterChain::default()
+        }
+        .store(&mut project)
+        .unwrap();
+        project.save_atomic(folder.manifest()).unwrap();
+        let mut app = started();
+        app.request_open(folder.manifest());
+        poll_until(&mut app, |app| {
+            app.committed_workflow.is_some() && !app.jobs.has_active_job()
+        });
+        let path = folder.0.join("selected.csv");
+        let history = folder.0.join("history.csv");
+        let request = ExportRequest {
+            history_csv: Some(history.clone()),
+            slice_csv: Some(path.clone()),
+            slice_node: None,
+            history_svg: None,
+            history_png: None,
+            figure_spec: isogaze_core::export::FigureSpec::default_history("pressure"),
+            overwrite: isogaze_core::export::OverwritePolicy::FailIfExists,
+        };
+        app.run_exact_export(request.clone(), Duration::ZERO, "Export bundle".into());
+        poll_until(&mut app, |app| !app.jobs.has_active_job());
+        assert!(!path.exists());
+        assert!(!history.exists());
+        app.outline.select_node(NodeId(9));
+        assert_eq!(app.outline.selected_node(), Some(NodeId(9)));
+        app.run_exact_export(request, Duration::ZERO, "Export selected slice".into());
+        poll_until(&mut app, |app| !app.jobs.has_active_job());
+        let csv = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{error}: {:?}", app.status_banner));
+        let z: Vec<_> = csv
+            .lines()
+            .skip(1)
+            .map(|row| row.split(',').nth(5))
+            .collect();
+        assert!(!z.is_empty());
+        assert!(z.iter().all(|value| *value == Some("0.75")));
+    }
+
     fn shows_error(app: &DesktopApp, slot: Option<ComparisonSlot>) -> Option<bool> {
         match slot {
             Some(_) => {

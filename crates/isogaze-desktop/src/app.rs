@@ -1294,7 +1294,13 @@ impl DesktopApp {
         }
     }
 
-    fn run_exact_export(&mut self, request: ExportRequest, delay: Duration, label: String) {
+    fn run_exact_export(&mut self, mut request: ExportRequest, delay: Duration, label: String) {
+        if request.slice_csv.is_some()
+            && let Some(node) = self.outline.selected_node_ref()
+            && matches!(node.operation, Operation::Slice { .. })
+        {
+            request.slice_node = Some(node.id);
+        }
         if request.history_csv.is_none()
             && request.slice_csv.is_none()
             && request.history_svg.is_none()
@@ -2241,6 +2247,7 @@ impl DesktopApp {
                     let probe_req = ExportRequest {
                         history_csv: Some(tmp.join("refused.csv")),
                         slice_csv: None,
+                        slice_node: None,
                         history_svg: None,
                         history_png: None,
                         figure_spec: FigureSpec::default_history("p"),
@@ -2278,6 +2285,7 @@ impl DesktopApp {
                     let export_req = ExportRequest {
                         history_csv: Some(tmp.join("channel-history.csv")),
                         slice_csv: Some(tmp.join("channel-slice.csv")),
+                        slice_node: None,
                         history_svg: Some(tmp.join("channel-history.svg")),
                         history_png: Some(tmp.join("channel-history.png")),
                         figure_spec: FigureSpec::default_history("p"),
@@ -2326,6 +2334,7 @@ impl DesktopApp {
                 let cancel_req = ExportRequest {
                     history_csv: Some(existing_csv.clone()),
                     slice_csv: None,
+                    slice_node: None,
                     history_svg: None,
                     history_png: None,
                     figure_spec: FigureSpec::default_history("p"),

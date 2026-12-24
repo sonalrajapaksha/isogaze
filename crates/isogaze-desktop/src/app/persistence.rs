@@ -2435,6 +2435,7 @@ mod tests {
             let request = ExportRequest {
                 history_csv: None,
                 slice_csv: Some(target),
+                slice_node: None,
                 history_svg: None,
                 history_png: None,
                 figure_spec: FigureSpec::default_history("p"),
