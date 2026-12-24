@@ -1,6 +1,6 @@
 # Full engineering platform plan
 
-[Capability matrix](capability-matrix.md) · [How Isogaze gets ahead](leads.md) · [Architecture](architecture.md) · [Physics build-out](physics.md) · [Evidence](evidence.md) · [ADR 0009](../../architecture/decisions/0009-full-engineering-platform.md) · [Phase plan](../../../plans/README.md)
+[Capability matrix](capability-matrix.md) · [Forecast](forecast.md) · [How Isogaze gets ahead](leads.md) · [Architecture](architecture.md) · [Physics build-out](physics.md) · [Evidence](evidence.md) · [ADR 0009](../../architecture/decisions/0009-full-engineering-platform.md) · [Phase plan](../../../plans/README.md)
 
 Status: accepted by the owner on 24 December 2026. The targets are proposals until they are measured. The owner asked for a platform that covers what Ansys, Abaqus and ParaView do on all fronts and goes far beyond them. This plan says how. It describes work to be done. The [capability matrix](capability-matrix.md) says what exists today.
 
