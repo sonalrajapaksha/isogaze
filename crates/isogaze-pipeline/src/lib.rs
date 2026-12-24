@@ -13,6 +13,7 @@ mod checkpoint;
 mod checkpoint_calculix;
 mod connector;
 mod docker;
+pub mod draft;
 pub mod durability;
 mod elmer_flow;
 mod engine_store;
