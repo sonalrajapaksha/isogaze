@@ -110,11 +110,11 @@ def artifacts(binary, cli, base):
             snap("slice")
             source_row()
             command("clip plane")
-            time.sleep(2)
+            time.sleep(5)
             snap("clip")
             source_row()
             command("filter: streamlines")
-            time.sleep(3)
+            time.sleep(12)
             snap("streamlines")
             key("ctrl+s")
             until(project.exists, "Ctrl+S did not save the copied dataset")
@@ -123,7 +123,7 @@ def artifacts(binary, cli, base):
             if sorted(kinds) != ["clip", "slice", "streamlines"]:
                 raise RuntimeError(f"saved filter graph did not contain the three desktop edits: {kinds}")
             command("reopen saved project")
-            time.sleep(4)
+            time.sleep(12)
             snap("reopened")
             if app.poll() is not None:
                 raise RuntimeError("desktop exited while reopening its project")
@@ -186,9 +186,10 @@ def host(args):
     ]
     packages = " ".join(PACKAGES)
     runner = shlex.quote('target."cfg(unix)".runner=["runuser","-u","nobody","--"]')
+    build_scope = "-p isogaze -p isogaze-desktop" if args.graphics_only else "--workspace"
     stages = [
         ("packages", f"apt-get update && apt-get install -y --no-install-recommends {packages}"),
-        ("build", "cargo build --locked --workspace -j 2"),
+        ("build", f"cargo build --locked {build_scope} -j 2"),
         ("graphics", "install -d -m 700 /tmp/xdg-isogaze && "
                      "XDG_RUNTIME_DIR=/tmp/xdg-isogaze xvfb-run -a -s '-screen 0 1280x800x24' "
                      "python3 -B /src/tools/linux_check.py --inside"),
@@ -202,6 +203,8 @@ def host(args):
                                "cargo test --locked -j 2 -p isogaze-render --lib gpu::tests -- --test-threads=1"),
 
     ]
+    if args.graphics_only:
+        stages = stages[:3]
     pending = "; ".join(
         f"printf '\n== {name} ==\n'; "
         f"if {{ {stage}; }}; then code=0; else code=$?; failed=1; fi; "
@@ -231,6 +234,7 @@ def main():
     mac.add_argument("--mac-reference", type=Path, help="Existing Mac PNG rendered with the same data and settings")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--heavy", type=Path, default=ROOT.parent / "parity-handoff" / "heavy")
+    parser.add_argument("--graphics-only", action="store_true", help="Repeat the desktop and image checks")
     parser.add_argument("--cache-suffix", help="Reuse these volumes from this check's previous build")
     parser.add_argument("--keep-cache", action="store_true", help="Keep volumes for an immediately following SSH check")
     host(parser.parse_args())

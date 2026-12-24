@@ -114,7 +114,7 @@ python3 tools/linux_check.py \
   --output /tmp/isogaze-linux-evidence
 ```
 
-The CLI produces 960 × 540 processor pictures on the Mac and in Linux. The comparison allows a mean absolute RGB difference of 0.25 on a 0–255 scale and up to 0.2 percent of color components differing by more than eight levels. A separate CLI picture and the real desktop must use Mesa software Vulkan under Xvfb. The desktop opens the copied mesh, adds a slice, clip, and streamlines, saves through the keyboard shortcut, and reopens the project. The script keeps window pictures, test output, and the execution report.
+The CLI produces 960 × 540 processor pictures on the Mac and in Linux. The comparison allows a mean absolute RGB difference of 0.25 on a 0–255 scale and up to 0.2 percent of color components differing by more than eight levels. A separate CLI picture and the real desktop must use Mesa software Vulkan under Xvfb. The desktop opens the copied mesh, adds a slice, clip, and streamlines, saves through the keyboard shortcut, and reopens the project. The script keeps window pictures, test output, and the execution report. Use `--graphics-only` to repeat the visual checks after a desktop change.
 
 ## Partitioning over SSH
 

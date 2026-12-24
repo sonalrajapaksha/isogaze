@@ -287,31 +287,40 @@ impl DesktopApp {
             selected.is_some_and(|node| matches!(node.operation, Operation::Streamlines { .. }));
         let can_trace = rerun || self.nearest_solid_velocity_input().is_some();
 
-        if !hide_secondary_filters
-            && icon_label_button(
-                ui,
-                Icon::Streamlines,
-                "Streamlines",
-                colors,
-                ControlKind::Quiet,
-                if can_trace {
-                    ControlState::Ready
-                } else {
-                    ControlState::Disabled
-                },
-            )
-            .on_hover_text("Trace flow streamlines from the inlet")
-            .clicked()
-        {
-            if !rerun {
-                self.add_default_filter("streamlines");
+        if !hide_secondary_filters {
+            let trace = if tight {
+                ui.add_enabled_ui(can_trace, |ui| {
+                    icon_button(ui, Icon::Streamlines, "Streamlines", colors, false)
+                })
+                .inner
             } else {
-                self.run_pipeline_with_options(
-                    RenderQuality::Exact,
-                    None,
-                    Duration::ZERO,
-                    "Run Streamlines".into(),
-                );
+                icon_label_button(
+                    ui,
+                    Icon::Streamlines,
+                    "Streamlines",
+                    colors,
+                    ControlKind::Quiet,
+                    if can_trace {
+                        ControlState::Ready
+                    } else {
+                        ControlState::Disabled
+                    },
+                )
+            };
+            if trace
+                .on_hover_text("Trace flow streamlines from the inlet")
+                .clicked()
+            {
+                if !rerun {
+                    self.add_default_filter("streamlines");
+                } else {
+                    self.run_pipeline_with_options(
+                        RenderQuality::Exact,
+                        None,
+                        Duration::ZERO,
+                        "Run Streamlines".into(),
+                    );
+                }
             }
         }
 
