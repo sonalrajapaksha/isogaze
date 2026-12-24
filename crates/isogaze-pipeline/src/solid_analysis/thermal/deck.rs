@@ -2,7 +2,7 @@ use super::super::{SolidModel, deck};
 use crate::{
     SolveError,
     general::{Analysis, Condition, ConditionKind, Step, Target},
-    solid_mesh::{SolidSurface, side_nodes},
+    solid_mesh::SolidSurface,
 };
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
@@ -42,9 +42,12 @@ pub(super) fn write(model: &SolidModel, directory: &Path) -> Result<&'static str
     let first = &model.case.steps()[0];
     let base = model_cards(model)?;
     if let Some(stress) = model.case.steps().get(1) {
-        if !matches!(first.analysis, Analysis::SteadyHeat) || !matches!(stress.analysis, Analysis::Static { .. }) {
+        if !matches!(first.analysis, Analysis::SteadyHeat)
+            || !matches!(stress.analysis, Analysis::Static { .. })
+        {
             return Err(SolveError::Unsupported(
-                "the CalculiX connector supports steady conduction before a small static step".into(),
+                "the CalculiX connector supports steady conduction before a small static step"
+                    .into(),
             ));
         }
         let mut heat = base.clone();
@@ -110,11 +113,21 @@ fn model_cards(model: &SolidModel) -> Result<String, SolveError> {
 
 fn write_heat(input: &mut String, model: &SolidModel, step: &Step) -> Result<(), SolveError> {
     deck::node_sets(input, model, &[]);
-    if let Analysis::TransientHeat { duration_s, time_step_s } = step.analysis {
+    if let Analysis::TransientHeat {
+        duration_s,
+        time_step_s,
+    } = step.analysis
+    {
         if duration_s / time_step_s > f64::from(MAX_INCREMENTS) {
-            return Err(SolveError::Unsupported(format!("CalculiX heat transfer allows up to {MAX_INCREMENTS} increments")));
+            return Err(SolveError::Unsupported(format!(
+                "CalculiX heat transfer allows up to {MAX_INCREMENTS} increments"
+            )));
         }
-        writeln!(input, "*AMPLITUDE,NAME=HEAT_CONSTANT\n0,1,{duration_s:.12e},1").unwrap();
+        writeln!(
+            input,
+            "*AMPLITUDE,NAME=HEAT_CONSTANT\n0,1,{duration_s:.12e},1"
+        )
+        .unwrap();
         for (index, condition) in step.conditions.iter().enumerate() {
             if !condition.history.is_empty() {
                 writeln!(input, "*AMPLITUDE,NAME=HEAT_HISTORY{index}").unwrap();
@@ -127,17 +140,35 @@ fn write_heat(input: &mut String, model: &SolidModel, step: &Step) -> Result<(),
     writeln!(input, "*STEP,INC={MAX_INCREMENTS}").unwrap();
     match step.analysis {
         Analysis::SteadyHeat => input.push_str("*HEAT TRANSFER,STEADY STATE\n"),
-        Analysis::TransientHeat { duration_s, time_step_s } => {
-            writeln!(input, "*HEAT TRANSFER,DIRECT\n{time_step_s:.12e},{duration_s:.12e}").unwrap();
+        Analysis::TransientHeat {
+            duration_s,
+            time_step_s,
+        } => {
+            writeln!(
+                input,
+                "*HEAT TRANSFER,DIRECT\n{time_step_s:.12e},{duration_s:.12e}"
+            )
+            .unwrap();
         }
-        _ => return Err(SolveError::Unsupported("the thermal connector needs a conduction step".into())),
+        _ => {
+            return Err(SolveError::Unsupported(
+                "the thermal connector needs a conduction step".into(),
+            ));
+        }
     }
     heat_conditions(input, model, step)?;
-    input.push_str("*NODE PRINT,NSET=_NODES\nNT,RFL\n*NODE FILE\nNT,RFL\n*EL FILE\nHFL\n*END STEP\n");
+    input.push_str(
+        "*NODE PRINT,NSET=_NODES\nNT,RFL\n*NODE FILE\nNT,RFL\n*EL FILE\nHFL\n*END STEP\n",
+    );
     Ok(())
 }
 
-fn write_static(input: &mut String, model: &SolidModel, step: &Step, solved_heat: bool) -> Result<(), SolveError> {
+fn write_static(
+    input: &mut String,
+    model: &SolidModel,
+    step: &Step,
+    solved_heat: bool,
+) -> Result<(), SolveError> {
     let supports = model.supports(step);
     deck::node_sets(input, model, &supports);
     input.push_str("*STEP\n*STATIC\n");
@@ -155,7 +186,8 @@ fn write_static(input: &mut String, model: &SolidModel, step: &Step, solved_heat
     if solved_heat {
         if !temperatures.is_empty() {
             return Err(SolveError::Unsupported(
-                "a stress step cannot override temperatures solved by the preceding heat step".into(),
+                "a stress step cannot override temperatures solved by the preceding heat step"
+                    .into(),
             ));
         }
         input.push_str("*INCLUDE,INPUT=temperature.inc\n");
@@ -292,13 +324,12 @@ pub(super) fn surface<'a>(
 }
 
 pub(super) fn body_nodes(model: &SolidModel, index: usize) -> Vec<usize> {
-    let mut nodes = model.bodies[index]
+    let cells: Vec<_> = model.mesh.elements.iter().collect();
+    let mut nodes: Vec<_> = model.bodies[index]
         .elements
         .iter()
-        .flat_map(|&element| {
-            (0..4).flat_map(move |side| side_nodes(&model.mesh.elements, element, side))
-        })
-        .collect::<Vec<_>>();
+        .flat_map(|&element| cells[element].iter().copied())
+        .collect();
     nodes.sort_unstable();
     nodes.dedup();
     nodes

@@ -88,9 +88,17 @@ impl BodyIntegrals {
             .into_iter()
             .flatten()
             .collect::<BTreeSet<_>>();
-        let free_volumes = self.body_weights.iter().map(|weights| {
-            weights.iter().filter(|&(node, _)| !fixed.contains(node)).map(|(_, weight)| weight).sum::<f64>()
-        }).collect::<Vec<_>>();
+        let free_volumes = self
+            .body_weights
+            .iter()
+            .map(|weights| {
+                weights
+                    .iter()
+                    .filter(|&(node, _)| !fixed.contains(node))
+                    .map(|(_, weight)| weight)
+                    .sum::<f64>()
+            })
+            .collect::<Vec<_>>();
         let mut previous_time = None;
         let mut initial_energy = None;
         let mut input = 0.;
@@ -119,8 +127,12 @@ impl BodyIntegrals {
                     }
                     ConditionKind::HeatFlux { heat_flux_w_m2 } => {
                         let area = &deck::surface(model, condition)?.measure;
-                        let free_fraction = area.node_share.iter().filter(|&(node, _)| !fixed.contains(node))
-                            .map(|(_, weight)| weight).sum::<f64>();
+                        let free_fraction = area
+                            .node_share
+                            .iter()
+                            .filter(|&(node, _)| !fixed.contains(node))
+                            .map(|(_, weight)| weight)
+                            .sum::<f64>();
                         area.area * free_fraction * heat_flux_w_m2 * factor
                     }
                     ConditionKind::Convection { .. } => {
@@ -139,9 +151,14 @@ impl BodyIntegrals {
                 input += net * step_s;
                 scale += magnitude * step_s;
             }
-            let energy = self.heat_capacity.iter().enumerate().map(|(node, capacity)| {
-                capacity * temperatures.values.value_f64(node).unwrap_or(f64::NAN)
-            }).sum::<f64>();
+            let energy = self
+                .heat_capacity
+                .iter()
+                .enumerate()
+                .map(|(node, capacity)| {
+                    capacity * temperatures.values.value_f64(node).unwrap_or(f64::NAN)
+                })
+                .sum::<f64>();
             let observed_start = *initial_energy.get_or_insert(energy);
             energy_change = energy - observed_start;
         }

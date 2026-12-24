@@ -138,7 +138,9 @@ impl ResultSources {
         let mut sources = Self::calculix(work)?;
         if coupled {
             for name in ["heat.frd", "heat.dat", "temperature.inc"] {
-                sources.supporting_sha256.insert(name.into(), sha256_file(work.join(name))?);
+                sources
+                    .supporting_sha256
+                    .insert(name.into(), sha256_file(work.join(name))?);
             }
         }
         Ok(sources)
