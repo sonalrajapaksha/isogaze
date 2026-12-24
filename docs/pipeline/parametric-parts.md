@@ -75,10 +75,12 @@ The requirements come from the [product model](product-model.md). The draft copi
 
 | Quantity | Meaning |
 | --- | --- |
-| `maximum_displacement_m` and other result values | The value that the solver evidence has under this name |
-| `outputs/<name>/value` | A named output of the case |
+| `maximum_displacement_m` and `maximum_von_mises_stress_pa` | The highest value in the whole part, in m and Pa |
+| `outputs/<name>/value` | A named output of the case, in the unit that the result gives for it |
 | `stress_outside_support_zone_pa` | The highest von Mises stress of all nodes that are farther than `support_zone_mm` from a held face |
 | `mass_kg` | Volume of the shape times the density of the material |
+
+A requirement must have the unit of the measured value. Isogaze does not convert units here. It refuses a requirement in another unit, or on a value whose unit it does not know.
 
 The stress beside a rigid support grows without limit when the mesh gets finer, so its value has no meaning. That is why `support_zone_mm` leaves this part out. It is fixed with the load case. The engineer must check the bolts and the material beside them in another way. No capability covers this quantity, so it cannot back a [claim](product-model.md).
 
@@ -88,7 +90,7 @@ Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the long
 
 A fillet that ends on an open side of the part runs out in a point with an angle near zero. Cells there break the angle limit at every mesh size. Round the whole loop around a joint instead, or use a chamfer.
 
-Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze makes the mesh size a quarter smaller until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. The proposal repeats both changes, or says that the mesh was not checked.
+Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze makes the mesh size a quarter smaller until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. If the solves do not reach the accuracy, for example because the memory is too small, the shape cannot become a proposal, and `not_ready` gives the reason. The proposal repeats both changes, or says that no accuracy was asked for.
 
 ## The draft folder
 
@@ -108,11 +110,11 @@ A draft has 32 iterations and 1,800 s of solve time. A shape that cannot be buil
 
 ## The design file
 
-An empty project has `design/shape.part`, `design/mesh.json` and `design/case.json` without content. `isogaze part new project.json --name "Wall bracket"` makes one.
+An empty project has `design/shape.part`, `design/mesh.json` and `design/case.json` without content. `isogaze part new project.json --name "Wall bracket"` makes one. The folder must not have a `design` folder yet, so two projects never share one. If the command stops half-way, `design/.unfinished` names its project. Run the same command again to complete it. Other projects are refused.
 
 A `.part` file holds the part, the interfaces, the named faces, the feature history, the checksum of the joined source, the versions of the geometry packages and the STEP text. The mesher reads the STEP text. `isogaze run` works with it as with a STEP file. A new part project grants it 1 GiB of memory for the mesh and the solve. Change `solve_resources` in the project file for larger parts. See [solve resources](solve-resources.md).
 
-Finishing a draft makes one [proposal](../agent/proposals.md). It lists the changed parameters and features one by one. When the engineer approves it, Isogaze replaces the geometry, the mesh request and, in an empty project, the load case in one step.
+Finishing a draft makes one [proposal](../agent/proposals.md). It lists the changed parameters and features one by one. When the engineer approves it, Isogaze replaces the geometry, the mesh request and, in a project without a load case, the load case in one step.
 
 ## Limits
 

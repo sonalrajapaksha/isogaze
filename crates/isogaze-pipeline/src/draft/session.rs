@@ -1,7 +1,7 @@
 use super::{
     Analysed, Change, Iteration, Part, Setup,
     analysis::{self, Analysis, Judged},
-    finish::{BuiltNames, design_of},
+    finish::{BuiltNames, design_of, obstacle},
     journal::read_all,
     keep::Base,
     record,
@@ -60,6 +60,8 @@ impl Default for DraftBudget {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Start {
     pub from_design: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_case: Option<Value>,
     pub part: Part,
     pub setup: Option<Setup>,
     pub requirements: Vec<NamedRequirement>,
@@ -213,13 +215,11 @@ impl Draft {
             Some(start) => start,
             None => {
                 let design = design_of(project)?;
-                let from_design = design.is_some();
-                let (part, setup) =
-                    design.map_or((Part::default(), None), |(part, setup)| (part, Some(setup)));
                 Start {
-                    from_design,
-                    part,
-                    setup,
+                    from_design: design.has_shape,
+                    setup: design.setup(),
+                    project_case: design.case,
+                    part: design.part,
                     requirements: requirements(project)?,
                     budget,
                 }
@@ -239,6 +239,15 @@ impl Draft {
                     ));
                 }
                 None => {
+                    if let Some(case) = start
+                        .project_case
+                        .as_ref()
+                        .filter(|case| **case != setup.case)
+                    {
+                        return Err(refused(format!(
+                            "The project already has a load case, and this one is different. Give the case of the project without a change, and say where its loads and supports act: {case}"
+                        )));
+                    }
                     setup.parsed()?;
                     start.setup = Some(setup);
                 }
@@ -372,7 +381,7 @@ impl Draft {
             0
         };
         self.require_running()?;
-        let (result, solved) = match made {
+        let (mut result, solved) = match made {
             Ok(made) => made,
             Err(error) if belongs_to_the_part(&error) => (
                 json!({
@@ -385,6 +394,10 @@ impl Draft {
             ),
             Err(error) => return Err(error),
         };
+        if change.solve {
+            result["asked"] =
+                json!({"mesh_size_mm": change.mesh_size_mm, "accuracy": change.accuracy});
+        }
         let index = self.iterations.len();
         if read_all(&self.directory)?.len() != index {
             return Err(refused(
@@ -564,20 +577,21 @@ fn make(
     }
     result["failed_checks"] = json!(solved.failed_checks);
     describe(&mut result, &solved.judged, start);
-    let reliable = solved.failed_checks.is_empty() && solved.worst.sharp_corner.is_none();
-    if !reliable {
-        result["meets_requirements"] = json!(false);
-    }
     Ok((result, Some(solved)))
 }
 
 fn describe(result: &mut Value, judged: &[Judged], start: &Start) {
     result["requirements"] = json!(judged);
+    let obstacle = obstacle(result);
     result["meets_requirements"] = json!(
-        !judged.is_empty()
+        obstacle.is_none()
+            && !judged.is_empty()
             && judged.len() == start.requirements.len()
             && judged.iter().all(|judged| judged.margin >= 0.)
     );
+    if let Some(obstacle) = obstacle {
+        result["not_ready"] = json!(obstacle);
+    }
     if let Some(worst) = judged.iter().min_by(|a, b| a.margin.total_cmp(&b.margin)) {
         result["requirement"] = json!(worst.id);
         result["value"] = json!(worst.value);
