@@ -93,7 +93,7 @@ fn in_solver(
                 script,
                 staging: &staging,
                 started: Instant::now(),
-                wall_time: Duration::from_secs(120),
+                limits: SolveLimits::default(),
             },
             &token,
             |_| None::<()>,
@@ -573,11 +573,15 @@ fn cancellation_and_wall_time_stop_the_mesher_and_clean_up() {
             staging.path(),
             SolveLimits {
                 wall_time: Duration::from_millis(1500),
+                ..SolveLimits::default()
             },
             &CancellationToken::default(),
         )
         .unwrap_err();
-    assert!(matches!(error, SolveError::Budget(_)), "{error}");
+    assert!(
+        matches!(error, SolveError::WallTimeExceeded { .. }),
+        "{error}"
+    );
     assert_eq!(fs::read_dir(staging.path()).unwrap().count(), 0);
 }
 

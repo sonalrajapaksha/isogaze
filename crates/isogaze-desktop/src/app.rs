@@ -86,6 +86,7 @@ mod scene;
 mod shown_run;
 mod slice_handle;
 mod smoke_capture;
+mod solve_resources;
 mod steady_flow;
 mod streamlines;
 mod toolbar;
@@ -646,6 +647,17 @@ impl DesktopApp {
 
     fn show_reviewed_project(&mut self, project: ReviewedProject, open_in_viewer: bool) {
         let has_pipeline = project.loaded.project.extensions.get("pipeline").is_some();
+        self.pipeline_status.resource_editor =
+            isogaze_pipeline::PipelineDocument::of_project(&project.loaded.project)
+                .ok()
+                .flatten()
+                .map(|pipeline| {
+                    crate::solve_resources::ResourceEditor::new(
+                        project.digest.clone(),
+                        &pipeline,
+                        project.solve_provenance.as_ref(),
+                    )
+                });
         self.active_review_project = Some(project.path.clone());
         self.status_banner = Some((
             format!("Inspected project {}", project.path.display()),
@@ -2835,8 +2847,12 @@ impl eframe::App for DesktopApp {
         if let Some(position) = actions.pick_position {
             self.pick_viewport(&ctx, position);
         }
-        if let Some(PipelineStatusAction::Refresh(path)) = actions.pipeline_action {
-            self.review_project(path);
+        match actions.pipeline_action {
+            Some(PipelineStatusAction::Refresh(path)) => self.review_project(path),
+            Some(PipelineStatusAction::SaveResources(path, request)) => {
+                self.save_solve_resources(path, request);
+            }
+            _ => {}
         }
         if let Some(VerificationPanelAction::Refresh(path)) = actions.verification_action {
             self.review_project(path);

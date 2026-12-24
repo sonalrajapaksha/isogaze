@@ -10,12 +10,15 @@ use isogaze_pipeline::{
     ProjectInspection, ResultCurrency, StageEntryStatus, StageInspectionState, StageName,
 };
 
+use crate::solve_resources::{ResourceEditor, SaveResources};
+
 use crate::review_text::{Tone, capitalize_reason, clean, currency_notice, stage_status};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PipelineStatusAction {
     None,
     Refresh(PathBuf),
+    SaveResources(PathBuf, SaveResources),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -25,14 +28,18 @@ pub struct PipelineStatusState {
     pub loading: bool,
     pub rechecking: bool,
     pub selected_stage: usize,
+    pub(crate) resource_editor: Option<ResourceEditor>,
+    pub(crate) saving_resources: bool,
 }
 
 impl PipelineStatusState {
     pub fn set_loading(&mut self, path: PathBuf) {
         self.project_path = Some(path);
         self.inspection = None;
+        self.resource_editor = None;
         self.loading = true;
         self.rechecking = false;
+        self.saving_resources = false;
     }
 
     pub fn apply_inspection(
@@ -44,6 +51,7 @@ impl PipelineStatusState {
         self.inspection = Some(inspection);
         self.loading = false;
         self.rechecking = false;
+        self.saving_resources = false;
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> PipelineStatusAction {
@@ -127,6 +135,12 @@ impl PipelineStatusState {
                     });
                 if inspection.currency == ResultCurrency::NoPipeline {
                     return;
+                }
+
+                if let Some(editor) = &mut self.resource_editor
+                    && let Some(save) = editor.ui(ui, self.saving_resources)
+                {
+                    action = PipelineStatusAction::SaveResources(path.clone(), save);
                 }
 
                 let rows: Vec<_> = inspection

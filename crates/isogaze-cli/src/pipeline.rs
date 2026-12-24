@@ -11,10 +11,9 @@ use isogaze_core::{
     journal::{ManifestUpdate, settle_pending_edit},
     project::{LoadedProject, PreviewProject},
     project_lock::ProjectLock,
-    resources::Resources,
 };
 use isogaze_pipeline::{
-    DISK_BYTES, Docker, MEMORY_BYTES, OverrideStore, Pipeline, PipelineDocument, ProposalStore,
+    Docker, OverrideStore, Pipeline, PipelineDocument, PipelineProgress, ProposalStore,
     RefusedMesh, StageStore,
 };
 use isogaze_verify::{ReportError, VerificationReport};
@@ -117,14 +116,14 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         )));
     }
     let project = entry.open()?;
+    let limits = project.pipeline.limits();
+    limits
+        .validate_host(&std::env::temp_dir())
+        .map_err(CliError::from_case)?;
     let budgets = product_budgets()?;
     let _lease = budgets
         .reserve(
-            Resources {
-                memory: MEMORY_BYTES * 2,
-                disk: DISK_BYTES * (1 + STORED_STAGES),
-                shared: 0,
-            },
+            limits.resources(1 + STORED_STAGES),
             "pipeline tools and stored stages",
         )
         .map_err(CliError::from_admission)?;
@@ -136,7 +135,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             &store,
             |mesh, failures| project.overrides.find(mesh, failures),
             &token,
-            |_| {},
+            |event| {
+                if let PipelineProgress::Solve(progress) = event {
+                    crate::solver_run::show_progress(progress);
+                }
+            },
         )
         .map_err(CliError::from_case)?;
     if let Some(output) = &output {
