@@ -87,6 +87,7 @@ def main():
     clippy = ["cargo", "clippy", "--workspace", "--all-targets", "--locked"]
     quick = {
         "specifications": [sys.executable, "tools/check_specs.py"],
+        "agent-exam": [sys.executable, "fixtures/agent-exam/test_runner.py"],
         "workflows": ["go", "run", ACTIONLINT],
         "whitespace": ["git", "diff", "--check", "origin/main"],
         "format": ["cargo", "fmt", "--all", "--", "--check"],

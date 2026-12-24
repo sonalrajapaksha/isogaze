@@ -25,6 +25,8 @@ use isogaze_verify::{
 };
 use std::path::Path;
 
+mod inlet_pressure;
+
 #[derive(Debug)]
 pub(crate) struct GeneralFlow {
     case: GeneralCase,
@@ -32,6 +34,7 @@ pub(crate) struct GeneralFlow {
     declared_inflow: f64,
     wall_flow_scale: f64,
     elmer_mesh: Option<PolyMesh>,
+    inlet_pressure: Vec<String>,
 }
 
 impl GeneralFlow {
@@ -42,6 +45,7 @@ impl GeneralFlow {
         budget: &mut MeshBudget,
     ) -> Result<Self, SolveError> {
         flow_outputs::require(case, |region| source.patch(region).is_some())?;
+        let inlet_pressure = inlet_pressure::affected(case, &input, &source);
         let openings = |wanted: fn(&FlowCondition) -> bool| {
             input
                 .boundaries
@@ -74,6 +78,7 @@ impl GeneralFlow {
                 declared_inflow,
                 wall_flow_scale: 0.,
                 elmer_mesh,
+                inlet_pressure,
             });
         }
         let on_median_dual = source.is_tetrahedral();
@@ -204,6 +209,7 @@ impl GeneralFlow {
             declared_inflow,
             wall_flow_scale,
             elmer_mesh,
+            inlet_pressure,
         })
     }
 
@@ -280,6 +286,7 @@ impl Connector for GeneralFlow {
     }
 
     fn write_elmer(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        inlet_pressure::allow_elmer(&self.inlet_pressure)?;
         elmer_flow::write(&self.case.as_duct_flow()?, self.elmer_mesh()?, directory)
     }
 
@@ -419,6 +426,13 @@ impl Connector for GeneralFlow {
             )?,
             expected_values(&outputs)?,
         ])
+    }
+
+    fn inlet_pressure_warning(
+        &self,
+        studied: Option<&str>,
+    ) -> Result<Option<ReportCheck>, SolveError> {
+        inlet_pressure::warning(&self.inlet_pressure, studied)
     }
 
     fn limits(&self) -> serde_json::Value {
