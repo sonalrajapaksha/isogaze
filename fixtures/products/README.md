@@ -1,6 +1,6 @@
 # Three products made by an agent
 
-An agent designed these products from a request in words and an empty project. It used only the MCP tools of Isogaze. See [Modelling a part with an agent](../../docs/agent/modelling.md).
+An agent designed these products from a request in words and an empty project. It built, solved and proposed every shape with the MCP tools of Isogaze. It had one help from outside: for the pump and for iteration 20 of the bracket it tried mesh sizes with a script of its own, because a failed mesh in Isogaze costs an iteration. See [Modelling a part with an agent](../../docs/agent/modelling.md).
 
 | File | Content |
 | --- | --- |
@@ -9,11 +9,21 @@ An agent designed these products from a request in words and an empty project. I
 | `setup.json` | The load case, the places of loads and supports, and the zone around the supports that is not judged |
 | `record/calls.jsonl` | Every call and every answer, in order, with the failures |
 | `record/N.json` | Iteration N as the draft recorded it |
+| `pump/record/pump_closed/` | The second draft of the pump. `pump/setup.json` is its load case. The first one is in `pump/record/draft.json` |
 
-
-The agent was Claude Opus 5.6 in the role of the designer. It ran on 25 December 2026 on a computer with 8 GB of memory, where one solve got 490 to 620 MiB. The budget of each draft was 32 iterations and 1,800 s of solve time.
+The agent was Claude Opus 5.6 in the role of the designer. It ran on 25 December 2026 on a computer with 8 GB of memory, where one solve got 414 to 621 MiB. The budget of each draft was 32 iterations and 1,800 s of solve time.
 
 Isogaze itself was still being built during these runs. Several early failures are faults of Isogaze that the runs brought to light. Later iterations ran with the corrected program, so the records do not come from one version.
+
+A review of Isogaze on the same day made the rules for a proposal stricter. The records are unchanged, so a few of them say `meets_requirements` where the present program would not. This is the state under the present rules:
+
+| Product | State |
+| --- | --- |
+| Bracket | Proposal from iteration 17. It still qualifies. No `accuracy` was asked for. The agent compared two meshes itself |
+| Enclosure | **No longer qualifies.** Iteration 9 asked for an accuracy of 5%, and the finer solve ran out of memory |
+| Pump | The second proposal, from iteration 11 of `pump_closed`, qualifies. No `accuracy` was asked for, and only one mesh was solved. **The first proposal has a wrong load case** |
+
+No engineer has approved any of them.
 
 ## Bracket
 
@@ -30,20 +40,23 @@ The request asks for the lightest bracket that holds 50 kg.
 | 14 | The same shape as 12 | 4 mm | 96.8 MPa | 0.293 mm | 78.1 g |
 | 15 | End of the rib sloped, rib 3.5 mm | 4 mm | 112.2 MPa | 0.292 mm | 79.8 g |
 | 16 | Shape 12 with an arm of 6 mm, rib 3.5 mm, plate 4.7 mm | 4 mm | 85.0 MPa | 0.252 mm | 81.1 g |
+| **17** | **The same shape as 16** | 3.5 mm | **85.8 MPa** | **0.253 mm** | **81.1 g** |
+| 18 | Rib 3 mm, plate 4.6 mm, arm narrower | 4 mm | 86.8 MPa | 0.277 mm | 76.7 g |
+| 20 | The same shape as 18 | 3.6 mm | 95.3 MPa | 0.277 mm | 76.7 g |
 
-Iteration 12 met every requirement on its mesh, but the same shape failed on a finer one. The stress at the end of the rib rose by 17%, and the sag by 0.5%. After that, every shape was judged on the finer mesh.
+Iteration 12 met every requirement on its mesh, but the same shape failed on a finer one. The stress at the end of the rib rose by 17%, and the sag by 0.5%. After that, a shape had to hold on two meshes. Iteration 18 did not. **Iteration 17 is the proposal.** It is the lightest shape that this run found and checked, and not a proven minimum.
 
-The slope in iteration 15 was a wrong idea. The end of the rib took the load closer to the hole, and the stress rose. In iteration 16 a thicker arm spreads the load, and the highest stress lies in the smooth rounding at the plate.
+The slope in iteration 15 was a wrong idea. The end of the rib took the load closer to the hole, and the stress rose. In iteration 16 a thicker arm spreads the load, and the highest stress lies in the smooth rounding at the plate. The end of the rib still has a sharp inner edge under the arm. An engineer should look at it before the part is made.
 
-Iterations 0 and 1 failed on a feature name with a hyphen, 3 and 6 on distorted cells, 4 on the solver input, and 7 on memory. In iteration 13 the automatic check on finer meshes ran out of memory.
+Iterations 0 and 1 failed on a feature name with a hyphen, 3 and 6 on distorted cells, 4 on the solver input, and 7 on memory. Iterations 13 and 19 were checks on finer meshes that ran out of memory.
 
 ![First shape and its stress](pictures/bracket-5.png)
 
-![Shape of iteration 16 and its stress](pictures/bracket-16.png)
+![Shape of iteration 17 and its stress](pictures/bracket-17.png)
 
 ## Enclosure
 
-An assembly of a base, a lid, a fan and a board, joined by mates. Iteration 9 is the proposal.
+An assembly of a base, a lid, a fan and a board, joined by mates. Iteration 9 became a proposal, but it no longer qualifies. **Reject this proposal.** It asked for an accuracy of 5%, and the finer solve with 30,906 cells ran out of memory. The values below come from one mesh, and their error is not known.
 
 | Quantity | Result | Allowed |
 | --- | ---: | ---: |
@@ -54,6 +67,30 @@ An assembly of a base, a lid, a fan and a board, joined by mates. Iteration 9 is
 - The first design had walls of 2 mm and 138 g. No mesh for it fitted into the memory, so the walls became 3 mm. The mass comes from the limit of the computer, not from the load.
 - The fan opening became 30 mm instead of 36 mm, and feet and posts became square, because the thin round places had no good mesh.
 - The screw holes of the board are left out of the solved shape.
-- A solve with cells of 4.5 mm ran out of memory. The effect of the mesh size on this result is not known. The proposal says so.
 
 ![Stress of the enclosure](pictures/enclosure-8.png)
+
+## Pump
+
+An assembly of a casing, a cover, a shaft and an impeller, joined by mates. The parts count as bonded, so the model has no bearing play and no screws.
+
+The first draft `pump` has a mistake in its load case, made by the agent. The 3 bar act only on the round wall of the chamber and not on its two flat ends. Its iteration 11 met every requirement and became a proposal, and the agent saw the mistake only after that. **Reject this proposal.** Its record stays here as an example of what to look for: Isogaze cannot know that a face is missing.
+
+The second draft `pump_closed` puts the pressure on all three faces, with the same requirements. Its iteration 11 is the second proposal.
+
+| Draft and iteration | Pressure on | Root of the hub | Stress, 82.5 MPa allowed | Movement, 0.1 mm allowed | Mass, 1.6 kg allowed |
+| --- | --- | --- | ---: | ---: | ---: |
+| `pump` 11 | Round wall only, wrong | Sharp | 21.0 MPa | 0.065 mm | 760 g |
+| `pump_closed` 1 | All three faces | Sharp | 30.0 MPa | 0.075 mm | 768 g |
+| **`pump_closed` 11** | All three faces | Rounding of 9 mm | **22.2 MPa** | **0.056 mm** | **773 g** |
+
+Isogaze reported that iteration 1 of `pump_closed` meets every requirement. Its highest stress lies 1.5 mm from the sharp inner edge between hub and cover, and at such an edge the stress keeps rising with finer cells. The program that ran it did not yet look beside an edge. The present one does, with a reach of a third of the mesh size, which is 1.6 mm here. That is why the hub got a rounding.
+
+Iterations 5 to 9 failed on distorted cells or on memory. A change in Isogaze that saved time had also taken away one mesh optimisation, and draft shapes that had worked before kept one bad cell. Isogaze now does this step again when a mesh misses its limits. Iteration 10 had a good mesh and too little free memory. Iteration 11 is the same input at a moment with more memory.
+
+- The bending stress in the free shaft end is 19.9 MPa by hand, for 200 N at 40 mm from the hub.
+- The blades became straight and 6 mm thick, the outlet became a square block, and the screw holes of the foot are left out, because the first shapes had no good mesh. Iterations 2 to 10 of the first draft show this.
+- The pressure on the small end of the shaft, about 60 N, is left out.
+- No finer mesh fits into the memory. The effect of the mesh size on this result is not known.
+
+![Stress of the pump](pictures/pump.png)

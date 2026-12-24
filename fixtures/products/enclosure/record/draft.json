@@ -1,6 +1,7 @@
 {
   "request": "A printed enclosure for a control board, made of PA12. Outside 160 x 100 x 50 mm, with a lid, a 40 mm fan in one end wall and air slots in the other. It stands on four feet. Somebody may lean on the lid with 150 N. It must not break with a safety factor of 2, the lid must give way by at most 1.5 mm, and the enclosure with fan and board may weigh at most 300 g.",
-  "state": "running",
+  "state": "finished",
+  "proposal_id": "p-0001",
   "start": {
     "from_design": false,
     "part": {
