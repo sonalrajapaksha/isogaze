@@ -597,6 +597,7 @@ impl Docker {
                 .any(|state| *state == ChangeState::Accepted)
             {
                 let apply = GeometryJob::apply(path, &read.document, &decisions, geometry_limits)?
+                    .skipping_impossible_changes()
                     .with_solids();
                 match timed(&mut stages.apply_ms, || {
                     self.geometry(&apply, staging_root, budget()?, cancellation)
@@ -827,9 +828,9 @@ impl Docker {
         let failure = failure.or_else(|| {
             solid_results.iter().find_map(|part| {
                 let metrics = part.metrics.as_ref()?;
-                evaluate_metrics(metrics, limits).3.map(|(cause, detail)| {
-                    (cause, format!("{}: {detail}", part.bodies.join(", ")))
-                })
+                evaluate_metrics(metrics, limits)
+                    .3
+                    .map(|(cause, detail)| (cause, format!("{}: {detail}", part.bodies.join(", "))))
             })
         });
         let (passed, failure_cause, failure_owner, failure_reason) = match failure {
