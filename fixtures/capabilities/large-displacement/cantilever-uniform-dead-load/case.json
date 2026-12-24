@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Find large-displacement quarter-circle tip deflections of a slender steel cantilever under a pure tip bending moment.",
+  "intent": "Compare the cantilever tip displacements under an evenly distributed transverse dead load.",
   "materials": [
     {
       "name": "steel",
@@ -42,11 +42,24 @@
         },
         {
           "region": "tip",
-          "condition": "moment",
-          "vector_n_m": [
+          "condition": "free"
+        },
+        {
+          "region": "lower",
+          "condition": "surface_force",
+          "force_n": [
             0.0,
-            -169.64600329384882,
-            0.0
+            0.0,
+            194.4
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            194.4
           ]
         }
       ]
@@ -61,9 +74,9 @@
       "component": "x",
       "relative_accuracy": 0.015,
       "expected": {
-        "value": -0.36338,
-        "relative_tolerance": 0.015,
-        "source": "Exact Euler elastica quarter-circle"
+        "value": -0.09289231196625303,
+        "source": "Numerical elastica for a uniformly distributed dead load",
+        "relative_tolerance": 0.015
       }
     },
     {
@@ -74,9 +87,9 @@
       "component": "z",
       "relative_accuracy": 0.015,
       "expected": {
-        "value": 0.63662,
-        "relative_tolerance": 0.015,
-        "source": "Exact Euler elastica quarter-circle"
+        "value": 0.39281532579467265,
+        "source": "Numerical elastica for a uniformly distributed dead load",
+        "relative_tolerance": 0.015
       }
     }
   ]

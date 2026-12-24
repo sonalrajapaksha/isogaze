@@ -19,9 +19,20 @@
   },
   "loads": [
     {
-      "region": "x_max",
-      "type": "tip_bending_moment_nm",
-      "value": 169.64600329384882
+      "region": "lower",
+      "force_n": [
+        0,
+        0,
+        194.4
+      ]
+    },
+    {
+      "region": "upper",
+      "force_n": [
+        0,
+        0,
+        194.4
+      ]
     }
   ],
   "mesh_study": {
@@ -36,5 +47,14 @@
     "equations": "nonlinear-static-elasticity-nlgeom",
     "step_type": "static-nlgeom",
     "element_family": "C3D20R"
-  }
+  },
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ]
 }

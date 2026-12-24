@@ -26,3 +26,10 @@ for line in coordinates["lines"]:
 reference = json.loads(Path(__file__).with_name("reference.json").read_text())[0]
 assert math.isclose(reference["value"], response, rel_tol=1e-9)
 print(f"OK {response:.10g}")
+
+outer_strain = curvature * height / 2
+fiber_stress = young * (outer_strain - response)
+stress_check = json.loads(Path(__file__).with_name("reference.json").read_text())[1]
+assert math.isclose(fiber_stress, stress_check["value"], rel_tol=1e-10)
+assert math.isclose(min(young * outer_strain, yield_stress), fiber_stress)
+print(f"OK {fiber_stress:.10g}")

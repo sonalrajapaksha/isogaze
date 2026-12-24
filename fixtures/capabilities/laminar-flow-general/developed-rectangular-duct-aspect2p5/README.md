@@ -1,0 +1,1 @@
+The 90 mm long duct has a 25 mm by 10 mm section. The mean speed is 7 mm/s and dynamic viscosity is 0.01455 Pa s. Integrating the first 100 odd Fourier modes of rectangular Poiseuille flow gives a pressure loss of 1.4703743113163155 Pa. Fixture data are CC0-1.0.
