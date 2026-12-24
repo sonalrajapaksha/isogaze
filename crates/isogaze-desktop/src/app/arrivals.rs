@@ -90,6 +90,7 @@ impl DesktopApp {
     fn late_event(&mut self, event: JobEvent) -> Option<JobEvent> {
         match event {
             JobEvent::Stage { .. }
+            | JobEvent::ReadProgress { .. }
             | JobEvent::CatalogDiscovered { .. }
             | JobEvent::SourceLoaded { .. }
             | JobEvent::GraphCommitted { .. }

@@ -68,6 +68,44 @@ pub fn find_relink_candidates(
     expected_sha256: Option<&str>,
     search_roots: &[PathBuf],
 ) -> Result<Vec<RelinkCandidate>, RelinkError> {
+    find_candidates(
+        project_path,
+        missing_relative,
+        expected_sha256,
+        search_roots,
+        &|path| fingerprint_any(path).ok(),
+    )
+}
+
+pub(crate) fn preview_source_candidates(
+    project_path: &Path,
+    project: &PreviewProject,
+    search_roots: &[PathBuf],
+) -> Result<Vec<RelinkCandidate>, RelinkError> {
+    if project.source_kind != SourceKind::Imported {
+        return find_relink_candidates(
+            project_path,
+            &project.source_path,
+            Some(&project.source_sha256),
+            search_roots,
+        );
+    }
+    find_candidates(
+        project_path,
+        &project.source_path,
+        Some(&project.source_sha256),
+        search_roots,
+        &|path| project.fingerprint_at(path).ok(),
+    )
+}
+
+fn find_candidates(
+    project_path: &Path,
+    missing_relative: &str,
+    expected_sha256: Option<&str>,
+    search_roots: &[PathBuf],
+    fingerprint: &dyn Fn(&Path) -> Option<String>,
+) -> Result<Vec<RelinkCandidate>, RelinkError> {
     let missing_path = Path::new(missing_relative);
     let target_name = missing_path.file_name().and_then(|n| n.to_str());
     let target_ext = missing_path
@@ -98,6 +136,7 @@ pub fn find_relink_candidates(
             target_ext.as_deref(),
             project_path,
             expected_sha256,
+            fingerprint,
             &mut candidates,
         );
     }
@@ -188,6 +227,7 @@ fn collect_candidates(
     target_ext: Option<&str>,
     project_path: &Path,
     expected_sha256: Option<&str>,
+    fingerprint: &dyn Fn(&Path) -> Option<String>,
     out: &mut Vec<RelinkCandidate>,
 ) {
     if depth > MAX_SEARCH_DEPTH || *visited >= MAX_VISITED_ENTRIES {
@@ -220,6 +260,7 @@ fn collect_candidates(
                 target_ext,
                 project_path,
                 expected_sha256,
+                fingerprint,
                 out,
             );
             continue;
@@ -252,7 +293,7 @@ fn collect_candidates(
         if !seen.insert(canonical.clone()) {
             continue;
         }
-        let Ok(sha256) = fingerprint_any(&canonical) else {
+        let Some(sha256) = fingerprint(&canonical) else {
             continue;
         };
         let fingerprint_matches = expected_sha256.is_some_and(|exp| exp == sha256);

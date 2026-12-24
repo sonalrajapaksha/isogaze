@@ -777,6 +777,7 @@ mod tests {
                 },
             ]
             .into(),
+            pieces_of: None,
         }
     }
 

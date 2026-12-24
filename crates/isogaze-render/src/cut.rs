@@ -207,6 +207,7 @@ impl RenderSnapshot {
             line_width: crate::ONE_PIXEL,
             layer: 0,
             cancellation: None,
+            rough_radius: None,
         };
         let Mesh {
             vertices,

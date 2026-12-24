@@ -60,17 +60,22 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 
 Text files can start with a UTF-8 byte order mark.
 
-The new native mesh readers allow up to 16 MiB per file, 500,000 points and
-2,000,000 connectivity indices. Point tables allow up to 64 columns and
-2,000,000 numeric values. STL retains three points per facet. Surface writers
-discard scientific arrays, and the CSV writer discards fields and topology.
+Project, desktop and command-line opens of binary VTU or binary legacy VTK
+size the arrays from file lengths and headers before reserving memory.
+They read the payload in chunks and report progress as arrays are decoded.
+The memory budget accounts for the peak during reading and retains the
+dataset reservation afterward. A refusal reports the required and available
+memory. Set `ISOGAZE_MEMORY_BUDGET_BYTES` to override the detected budget.
+Binary legacy VTK includes big-endian unstructured grids and polygonal
+datasets from versions 4.2 and 5.1.
 
 Native VTK XML accepts inline ASCII, inline base64, appended base64 and
-appended raw arrays with 32-bit or 64-bit headers in either byte order. VTK
-9.7.2 generated the compatibility fixtures. The reader uses flate2
-(MIT or Apache-2.0) to decode VTK zlib blocks under a checked 32 MiB array
-budget. Other compression backends, triangle strips and nonempty dataset
-field metadata are outside the supported subset. A parallel manifest can
+appended raw arrays with 32-bit or 64-bit headers in either byte order.
+VTK 9.7.2 generated the compatibility fixtures. Isogaze decodes zlib
+and LZ4 compression. In the streaming reader, each expanded block is
+limited to 4 MiB and must match the declared length. Triangle strips and
+nonempty dataset field metadata are outside the supported subset.
+A parallel manifest can
 reference up to 128 distinct leaves inside its directory. It shares a 16 MiB
 input budget and a 24 MiB decoded leaf budget across the collection. A positive
 `GhostLevel` requires a per-leaf scalar byte `vtkGhostType` cell array.
@@ -80,12 +85,23 @@ unsupported. The reader reconciles shared points when the leaves supply
 global point IDs, including declarations in `PPointData GlobalIds`. Without
 IDs, point identities remain local to each piece.
 
+The bounded in-memory mesh reader, including buffers received from plugins
+and partitions, retains the 16 MiB input limit, 500,000-point limit and
+2,000,000-index limit. FRD, Gmsh, STL, PLY and the other mesh readers that do
+not stream use those limits. Point tables allow up to 64 columns and
+2,000,000 numeric values. STL retains three points per facet. Surface writers
+discard scientific arrays, and the CSV writer discards fields and topology.
+The native VTU writer streams ASCII output. The imported source fingerprint
+for binary VTU and legacy VTK reads the file in chunks up to the 4 GiB
+project input limit.
+
 The additional VTK adapter entries require filesystem confinement. The
 adapter assigns numeric labels to nonempty leaves and defaults to leaf 0.
 Use `isogaze inspect FILE` to list the labels, then
 `isogaze validate FILE --block LABEL` to select a different leaf. The
 generated compatibility fixtures exercise static reads. The worker decodes
-the full dataset before projecting arrays or selecting a leaf.
+the full dataset before projecting arrays or selecting a leaf. Its
+normalized VTU output is limited to 128 MiB by default.
 
 ### Quadratic element compatibility
 

@@ -25,7 +25,7 @@ use isogaze_core::{
         ExecutionError, ExecutionOutput, estimate_graph_peak_bytes, execute_graph_partial,
     },
     export::{ExportArtifact, ExportError},
-    formats::{Format, is_extended_vtu},
+    formats::{Format, ReadProgress, is_extended_vtu},
     graph::{CancellationToken, GraphRevision, NodeId, Operation, SubmitError, bounded_job_queue},
     operators::outline_dataset,
     project::PreviewProject,
@@ -38,7 +38,8 @@ use isogaze_core::{
     vtk_series::{TimeSeries, catalog_vtu_series},
     workflow::{
         OpenedSource, WorkflowError, WorkflowOutputs, build_workflow_graph,
-        default_project_for_source, execute_workflow, open_imported_source, open_source,
+        default_project_for_source, execute_workflow, open_imported_source_with_progress,
+        open_source,
     },
 };
 
@@ -136,6 +137,7 @@ pub struct JobRecord {
     pub queue_delay_ms: Option<f64>,
     pub elapsed_ms: Option<f64>,
     pub bytes_decoded: Option<u64>,
+    pub read_progress: Option<ReadProgress>,
 }
 
 /// Completion/progress events emitted from the background worker back to the UI thread.
@@ -144,6 +146,10 @@ pub enum JobEvent {
     Stage {
         job_id: u64,
         stage: JobStage,
+    },
+    ReadProgress {
+        job_id: u64,
+        progress: ReadProgress,
     },
     CatalogDiscovered {
         job_id: u64,
@@ -601,6 +607,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -651,6 +658,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -706,6 +714,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -751,6 +760,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -779,6 +789,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -968,6 +979,13 @@ impl JobManager {
                     };
                 }
             }
+            JobEvent::ReadProgress { job_id, progress } => {
+                if let Some(record) = self.records.iter_mut().find(|record| record.id == *job_id)
+                    && record.state.is_active()
+                {
+                    record.read_progress = Some(*progress);
+                }
+            }
             JobEvent::SourceLoaded {
                 job_id, bytes_read, ..
             } => {
@@ -1079,7 +1097,14 @@ fn load_imported(
         job_id,
         stage: JobStage::Decoding,
     });
-    let opened = open_imported_source(path, selection, budgets, cancellation, 1);
+    let opened = open_imported_source_with_progress(
+        path,
+        selection,
+        budgets,
+        cancellation,
+        1,
+        &mut |progress| events.send(JobEvent::ReadProgress { job_id, progress }),
+    );
     if cancellation.is_cancelled() {
         events.send(JobEvent::Cancelled { job_id, revision });
         return;

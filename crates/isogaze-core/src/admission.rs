@@ -8,6 +8,7 @@ use crate::{
 };
 use std::{
     fmt,
+    mem::size_of_val,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
@@ -22,6 +23,7 @@ const STAGING_PERCENT: u64 = 50;
 const FALLBACK_HOST_MEMORY: u64 = 4 * 1024 * 1024 * 1024;
 const FIXED_DECODE_OVERHEAD: u64 = 16 * 1024 * 1024;
 const FRAMEBUFFER_ALLOWANCE: u64 = 32 * 1024 * 1024;
+const FIRST_PICTURE_SHARE: u64 = 192 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dimension {
@@ -43,7 +45,8 @@ impl fmt::Display for Dimension {
 #[derive(Debug, Error)]
 pub enum AdmissionError {
     #[error(
-        "refused: {what} needs {requested} bytes of {dimension} but the limit is {limit} bytes ({held} held by open sources); the current source was left unchanged"
+        "refused: {what} needs {requested} bytes of {dimension} but only {available} bytes are available ({held} held by open sources, {limit} total); the current source was left unchanged",
+        available = limit.saturating_sub(*held)
     )]
     Refused {
         what: String,
@@ -97,6 +100,10 @@ impl SourceEstimate {
             .saturating_add(self.cells.saturating_mul(256))
             .saturating_add(FRAMEBUFFER_ALLOWANCE)
     }
+
+    pub fn first_picture(self) -> u64 {
+        self.render_shared().min(FIRST_PICTURE_SHARE)
+    }
 }
 
 #[derive(Debug)]
@@ -107,18 +114,18 @@ pub struct SourceAdmission {
 
 impl SourceAdmission {
     pub fn finish_reading<'a>(&mut self, datasets: impl IntoIterator<Item = &'a Dataset>) {
-        let mut left: u64 = datasets
+        let mut remaining = datasets
             .into_iter()
-            .map(crate::graph_memory::dataset_bytes)
+            .map(dataset_storage_bytes)
             .fold(0, u64::saturating_add);
-        let mut kept = 0;
+        let mut retained = 0;
         for lease in &mut self._leases {
-            lease.shrink_memory(left);
-            let memory = lease.amount().memory;
-            left -= memory;
-            kept += memory;
+            let keep = lease.amount().memory.min(remaining);
+            lease.shrink(keep);
+            remaining -= keep;
+            retained += keep;
         }
-        self.reserved.memory = kept;
+        self.reserved.memory = retained;
     }
 
     pub fn extend(
@@ -134,6 +141,17 @@ impl SourceAdmission {
         self._leases.push(lease);
         Ok(())
     }
+}
+
+fn dataset_storage_bytes(dataset: &Dataset) -> u64 {
+    let geometry = size_of_val(dataset.points.as_ref())
+        + size_of_val(dataset.cells.types.as_ref())
+        + size_of_val(dataset.cells.offsets.as_ref())
+        + size_of_val(dataset.cells.connectivity.as_ref());
+    dataset.fields.iter().fold(geometry as u64, |bytes, field| {
+        let width = crate::formats::value_width(field.values.dtype());
+        bytes.saturating_add((field.values.len() * width) as u64)
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -248,7 +266,7 @@ impl ProductBudgets {
         let request = Resources {
             memory: estimate.decode_memory().saturating_mul(copies),
             disk: 0,
-            shared: estimate.render_shared(),
+            shared: estimate.first_picture(),
         };
         let lease = self.reserve(request, what)?;
         Ok(SourceAdmission {
@@ -395,7 +413,7 @@ fn pvd_series_request(
             .decode_memory()
             .saturating_add(retained_per_frame.saturating_mul(catalog.frames.len() as u64)),
         disk: 0,
-        shared: parsing_frame.render_shared(),
+        shared: parsing_frame.first_picture(),
     })
 }
 

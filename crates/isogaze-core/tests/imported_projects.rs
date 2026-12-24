@@ -5,6 +5,7 @@ use isogaze_core::{
     project_source::{IMPORTED_PROJECT_VERSION, SourceSelection},
     relink::{RelinkDecision, relink_preview_source},
     resources::Resources,
+    safe_open::{InputResolution, SafeOpenOptions, safe_open},
     workflow::{
         default_project_for_source, open_imported_source, open_source, run_project_file_admitted,
     },
@@ -38,6 +39,12 @@ fn imports_create_version_two_projects_and_reopen_after_relink() {
     assert!(loaded.source_fingerprint_matches);
     assert_eq!(source.frame_dataset(0).unwrap().cells.types.as_ref(), &[5]);
     assert!(output.filters.is_empty());
+    assert!(matches!(
+        safe_open(&manifest, &SafeOpenOptions::default())
+            .unwrap()
+            .source,
+        InputResolution::Resolved { .. }
+    ));
 
     let relocated = folder.path().join("moved.obj");
     fs::rename(mesh, &relocated).unwrap();
@@ -45,6 +52,13 @@ fn imports_create_version_two_projects_and_reopen_after_relink() {
         PreviewProject::load_safe(&manifest),
         Err(ProjectError::MissingSourceFile { .. })
     ));
+    let located = safe_open(&manifest, &SafeOpenOptions::default())
+        .unwrap()
+        .source;
+    assert!(
+        matches!(located, InputResolution::Missing { candidates, .. }
+        if candidates.iter().any(|candidate| candidate.fingerprint_matches && candidate.path.ends_with("moved.obj")))
+    );
     relink_preview_source(
         &manifest,
         &relocated,
