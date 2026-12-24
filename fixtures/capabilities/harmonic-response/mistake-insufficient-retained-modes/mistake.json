@@ -1,4 +1,4 @@
 {
-  "mistake": "Modal superposition truncates retained modes below excitation frequency.",
-  "flagged_by": "fea.reference-comparison"
+  "mistake": "Modal superposition truncates retained modes below excitation frequency, producing wrong response amplitude.",
+  "flagged_by": "analysis.expected-values"
 }

@@ -1,4 +1,4 @@
 {
-  "mistake": "Free-expanding aluminum block fixed on opposite faces, inducing spurious thermal stress.",
-  "flagged_by": "fea.boundary-consistency"
+  "mistake": "Free-expanding aluminum block fixed on opposite faces suppresses thermal elongation to zero.",
+  "flagged_by": "analysis.expected-values"
 }

@@ -104,7 +104,12 @@
       "statistic": "mean",
       "component": "x",
       "frequency_hz": 3500.0,
-      "relative_accuracy": 0.02
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 2.14766e-05,
+        "relative_tolerance": 0.05,
+        "source": "Exact damped 1D axial bar harmonic response at 3500 Hz"
+      }
     }
   ]
 }
