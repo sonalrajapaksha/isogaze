@@ -59,6 +59,8 @@ isogaze capability check linear-static-solid --case deep-beam
 isogaze capability check linear-static-solid --cases /path/to/held-out --record fixtures/capabilities/linear-static-solid/evidence.json
 ```
 
+Each solve may take 120 seconds. `--wall-time <seconds>` changes this limit for every solve of the command, including those of a mesh study.
+
 `check` runs each case in the solver, prints `pass` or `FAIL`, and writes `evidence.json` beside the cases or to the path after `--record`. It needs Docker and the solver images. It exits with 7 if a case failed, and it still records the failure. A run of a whole folder replaces the earlier evidence of its set, so a case that was deleted disappears from the evidence too. A run of one case replaces only that case.
 
 The evidence is compiled into Isogaze. Build again after a run. An agent therefore cannot raise a level by writing a file.

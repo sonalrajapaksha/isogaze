@@ -50,12 +50,15 @@ fn print(value: &serde_json::Value) -> Result<(), CliError> {
 
 fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
     let capability = RegisteredCapability::find(id).map_err(CliError::from_case)?;
-    let (mut cases, mut record, mut only) = (None, None, None);
+    let (mut cases, mut record, mut only, mut wall_time) = (None, None, None, None);
     for option in options.chunks(2) {
         match option {
             ["--cases", path] if cases.is_none() => cases = Some(PathBuf::from(path)),
             ["--record", path] if record.is_none() => record = Some(PathBuf::from(path)),
             ["--case", name] if only.is_none() => only = Some(*name),
+            ["--wall-time", seconds] if wall_time.is_none() => {
+                wall_time = Some(crate::parse_wall_time(seconds)?);
+            }
             _ => return Err(CliError::invalid(USAGE)),
         }
     }
@@ -77,6 +80,7 @@ fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
                 capability,
                 &cases,
                 only,
+                wall_time.unwrap_or_default(),
                 &docker,
                 &CancellationToken::default(),
                 |case| {

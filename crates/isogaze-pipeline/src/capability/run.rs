@@ -95,6 +95,7 @@ pub fn run_capability(
     capability: &RegisteredCapability,
     cases: &Path,
     only: Option<&str>,
+    wall_time: WallTime,
     docker: &Docker,
     token: &CancellationToken,
     mut report: impl FnMut(&CaseEvidence),
@@ -121,6 +122,7 @@ pub fn run_capability(
     for (name, folder) in folders {
         let case = Runner {
             capability,
+            wall_time,
             docker,
             token,
         }
@@ -136,6 +138,7 @@ pub fn run_capability(
 
 struct Runner<'a> {
     capability: &'a RegisteredCapability,
+    wall_time: WallTime,
     docker: &'a Docker,
     token: &'a CancellationToken,
 }
@@ -318,7 +321,7 @@ impl Runner<'_> {
     }
 
     fn solve(&self, folder: &Path, mesh: Option<&Path>) -> Result<Solved, SolveError> {
-        let limits: SolveLimits = WallTime::default().into();
+        let limits: SolveLimits = self.wall_time.into();
         let work = tempfile::Builder::new()
             .prefix("isogaze-capability-")
             .tempdir_in(env::temp_dir())?;
