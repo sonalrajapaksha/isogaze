@@ -20,7 +20,9 @@ Geometrically nonlinear static elasticity (large displacements and finite rotati
 Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-step convergence (halving maximum load increment $\Delta \lambda$).
 - Expected spatial convergence order: $p \approx 2$ for linear elements, $p \approx 4$ for quadratic elements.
 
-Quadratic elements with 10, 20 and 40 elements along the strip, two across the width and one through the thickness. The first version of the meshes had a single row of elements. CalculiX did not converge on it with reduced integration, and with full integration the deflection was up to 6 % too small. Isogaze now refuses such a mesh in a nonlinear step. The tolerances did not change.
+Quadratic elements with 10, 20 and 40 elements along the strip, two across the width and one through the thickness for the tip-force checks. The first version of the meshes had a single row of elements. CalculiX did not converge on it with reduced integration, and with full integration the deflection was up to 6 % too small. Isogaze now refuses such a mesh in a nonlinear step. The tolerances did not change.
+
+The [preregistered mesh study](cantilever-opposing-dead-loads/README.md) refines all three dimensions of a strip under opposing loads. The decision uses the order of successive differences in vertical tip displacement.
 
 ## Seeded mistakes that checks must flag
 
@@ -39,10 +41,12 @@ Quadratic elements with 10, 20 and 40 elements along the strip, two across the w
 | `cantilever-elastica-brass-inclined30` | Slender strip | Brass | SI (m, Pa, N) | Tip $u_x$, $u_y$ ($30^\circ$ load, $\alpha=2.5$) |
 | `cantilever-inclined-tip-force` | Slender strip | Copper | US customary -> SI | Tip $u_x$, $u_y$ ($45^\circ$ load, $\alpha=2$) |
 
+| `cantilever-opposing-dead-loads` | Steel strip | Steel | SI (m, Pa, N) | Mean tip displacement with opposing uniform and end loads |
+
 ## Declared kind
 
 - **Equations:** `nonlinear-static-elasticity-nlgeom`
 - **Step type:** `static-nlgeom`
 - **Element family:** `C3D20R`
-- **Mesh study case:** `cantilever-elastica-tip-force` (`mesh-study.json`)
+- **Mesh study case:** `cantilever-opposing-dead-loads` (`mesh-study.json`)
 - **Seeded mistake folders:** `mistake-nlgeom-disabled`, `mistake-excessive-single-step`, `mistake-follower-load-mismatch`

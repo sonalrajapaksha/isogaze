@@ -1,0 +1,101 @@
+{
+  "version": 3,
+  "intent": "Evaluate the tip of a cantilever bent by opposing dead loads on the end and the full span.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "strip",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "bend",
+      "analysis": "static",
+      "displacement": "large",
+      "increments": {
+        "first": 0.025,
+        "smallest": 1e-05,
+        "largest": 0.05,
+        "limit": 500
+      },
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            -614.3999999999997
+          ]
+        },
+        {
+          "region": "lower",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            614.3999999999997
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            614.3999999999997
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_horizontal_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": -0.02693358974588703,
+        "source": "Inextensible elastica under opposed dead loads, shooting and Green integral",
+        "relative_tolerance": 0.02
+      }
+    },
+    {
+      "name": "tip_vertical_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": -0.1270029223829547,
+        "source": "Inextensible elastica under opposed dead loads, shooting and Green integral",
+        "relative_tolerance": 0.02
+      }
+    }
+  ]
+}
