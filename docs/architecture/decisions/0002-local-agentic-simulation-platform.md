@@ -1,6 +1,6 @@
 # ADR 0002 — Local agentic simulation platform
 
-Status: Accepted on 21 December 2026. Supersedes the product direction of the [archived ParaView-alternative master](../../archive/paraview-alternative-master-spec.md). [ADR 0001](0001-rust-core-and-isolated-adapters.md) still applies.
+Status: Accepted on 21 December 2026. Amended by [ADR 0009](0009-full-engineering-platform.md) on 24 December 2026, which widens the scope after Workstation 1.0 and allows Isogaze solvers. Supersedes the product direction of the [archived ParaView-alternative master](../../archive/paraview-alternative-master-spec.md). [ADR 0001](0001-rust-core-and-isolated-adapters.md) still applies.
 
 ## Context
 

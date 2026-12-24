@@ -32,6 +32,21 @@ Every item is planned unless a phase status records evidence for it. When implem
 | DOC-01 | [Support](../support/docs-and-support.md) | 09 | Published limits, worked loops and B10 |
 | HPC-01, OPS-01 | [Compute](../platform/compute.md) | 11 | B08 and lifecycle and security evidence |
 | HPC-02 | [Compute](../platform/compute.md) | 11 | Backlog; B13 when scheduled |
+| PROJ-02, VER-06 | [Architecture](../product/full-platform/architecture.md#1-product-model) | 12, 20 | B26, seeded changes across the three products |
+| CASE-02, CASE-03 | [Architecture](../product/full-platform/architecture.md#2-case-model-free-of-any-engine) | 12, 14 | Byte-identical input for existing templates, B27 |
+| MAT-01 | [Physics build-out](../product/full-platform/physics.md#materials) | 12, 14 | Sources for all values, refused use outside the range |
+| GEO-03, MESH-02 | [Architecture](../product/full-platform/architecture.md#5-meshing) | 13 | B29, regions kept through 100 changes |
+| GEO-04 | [Physics build-out](../product/full-platform/physics.md#from-design-to-part) | 20 | Part made by an outside workshop from the released files |
+| SOL-03, SOL-04 | [Architecture](../product/full-platform/architecture.md#3-engine-layer) | 12, 21 | B18 and B28 |
+| SOL-05 | [Architecture](../product/full-platform/architecture.md#bridges-to-commercial-solvers) | 14 | Legal review, shared cases at level 4 |
+| SOL-06, HPC-03 | [Architecture](../product/full-platform/architecture.md#isogaze-engines) | 18 | B24 and B25 |
+| SOL-07 | [Structures](../product/full-platform/physics.md#structures) | 14 | Matrix rows at their level, B19 and B21 |
+| SOL-08 | [Fluids and heat](../product/full-platform/physics.md#fluids-and-heat) | 15 | Matrix rows at their level, B19 and B21 |
+| SOL-09 | [Coupled physics](../product/full-platform/physics.md#coupled-physics-motion-and-impact) | 17 | Matrix rows at their level, interface balances |
+| SCI-03 | [Results](../product/full-platform/physics.md#results) | 16 | Agreement with VTK, recorded ParaView tasks, B22 |
+| VER-04, VER-05 | [Evidence](../product/full-platform/evidence.md) | 14, 15, 19 | B20 and B21 |
+| AGT-04 | [Agent exam](../product/full-platform/evidence.md#agent-exam) | 12, 16 | B22 |
+| OPT-01 | [Design search](../product/full-platform/physics.md#design-search) | 19 | B23 |
 
 ## Benchmark ownership
 
@@ -51,5 +66,17 @@ Every item is planned unless a phase status records evidence for it. When implem
 | B15 | 07 | P0 |
 | B16 | 06 | P0 |
 | B17 | 05, 08 | P0 |
+| B18 | 12 | P3 |
+| B19 | 14–16, 21 | P3 |
+| B20 | 19 | P3 |
+| B21 | 14, 15 | P3 |
+| B22 | 12, 16 | P3 |
+| B23 | 19 | P3 |
+| B24 | 18 | P3 |
+| B25 | 18 | P3 |
+| B26 | 20 | P3 |
+| B27 | 14 | P3 |
+| B28 | 12, 21 | P3 |
+| B29 | 13 | P3 |
 
 The [archived complaint-to-benchmark map](../archive/paraview-alternative-master-spec.md) records how B01–B14 were first derived from ParaView user reports.

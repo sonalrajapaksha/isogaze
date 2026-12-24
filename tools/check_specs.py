@@ -12,7 +12,7 @@ MASTER = ROOT / "Master-Spec.md"
 TRACE = ROOT / "docs/quality/traceability.md"
 BENCHMARKS = ROOT / "docs/quality/benchmarks.md"
 LINK = re.compile(r"(?<!!)\[[^\]\n]+\]\(<?([^\s)>]+)>?\)")
-REQUIREMENT = re.compile(r"\b(?:UX|DAT|SCI|VIS|RUN|HPC|PROJ|API|EXP|SEC|REL|OPS|DOC|AGT|VER|SOL|MESH|CASE|GEO)-\d{2}\b")
+REQUIREMENT = re.compile(r"\b(?:UX|DAT|SCI|VIS|RUN|HPC|PROJ|API|EXP|SEC|REL|OPS|DOC|AGT|VER|SOL|MESH|CASE|GEO|MAT|OPT)-\d{2}\b")
 BENCHMARK = re.compile(r"\bB\d{2}\b")
 
 

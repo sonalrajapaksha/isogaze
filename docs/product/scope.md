@@ -10,6 +10,7 @@ Isogaze lets engineers and agents run the simulation pipeline (geometry, meshing
 | P0 Workstation 1.0 | CFD and linear FEA engineers run an agent-assisted design loop locally and approve verified results. | P0 requirements and designated benchmarks pass on supported platforms after the Phase 09 pilot. |
 | P1 Professional | Teams add parametric CAD, customer-controlled clusters, more solvers and extensions. | P1 matrices backed by conformance, security, reliability and remote evidence. |
 | P2 Platform | Distributed, in-situ and domain workflows on customer demand. | A decision record per item, then its own evidence. |
+| P3 Full platform | Mechanical engineers take a product from requirement to manufacture with verified results in every field. | The [full platform plan](full-platform/README.md) with its evidence levels and gates. |
 
 ## User acceptance journeys
 
