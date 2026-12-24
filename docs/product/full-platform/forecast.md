@@ -2,13 +2,33 @@
 
 [Capability matrix](capability-matrix.md) · [Evidence rules](evidence.md) · [Exit criteria](../../../plans/12-engine-foundation.md)
 
-**Planning range for Phases 13–21** — The middle estimate is 1,094 worker hours or 274 continuous hours with the shared team. The [phase table](#phase-budgets-with-six-workers) spans 62 to 1,930 elapsed hours before external waits. Only the existing-engine work has repeated observations. Revisit the wider estimates as soon as geometry and solver integration have their own logs.
+**Open until Phase 12 merges.** For Phases 13–21, the provisional middle estimate is **1,316 worker hours or 333 continuous hours** with six agents working around the clock. This buys [level 2](evidence.md#capability-levels) within narrow tested ranges. It excludes level 3 experimental validation, level 4 comparisons with commercial tools, pilot programmes and the time engineers need to trust the product. The [phase budgets](#phase-budgets-with-six-workers) estimate technical work only. They give no product release date.
 
 **Final level-2 count — [PENDING: coordinator to enter the registry count after the last held-out run].** The ten subjects below are attempts. A failed check still consumes time. Use the Phase 12 stop rule before committing the next phase.
 
+## Full team cost through the cutoff
+
+The six worktrees appear in `orca orchestration worker-list --run run_fa531018e248`. The listing lacks dispatch timestamps. I used the creation entry of each local branch from `git reflog show --date=iso --format='%h %gd %gs' <branch>` as the start of that worker slot. All six started from `a2834005`. The last individual commit is an activity check. Every slot runs through the same cutoff, the timestamp of the original forecast commit `6cc6bad0` at 22:19:43 on 24 December 2026 UTC+13. That keeps idle time, queue waits, failed runs, repairs, reviews, handovers, registry work, the general case model and coordination inside the six slots. A replacement in the same worktree counts once. There is no separate time record for an additional coordinator or for human review outside those slots.
+
+| Orca worktree | Created | Last local commit by cutoff | Commit time | Seconds through cutoff |
+| --- | --- | --- | --- | ---: |
+| p12-case | 18:19:42 | `a5f83b69` | 22:06:44 | 14401 |
+| p12-engines | 18:19:41 | `96d520fb` | 21:49:52 | 14402 |
+| p12-examiner | 18:21:27 | `6cc6bad0` | 22:19:43 | 14296 |
+| p12-leftovers | 18:21:27 | `5d1aeddb` | 21:23:51 | 14296 |
+| p12-limits | 18:19:41 | `75c71981` | 22:12:40 | 14402 |
+| p12-registry | 18:19:41 | `a61e5e55` | 21:51:00 | 14402 |
+| **Team** | | | | **86199** |
+
+The team used **23.94 worker hours** through that cutoff. Dividing by the ten targets gives **2.3944 worker hours per target**. The difference from the allocated ledger below includes unlogged work and occupied time. Adding either the ledger or fixture commit windows again would double count it. This is a provisional cost per attempt until the exit count is confirmed.
+
+**Close at merge** — Loaded hours per verified capability = sum over the six rows of (Phase 12 merge timestamp − worktree creation timestamp) in seconds ÷ 3,600 ÷ final verified cohort count.
+
+Use timestamps with offsets, including any change of date. At merge update the seconds column, the denominator, the rate and the phase table together. If the stop rule applies, revisit the route before publishing a delivery estimate.
+
 ## What the workers recorded
 
-The snapshot ends at `b6b7a819` on `feat/phase-12`. The following ledger preserves the timing inputs from the local handoff file `phase12-handoff/effort.csv`, excluding its header from the row numbers. All clock times are on 24 December 2026 at UTC+13. Each row gives the original worker label and the start and end times. The examiner and limits workers entered the same interval for several subjects.
+The fixture snapshot ends at `b6b7a819` on `feat/phase-12`. The following ledger preserves the timing inputs from the local handoff file `phase12-handoff/effort.csv`, excluding its header from the row numbers. All clock times are on 24 December 2026 at UTC+13. Each row gives the original worker label and the start and end times. The examiner and limits workers entered the same interval for several subjects.
 
 | CSV rows | Worker | Start | End | Subjects in row order |
 | --- | --- | --- | --- | --- |
@@ -52,37 +72,48 @@ The intervals include queue waits and repairs performed inside them. They omit u
 
 Number the six-column capability rows from the top of the [matrix](capability-matrix.md), starting at linear static, one part. Ignore summary, audit and source tables. Use the phase and first route in the snapshot above. Each row has one primary owner. The measured capability names and matrix rows differ because the matrix combines steady and transient conduction and assigns some measured work to later phases. The forecast covers the full exit scope of those rows, including broadening and retesting the narrow ranges. It gives no automatic completion credit for a first passing example.
 
-The following are planning assumptions in worker hours per row. The existing connector starts at the observed mean rounded to a whole hour. Its middle allows another pass for checks and repairs, and its high allows another doubling for integration. The other rates are deliberately broad estimates. A low B allowance assumes one reusable integration path. Its middle covers packaging, mapping and comparison as separate passes. Its high allows repeated porting. The same middle budget goes to geometry because each topology change can invalidate both selections and meshes. Own-engine work carries the largest range because the team takes responsibility for the numerical method as well as integration. The measurements support only the existing-engine connector group well. The ranges describe scenarios, without probabilities.
+Group A uses the rounded logged mean of 0.94 hours for the low case and the full team rate for the middle. The high case doubles the middle for another integration cycle. All other groups and extra packages use the same proportional increase to their middle and high budgets. Their lows keep the direct-work assumptions. We lack evidence that shared work will disappear. The other groups have much wider ranges because the sample covers existing-engine connectors best.
+
+| Scenario input | A | B | G | R | O | D |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct low assumption | 1 | 4 | 4 | 2 | 12 | 2 |
+| Middle in the original draft `6cc6bad0` | 2 | 12 | 12 | 8 | 48 | 8 |
+| High in the original draft `6cc6bad0` | 4 | 40 | 48 | 32 | 192 | 40 |
+
+Multiply the original middle and high rows by the loaded rate divided by the original A middle of 2. The current multiplier is 1.19721. Rates below are rounded for display. Use the exact fraction from the team seconds for the phase arithmetic. The allowances are scenarios without probabilities. The original ratios reflect the cost of packaging, mapping and comparison for a new engine, changing topology for geometry, and numerical method development for an in-house engine.
 
 | Group | Matrix row numbers | Count | Low / middle / high hours per row | Reason |
 | --- | --- | ---: | --- | --- |
-| A | 1–8, 10, 14–15, 17–25, 30–31, 36–43, 45, 48–57, 59, 64, 66, 70, 92–93, 95 | 48 | 1 / 2 / 4 | Analysis on an installed engine. Reuse the case model, input writer, output reader and evidence checks. Includes local calculations from existing fields. |
-| B | 9, 11–13, 16, 26–29, 32–34, 44, 46–47, 58, 60–63, 65, 68–69, 94, 96 | 25 | 4 / 12 / 40 | New engine or coupling library. Build, package, license, map boundary conditions and cross-check. A shared adapter can serve later rows. A new data model or incompatible licence can consume the high allowance. |
-| G | 71–80 | 10 | 4 / 12 / 48 | Geometry and meshing. Stable selections, repair and remeshing must survive changed topology and unseen parts. |
-| R | 81–91, 105–106 | 13 | 2 / 8 / 32 | Results and reporting. A derived field may be small. Readers, large data and graphical agreement require separate comparison sets. |
-| O | 35, 67, 97–98 | 4 | 12 / 48 / 192 | Own engine or numerical infrastructure. A prototype can reuse a reference answer. Contact, scaling and precision across hardware can require a rewrite. |
-| D | 99–104, 107 | 7 | 2 / 8 / 40 | Documents and manufacture. Catalogues and reports can reuse metadata. Tolerances, revisions and machine-specific release checks depend on physical trials. |
+| A | 1–8, 10, 14–15, 17–25, 30–31, 36–43, 45, 48–57, 59, 64, 66, 70, 92–93, 95 | 48 | 1 / 2.39 / 4.79 | Analysis on an installed engine. Reuse the case model, input writer, output reader and evidence checks. Includes local calculations from existing fields. |
+| B | 9, 11–13, 16, 26–29, 32–34, 44, 46–47, 58, 60–63, 65, 68–69, 94, 96 | 25 | 4 / 14.37 / 47.89 | New engine or coupling library. Build, package, license, map boundary conditions and cross-check. A shared adapter can serve later rows. A new data model or incompatible licence can consume the high allowance. |
+| G | 71–80 | 10 | 4 / 14.37 / 57.47 | Geometry and meshing. Stable selections, repair and remeshing must survive changed topology and unseen parts. |
+| R | 81–91, 105–106 | 13 | 2 / 9.58 / 38.31 | Results and reporting. A derived field may be small. Readers, large data and graphical agreement require separate comparison sets. |
+| O | 35, 67, 97–98 | 4 | 12 / 57.47 / 229.86 | Own engine or numerical infrastructure. A prototype can reuse a reference answer. Contact, scaling and precision across hardware can require a rewrite. |
+| D | 99–104, 107 | 7 | 2 / 9.58 / 47.89 | Documents and manufacture. Catalogues and reports can reuse metadata. Tolerances, revisions and machine-specific release checks depend on physical trials. |
+
 ## Phase budgets with six workers
 
-The counts below follow the matrix even when a phase plan asks for more. The Phase 12 row allocation closes the inventory and carries no future charge. Phase 21 has no dedicated matrix row. Its exit still needs work.
+The counts below follow the matrix. Packages pay for implementing and verifying the technical workflow. Pilot sessions, experimental campaigns and commercial comparisons fall outside the totals. The Phase 12 row allocation closes the inventory and carries no future charge. Phase 21 has no dedicated matrix row. Its exit still needs work.
 
 For each phase, multiply the group counts by their rates and add the stated number of extra packages. Each package uses the B range as an explicit allowance for work that crosses rows, such as a comparison suite. The Phase 18 allowance is the most uncertain because the matrix names scaling but the [phase plan](../../../plans/18-own-engines-and-scale.md) also calls for an implicit solver. A package is a budget assumption, not a measured engine delivery.
 
-The [work packages](../../../plans/work-packages.md) set the phase boundaries. The Phase 12 handoff in `phase12-handoff/common.md` (lines 3 and 47) specifies six workers sharing two heavy jobs. The low scenario assumes six productive workers, the middle four and the high two while builds and solves dominate. Divide each column by that effective parallelism and round each phase up to a whole elapsed hour. These are continuous calendar hours with the team available throughout. External waits are added separately.
+The [work packages](../../../plans/work-packages.md) set the phase boundaries. The Phase 12 handoff in `phase12-handoff/common.md` (lines 3 and 47) specifies six workers sharing two heavy jobs. The low, middle and high schedules use six, four and two effective slots respectively. The loaded rate already includes ordinary Phase 12 waiting. The lower parallelism allows for additional dependencies between major work packages and for jobs that occupy both heavy slots. Round each phase’s worker hours up once after adding the packages. Divide each column by that effective parallelism and round each phase up to a whole elapsed hour. These are continuous calendar hours with the team available throughout. External waits are added separately.
 
 | Phase | A | B | G | R | O | D | Rows | Extra packages and rationale | Worker hours, low / middle / high | Calendar hours, low / middle / high |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
 | [12](../../../plans/12-engine-foundation.md) | 1 | 0 | 0 | 1 | 0 | 2 | 4 | Covered by foundation scope | 0 / 0 / 0 | 0 / 0 / 0 |
-| [13](../../../plans/13-geometry-and-meshing.md) | 0 | 0 | 10 | 0 | 0 | 0 | 10 | 1 × Selection persistence and pilot workflow | 44 / 132 / 520 | 8 / 33 / 260 |
-| [14](../../../plans/14-structures.md) | 22 | 8 | 0 | 0 | 0 | 1 | 31 | 3 × Assembly, contact and fatigue comparisons | 68 / 184 / 568 | 12 / 46 / 284 |
-| [15](../../../plans/15-fluids-and-heat.md) | 12 | 2 | 0 | 0 | 0 | 0 | 14 | 2 × Turbulence, thermal validation and pump comparisons | 28 / 72 / 208 | 5 / 18 / 104 |
-| [16](../../../plans/16-results-beyond-paraview.md) | 0 | 0 | 0 | 10 | 0 | 0 | 10 | 1 × Engineer workflow and result-reader comparisons | 24 / 92 / 360 | 4 / 23 / 180 |
-| [17](../../../plans/17-coupled-physics.md) | 10 | 13 | 0 | 0 | 2 | 0 | 25 | 3 × Conservation and time-step tests across interacting engines | 98 / 308 / 1064 | 17 / 77 / 532 |
-| [18](../../../plans/18-own-engines-and-scale.md) | 0 | 0 | 0 | 2 | 2 | 0 | 4 | 6 × Implicit solid solver beyond the scale rows, with optional flow development in the high case | 52 / 184 / 688 | 9 / 46 / 344 |
-| [19](../../../plans/19-design-search.md) | 3 | 2 | 0 | 0 | 0 | 0 | 5 | 1 × Independent design comparisons and uncertainty checks | 15 / 42 / 132 | 3 / 11 / 66 |
-| [20](../../../plans/20-design-to-manufacture.md) | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 1 × Workshop release and measurement integration | 12 / 44 / 200 | 2 / 11 / 100 |
-| [21](../../../plans/21-assurance-and-ecosystem.md) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 × Qualification, extension review, recovery and cross-platform replay | 12 / 36 / 120 | 2 / 9 / 60 |
-| **Full inventory** | 48 | 25 | 10 | 13 | 4 | 7 | **107** | **Future work only** | **353 / 1094 / 3860** | **62 / 274 / 1930** |
+| [13](../../../plans/13-geometry-and-meshing.md) | 0 | 0 | 10 | 0 | 0 | 0 | 10 | 1 × Selection persistence and workflow tooling | 44 / 159 / 623 | 8 / 40 / 312 |
+| [14](../../../plans/14-structures.md) | 22 | 8 | 0 | 0 | 0 | 1 | 31 | 3 × Assembly, contact and fatigue comparisons | 68 / 221 / 681 | 12 / 56 / 341 |
+| [15](../../../plans/15-fluids-and-heat.md) | 12 | 2 | 0 | 0 | 0 | 0 | 14 | 2 × Turbulence, heat and pump reference suites | 28 / 87 / 250 | 5 / 22 / 125 |
+| [16](../../../plans/16-results-beyond-paraview.md) | 0 | 0 | 0 | 10 | 0 | 0 | 10 | 1 × Workflow automation and result-reader comparisons | 24 / 111 / 431 | 4 / 28 / 216 |
+| [17](../../../plans/17-coupled-physics.md) | 10 | 13 | 0 | 0 | 2 | 0 | 25 | 3 × Conservation and time-step tests across interacting engines | 98 / 369 / 1274 | 17 / 93 / 637 |
+| [18](../../../plans/18-own-engines-and-scale.md) | 0 | 0 | 0 | 2 | 2 | 0 | 4 | 6 × Implicit solid solver beyond the scale rows, with optional flow development in the high case | 52 / 221 / 824 | 9 / 56 / 412 |
+| [19](../../../plans/19-design-search.md) | 3 | 2 | 0 | 0 | 0 | 0 | 5 | 1 × Independent design comparisons and uncertainty checks | 15 / 51 / 159 | 3 / 13 / 80 |
+| [20](../../../plans/20-design-to-manufacture.md) | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 1 × Workshop file release and measurement import | 12 / 53 / 240 | 2 / 14 / 120 |
+| [21](../../../plans/21-assurance-and-ecosystem.md) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 × Evidence packaging, extension review, recovery and cross-platform replay | 12 / 44 / 144 | 2 / 11 / 72 |
+| **Full inventory** | 48 | 25 | 10 | 13 | 4 | 7 | **107** | **Future work only** | **353 / 1316 / 4626** | **62 / 333 / 2315** |
+
+As a cross-check, remove the Phase 12 foundation row costs from the inventory, then add the 21 extra B packages in the phase table. At the original middle rates that gives 47 × 2 + (25 + 21) × 12 + 10 × 12 + 12 × 8 + 4 × 48 + 5 × 8 = 1,094 worker hours before loading and phase rounding.
 
 The total schedules phases serially with the same team. Results work may start alongside geometry, and structures and fluids can overlap after geometry. They share the same six workers, so overlap can fill idle slots but cannot give both phases the full team. Re-estimate at each exit from the actual queue log, failed runs and remaining matrix scope. If an engine must be replaced or the pilot changes the modelling route, price that decision before using the next phase budget.
 
