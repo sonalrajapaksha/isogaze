@@ -4,13 +4,50 @@ use crate::{
     VolumeSelector,
 };
 use serde::Serialize;
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 #[derive(Debug, Serialize)]
 pub struct SizePlan {
     pub maximum_size_m: f64,
     pub estimated_cells: u64,
     pub edges_per_turn: u32,
+    pub bodies: Vec<SolidSizing>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SolidSizing {
+    pub body: super::BodyId,
+    pub target_m: f64,
+    pub size_m: f64,
+    pub estimated_cells: u64,
+    pub curved_faces: Vec<FaceSizing>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FaceSizing {
+    pub face: super::FaceId,
+    pub target_m: f64,
+    pub size_m: f64,
+    pub area_m2: f64,
+}
+
+impl SolidSizing {
+    fn cost(&self, volume: f64) -> f64 {
+        let base = volume / self.size_m.powi(3);
+        let skin = self
+            .curved_faces
+            .iter()
+            .map(|face| face.area_m2 * (face.size_m.powi(-2) - self.size_m.powi(-2)).max(0.))
+            .sum::<f64>();
+        (6. * 2f64.sqrt() * (base + skin)).ceil().max(1.)
+    }
+
+    fn relax(&mut self, floor: f64) {
+        self.size_m = self.target_m.max(floor);
+        for face in &mut self.curved_faces {
+            face.size_m = face.target_m.max(floor);
+        }
+    }
 }
 
 impl GeometryDocument {
@@ -35,21 +72,46 @@ impl GeometryDocument {
             }
             size = size.min(contact / 3.);
         }
-        let mut volume = 0.;
-        let mut area = 0.;
-        for body in &self.bodies {
-            if body.kind != BodyKind::Solid {
-                return Err(invalid());
-            }
-            let v = body.volume_m3.ok_or_else(invalid)?;
-            if !v.is_finite() || v <= 0. || !body.area_m2.is_finite() || body.area_m2 <= 0. {
-                return Err(invalid());
-            }
-            volume += v;
-            area += body.area_m2;
+        if self.bodies.len() as u64 > budget {
+            return Err(SolveError::InvalidMesh(
+                "At least one cell per solid is required".into(),
+            ));
         }
-        size = size.min(2. * volume / area / 3.);
-        let mut cells = volume * 6. * 2f64.sqrt() / size.powi(3);
+        let mut plans = BTreeMap::new();
+        for body in &self.bodies {
+            let v = body.volume_m3.ok_or_else(invalid)?;
+            let diagonal = crate::geometry::norm(crate::geometry::subtract(
+                body.bounds.maximum_m,
+                body.bounds.minimum_m,
+            ));
+            if body.kind != BodyKind::Solid
+                || !v.is_finite()
+                || v <= 0.
+                || !body.area_m2.is_finite()
+                || body.area_m2 <= 0.
+                || !diagonal.is_finite()
+                || diagonal <= 0.
+            {
+                return Err(invalid());
+            }
+            let wanted = size.min(diagonal / 8.).min(2. * v / body.area_m2);
+            if !wanted.is_finite() || wanted <= 0. {
+                return Err(invalid());
+            }
+            plans.insert(
+                body.id.clone(),
+                (
+                    v,
+                    SolidSizing {
+                        body: body.id.clone(),
+                        target_m: wanted,
+                        size_m: wanted,
+                        estimated_cells: 0,
+                        curved_faces: vec![],
+                    },
+                ),
+            );
+        }
         for face in &self.faces {
             let radius = match face.surface {
                 Surface::Cylinder { radius_m, .. } | Surface::Sphere { radius_m, .. } => radius_m,
@@ -63,21 +125,59 @@ impl GeometryDocument {
             {
                 return Err(invalid());
             }
-            let local = radius * std::f64::consts::TAU / 24.;
-            if local < size {
-                cells += 6. * 2f64.sqrt() * face.area_m2 * (local.powi(-2) - size.powi(-2));
+            let (_, body) = plans.get_mut(&face.body).ok_or_else(invalid)?;
+            let target_m = radius * std::f64::consts::TAU / 24.;
+            if target_m < body.target_m {
+                body.curved_faces.push(FaceSizing {
+                    face: face.id.clone(),
+                    target_m,
+                    size_m: target_m,
+                    area_m2: face.area_m2,
+                });
             }
         }
-        let count = cells.ceil();
-        if !count.is_finite() || count < 1. || count > budget as f64 {
-            return Err(SolveError::InvalidMesh(format!(
-                "Estimated {count} tetrahedra exceed the available {budget} cells or the geometry has invalid dimensions"
-            )));
+        let mut total = |floor: f64| {
+            let mut count = 0u64;
+            for (v, plan) in plans.values_mut() {
+                plan.relax(floor);
+                plan.estimated_cells = plan.cost(*v) as u64;
+                count = count.saturating_add(plan.estimated_cells);
+            }
+            count
+        };
+        let mut estimated_cells = total(0.);
+        if estimated_cells > budget {
+            let mut high = self
+                .bodies
+                .iter()
+                .map(|b| {
+                    crate::geometry::norm(crate::geometry::subtract(
+                        b.bounds.maximum_m,
+                        b.bounds.minimum_m,
+                    ))
+                })
+                .fold(0., f64::max)
+                * 4.;
+            if total(high) > budget {
+                return Err(invalid());
+            }
+            let mut low = 0.;
+            for _ in 0..48 {
+                let trial = (low + high) / 2.;
+                if total(trial) > budget {
+                    low = trial
+                } else {
+                    high = trial
+                }
+            }
+            estimated_cells = total(high);
         }
+        let bodies: Vec<_> = plans.into_values().map(|(_, plan)| plan).collect();
         Ok(SizePlan {
-            maximum_size_m: size,
-            estimated_cells: count as u64,
+            maximum_size_m: bodies.iter().map(|part| part.size_m).fold(0., f64::max),
             edges_per_turn: 24,
+            estimated_cells,
+            bodies,
         })
     }
 
@@ -88,7 +188,15 @@ impl GeometryDocument {
     ) -> Result<MeshRequest, SolveError> {
         if self.bodies.is_empty()
             || self.bodies.iter().any(|body| body.kind != BodyKind::Solid)
-            || !self.not_read.is_empty()
+            || self.not_read.iter().any(|item| {
+                matches!(
+                    item.entity.as_str(),
+                    "manifold_solid_brep"
+                        | "tessellated_solid"
+                        | "tessellated_shell"
+                        | "triangulated_face"
+                )
+            })
         {
             return Err(SolveError::InvalidMesh(
                 "A tetrahedral request needs complete closed solids".into(),
@@ -125,7 +233,22 @@ impl GeometryDocument {
                 },
             })
             .collect();
+        let mut region_sizes_m = BTreeMap::new();
+        for body in &plan.bodies {
+            if body.size_m < plan.maximum_size_m
+                || body.size_m > body.target_m
+                || !body.curved_faces.is_empty()
+            {
+                region_sizes_m.insert(body.body.0.clone(), body.size_m);
+            }
+            for face in &body.curved_faces {
+                if face.size_m < body.size_m {
+                    region_sizes_m.insert(face.face.0.clone(), face.size_m);
+                }
+            }
+        }
         Ok(MeshRequest {
+            region_sizes_m,
             version: 1,
             geometry: source,
             solver: Solver::Calculix,
@@ -135,6 +258,7 @@ impl GeometryDocument {
             volumes,
             sweep: None,
             edges_per_turn: Some(plan.edges_per_turn),
+            joins_bodies: false,
         })
     }
 }
@@ -281,6 +405,7 @@ impl GeometryDocument {
             .ok_or_else(|| SolveError::InvalidMesh("Missing sweep block".into()))?;
         let mut request = self.tetra_request(source, plan)?;
         request.solver = Solver::OpenFoam;
+        request.region_sizes_m.clear();
         request.sweep = Some(crate::Sweep {
             from: block.faces[&start].clone(),
             to: block.faces[&end].clone(),
@@ -346,7 +471,7 @@ mod tests {
     use crate::cad::*;
 
     #[test]
-    fn rectangular_document_preserves_faces_and_refuses_over_budget() {
+    fn rectangular_document_preserves_faces_and_relaxes_sizes_to_budget() {
         let mut doc = GeometryDocument {
             version: 1,
             source: GeometrySource {
@@ -414,7 +539,9 @@ mod tests {
         }
         let plan = doc.plan_size(0.1, &[0.03], 1000000).unwrap();
         assert_eq!(plan.maximum_size_m, 0.01);
-        assert!(doc.plan_size(0.1, &[0.03], 100).is_err());
+        let limited = doc.plan_size(0.1, &[0.03], 100).unwrap();
+        assert!(limited.estimated_cells <= 100);
+        assert!(limited.bodies[0].size_m > limited.bodies[0].target_m);
         assert!(doc.sweep_block(&plan, 49999).is_err());
         assert_eq!(
             doc.sweep_block(&plan, 50000).unwrap().block.unwrap().faces[&crate::BlockFace::ZMax],
@@ -520,8 +647,14 @@ mod tests {
             face.bounds.maximum_m[0] += 2.;
             assembly.faces.push(face);
         }
+        assembly.bodies[1].volume_m3 = Some(0.005);
+        let separate = assembly.plan_size(0.1, &[], 2_000_000).unwrap();
+        assert!(separate.bodies[0].size_m < separate.bodies[1].size_m);
+        let fitted = assembly.plan_size(0.1, &[], 500).unwrap();
+        assert!(fitted.estimated_cells <= 500);
+        assert!(fitted.bodies[1].size_m > fitted.bodies[1].target_m);
         let request = assembly
-            .tetra_request("assembly.step".into(), &plan)
+            .tetra_request("assembly.step".into(), &separate)
             .unwrap();
         assert_eq!(request.volumes.len(), 2);
         assert_eq!(request.volumes[1].name, "other");

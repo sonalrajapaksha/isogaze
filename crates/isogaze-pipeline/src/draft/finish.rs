@@ -1,0 +1,223 @@
+use super::{
+    Draft, DraftState, NamedFaces, NamedRequirement, Part, PartDocument, Setup,
+    document::BuiltShape,
+};
+use crate::{
+    DesignDocument, EngineDigest, FaceOrigins, GeometryFormat, MeshRequest, Proposal,
+    ProposalStore, SolveError, Submitter, proposal::Replacement,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{fmt::Write, fs, path::Path};
+
+const RATIONALE_CHARACTERS: usize = 1500;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct BuiltNames {
+    pub source_sha256: String,
+    pub packages: EngineDigest,
+    pub regions: NamedFaces,
+    pub origins: FaceOrigins,
+}
+
+fn refused(message: impl Into<String>) -> SolveError {
+    SolveError::Draft(message.into())
+}
+
+fn proposal_error(error: crate::ProposalError) -> SolveError {
+    match error {
+        crate::ProposalError::Design(error) => error,
+        error => refused(error.to_string()),
+    }
+}
+
+pub(super) fn design_of(project: &Path) -> Result<Option<(Part, Setup)>, SolveError> {
+    let store = ProposalStore::new(project).map_err(proposal_error)?;
+    let [geometry, mesh, case] = store.documents().map_err(proposal_error)?;
+    let request: MeshRequest =
+        serde_json::from_str(&mesh).map_err(|error| SolveError::InvalidMesh(error.to_string()))?;
+    if GeometryFormat::of(&request.geometry)? != GeometryFormat::Part {
+        return Err(SolveError::Unsupported(
+            "a draft changes a part that has a source. The geometry of this project is a CAD file without one".into(),
+        ));
+    }
+    let document = PartDocument::parse(geometry.as_bytes())?;
+    if document.built.is_none() {
+        return Ok(None);
+    }
+    let case =
+        serde_json::from_str(&case).map_err(|error| SolveError::InvalidCase(error.to_string()))?;
+    Ok(Some((
+        document.part,
+        Setup {
+            case,
+            interfaces: document.interfaces,
+            support_zone_mm: document.support_zone_mm,
+        },
+    )))
+}
+
+impl Draft {
+    pub fn finish(
+        &mut self,
+        index: usize,
+        rationale: &str,
+        submitter: Submitter,
+    ) -> Result<Proposal, SolveError> {
+        self.require_running()?;
+        self.accept_added_requirements()?;
+        let start = self.started()?;
+        let setup = start
+            .setup
+            .clone()
+            .ok_or_else(|| refused("This draft has no load case yet."))?;
+        if design_of(&self.project)?
+            != start
+                .from_design
+                .then(|| (start.part.clone(), setup.clone()))
+        {
+            return Err(refused(
+                "The design of the project changed after this draft started. Start a new draft.",
+            ));
+        }
+        let iteration = self
+            .iterations
+            .get(index)
+            .ok_or_else(|| refused(format!("The draft has no iteration {index}.")))?;
+        if iteration.result["meets_requirements"] != Value::Bool(true)
+            || iteration.result["requirements"].as_array().map(Vec::len)
+                != Some(start.requirements.len())
+        {
+            return Err(refused(format!(
+                "Iteration {index} does not meet every requirement of the project with a solved result, so it cannot become a proposal."
+            )));
+        }
+        let rationale = rationale.trim();
+        if rationale.is_empty() || rationale.chars().count() > RATIONALE_CHARACTERS {
+            return Err(refused(format!(
+                "Explain the shape in 1 to {RATIONALE_CHARACTERS} characters."
+            )));
+        }
+        let name = self
+            .directory
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let title = format!("Draft {name}, iteration {index}.");
+        let store = ProposalStore::new(&self.project).map_err(proposal_error)?;
+        let earlier = store
+            .list()
+            .map_err(proposal_error)?
+            .proposals
+            .into_iter()
+            .find(|proposal| proposal.rationale.starts_with(&format!("Draft {name}, ")));
+        let proposal = match earlier {
+            Some(proposal) => proposal,
+            None => {
+                let text = format!(
+                    "{title} {rationale}\n\n{}",
+                    summary(&self.record.request, &iteration.result, &start.requirements)
+                );
+                let files = self.directory.join(index.to_string());
+                let mut documents = documents(&files, iteration.part.clone(), &setup)?;
+                if start.from_design {
+                    documents.retain(|document| document.document != DesignDocument::Case);
+                }
+                store
+                    .submit_documents(documents, &text, submitter)
+                    .map_err(proposal_error)?
+            }
+        };
+        self.record.state = DraftState::Finished;
+        self.record.proposal_id = Some(proposal.id.to_string());
+        self.save()?;
+        Ok(proposal)
+    }
+}
+
+fn documents(files: &Path, part: Part, setup: &Setup) -> Result<Vec<Replacement>, SolveError> {
+    let names: BuiltNames = serde_json::from_slice(&fs::read(files.join("names.json"))?)
+        .map_err(std::io::Error::other)?;
+    let step = fs::read_to_string(files.join("shape.step"))?;
+    let part = PartDocument::new(
+        part,
+        setup,
+        BuiltShape {
+            source_sha256: names.source_sha256,
+            packages: names.packages,
+            regions: names.regions,
+            origins: names.origins,
+            step,
+        },
+    );
+    let mut mesh: MeshRequest = serde_json::from_slice(&fs::read(files.join("mesh.json"))?)
+        .map_err(|error| SolveError::InvalidMesh(error.to_string()))?;
+    mesh.geometry = super::document::GEOMETRY_FILE.into();
+    let pretty = |value: &Value| format!("{value:#}\n");
+    Ok(vec![
+        Replacement {
+            document: DesignDocument::Geometry,
+            text: part.text()?,
+        },
+        Replacement {
+            document: DesignDocument::Mesh,
+            text: pretty(&serde_json::json!(mesh)),
+        },
+        Replacement {
+            document: DesignDocument::Case,
+            text: pretty(&setup.case),
+        },
+    ])
+}
+
+fn summary(request: &str, result: &Value, requirements: &[NamedRequirement]) -> String {
+    let mut text = format!(
+        "Request: {}\n",
+        request.chars().take(600).collect::<String>()
+    );
+    let _ = writeln!(
+        text,
+        "Mass: {:.4} kg.",
+        result["mass"].as_f64().unwrap_or_default()
+    );
+    for judged in result["requirements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(12)
+    {
+        let limit = requirements
+            .iter()
+            .find(|named| judged["id"] == named.id.as_str())
+            .map_or("", |named| match named.requirement.limit {
+                crate::Limit::AtMost(_) => "at most",
+                crate::Limit::AtLeast(_) => "at least",
+            });
+        let _ = writeln!(
+            text,
+            "{}: {} is {:.4e} {}, allowed {limit} {:.4e} after the safety factor, margin {:.1}%.",
+            judged["id"].as_str().unwrap_or_default(),
+            judged["quantity"].as_str().unwrap_or_default(),
+            judged["value"].as_f64().unwrap_or_default(),
+            judged["unit"].as_str().unwrap_or_default(),
+            judged["allowed"].as_f64().unwrap_or_default(),
+            100. * judged["margin"].as_f64().unwrap_or_default(),
+        );
+    }
+    let check = &result["mesh"]["check"];
+    let percent = |key: &str| check[key].as_f64().map(|change| 100. * change);
+    match (percent("displacement_change"), percent("stress_change")) {
+        (Some(displacement), Some(stress)) => {
+            let _ = writeln!(
+                text,
+                "Halving the mesh size changed the largest displacement by {displacement:.1}% and the judged stress by {stress:.1}%."
+            );
+        }
+        _ => text.push_str("The effect of the mesh size was not checked.\n"),
+    }
+    if let Some(why) = result["worst"]["why"].as_str() {
+        text.push_str(why);
+    }
+    text
+}

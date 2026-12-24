@@ -1,6 +1,6 @@
 # Sizes and refinement
 
-Call `GeometryDocument::plan_size` with a target spacing in metres, measured contact widths in metres and a cell ceiling. It uses the smallest of the target, one third of each width, one third of twice volume divided by surface area across the selected solids. Gmsh uses 24 segments per turn locally on curved surfaces. For each curved face the plan adds one layer of the excess tetrahedra at that local size over the bulk estimate. The volume-to-area rule approximates thickness for wide thin plates. It can miss local webs. Estimated tetrahedra equal volume divided by the volume of a regular tetrahedron of that edge size, rounded up. Check the actual count and source digest with `SizePlan::check_result` before export. A size target is a spatial resolution, with no guarantee on stress accuracy.
+Call `GeometryDocument::plan_size` with a target spacing in metres, measured contact widths in metres and a cell ceiling. It uses the smallest of the target, one third of each width, one eighth of each body diagonal and twice its volume divided by surface area. Each body has its own bulk spacing. If the estimate exceeds the budget, the planner raises the smallest spacings first. Compare target_m with size_m on each body and curved face to see where resolution was lost. Gmsh uses 24 segments per turn locally on curved surfaces. For each curved face the plan adds one layer of the excess tetrahedra at that local size over the bulk estimate. The volume-to-area rule approximates thickness for wide thin plates. It can miss local webs. Estimated tetrahedra equal volume divided by the volume of a regular tetrahedron of that edge size, rounded up. Check the actual count and source digest with `SizePlan::check_result` before export. A size target is a spatial resolution, with no guarantee on stress accuracy.
 
 Pass the STEP path relative to the geometry root to `tetra_request` and use `MeshJob::new` and the supervised Gmsh connector. Closed solids and their faces supply volume and boundary names. Each body in a multi-solid product is selected by its measured bounds. Check the digest of the actual meshed shape against `source.shape_sha256` after applying repairs. The CAD face selector checks area within one part per million and centre of mass within the selection tolerance. It requires exactly one match. Bounds that contain several solids remain ambiguous and stop volume selection. A rectangular axis-aligned solid also supports `sweep_block` for quadratic hexes or `flow_sweep` for an OpenFOAM prism request across opposite ends. The latter has uniform axial layers.
 
@@ -38,6 +38,42 @@ The base-two log of successive absolute work-change ratios gives 1.70 then 1.90 
 `MeshResult::worst_tetrahedron()` reports the zero-based index and four-corner centre of the cell with the lowest pipeline scaled Jacobian. Aspect ratio and distortion refer to this cell. The maxima for the complete mesh may lie elsewhere. Use `MeshJob::refine_worst` with the same request, source digest and capacity for a conservative eightfold increase. The Gmsh ball halves the bulk size near the cell and blends back over two bulk lengths. Stage and run again and measure the result against all original limits. A retry can move the defect or leave it unchanged.
 
 On public vis-part-047 the independent linear benchmark reproduced 0.00001655 at 7,933 tetrahedra. Frontal-Delaunay and Delaunay surface generation, HXT volume generation and node relocation retained the same minimum. Sampling curve 225 with a distance field down to one five-hundredth of the bounding diagonal produced 0.00001724 at 13,418 cells. The offending cell touched two CAD vertices, an edge and a surface. The shortest CAD edge measured 0.325 micrometres on a 55.2 mm diagonal. The part still fails and requires a review of the source features. The independent benchmark uses an unnormalised determinant and an inradius aspect ratio. The pipeline uses a regular-tetrahedron normalisation, edge-length ratio and quadratic mapping check.
+
+## Flat cells in thin walls
+
+A thin wall has almost no nodes inside, so Gmsh leaves flat cells in it at every mesh size. If a quadratic solid mesh has a cell with a scaled Jacobian below 0.2 or an angle skew above 0.75, `gmsh/relocate.py` moves nodes. It stops when every cell is 1.3 times better than both limits or nothing improves, after at most 25 sweeps. A node inside a solid may move in every direction, a node inside a flat face only within that face, and a node on a straight edge only along that edge. Nodes on corners, curved edges and round faces stay. A move counts only if the worst cell around the node gets better, so no cell can turn over. The limit of 0.2 is unchanged, and a mesh that already meets it is not touched.
+
+Measured on 25 December 2026 with the pinned image and one core. These numbers are from the first version, which moved no nodes on straight edges and did not look at the angles:
+
+| Shape | Size, divisions per turn | Cells | Below 0.2 before | After |
+| --- | --- | ---: | ---: | ---: |
+| Bracket with a 4 mm plate | 4.4 mm, 16 | 8,166 | 211 | 0 |
+| The same | 3.3 mm, 24 | 17,353 | 429 | 0 |
+| The same | 4.4 mm, 24 | 12,185 | 275 | 13 |
+| Enclosure with 2 mm walls | 3 mm, 16 | 74,328 | 1,172 | 15 |
+| Pump casing with round walls | 3.5 mm, 16 | 40,961 | 684 | 261 |
+
+A version that also moved nodes along cylinders left more bad cells in the pump, 407 instead of 340, and made quadratic cells near zero on two shapes. It was removed.
+
+### Curved cells and the second attempt
+
+A quadratic cell beside a round hole can fail although its corners are good, because its curved edge cuts deep into it. `mesh.py` measures the finished quadratic mesh with the rule of the pipeline, which is the corner Jacobian times the curvature ratio, and the angle limit. It acts only when that fails.
+
+1. It spreads the curvature into the neighbour cells with the `HighOrderElastic` step of Gmsh. Nodes on the surface stay. This step needs much memory, so a mesh with more than 40,000 cells skips it.
+2. If the mesh still fails, it starts again with Frontal-Delaunay surfaces and repeats the repair and the first step.
+
+Measured with 16 divisions per turn. Every shape passes at the last step.
+
+| Shape | Size | First mesh, lowest value | After the elastic step | Frontal-Delaunay with the elastic step |
+| --- | --- | ---: | ---: | ---: |
+| Bracket with a rib | 4.4 mm | 0.187 | 0.201 | not needed, 0.234 |
+| Bracket with a rounded joint | 4.4 mm | 0.114 | 0.168 | 0.206 |
+| Bracket with a flat arm | 5 mm | 0.148 | 0.225 | not needed, 0.252 |
+| Bracket with a deep rib | 5 mm | 0.105 | 0.196 | 0.232 |
+
+A mesh that meets the limits at first is written as Gmsh made it.
+
+With angles and straight edges in the repair, two assemblies at 6 mm and 12 divisions per turn improved but still failed. The enclosure went from 80 bad cells to 52, and the pump from 111 to 57. Such shapes need a simpler detail or thicker walls.
 
 The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent checks and their limits.
 

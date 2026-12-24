@@ -187,7 +187,8 @@ impl Pipeline {
             .parent()
             .unwrap_or(Path::new("."))
             .join(&source.request().geometry);
-        require_solvable_contacts(project, &sha256_bytes(&fs::read(geometry)?), &self.case)
+        let shape = crate::DesignShape::read(&geometry)?;
+        require_solvable_contacts(project, &shape.sha256, &self.case)
     }
 
     pub(crate) fn case(&self) -> &CaseDocument {

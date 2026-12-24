@@ -259,6 +259,7 @@ pub struct DesktopApp {
     inspector_tab: InspectorTab,
     pipeline_status: PipelineStatusState,
     material_panel: crate::material_panel::MaterialPanelState,
+    studio: crate::studio::StudioState,
     verification_panel: VerificationPanelState,
     comparison_panel: ComparisonPanelState,
     proposal_review: ProposalReviewState,
@@ -449,6 +450,7 @@ impl DesktopApp {
             inspector_tab: InspectorTab::Parameters,
             pipeline_status: PipelineStatusState::default(),
             material_panel: crate::material_panel::MaterialPanelState::default(),
+            studio: crate::studio::StudioState::default(),
             verification_panel: VerificationPanelState::default(),
             comparison_panel: ComparisonPanelState::default(),
             proposal_review: ProposalReviewState::default(),
@@ -597,6 +599,11 @@ impl DesktopApp {
     }
 
     fn open_path(&mut self, path: PathBuf, delay: Duration) {
+        if crate::studio::is_shape_file(&path) {
+            self.area_state.active = work_areas::WorkArea::Model;
+            self.studio.open(path);
+            return;
+        }
         if path
             .extension()
             .and_then(|e| e.to_str())
@@ -2520,6 +2527,7 @@ struct DesktopTabViewer<'a> {
     area_state: &'a mut work_areas::AreaState,
     pipeline_status: &'a mut PipelineStatusState,
     material_panel: &'a mut crate::material_panel::MaterialPanelState,
+    studio: &'a mut crate::studio::StudioState,
     verification_panel: &'a mut VerificationPanelState,
     shown_project: Option<&'a Path>,
     comparison_panel: &'a mut ComparisonPanelState,
@@ -2709,6 +2717,7 @@ impl eframe::App for DesktopApp {
                 area_state: &mut self.area_state,
                 pipeline_status: &mut self.pipeline_status,
                 material_panel: &mut self.material_panel,
+                studio: &mut self.studio,
                 verification_panel: &mut self.verification_panel,
                 shown_project: self.shown_run.as_ref().map(shown_run::ShownRun::project),
                 comparison_panel: &mut self.comparison_panel,
@@ -2776,6 +2785,9 @@ impl eframe::App for DesktopApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(crate::design::Palette::for_ui(ui).panel))
                 .show(ui, |ui| match active_area {
+                    work_areas::WorkArea::Model => {
+                        viewer.ui_model_area(ui, self.active_review_project.as_deref())
+                    }
                     work_areas::WorkArea::SetUp => viewer.ui_setup_area(ui, &ctx),
                     work_areas::WorkArea::Review => viewer.ui_review_area(ui, &ctx),
                     work_areas::WorkArea::Results => {

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Cost, ErrorCode, JobHandle, JobProgress, JobResult, JobState, Quality, ToolArgs, ToolError,
-    ToolResult, operations, pipeline, product, proposals, regions,
+    ToolResult, modelling, operations, pipeline, product, proposals, regions,
     scope::{MAX_ARGUMENT_BYTES, ScopedProject},
     verification,
 };
@@ -183,7 +183,10 @@ impl Agent {
             handle.complete = false;
             return Ok(handle);
         }
-        let stores_result = matches!(&args, ToolArgs::Verify(_) | ToolArgs::ProposalSubmit(_));
+        let stores_result = matches!(
+            &args,
+            ToolArgs::Verify(_) | ToolArgs::ProposalSubmit(_) | ToolArgs::PartFinish(_)
+        );
         let result = self.run(id, args, token).await;
         self.finish(id, start, stores_result, result)
     }
@@ -245,7 +248,10 @@ impl Agent {
                 "agent_scope.budget.concurrent_processes exceeded",
             )
         })?;
-        let stores_result = matches!(&args, ToolArgs::Verify(_) | ToolArgs::ProposalSubmit(_));
+        let stores_result = matches!(
+            &args,
+            ToolArgs::Verify(_) | ToolArgs::ProposalSubmit(_) | ToolArgs::PartFinish(_)
+        );
         let agent = self.clone();
         let compute_token = token.clone();
         let mut work = tokio::task::spawn_blocking(move || {
@@ -342,6 +348,9 @@ impl Agent {
                 | ToolArgs::Mesh(_)
                 | ToolArgs::Case(_)
                 | ToolArgs::ProposalSubmit(_)
+                | ToolArgs::PartStart(_)
+                | ToolArgs::PartEdit(_)
+                | ToolArgs::PartFinish(_)
                 | ToolArgs::ProposalStatus(_)
         ) {
             refreshed = ScopedProject::open(self.0.project.path().to_path_buf())?;
@@ -367,6 +376,7 @@ impl Agent {
         let mut provenance = Vec::new();
         let mut warnings = Vec::new();
         let mut complete = true;
+        let mut picture = None;
         let data = match args {
             ToolArgs::Inspect(args) => {
                 provenance.push(args.path.display().to_string());
@@ -487,10 +497,27 @@ impl Agent {
                 provenance.push(project.path().display().to_string());
                 product::read(&isogaze_pipeline::ProductStore::new(project.path()))?
             }
+            ToolArgs::PartStart(args) => modelling::start(project.path(), args)?,
+            ToolArgs::PartRead(args) => modelling::read(project.path(), &args)?,
+            ToolArgs::PartLook(args) => {
+                let (data, png) = modelling::look(project.path(), &args, token)?;
+                picture = Some(png);
+                data
+            }
             ToolArgs::PartEdit(args) => {
+                provenance.push(isogaze_pipeline::GMSH_IMAGE.into());
+                let host = project.solve_host(budget.limits(), token)?;
+                let limits = project.solve_limits(None, host)?;
+                let _lease = budget
+                    .reserve(limits.resources(1), "geometry service and solver")
+                    .map_err(ToolError::admission)?;
+                modelling::edit(project.path(), &args, limits, token)?
+            }
+            ToolArgs::PartFinish(args) => {
                 provenance.push(project.path().display().to_string());
-                crate::modelling::edit(project.path(), args)
-                    .map_err(|error| ToolError::new(ErrorCode::InvalidInput, error.to_string()))?
+                let client = self.0.client.get().map_or("library", String::as_str);
+                let submitter = isogaze_pipeline::Submitter::new(client, id);
+                json!(modelling::finish(project.path(), &args, submitter)?)
             }
             ToolArgs::ProductPropose(args) => {
                 provenance.push(project.path().display().to_string());
@@ -583,6 +610,7 @@ impl Agent {
         let mut result = Self::envelope(id, data, generations, provenance);
         result.complete = complete;
         result.warnings = warnings;
+        result.picture = picture;
         if result.data["quality"] == "preview" {
             result.quality = Quality::Preview;
         }
@@ -623,6 +651,7 @@ impl Agent {
             provenance,
             warnings: vec![],
             data,
+            picture: None,
         }
     }
 }

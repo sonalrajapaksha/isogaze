@@ -83,6 +83,10 @@ The command matches the other regions as usual and refuses if one of them stays 
 
 `isogaze regions record` makes a first document from a geometry document and a file such as `{"bearing": ["f3"]}`. `isogaze regions check` prints the report without a run and exits with 7 if a region is refused.
 
+## In a draft
+
+Each new shape of a draft is compared with the last one that was built. A region that is now on other faces stops the iteration before the mesh. In a draft the agent may choose the new faces, and the choice is recorded. [Changes of a draft](../agent/modelling.md)
+
 ## Contacts between bodies
 
 `isogaze regions contacts geometry.json --cad assembly.step` lists each pair of bodies that touch, overlap, or have a gap of at most 0.5 mm. `--reach` changes that distance.
@@ -166,7 +170,17 @@ The first two read files only. The last one starts containers.
 | --- | --- | --- | --- |
 | 67 visible seeded changes of a bracket, 201 regions, with feature history where the case has it | 189 | 12, all of them really gone | 0 |
 | The same changes without feature history | 189 | 12, all of them really gone | 0 |
+| 60 visible wide changes, 646 regions, without feature history, first run | 602 | 44, of which 11 are really gone | 0 |
 | 10,000 random changes of a plate, 79,289 regions | 71,620 | 7,669 | 0 |
+
+The wide changes cover an enclosure, a pump and two imported STEP files, with splits, merges, moved, resized, added and removed holes, and parts turned as a whole. Their truth was committed as checksums before the first run, and the matcher was not changed after it. 30 more changes were set aside and never run. [How they were made](../../fixtures/phase13/regions/README.md#wide-changes)
+
+33 of the 44 refusals had a true match that an engineer must choose. Most come from four causes:
+
+- A bore changed its radius and its neighbours changed too.
+- A bore changed its size while another round face has the same axis, for example a chamber and a shaft hole.
+- One turned enclosure has 10 regions whose faces also fit at their old places.
+- A moved hole looks like several others.
 
 The seeded changes cover one bracket with three named regions, whose length, width, web height and bore radius change. The random changes are in the unit test. They move, resize, add and remove holes, cut slots, and change the size of the plate. An earlier version made 10 wrong matches in 3,000 of these random changes, all of them with holes that traded sizes or a slot under a changed thickness. The rules above now refuse those cases.
 

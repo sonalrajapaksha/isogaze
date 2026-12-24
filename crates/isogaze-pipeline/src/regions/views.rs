@@ -109,13 +109,21 @@ impl DesignShape {
     pub fn of_pipeline(document: &PipelineDocument, directory: &Path) -> Result<Self, SolveError> {
         let mesh = resolve(&document.mesh, directory)?;
         let name = MeshJob::read(&mesh)?.request().geometry.clone();
-        let format = GeometryFormat::of(&name)?;
-        if format != GeometryFormat::Step {
-            return Err(SolveError::Unsupported(
-                "regions, contacts and fluid volumes of a geometry that is not a STEP file".into(),
-            ));
-        }
-        let step = read_bounded(&parent_directory(&mesh).join(name), format.byte_limit())?;
+        Self::read(&parent_directory(&mesh).join(name))
+    }
+
+    pub fn read(path: &Path) -> Result<Self, SolveError> {
+        let format = GeometryFormat::of(path)?;
+        let bytes = read_bounded(path, format.byte_limit())?;
+        let step = match format {
+            GeometryFormat::Step => bytes,
+            GeometryFormat::Part => crate::draft::PartDocument::step(&bytes)?,
+            _ => {
+                return Err(SolveError::Unsupported(
+                    "regions, contacts and fluid volumes of a geometry that is not a STEP file or a part".into(),
+                ));
+            }
+        };
         Ok(Self {
             sha256: sha256_bytes(&step),
             step,
