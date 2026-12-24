@@ -1,0 +1,9 @@
+# Sizes and refinement
+
+Call `GeometryDocument::plan_size` with a target spacing in metres, measured contact widths in metres and a cell ceiling. It uses the smallest of the target, one third of each width, one third of twice volume divided by surface area and a 24-segment circumference on supported curved faces. The volume-to-area rule approximates thickness for wide thin plates. It can miss local webs. Estimated tetrahedra equal volume divided by the volume of a regular tetrahedron of that edge size, rounded up. Check the actual count and source digest with `SizePlan::check_result` before export. A size target is a spatial resolution, with no guarantee on stress accuracy.
+
+Pass the STEP path relative to the geometry root to `tetra_request` and use `MeshJob::new` and the supervised Gmsh connector. The single closed solid and its faces supply the volume and boundary names. Overlapping face boxes can be ambiguous. A rectangular axis-aligned solid also supports `sweep_block` for quadratic hexes or `flow_sweep` for an OpenFOAM prism request across opposite ends. The latter has uniform axial layers.
+
+For rectangular stock `reduce_block` constructs a centreline with rectangular section or a midsurface with thickness at a 10:1 aspect ratio. Ambiguous stock is refused. These are inspection meshes. Calling `require_solver` refuses both until the engine has the corresponding elements.
+
+For small cracks `GeometryView::wrap_seams` snaps tessellated vertices to a grid and requires two oppositely directed uses per edge. Corresponding triangles move by at most the maximum vertex displacement by convex interpolation. The reported bound adds the source tessellation deviation. Inspect intersections and approve the changed surface before use. Large gaps and collapsed triangles need repair.
