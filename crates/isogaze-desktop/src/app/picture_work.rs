@@ -5,15 +5,16 @@ use crate::render::{
     gpu::{LoadedPicture, SceneLoader, TurningCost},
 };
 use isogaze_core::{
-    admission::{AdmissionError, ProductBudgets},
+    admission::{ProductBudgets, SourceAdmission},
     graph::CancellationToken,
     resources::{Lease, Resources},
 };
 use std::sync::mpsc::{TryRecvError, channel};
 
 const QUIET_TIME: Duration = Duration::from_millis(BUSY_SHOW_DELAY_MS);
+const FREED_BY_A_WORKER: u64 = 32 << 20;
 const SAME_MODEL_PATIENCE: Duration = Duration::from_millis(400);
-const MEMORY_PATIENCE: Duration = Duration::from_secs(10);
+const MEMORY_PATIENCE: Duration = Duration::from_secs(5);
 const BETWEEN_MEMORY_CHECKS: Duration = Duration::from_millis(50);
 
 type SharedLoader = Arc<Mutex<SceneLoader>>;
@@ -35,7 +36,9 @@ impl CameraFit {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct PictureOrder {
+    pub(super) admission: Option<Arc<SourceAdmission>>,
     pub(super) look: SceneLook,
     pub(super) source: Arc<Dataset>,
     pub(super) outputs: Option<Arc<GraphOutputs>>,
@@ -45,6 +48,7 @@ pub(super) struct PictureOrder {
     pub(super) volume: Option<(Arc<VolumeGrid>, OpacityCurve)>,
     pub(super) is_smooth: bool,
     pub(super) outlines: Arc<Mutex<OutlineCache>>,
+    pub(super) asked: Instant,
     pub(super) known_facts: Option<Arc<DatasetFacts>>,
     pub(super) fit: CameraFit,
 }
@@ -98,10 +102,17 @@ struct Prepared {
     facts: Arc<DatasetFacts>,
     snapshot: Arc<RenderSnapshot>,
     loaded: Option<LoadedPicture>,
-    lease: Lease,
+    memory: HeldMemory,
+}
+
+struct HeldMemory {
+    admission: Option<Arc<SourceAdmission>>,
+    from_source: u64,
+    _lease: Lease,
 }
 
 enum Outcome {
+    NeedsRoom(Box<PictureOrder>),
     Ready(Box<Prepared>),
     Stopped,
     Failed(String),
@@ -141,7 +152,9 @@ pub(super) struct PictureWork {
     waiting: Option<PictureOrder>,
     ended: Option<PictureState>,
     loader: Option<SharedLoader>,
-    shown_lease: Option<Lease>,
+    shown_memory: Option<HeldMemory>,
+    was_released: bool,
+    pub(super) waits_for_the_card: bool,
     owed_fit: CameraFit,
     turning_cost: TurningCost,
     #[cfg(test)]
@@ -156,43 +169,78 @@ impl Drop for PictureWork {
     }
 }
 
-fn reserve(
+fn try_reserve(budgets: &ProductBudgets, shared: u64) -> Option<Lease> {
+    budgets
+        .budget()
+        .try_reserve(Resources {
+            shared,
+            ..Resources::default()
+        })
+        .ok()
+}
+
+fn wait_for_memory(
     budgets: &ProductBudgets,
-    memory: u64,
+    shared: u64,
     cancellation: &CancellationToken,
-) -> Result<Lease, AdmissionError> {
+) -> Option<Lease> {
     let started = Instant::now();
     loop {
-        let amount = Resources {
-            memory,
-            ..Resources::default()
-        };
-        match budgets.reserve(amount, "the picture") {
-            Ok(lease) => return Ok(lease),
-            Err(error)
-                if cancellation.is_cancelled()
-                    || memory > budgets.limits().memory
-                    || started.elapsed() >= MEMORY_PATIENCE =>
-            {
-                return Err(error);
-            }
-            Err(_) => std::thread::sleep(BETWEEN_MEMORY_CHECKS),
+        if let Some(lease) = try_reserve(budgets, shared) {
+            return Some(lease);
         }
+        if cancellation.is_cancelled()
+            || shared > budgets.limits().shared
+            || started.elapsed() >= MEMORY_PATIENCE
+        {
+            return None;
+        }
+        std::thread::sleep(BETWEEN_MEMORY_CHECKS);
     }
+}
+
+fn too_little_memory(budgets: &ProductBudgets, needed: u64) -> String {
+    let free = budgets.budget().available().shared;
+    format!(
+        "there is not enough free memory. It needs {} MB more and {} MB are free. Close other programs, start Isogaze again and open the model.",
+        needed.div_ceil(1 << 20),
+        free >> 20
+    )
+}
+
+struct Room {
+    free_share: u64,
+    can_release: bool,
 }
 
 fn prepare(
     order: PictureOrder,
     budgets: &ProductBudgets,
+    room: &Room,
     loader: Option<&SharedLoader>,
     cancellation: &CancellationToken,
-) -> Result<Option<Prepared>, String> {
+) -> Outcome {
     let copies = 1 + u64::from(loader.is_some());
-    let expected = order.most_bytes().saturating_mul(copies);
-    let mut lease = match reserve(budgets, expected, cancellation) {
-        Ok(lease) => lease,
-        Err(_) if cancellation.is_cancelled() => return Ok(None),
-        Err(error) => return Err(error.to_string()),
+    let extra = |bytes: u64| bytes.saturating_mul(copies).saturating_sub(room.free_share);
+    let reserve = |bytes: u64| {
+        if room.can_release {
+            try_reserve(budgets, bytes)
+        } else {
+            wait_for_memory(budgets, bytes, cancellation)
+        }
+    };
+    let refused = |order: PictureOrder, bytes: u64| {
+        if cancellation.is_cancelled() {
+            Outcome::Stopped
+        } else if room.can_release {
+            Outcome::NeedsRoom(Box::new(order))
+        } else {
+            Outcome::Failed(too_little_memory(budgets, bytes))
+        }
+    };
+    let expected = extra(order.most_bytes());
+    let Some(mut lease) = reserve(expected) else {
+        return refused(order, expected);
     };
     let display = order.look.display;
     let facts = order
@@ -200,16 +248,18 @@ fn prepare(
         .clone()
         .filter(|facts| facts.is_current(&order.source, display))
         .unwrap_or_else(|| Arc::new(DatasetFacts::of(&order.source, display)));
-    let Some(snapshot) = order.draw(cancellation) else {
-        return Ok(None);
+    let Some(snapshot) = order.clone().draw(cancellation) else {
+        return Outcome::Stopped;
     };
-    let needed = snapshot.memory().saturating_mul(copies);
+    let needed = extra(snapshot.memory());
     if needed > expected {
         drop(lease);
-        lease = match reserve(budgets, needed, cancellation) {
-            Ok(lease) => lease,
-            Err(_) if cancellation.is_cancelled() => return Ok(None),
-            Err(error) => return Err(error.to_string()),
+        lease = match reserve(needed) {
+            Some(lease) => lease,
+            None => {
+                drop(snapshot);
+                return refused(order, needed);
+            }
         };
     }
     let loaded = loader.and_then(|loader| {
@@ -220,14 +270,23 @@ fn prepare(
             .ok()
     });
     if cancellation.is_cancelled() {
-        return Ok(None);
+        return Outcome::Stopped;
     }
-    lease.shrink(needed);
-    Ok(Some(Prepared {
+    let bytes = snapshot.memory().saturating_mul(copies);
+    let source_share = order
+        .admission
+        .as_ref()
+        .map_or(0, |admission| admission.reserved.shared);
+    lease.shrink_shared(bytes.saturating_sub(source_share));
+    Outcome::Ready(Box::new(Prepared {
         facts,
         snapshot,
         loaded,
-        lease,
+        memory: HeldMemory {
+            from_source: bytes.min(source_share),
+            admission: order.admission,
+            _lease: lease,
+        },
     }))
 }
 
@@ -243,6 +302,12 @@ impl PictureWork {
                 cells: running.cells,
                 since: running.started,
             })
+            .or_else(|| {
+                self.waiting.as_ref().map(|order| PictureState::Preparing {
+                    cells: order.cells(),
+                    since: order.asked,
+                })
+            })
             .or_else(|| self.ended.clone())
     }
 
@@ -255,13 +320,6 @@ impl PictureWork {
         };
         running.cancellation.cancel();
         true
-    }
-
-    #[cfg(test)]
-    pub(super) fn held(&self) -> Resources {
-        self.shown_lease
-            .as_ref()
-            .map_or_else(Resources::default, Lease::amount)
     }
 
     fn pending_fit(&self) -> CameraFit {
@@ -284,7 +342,11 @@ impl PictureWork {
             order.fit = order.fit.or(replaced.fit);
         }
         let Some(running) = &self.running else {
-            self.start(order, budgets);
+            if self.waits_for_the_card {
+                self.waiting = Some(order);
+            } else {
+                self.start(order, budgets);
+            }
             return;
         };
         let same_model = Arc::ptr_eq(&running.source, &order.source)
@@ -310,11 +372,29 @@ impl PictureWork {
             outputs: order.outputs.clone(),
             cancellation: cancellation.clone(),
             outcome,
-            started: Instant::now(),
+            started: order.asked,
             cells: order.cells(),
             fit: order.fit,
         });
         let loader = self.loader.clone();
+        let source_share = order
+            .admission
+            .as_ref()
+            .map_or(0, |admission| admission.reserved.shared);
+        let room = Room {
+            free_share: match (&self.shown_memory, &order.admission) {
+                (Some(held), Some(admission))
+                    if held
+                        .admission
+                        .as_ref()
+                        .is_some_and(|known| Arc::ptr_eq(known, admission)) =>
+                {
+                    source_share.saturating_sub(held.from_source)
+                }
+                _ => source_share,
+            },
+            can_release: self.shown_memory.is_some(),
+        };
         #[cfg(test)]
         let gate = Arc::clone(&self.gate);
         let spawned = std::thread::Builder::new()
@@ -322,11 +402,7 @@ impl PictureWork {
             .spawn(move || {
                 #[cfg(test)]
                 drop(gate.lock());
-                let outcome = match prepare(order, &budgets, loader.as_ref(), &cancellation) {
-                    Ok(Some(prepared)) => Outcome::Ready(Box::new(prepared)),
-                    Ok(None) => Outcome::Stopped,
-                    Err(reason) => Outcome::Failed(reason),
-                };
+                let outcome = prepare(order, &budgets, &room, loader.as_ref(), &cancellation);
                 let _ = sender.send(outcome);
             });
         if let Err(error) = spawned {
@@ -389,6 +465,8 @@ impl DesktopApp {
             volume: self.shown_volume(&mesh, display),
             is_smooth: self.picture_view.is_smooth,
             outlines: Arc::clone(&self.outline_cache),
+            asked: Instant::now(),
+            admission: self.active_admission.clone(),
             known_facts: self.dataset_facts.clone(),
             look,
             source,
@@ -401,6 +479,7 @@ impl DesktopApp {
 
     pub(super) fn receive_picture(&mut self) {
         let Some(running) = &self.picture_work.running else {
+            self.start_waiting_picture();
             return;
         };
         let outcome = match running.outcome.try_recv() {
@@ -419,6 +498,11 @@ impl DesktopApp {
                 self.picture_work.owed_fit = running.fit;
                 self.with_the_same_saved_state(|app| app.show_prepared(*prepared));
             }
+            Outcome::NeedsRoom(order) if !is_stopped => {
+                self.picture_work.owed_fit = running.fit;
+                self.release_picture();
+                self.picture_work.waiting.get_or_insert(*order);
+            }
             Outcome::Failed(reason) if !is_stopped => {
                 self.picture_work.owed_fit = running.fit;
                 self.picture_work.ended = Some(PictureState::Failed(reason));
@@ -430,6 +514,22 @@ impl DesktopApp {
                 }
             }
         }
+        self.start_waiting_picture();
+    }
+
+    fn release_picture(&mut self) {
+        self.render_snapshot = None;
+        self.last_pick = None;
+        self.picture_work.shown_memory = None;
+        self.picture_work.was_released = true;
+        self.picture_work.turning_cost = TurningCost::default();
+        self.forget_loaded_pictures();
+    }
+
+    fn start_waiting_picture(&mut self) {
+        if self.picture_work.waits_for_the_card {
+            return;
+        }
         if let Some(mut order) = self.picture_work.waiting.take() {
             order.fit = order
                 .fit
@@ -439,7 +539,8 @@ impl DesktopApp {
     }
 
     fn will_fit(&self, fit: CameraFit) -> bool {
-        (fit.wanted || fit.if_first && self.render_snapshot.is_none())
+        (fit.wanted
+            || fit.if_first && self.render_snapshot.is_none() && !self.picture_work.was_released)
             && !(fit.keeps_saved_camera && self.has_saved_camera())
     }
 
@@ -454,7 +555,7 @@ impl DesktopApp {
             facts,
             snapshot,
             loaded,
-            lease,
+            memory,
         } = prepared;
         self.picture_work.turning_cost = TurningCost::default();
         if let Some(loaded) = loaded {
@@ -469,8 +570,13 @@ impl DesktopApp {
             self.focus_marker = None;
         }
         let radius = snapshot.radius;
-        self.render_snapshot = Some(snapshot);
-        self.picture_work.shown_lease = Some(lease);
+        if let Some(old) = self.render_snapshot.replace(snapshot)
+            && old.memory() > FREED_BY_A_WORKER
+        {
+            std::thread::spawn(move || drop(old));
+        }
+        self.picture_work.shown_memory = Some(memory);
+        self.picture_work.was_released = false;
         self.dataset_facts = Some(facts);
         self.last_pick = None;
         self.render_dirty = true;
@@ -495,6 +601,7 @@ impl DesktopApp {
 mod tests {
     use super::*;
     use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
+    use isogaze_core::admission::SourceEstimate;
 
     fn field(name: &str) -> Option<(Association, String)> {
         Some((Association::Point, name.into()))
@@ -622,34 +729,157 @@ mod tests {
         assert!(!app.camera_is_not_fitted_yet() && app.camera.distance < 1000.0);
     }
 
-    #[test]
-    fn both_pictures_are_reserved_and_too_little_memory_keeps_the_old_one() {
-        let mut app = opened("f-cube.vtu");
-        wait_desktop_idle(&mut app, 20);
-        let old = app.render_snapshot.clone().unwrap();
-        let held = app.picture_work.shown_lease.as_ref().unwrap().amount();
-        assert_eq!(held.memory, old.memory());
-        let small = Arc::new(ProductBudgets::with_limits(Resources {
-            memory: 100,
-            ..Resources::default()
-        }));
+    fn sheet(cells: usize) -> Dataset {
+        crate::app::picture_timing::sheet_or_block(cells, true)
+    }
+
+    fn just_enough_for(dataset: &Dataset, spare: u64) -> Arc<ProductBudgets> {
+        let estimate = SourceEstimate::from_dataset(dataset);
+        Arc::new(ProductBudgets::with_limits(Resources {
+            memory: estimate.decode_memory(),
+            disk: 0,
+            shared: estimate.render_shared() + spare,
+        }))
+    }
+
+    fn show(app: &mut DesktopApp, dataset: Dataset, budgets: &Arc<ProductBudgets>) {
+        app.jobs = JobManager::with_budgets(16, Ok(Arc::clone(budgets)));
+        let admission = budgets
+            .admit_estimate(SourceEstimate::from_dataset(&dataset), 1, "the model")
+            .unwrap();
+        app.active_admission = Some(Arc::new(admission));
+        app.committed_outputs = None;
+        app.active_dataset = Some(Arc::new(dataset));
         app.rebuild_render_snapshot();
-        let order = {
-            app.wait_for_the_picture();
-            let gate = Arc::clone(&app.picture_work.gate);
-            let _closed = gate.lock().unwrap();
-            app.rebuild_render_snapshot();
-            app.rebuild_render_snapshot();
-            app.picture_work.waiting.take().unwrap()
+        app.wait_for_the_picture();
+    }
+
+    #[test]
+    fn a_change_releases_the_old_picture_when_both_do_not_fit() {
+        let mut app = opened("f-cube.vtu");
+        let dataset = sheet(300_000);
+        let budgets = just_enough_for(&dataset, 1 << 20);
+        show(&mut app, dataset, &budgets);
+        assert_eq!(app.picture_work.state(), None);
+        let first = Arc::downgrade(app.render_snapshot.as_ref().unwrap());
+        app.camera.distance = 7.0;
+        app.active_field = field("temperature");
+        app.order_picture(CameraFit {
+            if_first: true,
+            ..CameraFit::default()
+        });
+        app.wait_for_the_picture();
+        assert_eq!(app.picture_work.state(), None);
+        assert!(first.upgrade().is_none());
+        let shown = app.render_snapshot.as_ref().unwrap();
+        assert_eq!(shown.active_field, field("temperature"));
+        assert_eq!(app.camera.distance, 7.0);
+    }
+
+    #[test]
+    fn a_picture_beyond_all_memory_gives_a_plain_reason() {
+        let mut app = opened("f-cube.vtu");
+        app.jobs = JobManager::with_budgets(
+            16,
+            Ok(Arc::new(ProductBudgets::with_limits(Resources {
+                memory: 100,
+                disk: 0,
+                shared: 100,
+            }))),
+        );
+        app.active_admission = None;
+        app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
+        let Some(PictureState::Failed(reason)) = app.picture_work.state() else {
+            panic!("{:?}", app.picture_work.state());
         };
-        app.wait_for_the_picture();
-        let shown = app.render_snapshot.clone().unwrap();
-        app.picture_work.request(order, Ok(small));
-        app.wait_for_the_picture();
-        assert!(Arc::ptr_eq(&shown, app.render_snapshot.as_ref().unwrap()));
-        assert!(matches!(
-            app.picture_work.state(),
-            Some(PictureState::Failed(_))
-        ));
+        assert!(reason.contains("not enough free memory"), "{reason}");
+    }
+
+    fn write_sheet(path: &Path, dataset: &Dataset) {
+        use std::fmt::Write;
+        let mut text = format!(
+            r#"<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian"><UnstructuredGrid><Piece NumberOfPoints="{}" NumberOfCells="{}"><PointData>"#,
+            dataset.points.len(),
+            dataset.cells.types.len()
+        );
+        for field in dataset.fields.iter() {
+            write!(
+                text,
+                r#"<DataArray type="Float64" Name="{}" NumberOfComponents="1" format="ascii">"#,
+                field.name
+            )
+            .unwrap();
+            for index in 0..field.values.len() {
+                write!(text, "{:.4} ", field.values.value_f64(index).unwrap()).unwrap();
+            }
+            text.push_str("</DataArray>");
+        }
+        text.push_str(r#"</PointData><Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">"#);
+        for [x, y, z] in dataset.points.iter() {
+            write!(text, "{x:.5} {y:.5} {z:.5} ").unwrap();
+        }
+        text.push_str(r#"</DataArray></Points><Cells><DataArray type="Int64" Name="connectivity" format="ascii">"#);
+        for point in dataset.cells.connectivity.iter() {
+            write!(text, "{point} ").unwrap();
+        }
+        text.push_str(r#"</DataArray><DataArray type="Int64" Name="offsets" format="ascii">"#);
+        for offset in dataset.cells.offsets.iter() {
+            write!(text, "{offset} ").unwrap();
+        }
+        text.push_str(r#"</DataArray><DataArray type="UInt8" Name="types" format="ascii">"#);
+        for kind in dataset.cells.types.iter() {
+            write!(text, "{kind} ").unwrap();
+        }
+        text.push_str("</DataArray></Cells></Piece></UnstructuredGrid></VTKFile>");
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn a_large_file_that_opens_gets_its_picture_in_the_memory_of_a_small_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        for is_shell in [true, false] {
+            let path = folder.path().join("large.vtu");
+            let dataset = crate::app::picture_timing::sheet_or_block(150_000, is_shell);
+            write_sheet(&path, &dataset);
+            let sized = ProductBudgets::with_limits(Resources {
+                memory: u64::MAX,
+                disk: 0,
+                shared: u64::MAX,
+            })
+            .admit_vtu(&path)
+            .unwrap()
+            .reserved;
+            let host = isogaze_core::resources::HostMemorySnapshot {
+                total_bytes: 8 << 30,
+                available_bytes: (sized.memory.max(sized.shared) as f64 * 1.3 / 0.6) as u64
+                    + (256 << 20),
+                unified_memory: true,
+            };
+            let policy = isogaze_core::resources::MemoryPolicy::default();
+            let limits = policy.compute_budgets(&host, None);
+            let mut app = opened("f-cube.vtu");
+            app.jobs = JobManager::with_budgets(
+                16,
+                Ok(Arc::new(ProductBudgets::with_limits(Resources {
+                    memory: limits.host_budget_bytes,
+                    disk: 0,
+                    shared: limits.gpu_budget_bytes,
+                }))),
+            );
+            assert!(app.load_source(path, Duration::ZERO, None));
+            wait_desktop_idle(&mut app, 60);
+            assert_eq!(app.picture_work.state(), None, "{is_shell}");
+            let shown = app.render_snapshot.as_ref().unwrap();
+            assert_eq!(shown.dataset.cells.types.len(), dataset.cells.types.len());
+            app.active_field = field("temperature");
+            app.rebuild_render_snapshot();
+            app.wait_for_the_picture();
+            assert_eq!(app.picture_work.state(), None, "{is_shell}");
+            assert_eq!(
+                app.render_snapshot.as_ref().unwrap().active_field,
+                field("temperature")
+            );
+        }
     }
 }

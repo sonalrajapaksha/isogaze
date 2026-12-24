@@ -16,6 +16,7 @@ struct Traces {
     _lease: Lease,
 }
 
+#[derive(Clone)]
 pub(super) struct ShownFlow {
     traces: Arc<Traces>,
     generation: u64,

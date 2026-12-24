@@ -13,7 +13,7 @@ const MOST_TRIANGLES: usize = 400_000;
 const MOST_LINES: usize = 200_000;
 const FINEST_GRID: u32 = 512;
 const SKIN_PER_SIDE: u64 = 24;
-const SIMPLER_BYTES: u64 = 64 << 20;
+const SIMPLER_BYTES: u64 = 24 << 20;
 const NOT_PLACED: u32 = u32::MAX;
 
 #[derive(Default)]
@@ -265,6 +265,7 @@ impl RenderSnapshot {
 
     pub fn expected_bytes(dataset: &isogaze_core::Dataset) -> u64 {
         let mut flat_corners = 0_u64;
+        let mut flat_triangles = 0_u64;
         let mut solids = 0_u64;
         let mut curved_faces = 0;
         let mut has_curves = false;
@@ -277,6 +278,7 @@ impl RenderSnapshot {
                 curved_faces += 1;
             } else {
                 flat_corners += end - start;
+                flat_triangles += (end - start).saturating_sub(2);
             }
             start = end;
         }
@@ -286,12 +288,18 @@ impl RenderSnapshot {
             curved_faces += skin as usize;
         }
         let curved_corners = crate::curved::most_triangles(curved_faces) as u64;
-        let corners = flat_corners + 4 * skin + curved_corners;
-        let vertices = corners.min(points + curved_corners);
-        corners * (size_of::<RenderTri>() + size_of::<RenderEdge>()) as u64
+        let triangles = flat_triangles + 2 * skin + curved_corners;
+        let edges = flat_corners * 5 / 8 + 2 * skin + curved_corners / 4;
+        let vertices = (flat_corners + 4 * skin).min(points) + curved_corners;
+        let simpler = if triangles >= FEWEST_TRIANGLES as u64 {
+            SIMPLER_BYTES
+        } else {
+            0
+        };
+        triangles * size_of::<RenderTri>() as u64
+            + edges * size_of::<RenderEdge>() as u64
             + vertices * (size_of::<[f32; 3]>() + size_of::<RenderPoint>()) as u64
-            + points * size_of::<u32>() as u64
-            + SIMPLER_BYTES.min(corners * size_of::<RenderTri>() as u64)
+            + simpler
     }
 
     pub fn memory(&self) -> u64 {

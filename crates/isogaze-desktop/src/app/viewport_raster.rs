@@ -5,6 +5,8 @@ use crate::render::{
     hash_bytes, pick_primitive, render_view,
 };
 
+use std::sync::mpsc::TryRecvError;
+
 const MAX_PIXELS: usize = 4_000_000;
 const LEGACY_SIZE: [usize; 2] = [560, 400];
 const LARGE_SCENE: usize = 900_000;
@@ -89,6 +91,7 @@ impl GpuView {
 
 pub(super) struct ViewportRaster {
     pub(super) gpu: Option<GpuView>,
+    starting: Option<Receiver<Result<GpuView, GpuError>>>,
     pub(super) shown: Option<ViewTexture>,
     pub(super) software_reason: Option<String>,
     pub(super) drawn_pixels: usize,
@@ -107,6 +110,7 @@ impl Default for ViewportRaster {
     fn default() -> Self {
         Self {
             gpu: None,
+            starting: None,
             shown: None,
             software_reason: None,
             drawn_pixels: 0,
@@ -145,6 +149,46 @@ pub(super) fn cap_pixels([width, height]: [usize; 2]) -> [usize; 2] {
 }
 
 impl DesktopApp {
+    pub(super) fn start_graphics_card(
+        &mut self,
+        window: eframe::egui_wgpu::RenderState,
+        context: egui::Context,
+    ) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.viewport_raster.starting = Some(receiver);
+        self.picture_work.waits_for_the_card = true;
+        std::thread::spawn(move || {
+            let _ = sender.send(GpuView::new(&window));
+            context.request_repaint();
+        });
+    }
+
+    pub(super) fn receive_graphics_card(&mut self) {
+        let Some(starting) = &self.viewport_raster.starting else {
+            return;
+        };
+        let result = match starting.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                Err(GpuError::Device("the graphics card did not start".into()))
+            }
+            Ok(result) => result,
+        };
+        self.viewport_raster.starting = None;
+        self.picture_work.waits_for_the_card = false;
+        match result {
+            Ok(view) => self.use_graphics_card(view),
+            Err(error) => self.use_software(&error),
+        }
+        self.render_dirty = true;
+    }
+
+    pub(super) fn forget_loaded_pictures(&mut self) {
+        if let Some(gpu) = &mut self.viewport_raster.gpu {
+            gpu.renderer.forget_pictures();
+        }
+    }
+
     pub(super) fn use_graphics_card(&mut self, view: GpuView) {
         self.use_picture_loader(Some(view.renderer.loader()));
         self.viewport_raster.gpu = Some(view);

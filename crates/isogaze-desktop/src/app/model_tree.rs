@@ -855,6 +855,9 @@ impl DesktopTabViewer<'_> {
         let answers =
             self.key_answers_cache
                 .answers(ds, self.active_field.as_ref(), self.boundary_flow);
+        if self.key_answers_cache.is_pending() {
+            ui.ctx().request_repaint_after(Duration::from_millis(30));
+        }
         if answers.is_empty() {
             return;
         }

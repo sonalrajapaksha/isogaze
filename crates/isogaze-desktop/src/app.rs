@@ -385,10 +385,7 @@ impl DesktopApp {
 
         let mut app = Self::new_internal(config, hooks, wgpu_available, wgpu_adapter_summary, true);
         if let Some(window) = &cc.wgpu_render_state {
-            match viewport_raster::GpuView::new(window) {
-                Ok(view) => app.use_graphics_card(view),
-                Err(error) => app.viewport_raster.software_reason = Some(error.to_string()),
-            }
+            app.start_graphics_card(window.clone(), cc.egui_ctx.clone());
         }
         app
     }
@@ -2560,6 +2557,7 @@ impl eframe::App for DesktopApp {
         self.apply_theme(&ctx);
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
+        self.receive_graphics_card();
         self.poll_job_events();
         self.receive_picture();
         self.settle_volume();
@@ -3595,13 +3593,7 @@ mod tests {
         assert_eq!(app.multiblock_browser.leaf_count(), 0);
         assert!(app.multiblock_browser.snapshot().is_none());
         let held_by_source = app.active_admission.as_ref().unwrap().reserved;
-        assert_eq!(
-            budgets.held(),
-            isogaze_core::resources::Resources {
-                memory: held_by_source.memory + app.picture_work.held().memory,
-                ..held_by_source
-            }
-        );
+        assert_eq!(budgets.held(), held_by_source);
 
         app.open_path(vtm.clone(), Duration::ZERO);
         wait_desktop_idle(&mut app, 10);
@@ -3609,13 +3601,7 @@ mod tests {
         wait_desktop_idle(&mut app, 10);
         assert!(app.active_dataset.as_ref().unwrap().cells.types.len() > 1);
         let leaf_reserved = app.active_admission.as_ref().unwrap().reserved;
-        assert_eq!(
-            budgets.held(),
-            isogaze_core::resources::Resources {
-                memory: leaf_reserved.memory + app.picture_work.held().memory,
-                ..leaf_reserved
-            }
-        );
+        assert_eq!(budgets.held(), leaf_reserved);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

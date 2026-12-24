@@ -576,7 +576,7 @@ pub(super) fn chosen_layers(
     picture
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Picture {
     pub(super) shown: Option<Arc<Dataset>>,
     pub(super) cuts: GraphOutputs,

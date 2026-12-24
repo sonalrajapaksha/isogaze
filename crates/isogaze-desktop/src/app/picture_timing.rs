@@ -5,7 +5,7 @@ use isogaze_core::{CellBlock, Field, NumericBuffer};
 
 const WINDOW: egui::Vec2 = egui::vec2(1440.0, 900.0);
 
-fn sheet_or_block(cells: usize, is_shell: bool) -> Dataset {
+pub(super) fn sheet_or_block(cells: usize, is_shell: bool) -> Dataset {
     let side = if is_shell {
         (cells as f64).sqrt().round() as usize
     } else {

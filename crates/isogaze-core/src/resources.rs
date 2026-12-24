@@ -139,10 +139,10 @@ pub struct Lease {
 }
 
 impl Lease {
-    pub fn shrink(&mut self, memory: u64) {
-        let freed = self.amount.memory.saturating_sub(memory);
-        self.account.lock().unwrap().used.memory -= freed;
-        self.amount.memory -= freed;
+    pub fn shrink_shared(&mut self, shared: u64) {
+        let freed = self.amount.shared.saturating_sub(shared);
+        self.account.lock().unwrap().used.shared -= freed;
+        self.amount.shared -= freed;
     }
 
     pub fn amount(&self) -> Resources {
