@@ -27,3 +27,9 @@ The separate seeded bracket study uses 100 generated edits and reserves 33 befor
 ## Historical measurements
 
 The [initial 20-case measurements](geometry-baseline.md) describe the original linear checker before service integration.
+
+## Timing a failed batch
+
+Each result includes wall times in milliseconds for supervised read, accepted change application, size planning, first mesh and local retry. A null entry means the operation did not start. The measurements include a failed call's elapsed time. File staging, host checks and teardown also count towards wall time. Earlier schema reports without stage measurements cannot identify which kernel step used the budget.
+
+Use `--compare-wall-time 60` only when a second measurement is requested. The main run keeps the original 30-second deadline. After the primary batch completes, only timeouts get a separate 60-second diagnostic attempt. Other outcomes are reused. Both rates share the original denominator and retain every quality and deviation limit. The JSON comparison lists the repeated attempts and both deadlines. An input digest mismatch aborts comparison. A longer run never converts a primary timeout into a gate pass or changes the CLI exit status.
