@@ -2,6 +2,7 @@ use crate::{
     SolveError, SolveLimits, Solver,
     checkpoint_calculix::{self as ccx, StepResults},
     docker::Staging,
+    pressure_samples::{self, PressureSamples},
     publish_directory,
     stage_store::tree_sha256,
 };
@@ -19,6 +20,7 @@ use std::{
 
 const MANIFEST: &str = "checkpoint.json";
 const FIELDS: [&str; 4] = ["U", "p", "phi", "uniform/time"];
+const SAMPLES: &str = "postProcessing";
 const FOOTER: &[u8] =
     b"// ************************************************************************* //";
 
@@ -76,6 +78,7 @@ pub(crate) struct Checkpoint<'a> {
     platform: &'a str,
     solver: Solver,
     end: u32,
+    sampled: Vec<String>,
     resumed: Option<ContinuedRun>,
 }
 
@@ -122,6 +125,11 @@ impl<'a> Checkpoint<'a> {
             platform,
             solver,
             end,
+            sampled: if solver == Solver::OpenFoam {
+                pressure_samples::sampled(&configuration)
+            } else {
+                Vec::new()
+            },
             resumed: None,
         };
         if let Some(source) = options.resume {
@@ -160,6 +168,14 @@ impl<'a> Checkpoint<'a> {
         }
         fs::write(input.join("system/controlDict"), text)?;
         Ok(())
+    }
+
+    fn samples_at(&self, iteration: u32) -> &[String] {
+        if iteration < pressure_samples::first_iteration(self.end) {
+            &[]
+        } else {
+            &self.sampled
+        }
     }
 
     fn unit(&self) -> CheckpointUnit {
@@ -237,8 +253,16 @@ impl<'a> Checkpoint<'a> {
             Solver::Elmer => unreachable!("Elmer continuation was refused"),
             Solver::OpenFoam => {
                 let fields = source.join(iteration.to_string());
-                if manifest.fields.len() != FIELDS.len() || !fields.symlink_metadata()?.is_dir() {
+                if !fields.symlink_metadata()?.is_dir() {
                     return Err(invalid("the checkpoint field path must be a directory"));
+                }
+                let samples = self.samples_at(iteration);
+                if manifest.fields.contains_key(SAMPLES) == samples.is_empty()
+                    || manifest.fields.len() != FIELDS.len() + usize::from(!samples.is_empty())
+                {
+                    return Err(invalid(
+                        "the checkpoint does not hold the fields and pressure samples that this case needs. Save a new one",
+                    ));
                 }
                 let destination = work.join(iteration.to_string());
                 fs::create_dir(&destination)?;
@@ -248,6 +272,21 @@ impl<'a> Checkpoint<'a> {
                     if manifest.fields.get(field) != Some(&sha256_file(&to)?) {
                         return Err(invalid("a checkpoint field failed its integrity check"));
                     }
+                }
+                for name in samples {
+                    let file = pressure_samples::stored(name);
+                    let bytes = read_regular(&source.join(&file), remaining)?
+                        .ok_or_else(|| invalid("the checkpoint pressure samples are missing"))?;
+                    remaining -= bytes.len() as u64;
+                    fs::create_dir_all(work.join(&file).parent().unwrap())?;
+                    fs::write(work.join(file), bytes)?;
+                }
+                if !samples.is_empty()
+                    && manifest.fields.get(SAMPLES) != Some(&samples_sha256(work, samples)?)
+                {
+                    return Err(invalid(
+                        "the checkpoint pressure samples failed their integrity check",
+                    ));
                 }
             }
             Solver::Calculix => {
@@ -327,6 +366,20 @@ impl<'a> Checkpoint<'a> {
             {
                 continue;
             }
+            let first = pressure_samples::first_iteration(self.end);
+            let samples = self
+                .samples_at(iteration)
+                .iter()
+                .map(|name| {
+                    PressureSamples::read(work, name, disk_bytes)
+                        .ok()?
+                        .up_to(first, iteration)
+                        .map(|samples| (name, samples))
+                })
+                .collect::<Option<Vec<_>>>();
+            let Some(samples) = samples else {
+                continue;
+            };
             return publish_directory(target, |stage| {
                 let fields = stage.join(iteration.to_string());
                 fs::create_dir(&fields)?;
@@ -336,6 +389,15 @@ impl<'a> Checkpoint<'a> {
                     let path = fields.join(field);
                     copy_field(&from.join(field), &path, &mut remaining)?;
                     digests.insert(field.into(), sha256_file(&path)?);
+                }
+                for (name, samples) in &samples {
+                    remaining = remaining
+                        .checked_sub(samples.save(&stage.join(pressure_samples::stored(name)))?)
+                        .ok_or_else(|| SolveError::Budget("checkpoint bytes".into()))?;
+                }
+                if !samples.is_empty() {
+                    let digest = samples_sha256(stage, self.samples_at(iteration))?;
+                    digests.insert(SAMPLES.into(), digest);
                 }
                 self.write_manifest(stage, digests, iteration, wall_ms, remaining)
             });
@@ -371,6 +433,17 @@ impl<'a> Checkpoint<'a> {
         isogaze_core::sidecar::write_atomic(&stage.join(MANIFEST), &bytes)?;
         Ok(())
     }
+}
+
+fn samples_sha256(folder: &Path, names: &[String]) -> Result<String, SolveError> {
+    let files = names
+        .iter()
+        .map(|name| {
+            let digest = sha256_file(folder.join(pressure_samples::stored(name)))?;
+            Ok(format!("{name} {digest}\n"))
+        })
+        .collect::<Result<String, SolveError>>()?;
+    Ok(sha256_bytes(files.as_bytes()))
 }
 
 fn read_control_dict(input: &Path) -> Result<String, SolveError> {

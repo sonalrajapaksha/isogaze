@@ -213,7 +213,7 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
         for (operation, field) in [("areaAverage", "p"), ("sum", "phi")] {
             let pressure_tracking = format!(
                 "timeStep; writeInterval 1; timeStart {}",
-                iterations - iterations / 4
+                crate::pressure_samples::first_iteration(iterations)
             );
             let write_control = if field == "p" {
                 pressure_tracking.as_str()

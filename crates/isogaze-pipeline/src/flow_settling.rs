@@ -1,6 +1,8 @@
-use crate::{GeneralCase, SolveError, general::Quantity};
+use crate::{
+    DISK_BYTES, GeneralCase, SolveError, general::Quantity, pressure_samples::PressureSamples,
+};
 use isogaze_verify::{CheckOutcome, Evidence, ReportCheck, ReportError, Verdict};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 pub(crate) fn samples(iterations: u32) -> Vec<u32> {
     (0..4)
@@ -31,20 +33,7 @@ pub(crate) fn pressure_history(
             continue;
         };
         let values = |name: &str| -> Result<BTreeMap<u32, f64>, SolveError> {
-            let directory = work.join("postProcessing").join(format!("{name}_p"));
-            let file = fs::read_dir(directory)?.next().ok_or_else(|| {
-                SolveError::Failed(format!("missing pressure samples for {name}"))
-            })??;
-            let contents = fs::read_to_string(file.path().join("surfaceFieldValue.dat"))?;
-            Ok(contents
-                .lines()
-                .filter_map(|line| {
-                    let mut fields = line.split_whitespace();
-                    let time = fields.next()?.parse::<u32>().ok()?;
-                    let value = fields.next()?.parse::<f64>().ok()?;
-                    Some((time, value))
-                })
-                .collect())
+            Ok(PressureSamples::read(work, &format!("{name}_p"), DISK_BYTES)?.values())
         };
         let inlet = values(from.as_str())?;
         let outlet = values(to.as_str())?;

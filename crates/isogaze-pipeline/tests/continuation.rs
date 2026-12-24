@@ -1,11 +1,12 @@
 use isogaze_core::graph::CancellationToken;
 use isogaze_pipeline::{
-    AnalysisEvidence, CaseDocument, Continuation, Docker, Evidence, GeneralEvidence, PreparedCase,
-    Progress, Solution, SolveError, SolveGrant, Solver, WallTime,
+    AdmittedCase, AnalysisEvidence, CaseDocument, Continuation, Docker, Evidence, GeneralEvidence,
+    PreparedCase, Progress, Solution, SolveError, SolveGrant, Solver, WallTime,
 };
 use serde_json::json;
 use std::{
     num::{NonZeroU32, NonZeroU64},
+    path::Path,
     time::Instant,
 };
 
@@ -226,28 +227,14 @@ fn calculix_continues_with_the_results_of_the_earlier_steps() {
     let limits = SolveGrant::default().limits(WallTime::DEFAULT);
     let first = root.path().join("first-checkpoint");
     let second = root.path().join("second-checkpoint");
-    let interrupt_in_step = |interrupted_step, continuation: Continuation| {
-        let interrupted = CancellationToken::default();
-        let trigger = interrupted.clone();
-        let result = docker.solve_continuing(
-            &stage,
+    let interrupt_in_step = |interrupted_step, continuation| {
+        interrupt(
+            &docker,
             &case,
             root.path(),
-            limits,
-            &interrupted,
             continuation,
-            |event| {
-                if matches!(event, Progress::Step { step } if step >= interrupted_step) {
-                    trigger.cancel();
-                }
-            },
+            |event| matches!(event, Progress::Step { step } if *step >= interrupted_step),
         );
-        assert!(
-            matches!(&result, Err(SolveError::Interrupted { cause, .. }) if matches!(**cause, SolveError::Cancelled)),
-            "{result:?}"
-        );
-        let saved = continuation.save.unwrap().join("checkpoint.json");
-        assert!(saved.is_file(), "{result:?}");
     };
     interrupt_in_step(
         2,
@@ -323,4 +310,159 @@ fn calculix_continues_with_the_results_of_the_earlier_steps() {
             .collect::<Vec<_>>()
     };
     assert_eq!(verdict(whole), verdict(resumed));
+}
+
+fn interrupt(
+    docker: &Docker,
+    case: &AdmittedCase,
+    staging: &Path,
+    continuation: Continuation,
+    is_reached: impl Fn(&Progress) -> bool + Sync,
+) {
+    let interrupted = CancellationToken::default();
+    let trigger = interrupted.clone();
+    let result = docker.solve_continuing(
+        &case.case().stage().unwrap(),
+        case,
+        staging,
+        SolveGrant::default().limits(WallTime::DEFAULT),
+        &interrupted,
+        continuation,
+        |event| {
+            if is_reached(&event) {
+                trigger.cancel();
+            }
+        },
+    );
+    assert!(
+        matches!(&result, Err(SolveError::Interrupted { cause, .. }) if matches!(**cause, SolveError::Cancelled)),
+        "{result:?}"
+    );
+    let saved = continuation.save.unwrap().join("checkpoint.json");
+    assert!(saved.is_file(), "{result:?}");
+}
+
+fn water_in_an_annulus() -> CaseDocument {
+    let case = json!({
+        "version": 3, "intent": "Find the pressure loss of water in an annulus.",
+        "materials": [{"name": "water", "density_kg_m3": 998.0,
+            "fluid": {"kinematic_viscosity_m2_s": 1e-6}}],
+        "bodies": [{"name": "fluid", "regions": ["fluid"], "material": "water"}],
+        "steps": [{"name": "flow", "analysis": "steady_flow", "conditions": [
+            {"region": "inlet", "condition": "velocity_inlet",
+             "mean_velocity_m_s": 0.01, "profile": "uniform"},
+            {"region": "outlet", "condition": "pressure_outlet", "gauge_pressure_pa": 0.0},
+            {"region": "inner", "condition": "no_slip_wall"},
+            {"region": "outer", "condition": "no_slip_wall"}
+        ]}],
+        "outputs": [{"name": "loss", "quantity": "pressure_drop",
+            "from": "inlet", "to": "outlet", "relative_accuracy": 0.02}],
+        "engine": {"open_foam": {"iterations": 800, "non_orthogonal_correctors": 0,
+            "pressure_relaxation": 0.3, "velocity_relaxation": 0.7}}
+    });
+    CaseDocument::parse(case.to_string().as_bytes()).unwrap()
+}
+
+#[test]
+fn a_late_continued_flow_keeps_the_samples_of_its_last_quarter() {
+    let token = CancellationToken::default();
+    let docker = match Docker::local().and_then(|docker| {
+        docker.discover(Solver::OpenFoam, &token)?;
+        Ok(docker)
+    }) {
+        Ok(docker) => docker,
+        Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
+            isogaze_test_support::skip(format!("OpenFOAM samples: {error}"));
+            return;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mesh = root.path().join("mesh.json");
+    let annulus = json!({"version": 1, "annulus": {
+        "inner_radius_m": 0.01, "outer_radius_m": 0.025, "length_m": 0.1, "divisions": [12, 32, 10]
+    }});
+    std::fs::write(&mesh, annulus.to_string()).unwrap();
+    let case = PreparedCase::new(water_in_an_annulus(), Some(&mesh), &token)
+        .unwrap()
+        .admit()
+        .unwrap();
+    let limits = SolveGrant::default().limits(WallTime::DEFAULT);
+    let first = root.path().join("first-checkpoint");
+    let second = root.path().join("second-checkpoint");
+    for (reached, continuation) in [
+        (
+            650,
+            Continuation {
+                save: Some(&first),
+                resume: None,
+            },
+        ),
+        (
+            730,
+            Continuation {
+                save: Some(&second),
+                resume: Some(&first),
+            },
+        ),
+    ] {
+        interrupt(
+            &docker,
+            &case,
+            root.path(),
+            continuation,
+            |event| matches!(event, Progress::Iteration { iteration } if *iteration >= reached),
+        );
+    }
+    let stage = case.case().stage().unwrap();
+    let solve = |continuation| {
+        docker
+            .solve_continuing(
+                &stage,
+                &case,
+                root.path(),
+                limits,
+                &token,
+                continuation,
+                |_| {},
+            )
+            .unwrap()
+    };
+    let resumed = solve(Continuation {
+        save: None,
+        resume: Some(&second),
+    });
+    let whole = solve(Continuation::default());
+    assert!(
+        resumed
+            .provenance
+            .continuation
+            .as_ref()
+            .unwrap()
+            .from
+            .completed
+            > 700
+    );
+    let history = |solution: &Solution| match &solution.evidence {
+        Evidence::General(GeneralEvidence {
+            details: AnalysisEvidence::Flow { output_history, .. },
+            ..
+        }) => output_history["loss"].clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(history(&whole).len(), 5);
+    assert_eq!(history(&resumed).len(), 5);
+    for (expected, observed) in history(&whole).into_iter().zip(history(&resumed)) {
+        assert_close(expected, observed);
+    }
+    let settled = |solution: Solution| {
+        let report = solution.verify(&case).unwrap().verification_report;
+        let check = report
+            .checks
+            .iter()
+            .find(|check| check.id == "flow.output-settled");
+        check.unwrap().outcome.verdict
+    };
+    assert_eq!(settled(whole), isogaze_verify::Verdict::Pass);
+    assert_eq!(settled(resumed), isogaze_verify::Verdict::Pass);
 }
