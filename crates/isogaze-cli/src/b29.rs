@@ -36,11 +36,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
                 out = Some(PathBuf::from(value));
             }
             [flag, value] if flag == "--wall-time" => {
-                limits.wall_time_limit_secs = value
-                    .parse()
-                    .ok()
-                    .filter(|&secs| secs > 0)
-                    .ok_or_else(|| CliError::invalid("--wall-time needs a positive whole number"))?;
+                limits.wall_time_limit_secs =
+                    value.parse().ok().filter(|&secs| secs > 0).ok_or_else(|| {
+                        CliError::invalid("--wall-time needs a positive whole number")
+                    })?;
             }
             [flag, value] if flag == "--offset" => {
                 run_options.offset = value

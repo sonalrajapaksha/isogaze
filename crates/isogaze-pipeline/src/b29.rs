@@ -544,7 +544,10 @@ impl Docker {
                 compute_wall_ms,
                 peak_memory_bytes,
                 B29FailureCause::ContainerError,
-                format!("worker exited {} without writing result.json", run.exit_code),
+                format!(
+                    "worker exited {} without writing result.json",
+                    run.exit_code
+                ),
             ));
         }
 
@@ -566,10 +569,10 @@ impl Docker {
         };
 
         if !output.ok {
-            let cause = output
-                .cause
-                .as_deref()
-                .map_or(B29FailureCause::ContainerError, B29FailureCause::from_worker_tag);
+            let cause = output.cause.as_deref().map_or(
+                B29FailureCause::ContainerError,
+                B29FailureCause::from_worker_tag,
+            );
             let reason = output
                 .reason
                 .unwrap_or_else(|| "checker reported failure".into());

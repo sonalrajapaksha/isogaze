@@ -21,7 +21,8 @@ const SIZE: [f64; 3] = [0.04, 0.02, 0.01];
 
 fn block_json() -> (Value, Value) {
     let [x, y, z] = SIZE;
-    let faces: [(&str, [f64; 3], [[f64; 3]; 4]); 6] = [
+    type Side = (&'static str, [f64; 3], [[f64; 3]; 4]);
+    let faces: [Side; 6] = [
         (
             "face-1",
             [0., 0., 1.],
