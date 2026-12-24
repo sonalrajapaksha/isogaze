@@ -10,6 +10,7 @@ UNSUPPORTED_VERSION = 78
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
 RELATIVE_MASS = 1e-6
+RELATIVE_FACE_AREA = 1e-4
 LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
 CURVATURE_ALLOWANCE = 0.99
 CURVATURE_SAMPLES = 17
@@ -35,6 +36,29 @@ def inside(selection, bounds, tolerance):
     return False
 
 
+def faces_at(region, entities, tolerance):
+    measured = {
+        tag: (gmsh.model.occ.getMass(2, tag), gmsh.model.occ.getCenterOfMass(2, tag))
+        for tag in entities
+    }
+    found = []
+    selection = region["select"]
+    for face in selection.get("faces", [selection]):
+        matches = [
+            tag
+            for tag, (area, centre) in measured.items()
+            if abs(area - face["area_m2"]) <= RELATIVE_FACE_AREA * face["area_m2"]
+            and math.dist(centre, face["centre_m"]) <= tolerance
+        ]
+        if len(matches) != 1:
+            stop(
+                INVALID_REQUEST,
+                f"a face of region {region['name']} fits {len(matches)} surfaces of the geometry",
+            )
+        found.extend(matches)
+    return found
+
+
 def assign(dimension, kind, entities, names, requested, tolerance):
     owners = {}
     regions = {name: [] for name in names}
@@ -57,19 +81,12 @@ def assign(dimension, kind, entities, names, requested, tolerance):
                     f"region {name} includes {kind} {tag}, which does not bound one volume",
                 )
             claim(name, int(tag))
-    records = {}
     for region in requested:
         if region["select"]["by"] == "remaining":
             continue
-        if region["select"]["by"] == "cad_face":
-            if not records:
-                records = {tag: record(2, tag) for tag in entities}
-            selection = region["select"]
-            target = (selection["area_m2"], selection["centre_m"])
-            matches = [tag for tag, info in records.items() if same_shape(target, info, tolerance)]
-            if len(matches) != 1:
-                stop(INVALID_REQUEST, f"CAD face {region['name']} matches {len(matches)} surfaces by area and centre")
-            claim(region["name"], matches[0])
+        if region["select"]["by"] in ("faces", "cad_face"):
+            for tag in faces_at(region, entities, tolerance):
+                claim(region["name"], tag)
             continue
         for tag in entities:
             bounds = gmsh.model.getBoundingBox(dimension, tag)

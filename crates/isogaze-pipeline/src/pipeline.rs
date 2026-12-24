@@ -1,9 +1,9 @@
 mod accuracy;
 
 use crate::{
-    AdmittedCase, CaseDocument, Docker, EngineDigest, GMSH_IMAGE, MeshJob, MeshProgress,
-    PreparedCase, Progress, Solution, SolveError, SolveGrant, SolveLimits, SolveResult, Solver,
-    WallTime,
+    AdmittedCase, BoundarySelector, CaseDocument, Docker, EngineDigest, GMSH_IMAGE, MeshJob,
+    MeshProgress, PreparedCase, Progress, RegionInputs, Solution, SolveError, SolveGrant,
+    SolveLimits, SolveResult, Solver, WallTime,
     case::read_document,
     docker::{native_platform, platform},
     engine_store::StoredEngine,
@@ -44,6 +44,8 @@ pub struct PipelineDocument {
     pub mesh: PathBuf,
     pub case: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regions: Option<RegionInputs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_sha256: Option<EngineDigest>,
     #[serde(default)]
     pub wall_time_s: WallTime,
@@ -61,6 +63,7 @@ pub struct Pipeline {
     trial_size_m: Option<f64>,
     accuracy_geometry: Option<crate::GeometryDocument>,
     mesh_request: PathBuf,
+    regions: Option<(RegionInputs, PathBuf)>,
     case: CaseDocument,
     case_sha256: String,
     engine_sha256: Option<EngineDigest>,
@@ -161,6 +164,10 @@ impl Pipeline {
                 .transpose()?,
             trial_size_m: None,
             mesh_request: resolve(&document.mesh, directory)?,
+            regions: document
+                .regions
+                .clone()
+                .map(|regions| (regions, directory.to_path_buf())),
             case,
             case_sha256: sha256_bytes(&case_bytes),
             engine_sha256: document.engine_sha256.clone(),
@@ -368,7 +375,7 @@ impl Pipeline {
         &self,
         source: MeshJob,
     ) -> Result<(crate::MeshRequest, PathBuf, Vec<u8>), SolveError> {
-        let request = source.request().clone();
+        let mut request = source.request().clone();
         let original = self
             .mesh_request
             .parent()
@@ -376,7 +383,31 @@ impl Pipeline {
             .join(&request.geometry);
         let name = PathBuf::from(request.geometry.file_name().unwrap_or_default());
         let content = fs::read(original)?;
+        self.find_regions(&mut request, &content)?;
         Ok((request, name, content))
+    }
+
+    fn find_regions(
+        &self,
+        request: &mut crate::MeshRequest,
+        geometry: &[u8],
+    ) -> Result<(), SolveError> {
+        let Some((inputs, directory)) = &self.regions else {
+            return Ok(());
+        };
+        let mut found = inputs.resolve(directory, &sha256_bytes(geometry))?;
+        for boundary in &mut request.boundaries {
+            if boundary.select == (BoundarySelector::Region {}) {
+                let faces = found.faces.remove(&boundary.name).ok_or_else(|| {
+                    SolveError::InvalidMesh(format!(
+                        "{} is not a recorded region of this project",
+                        boundary.name
+                    ))
+                })?;
+                boundary.select = BoundarySelector::Faces { faces };
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn prepare(
