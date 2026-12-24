@@ -62,6 +62,8 @@ pub struct Worst {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MeshCheck {
     pub reached: bool,
+    pub target: f64,
+    pub largest_requirement_change: Option<f64>,
     pub displacement_change: Option<f64>,
     pub stress_change: Option<f64>,
     pub reason: String,
@@ -283,7 +285,7 @@ impl Analysis<'_> {
         };
         let document = &self.built.geometry.document;
         let mut study = StaticStudy::new(target, MOST_CELLS as u64, MOST_SOLVES)?;
-        let mut previous = None;
+        let mut previous: Option<(f64, Vec<Judged>, usize)> = None;
         loop {
             let decision = study.observe(
                 &solved.result,
@@ -292,17 +294,40 @@ impl Analysis<'_> {
                 Some(document),
             )?;
             let stress = solved.worst.von_mises_pa;
+            let change = previous.as_ref().map(|(_, earlier, cells)| {
+                if *cells == solved.cells
+                    || earlier.len() != solved.judged.len()
+                    || solved.judged.is_empty()
+                {
+                    return f64::MAX;
+                }
+                solved
+                    .judged
+                    .iter()
+                    .zip(earlier)
+                    .map(|(now, old)| super::mesh_check::relative_change(now.value, old.value))
+                    .fold(0_f64, f64::max)
+            });
+            let reached = decision.reached && change.is_some_and(|value| value <= target);
             let check = MeshCheck {
-                reached: decision.reached,
+                reached,
+                target,
+                largest_requirement_change: change,
                 displacement_change: decision.relative_error,
-                stress_change: previous.map(|previous: f64| (stress - previous).abs() / stress),
-                reason: decision.reason,
+                stress_change: previous
+                    .as_ref()
+                    .map(|(old, _, _)| super::mesh_check::relative_change(stress, *old)),
+                reason: if decision.reached && !reached {
+                    "The displacement agreed, but the judged results did not agree on two distinct meshes.".into()
+                } else {
+                    decision.reason
+                },
             };
             solved.mesh_check = Some(check.clone());
             let Some(next) = decision.next_size_m else {
                 return Ok(solved);
             };
-            previous = Some(stress);
+            previous = Some((stress, solved.judged.clone(), solved.cells));
             let limits = SolveLimits {
                 wall_time: self.limits.wall_time.saturating_sub(started.elapsed()),
                 ..self.limits

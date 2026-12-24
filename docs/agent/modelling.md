@@ -45,9 +45,31 @@ A negative margin means that the requirement is not met. `meets_requirements` is
 - The shape was solved. The mass of an unsolved shape is judged, but the shape is not ready.
 - Every margin is at least 0, and every check of the result passed.
 - The highest stress is not on or beside a sharp corner.
-- If the change asked for an `accuracy`, the solves reached it.
+- A mesh study reports why it stopped in `mesh.check`. If it missed the requested accuracy, `not_ready` explains why. You can still compare that solved mesh with another iteration.
 
-If one of the last three or the solve is missing, `not_ready` says why. The result of the coarser mesh stays in the record, so that you can look at it.
+## How a proposal checks the mesh
+
+`part_edit` with `solve: true` uses `accuracy: 0.05` if you omit it or send null. A smaller positive number requests tighter agreement. A larger number is refused. Each automatic study checks displacement and every judged result, including stress outside the support zone. Read `mesh.check.largest_requirement_change` to see the largest relative change.
+
+`part_finish` checks the recorded evidence. There are two ways to qualify.
+
+- The automatic study reached the requested accuracy on distinct meshes.
+- Two solved iterations of the same part have different cell counts, pass the solver and design checks, and agree on every requirement. Keep the source, parameters, features, sketch and regions identical. The draft locks the load case. Each requirement must have the same identity, quantity, unit and limits. Divide the absolute difference by the magnitude of the value on the mesh with more cells. Two zeros agree. A nonzero value compared with a reference of zero fails. The selected iteration sets the tolerance, 5% by default.
+
+If an automatic step runs out of memory, try another `mesh_size_mm` or `edges_per_turn` on that shape. A finer mesh that violates a requirement still blocks a coarser passing one. Agreement measures sensitivity to the mesh. It cannot discover a missing load.
+
+## Engineer decision
+
+Only an engineer at an interactive terminal can lift or restore the project check. The terminal shows the project, action, name and reason, then asks the engineer to type a confirmation code.
+
+```sh
+isogaze part mesh-check project.json waive --engineer "A. Engineer" --reason "Separate bench test of the actual assembly"
+isogaze part mesh-check project.json require --engineer "A. Engineer" --reason "Return to normal review"
+```
+
+Keep `project.json.mesh-review.json` beside the project. A missing decision requires a check. An unreadable decision blocks the change. When the decision changes, the next edit or finish stops the draft. Start another draft. `part_read` reports the decision and the default accuracy. Agent tools cannot change the decision.
+
+With a waiver, a solve can use one mesh. The proposal names the waiver, engineer, date and reason on its first line. The load case, quality limits, safety factors, requirements and approval still apply.
 
 The same functions work from the command line with JSON files: `isogaze part start`, `edit`, `read`, `look` and `finish`.
 

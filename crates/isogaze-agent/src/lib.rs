@@ -270,12 +270,12 @@ fn about(name: &str) -> &'static str {
             "Start a draft of a CAD part from a request in words. Answers with the requirements, the load case and a guide to the modelling tools"
         }
         "part_edit" => {
-            "Build a change of the part in a draft, and solve it when solve is true. Answers with a job. Read job_status for the measures, the margins and the reason for the worst place"
+            "Build a draft change. A solve checks mesh accuracy at 5% by default. Read job_status for all judged values, their margins and the mesh comparison."
         }
         "part_look" => "Show a picture of the part, or of its stress, from the sides you choose",
         "part_read" => "Read the draft: the current source, every iteration and the budget left",
         "part_finish" => {
-            "Make one proposal for the engineer from an iteration that meets every requirement"
+            "Propose an iteration that meets every requirement and has a checked mesh effect or a recorded engineer waiver."
         }
         _ => "",
     }

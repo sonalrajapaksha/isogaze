@@ -152,6 +152,8 @@ fn state(draft: &Draft) -> Value {
         "request": draft.record.request,
         "state": draft.record.state,
         "proposal_id": draft.record.proposal_id,
+        "default_accuracy": isogaze_pipeline::draft::DEFAULT_ACCURACY,
+        "mesh_decision": start.and_then(|s| s.mesh_decision.as_ref()),
         "requirements": start.map(|start| &start.requirements),
         "setup": start.and_then(|start| start.setup.as_ref()),
         "part": draft

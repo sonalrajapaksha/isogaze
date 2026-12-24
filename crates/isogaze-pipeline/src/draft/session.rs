@@ -59,6 +59,8 @@ impl Default for DraftBudget {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Start {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_decision: Option<super::MeshDecision>,
     pub from_design: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_case: Option<Value>,
@@ -269,6 +271,7 @@ impl Draft {
             None => {
                 let design = design_of(project)?;
                 Start {
+                    mesh_decision: super::MeshDecision::read(project)?,
                     from_design: design.has_shape,
                     setup: design.setup(),
                     project_case: design.case,
@@ -324,6 +327,15 @@ impl Draft {
     pub(super) fn require_running(&mut self) -> Result<(), SolveError> {
         if self.lock.is_none() {
             return Err(refused("This draft was opened only to read it."));
+        }
+        if let Some(start) = &self.record.start
+            && start.mesh_decision != super::MeshDecision::read(&self.project)?
+        {
+            self.record.state = DraftState::Stopped;
+            self.save()?;
+            return Err(refused(
+                "The project mesh decision changed after this draft started. Start a new draft.",
+            ));
         }
         if self.record.state == DraftState::Running && self.stop_requested() {
             self.record.state = DraftState::Stopped;
@@ -386,6 +398,7 @@ impl Draft {
         self.require_running()?;
         self.accept_added_requirements()?;
         let start = self.started()?.clone();
+        let accuracy = start.accuracy(change)?;
         let part = change.apply(&self.iterations, &start.part)?;
         if self.iterations.len() >= start.budget.iterations {
             return Err(refused(format!(
@@ -451,8 +464,7 @@ impl Draft {
             Err(error) => return Err(error),
         };
         if change.solve {
-            result["asked"] =
-                json!({"mesh_size_mm": change.mesh_size_mm, "accuracy": change.accuracy});
+            result["asked"] = json!({"mesh_size_mm": change.mesh_size_mm, "accuracy": accuracy, "edges_per_turn":change.edges_per_turn});
         }
         let index = self.iterations.len();
         if read_all(&self.directory)?.len() != index {
@@ -612,7 +624,7 @@ fn make(
         limits,
         token,
     }
-    .run(change.mesh_size_mm, change.accuracy)?;
+    .run(change.mesh_size_mm, start.accuracy(change)?)?;
     for (name, text) in &solved.files {
         fs::write(work.join(name), text)?;
     }
@@ -638,7 +650,13 @@ fn make(
 
 fn describe(result: &mut Value, judged: &[Judged], start: &Start) {
     result["requirements"] = json!(judged);
-    let obstacle = obstacle(result);
+    let check = &result["mesh"]["check"];
+    let obstacle = obstacle(result).or_else(|| {
+        (!check.is_null() && check["reached"]!=true && start.waiver().is_none()).then(||format!(
+            "The requested accuracy was not reached. {} Compare this result with another mesh of the same part.",
+            check["reason"].as_str().unwrap_or_default()
+        ))
+    });
     result["meets_requirements"] = json!(
         obstacle.is_none()
             && !judged.is_empty()

@@ -73,25 +73,38 @@ pub(super) fn obstacle(result: &Value) -> Option<String> {
     if !result["worst"]["sharp_corner"].is_null() {
         return Some("The highest stress is on or beside a sharp inner corner.".into());
     }
-    let check = &result["mesh"]["check"];
-    (!check.is_null() && check["reached"] != true).then(|| {
-        format!(
-            "The accuracy that this iteration asked for was not reached. {}",
-            check["reason"].as_str().unwrap_or_default()
-        )
-    })
+    None
 }
 
-fn contradiction(iterations: &[Iteration], index: usize) -> Option<String> {
+pub(super) fn passes(result: &Value) -> bool {
+    if obstacle(result).is_some() {
+        return false;
+    }
+    if result["meets_requirements"] == true {
+        return true;
+    }
+    result["mesh"]["check"]["reached"] == false
+        && result["requirements"].as_array().is_some_and(|items| {
+            !items.is_empty()
+                && items
+                    .iter()
+                    .all(|item| item["margin"].as_f64().is_some_and(|margin| margin >= 0.))
+        })
+}
+
+fn contradiction(
+    iterations: &[Iteration],
+    index: usize,
+    has_checked_accuracy: bool,
+) -> Option<String> {
     let chosen = &iterations[index];
     let mesh = &chosen.result["mesh"];
-    let has_checked_accuracy = mesh["check"]["reached"] == true;
     iterations.iter().enumerate().find_map(|(other, iteration)| {
         let result = &iteration.result;
         if other == index
             || iteration.solve_ms == 0
             || iteration.part != chosen.part
-            || result["meets_requirements"] == true
+            || passes(result)
         {
             return None;
         }
@@ -165,12 +178,13 @@ impl Draft {
                 "Iteration {index} does not meet every requirement of the project with a solved result, so it cannot become a proposal. {why}"
             )));
         }
-        if let Some(why) = contradiction(&self.iterations, index) {
+        let comparison = super::mesh_check::proof(&self.iterations, index);
+        if let Some(why) = contradiction(&self.iterations, index, comparison.is_ok()) {
             return Err(refused(format!(
                 "Iteration {index} cannot become a proposal. {why}"
             )));
         }
-        if iteration.result["meets_requirements"] != Value::Bool(true)
+        if !passes(&iteration.result)
             || iteration.result["requirements"].as_array().map(Vec::len)
                 != Some(start.requirements.len())
         {
@@ -178,6 +192,13 @@ impl Draft {
                 "Iteration {index} does not meet every requirement of the project with a solved result, so it cannot become a proposal."
             )));
         }
+        let evidence = match start.waiver() {
+            Some(review) => format!(
+                "MESH CHECK WAIVED by {} on {}. {}",
+                review.engineer, review.recorded_at, review.reason
+            ),
+            None => comparison.map_err(refused)?,
+        };
         let rationale = rationale.trim();
         if rationale.is_empty() || rationale.chars().count() > RATIONALE_CHARACTERS {
             return Err(refused(format!(
@@ -199,10 +220,21 @@ impl Draft {
             .into_iter()
             .find(|proposal| proposal.rationale.starts_with(&format!("Draft {name}, ")));
         let proposal = match earlier {
-            Some(proposal) => proposal,
+            Some(proposal)
+                if proposal
+                    .rationale
+                    .starts_with(&format!("{title} {evidence}\n")) =>
+            {
+                proposal
+            }
+            Some(_) => {
+                return Err(refused(
+                    "An existing proposal for this draft has a different iteration or mesh review. Start a new draft.",
+                ));
+            }
             None => {
                 let text = format!(
-                    "{title} {rationale}\n\n{}",
+                    "{title} {evidence}\n{rationale}\n\n{}",
                     summary(&self.record.request, &iteration.result, &start.requirements)
                 );
                 let files = self.directory.join(index.to_string());
@@ -293,17 +325,14 @@ fn summary(request: &str, result: &Value, requirements: &[NamedRequirement]) -> 
     }
     let check = &result["mesh"]["check"];
     let percent = |key: &str| check[key].as_f64().map(|change| 100. * change);
-    match (percent("displacement_change"), percent("stress_change")) {
-        (Some(displacement), Some(stress)) => {
-            let _ = writeln!(
-                text,
-                "The last finer mesh changed the largest displacement by {displacement:.1}% and the judged stress by {stress:.1}%. {}",
-                check["reason"].as_str().unwrap_or_default()
-            );
-        }
-        _ => text.push_str(
-            "No accuracy was asked for, so the effect of the mesh size was not checked.\n",
-        ),
+    if let (Some(displacement), Some(stress)) =
+        (percent("displacement_change"), percent("stress_change"))
+    {
+        let _ = writeln!(
+            text,
+            "The last finer mesh changed the largest displacement by {displacement:.1}% and the judged stress by {stress:.1}%. {}",
+            check["reason"].as_str().unwrap_or_default()
+        );
     }
     if let Some(why) = result["worst"]["why"].as_str() {
         text.push_str(why);

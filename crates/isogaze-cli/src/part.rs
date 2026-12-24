@@ -23,6 +23,41 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let token = CancellationToken::default();
     let shown = match args[..] {
+        [
+            "mesh-check",
+            project,
+            decision @ ("waive" | "require"),
+            "--engineer",
+            engineer,
+            "--reason",
+            reason,
+        ] => {
+            if !crate::pipeline::at_terminal() {
+                return Err(CliError::invalid(
+                    "A project mesh decision needs an engineer at an interactive terminal.",
+                ));
+            }
+            let path = found(project)?;
+            let shown = format!(
+                "Project: {}\nMesh check before proposing a part: {decision}\nEngineer: {engineer:?}\nReason: {reason:?}\nThis stops existing drafts when they next edit or finish.\n",
+                path.display()
+            );
+            if !crate::pipeline::confirm(
+                &shown,
+                &isogaze_core::project::sha256_bytes(shown.as_bytes()),
+            )? {
+                return Err(CliError::invalid("The mesh decision was not confirmed."));
+            }
+            json!(
+                isogaze_pipeline::draft::MeshDecision::record(
+                    &path,
+                    decision == "waive",
+                    engineer,
+                    reason
+                )
+                .map_err(CliError::from_case)?
+            )
+        }
         ["new", project, "--name", name] => {
             create_project(Path::new(project), name, &scope()).map_err(CliError::from_case)?;
             json!({"project": project})

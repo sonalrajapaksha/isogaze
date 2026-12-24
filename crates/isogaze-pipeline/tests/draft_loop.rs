@@ -104,6 +104,13 @@ fn a_scripted_loop_takes_a_failing_bracket_to_one_proposal() {
         iterations: 5,
         solve_ms: 600_000,
     };
+    isogaze_pipeline::draft::MeshDecision::record(
+        &project,
+        true,
+        "Test engineer",
+        "Separate bench comparison",
+    )
+    .unwrap();
     let request = "A wall bracket for 50 kg on four M6 bolts";
     let mut draft = Draft::start(&project, "bracket", request, Some(setup()), budget).unwrap();
     let step = |draft: &mut Draft, value: Value| -> Result<Outcome, SolveError> {
@@ -117,6 +124,7 @@ fn a_scripted_loop_takes_a_failing_bracket_to_one_proposal() {
         }
         flat => flat.unwrap().iteration.result,
     };
+    assert!(flat["asked"]["accuracy"].is_null());
     println!("{flat:#}");
     assert_eq!(flat["solved"], true);
     assert_eq!(flat["meets_requirements"], false);
@@ -164,6 +172,14 @@ fn a_scripted_loop_takes_a_failing_bracket_to_one_proposal() {
     let proposal = draft
         .finish(2, "A rib carries the bending", Submitter::new("test", 1))
         .unwrap();
+    assert!(
+        proposal
+            .rationale
+            .lines()
+            .next()
+            .unwrap()
+            .contains("MESH CHECK WAIVED by Test engineer")
+    );
     println!("{}", proposal.rationale);
     assert_eq!(
         fs::read(folder.path().join("design/shape.part")).unwrap(),

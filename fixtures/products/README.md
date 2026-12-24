@@ -8,6 +8,8 @@ An agent designed these products from a request in words and an empty project. I
 | `requirements.json` | The limits, written before the first solve and never changed |
 | `setup.json` | The load case, the places of loads and supports, and the zone around the supports that is not judged |
 | `record/calls.jsonl` | Every call and every answer, in order, with the failures |
+| `record/review.json` | Decision on the original proposal of the pump or enclosure, with the reason |
+| `mesh-review/` | Independent mesh attempts for the enclosure and the corrected pump, including the unsuccessful settings |
 | `record/N.json` | Iteration N as the draft recorded it |
 | `pump/record/pump_closed/` | The second draft of the pump. `pump/setup.json` is its load case. The first one is in `pump/record/draft.json` |
 
@@ -19,11 +21,25 @@ A review of Isogaze on the same day made the rules for a proposal stricter. The 
 
 | Product | State |
 | --- | --- |
-| Bracket | Proposal from iteration 17. It still qualifies. No `accuracy` was asked for. The agent compared two meshes itself |
-| Enclosure | **No longer qualifies.** Iteration 9 asked for an accuracy of 5%, and the finer solve ran out of memory |
-| Pump | The second proposal, from iteration 11 of `pump_closed`, qualifies. No `accuracy` was asked for, and only one mesh was solved. **The first proposal has a wrong load case** |
+| Bracket | Iteration 17 qualifies against 16. Every judged result changed by less than 1% |
+| Enclosure | **Rejected p-0001** from iteration 9. The shape in iteration 8 passed a second mesh comparison. A new proposal is needed |
+| Pump | **Rejected p-0001** for missing pressure. Corrected p-0002 from iteration 11 of `pump_closed` has only one usable mesh and does not qualify |
 
-No engineer has approved any of them.
+No engineer has approved any of them. The review decisions below apply to the recorded proposals. The original transcripts remain unchanged.
+
+## Mesh review
+
+We used the original single-mesh modelling tool to run each setting separately. We kept the part, load case, material, requirements and safety factors fixed. The automatic retry after a poor mesh uses the same setting with a smaller size. The product regression test compares the [enclosure records](enclosure/mesh-review/) with iteration 8 and checks the three [pump attempts](pump/mesh-review/) against iteration 11. The new records start at zero. Every mesh kept the original quality limits.
+
+| Part | Size, mm | Edges per turn | Result |
+| --- | ---: | ---: | --- |
+| Enclosure | 5.7 | 12 | 22,193 cells. Docker stopped the solver at its 477 MiB allowance |
+| Enclosure | 6.2 | 12 | 18,941 cells. Stress 3.050 MPa, displacement 0.709165 mm and mass 204.249 g |
+| Pump | 5.0 | 14 | After a retry at 3.75 mm the minimum scaled Jacobian was 0.16675 |
+| Pump | 5.3 | 14 | After a retry at 3.975 mm the minimum scaled Jacobian was 0.17226 |
+| Pump | 4.9 | 14 | After a retry at 3.675 mm the minimum scaled Jacobian was 0.13766 |
+
+For the enclosure, stress changed by 0.767%, displacement by 0.052% and mass by less than 0.001% relative to the mesh with more cells. The two meshes are close in cell count. This comparison passes the 5% rule and gives limited evidence about much finer meshes. For the pump, every retry missed the required scaled Jacobian of 0.2. The 23,810-cell solve remains the only usable result for the corrected shape.
 
 ## Bracket
 
@@ -56,7 +72,7 @@ Iterations 0 and 1 failed on a feature name with a hyphen, 3 and 6 on distorted 
 
 ## Enclosure
 
-An assembly of a base, a lid, a fan and a board, joined by mates. Iteration 9 became a proposal, but it no longer qualifies. **Reject this proposal.** It asked for an accuracy of 5%, and the finer solve with 30,906 cells ran out of memory. The values below come from one mesh, and their error is not known.
+An assembly of a base, a lid, a fan and a board, joined by mates. **Rejected p-0001** from iteration 9. Its requested finer solve with 30,906 cells ran out of memory. Iteration 8 has the same part and 18,553 cells. Its values below now have a second mesh for comparison.
 
 | Quantity | Result | Allowed |
 | --- | ---: | ---: |
@@ -74,9 +90,9 @@ An assembly of a base, a lid, a fan and a board, joined by mates. Iteration 9 be
 
 An assembly of a casing, a cover, a shaft and an impeller, joined by mates. The parts count as bonded, so the model has no bearing play and no screws.
 
-The first draft `pump` has a mistake in its load case, made by the agent. The 3 bar act only on the round wall of the chamber and not on its two flat ends. Its iteration 11 met every requirement and became a proposal, and the agent saw the mistake only after that. **Reject this proposal.** Its record stays here as an example of what to look for: Isogaze cannot know that a face is missing.
+The first draft `pump` has a mistake in its load case, made by the agent. The 3 bar act only on the round wall of the chamber and not on its two flat ends. Its iteration 11 met every requirement and became a proposal, and the agent saw the mistake only after that. **Rejected p-0001** for the missing pressure on both end faces. Its record stays here as an example of what to look for: Isogaze cannot know that a face is missing.
 
-The second draft `pump_closed` puts the pressure on all three faces, with the same requirements. Its iteration 11 is the second proposal.
+The second draft `pump_closed` puts the pressure on all three faces, with the same requirements. Its iteration 11 is p-0002. Its one passing mesh is insufficient under the present rule.
 
 | Draft and iteration | Pressure on | Root of the hub | Stress, 82.5 MPa allowed | Movement, 0.1 mm allowed | Mass, 1.6 kg allowed |
 | --- | --- | --- | ---: | ---: | ---: |
@@ -91,6 +107,6 @@ Iterations 5 to 9 failed on distorted cells or on memory. A change in Isogaze th
 - The bending stress in the free shaft end is 19.9 MPa by hand, for 200 N at 40 mm from the hub.
 - The blades became straight and 6 mm thick, the outlet became a square block, and the screw holes of the foot are left out, because the first shapes had no good mesh. Iterations 2 to 10 of the first draft show this.
 - The pressure on the small end of the shaft, about 60 N, is left out.
-- No finer mesh fits into the memory. The effect of the mesh size on this result is not known.
+- Three more settings gave no usable second result. The effect of the mesh size is still unknown.
 
 ![Stress of the pump](pictures/pump.png)

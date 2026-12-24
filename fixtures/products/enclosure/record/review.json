@@ -1,0 +1,7 @@
+{
+  "proposal_id": "p-0001",
+  "draft": "enclosure",
+  "iteration": 9,
+  "decision": "rejected",
+  "reason": "The requested mesh study in iteration 9 ran out of memory. The comparison supporting iteration 8 belongs to a new review."
+}

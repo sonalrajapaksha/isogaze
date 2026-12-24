@@ -87,3 +87,39 @@ fn no_part_tool_follows_a_link_out_of_the_permitted_roots() {
     symlink(other.join("draft.json"), drafts.join("demo/draft.json")).unwrap();
     refused("the record");
 }
+
+#[test]
+fn an_agent_cannot_waive_the_mesh_check() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = project(&folder.path().canonicalize().unwrap());
+    assert!(
+        isogaze_agent::ToolArgs::parse(
+            "part_start",
+            json!({"draft":"demo","request":"Plate","mesh_decision":{"waived":true}})
+        )
+        .is_err()
+    );
+    assert!(
+        call(
+            &project,
+            "part_start",
+            json!({"draft":"demo","request":"Plate","mesh_waiver":true})
+        )
+        .is_err()
+    );
+    assert!(
+        call(
+            &project,
+            "part_edit",
+            json!({"draft":"demo","change":{"solve":true,"mesh_waiver":true}})
+        )
+        .is_err()
+    );
+    assert!(call(&project, "part_mesh_check", json!({"waive":true})).is_err());
+    assert!(
+        serde_json::from_value::<isogaze_pipeline::draft::Change>(
+            json!({"solve":true,"mesh_waiver":true})
+        )
+        .is_err()
+    );
+}

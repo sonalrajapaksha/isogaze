@@ -206,3 +206,70 @@ fn a_creation_that_crashed_can_be_repeated_by_the_same_project_only() {
     create_project(&path, "Bracket", &json!({})).unwrap();
     assert!(!folder.path().join("design/.unfinished").exists());
 }
+
+#[test]
+fn a_single_solve_needs_a_mesh_check() {
+    assert!(refusal(&[solved(4500, Value::Null)]).contains("second mesh"));
+}
+
+#[test]
+fn differing_stress_blocks_two_meshes() {
+    let mut first = solved(4500, Value::Null);
+    first["requirements"] = json!([{"id":"requirement-1", "quantity":"stress", "value":12.}]);
+    let mut second = first.clone();
+    second["mesh"]["cells"] = json!(7200);
+    second["requirements"][0]["value"] = json!(13.);
+    assert!(refusal(&[first, second]).contains("stress"));
+}
+
+#[test]
+fn changing_the_mesh_decision_stops_a_running_draft() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = project(folder.path());
+    let mut draft = start(&path, setup()).unwrap();
+    isogaze_pipeline::draft::MeshDecision::record(
+        &path,
+        true,
+        "Taylor",
+        "Check against the measured sample",
+    )
+    .unwrap();
+    assert!(
+        draft
+            .finish(0, "Plate", Submitter::new("test", 1))
+            .unwrap_err()
+            .to_string()
+            .contains("mesh decision changed")
+    );
+    assert_eq!(
+        Draft::read(&path, "rules").unwrap().record.state,
+        isogaze_pipeline::draft::DraftState::Stopped
+    );
+}
+
+#[test]
+fn a_solve_without_accuracy_still_requests_five_percent() {
+    let change: Change = serde_json::from_value(json!({"solve":true,"reason":"Check"})).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let project = project(folder.path());
+    let draft = start(&project, setup()).unwrap();
+    let initial = draft.record.start.as_ref().unwrap();
+    assert_eq!(initial.accuracy(&change).unwrap(), Some(0.05));
+    assert!(
+        initial
+            .accuracy(&Change {
+                accuracy: Some(0.9),
+                ..change.clone()
+            })
+            .is_err()
+    );
+    assert_eq!(
+        initial
+            .accuracy(&Change {
+                accuracy: Some(0.01),
+                ..change
+            })
+            .unwrap(),
+        Some(0.01)
+    );
+}
