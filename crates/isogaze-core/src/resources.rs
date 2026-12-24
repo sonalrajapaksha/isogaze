@@ -166,6 +166,12 @@ impl Lease {
         self.amount.memory -= freed;
     }
 
+    pub fn shrink_shared(&mut self, shared: u64) {
+        let freed = self.amount.shared.saturating_sub(shared);
+        self.account.lock().unwrap().used.shared -= freed;
+        self.amount.shared -= freed;
+    }
+
     pub fn amount(&self) -> Resources {
         self.amount
     }

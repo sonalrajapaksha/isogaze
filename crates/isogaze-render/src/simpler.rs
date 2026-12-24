@@ -13,7 +13,7 @@ const MOST_TRIANGLES: usize = 400_000;
 const MOST_LINES: usize = 200_000;
 const FINEST_GRID: u32 = 512;
 const SKIN_PER_SIDE: u64 = 24;
-const SIMPLER_BYTES: u64 = 64 << 20;
+const SIMPLER_BYTES: u64 = 24 << 20;
 const NOT_PLACED: u32 = u32::MAX;
 
 #[derive(Default)]
@@ -230,6 +230,7 @@ impl RenderSnapshot {
             decimation_stride: self.decimation_stride,
             origin_f64: self.origin_f64,
             radius: self.radius,
+            bounds: self.bounds,
             dataset: Arc::clone(&self.dataset),
             active_field: self.active_field.clone(),
             field_stats: self.field_stats.clone(),
@@ -264,24 +265,41 @@ impl RenderSnapshot {
 
     pub fn expected_bytes(dataset: &isogaze_core::Dataset) -> u64 {
         let mut flat_corners = 0_u64;
+        let mut flat_triangles = 0_u64;
         let mut solids = 0_u64;
+        let mut curved_faces = 0;
+        let mut has_curves = false;
         let mut start = 0;
         for (&kind, &end) in dataset.cells.types.iter().zip(dataset.cells.offsets.iter()) {
             if crate::is_solid(kind) {
                 solids += 1;
+                has_curves |= isogaze_core::shape::is_quadratic(kind);
+            } else if isogaze_core::shape::is_quadratic(kind) {
+                curved_faces += 1;
             } else {
                 flat_corners += end - start;
+                flat_triangles += (end - start).saturating_sub(2);
             }
             start = end;
         }
         let points = dataset.points.len() as u64;
         let skin = (6 * solids).min(SKIN_PER_SIDE * (solids as f64).powf(2.0 / 3.0) as u64);
-        let corners = flat_corners + 4 * skin;
-        let vertices = corners.min(points);
-        corners * (size_of::<RenderTri>() + size_of::<RenderEdge>()) as u64
+        if has_curves {
+            curved_faces += skin as usize;
+        }
+        let curved_corners = crate::curved::most_triangles(curved_faces) as u64;
+        let triangles = flat_triangles + 2 * skin + curved_corners;
+        let edges = flat_corners * 5 / 8 + 2 * skin + curved_corners / 4;
+        let vertices = (flat_corners + 4 * skin).min(points) + curved_corners;
+        let simpler = if triangles >= FEWEST_TRIANGLES as u64 {
+            SIMPLER_BYTES
+        } else {
+            0
+        };
+        triangles * size_of::<RenderTri>() as u64
+            + edges * size_of::<RenderEdge>() as u64
             + vertices * (size_of::<[f32; 3]>() + size_of::<RenderPoint>()) as u64
-            + points * size_of::<u32>() as u64
-            + SIMPLER_BYTES.min(corners * size_of::<RenderTri>() as u64)
+            + simpler
     }
 
     pub fn memory(&self) -> u64 {

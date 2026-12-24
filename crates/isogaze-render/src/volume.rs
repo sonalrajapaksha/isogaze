@@ -1,8 +1,12 @@
 use crate::{
-    ColorDomain, ColorTransfer, RenderSnapshot, VectorDisplay, evaluate_tuple_scalar,
+    ColorDomain, ColorTransfer, RenderSnapshot, VectorDisplay, curved, evaluate_tuple_scalar,
     outer_faces::{corners_of, faces_of},
 };
-use isogaze_core::{Association, Dataset, Field, graph::CancellationToken};
+use isogaze_core::{
+    Association, Dataset, Field,
+    graph::CancellationToken,
+    shape::{self, Element},
+};
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -91,6 +95,65 @@ impl Tetrahedron {
         (u.min(v).min(w).min(rest) >= INSIDE).then(|| {
             rest * self.values[0] + u * self.values[1] + v * self.values[2] + w * self.values[3]
         })
+    }
+}
+
+struct Curved<'a> {
+    element: &'static Element,
+    nodes: &'a [u64],
+    points: Vec<[f64; 3]>,
+    field: &'a Field,
+    display: VectorDisplay,
+    cell: usize,
+}
+
+impl<'a> Curved<'a> {
+    fn of(
+        dataset: &'a Dataset,
+        cell: usize,
+        field: &'a Field,
+        display: VectorDisplay,
+    ) -> Option<Self> {
+        let element =
+            shape::element(dataset.cells.types[cell]).filter(|element| element.is_quadratic())?;
+        let nodes = corners_of(&dataset.cells, cell);
+        Some(Self {
+            element,
+            nodes,
+            points: nodes
+                .iter()
+                .map(|&node| dataset.points[node as usize])
+                .collect(),
+            field,
+            display,
+            cell,
+        })
+    }
+
+    fn value(&self, point: [f64; 3]) -> Option<f64> {
+        let at = self.element.locate(&self.points, point)?;
+        Some(match self.field.association {
+            Association::Cell => evaluate_tuple_scalar(self.field, self.cell, self.display),
+            Association::Point => {
+                let weights = curved::weights_at(self.element, at);
+                curved::scalar(self.field, self.nodes, &weights, self.display)
+            }
+        })
+    }
+}
+
+fn cell_range(dataset: &Dataset, cell: usize, axis: usize) -> [f64; 2] {
+    let along: Vec<f64> = corners_of(&dataset.cells, cell)
+        .iter()
+        .map(|&corner| dataset.points[corner as usize][axis])
+        .collect();
+    match shape::element(dataset.cells.types[cell]) {
+        Some(element) if element.is_quadratic() => element.range(&along),
+        _ => along
+            .iter()
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], &x| {
+                [low.min(x), high.max(x)]
+            }),
     }
 }
 
@@ -204,7 +267,10 @@ impl VolumeGrid {
                         if from > to {
                             continue;
                         }
-                        split(dataset, cell, value, &mut parts);
+                        let curved = Curved::of(dataset, cell, field, display);
+                        if curved.is_none() {
+                            split(dataset, cell, value, &mut parts);
+                        }
                         for z in from..=to {
                             for y in range[1].0..=range[1].1 {
                                 for x in range[0].0..=range[0].1 {
@@ -215,9 +281,11 @@ impl VolumeGrid {
                                     let place = [x, y, z].map(|index| index as f64 * spacing);
                                     let point =
                                         std::array::from_fn(|axis| origin[axis] + place[axis]);
-                                    if let Some(found) =
-                                        parts.iter().find_map(|part| part.value(point))
-                                    {
+                                    let found = match &curved {
+                                        Some(curved) => curved.value(point),
+                                        None => parts.iter().find_map(|part| part.value(point)),
+                                    };
+                                    if let Some(found) = found {
                                         *slot = found as f32;
                                     }
                                 }
@@ -250,13 +318,11 @@ fn solid_bounds(dataset: &Dataset) -> Option<([f64; 3], [f64; 3])> {
         if faces_of(dataset.cells.types[cell]).is_empty() {
             continue;
         }
-        for &corner in corners_of(&dataset.cells, cell) {
-            let point = dataset.points[corner as usize];
-            let (low, high) = bounds.get_or_insert((point, point));
-            for axis in 0..3 {
-                low[axis] = low[axis].min(point[axis]);
-                high[axis] = high[axis].max(point[axis]);
-            }
+        let (low, high) = bounds.get_or_insert(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]));
+        for axis in 0..3 {
+            let [first, last] = cell_range(dataset, cell, axis);
+            low[axis] = low[axis].min(first);
+            high[axis] = high[axis].max(last);
         }
     }
     bounds
@@ -269,15 +335,9 @@ fn samples_in_box(
     origin: [f64; 3],
     spacing: f64,
 ) -> Option<[(usize, usize); 3]> {
-    let corners = corners_of(&dataset.cells, cell);
     let mut range = [(0, 0); 3];
     for axis in 0..3 {
-        let along = corners
-            .iter()
-            .map(|&corner| dataset.points[corner as usize][axis]);
-        let (low, high) = along.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), x| {
-            (low.min(x), high.max(x))
-        });
+        let [low, high] = cell_range(dataset, cell, axis);
         let first = ((low - origin[axis]) / spacing - 1e-6).ceil().max(0.0);
         let last = ((high - origin[axis]) / spacing + 1e-6)
             .floor()

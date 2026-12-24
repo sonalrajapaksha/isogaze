@@ -3,6 +3,7 @@ use std::sync::Arc;
 mod bvh;
 mod colors;
 mod contour;
+mod curved;
 mod cut;
 mod encode;
 pub mod gpu;
@@ -43,8 +44,8 @@ pub use particles::{
 pub use projection::{Projection, Tile, world_projection};
 pub use smooth::MOST_SMOOTH_TRIANGLES;
 pub use software::{
-    Framebuffer, PickResult, draw_axes, hash_bytes, pick_primitive, render_on_background,
-    render_snapshot, render_view,
+    Framebuffer, PickResult, PickedNode, draw_axes, hash_bytes, pick_primitive,
+    render_on_background, render_snapshot, render_view,
 };
 pub use traced::{StillPicture, TracedModel};
 pub use volume::{MOST_SAMPLES, OpacityCurve, Volume, VolumeError, VolumeGrid, VolumeRequest};
@@ -347,20 +348,30 @@ pub fn evaluate_tuple_scalar(
     vector_display: VectorDisplay,
 ) -> f64 {
     let base = tuple_idx * field.components;
-    if field.components == 1 {
-        return field.values.value_f64(base).unwrap_or(f64::NAN);
+    evaluate_components(field.components, vector_display, |component| {
+        field.values.value_f64(base + component).unwrap_or(f64::NAN)
+    })
+}
+
+pub(crate) fn evaluate_components(
+    components: usize,
+    vector_display: VectorDisplay,
+    value: impl Fn(usize) -> f64,
+) -> f64 {
+    if components == 1 {
+        return value(0);
     }
-    if !vector_display.fits(field.components) {
+    if !vector_display.fits(components) {
         return f64::NAN;
     }
     match vector_display {
-        VectorDisplay::X => field.values.value_f64(base).unwrap_or(f64::NAN),
-        VectorDisplay::Y => field.values.value_f64(base + 1).unwrap_or(f64::NAN),
-        VectorDisplay::Z => field.values.value_f64(base + 2).unwrap_or(f64::NAN),
+        VectorDisplay::X => value(0),
+        VectorDisplay::Y => value(1),
+        VectorDisplay::Z => value(2),
         VectorDisplay::Magnitude => {
             let mut sum_sq = 0.0_f64;
-            for c in 0..field.components {
-                let v = field.values.value_f64(base + c).unwrap_or(f64::NAN);
+            for component in 0..components {
+                let v = value(component);
                 if !v.is_finite() {
                     return f64::NAN;
                 }
@@ -438,6 +449,7 @@ pub struct RenderSnapshot {
     pub decimation_stride: usize,
     pub origin_f64: [f64; 3],
     pub radius: f32,
+    pub bounds: Option<DatasetBounds>,
     pub dataset: Arc<Dataset>,
     pub active_field: Option<(Association, String)>,
     pub field_stats: Option<FieldStats>,
@@ -720,6 +732,7 @@ impl SnapshotRequest<'_> {
             decimation_stride: stride,
             origin_f64: origin,
             radius: bounds.radius,
+            bounds: dataset_bounds(&dataset),
             dataset,
             active_field: resolved_field_key,
             field_stats: stats,
@@ -909,7 +922,7 @@ fn read_vec3(field: &Field, tuple_idx: usize) -> Option<[f32; 3]> {
 }
 
 fn is_solid(cell_type: u8) -> bool {
-    matches!(cell_type, 10 | 12 | 13 | 14)
+    !outer_faces::faces_of(cell_type).is_empty()
 }
 
 fn cell_display_scalar(
@@ -949,6 +962,9 @@ fn cell_centroid_f64(dataset: &Dataset, cell_idx: usize) -> [f64; 3] {
     let verts = &dataset.cells.connectivity[start..end];
     if verts.is_empty() {
         return [0.0; 3];
+    }
+    if let Some((_, weights)) = curved::cell_middle(dataset.cells.types[cell_idx]) {
+        return curved::place(dataset, verts, &weights);
     }
     let mut sum = [0.0_f64; 3];
     for &vid in verts {

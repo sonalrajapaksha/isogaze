@@ -855,6 +855,9 @@ impl DesktopTabViewer<'_> {
         let answers =
             self.key_answers_cache
                 .answers(ds, self.active_field.as_ref(), self.boundary_flow);
+        if self.key_answers_cache.is_pending() {
+            ui.ctx().request_repaint_after(Duration::from_millis(30));
+        }
         if answers.is_empty() {
             return;
         }
@@ -1019,8 +1022,10 @@ impl DesktopTabViewer<'_> {
                     wording::format_number(p.world_centroid_f64[2]),
                 ));
                 ui.weak(format!(
-                    "Cell {} · {}",
+                    "Cell {}{} · {}",
                     p.cell_id,
+                    p.node
+                        .map_or_else(String::new, |node| format!(" · node {}", node.label())),
                     if p.from_preview { "Preview" } else { "Exact" }
                 ));
             }
@@ -1037,7 +1042,7 @@ impl DesktopTabViewer<'_> {
                 ds.points.len(),
                 ds.cells.types.len()
             ));
-            if let Some(b) = dataset_bounds(ds) {
+            if let Some(b) = self.dataset_facts.and_then(|facts| facts.bounds) {
                 ui.monospace(format!(
                     "Size: {} × {} × {} m",
                     wording::format_number(b.max[0] - b.min[0]),
@@ -1050,8 +1055,8 @@ impl DesktopTabViewer<'_> {
                 ));
             }
             ui.add_space(Metrics::UNIT);
-            for field in ds.fields.iter() {
-                let st = field_stats(field, *self.vector_display);
+            let stats = self.dataset_facts.iter().flat_map(|facts| &facts.fields);
+            for (field, st) in ds.fields.iter().zip(stats) {
                 let unit = field_unit(&field.name);
                 ui.horizontal(|ui| {
                     ui.label(wording::field_display_name(&field.name))

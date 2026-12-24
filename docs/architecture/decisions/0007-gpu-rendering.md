@@ -14,7 +14,9 @@ The software path stays. It draws the same scene on the processor, takes over wh
 | Volume | Values on a regular grid of at most 240 samples a side, drawn by ray marching between the peeled layers | It works for every solid cell that the app opens. It is an approximation, and the view states the grid size |
 | Corners and shadows on the card | Occlusion from the depth of the picture, and a 2048 × 2048 shadow map with a light that moves for each sample | Fast and close to the traced picture. Occlusion does not know what is outside the picture. See-through surfaces neither cast nor receive shadows |
 | Still picture | A path on the processor with a bounding-volume tree | Exact shadows and occlusion for the triangles in the view, no need for ray-tracing hardware. Up to 64 layers |
-| Huge models | Outer faces only, prepared once and kept on the card | No simplification while the camera moves. The measurements below did not call for it |
+| Huge models | Outer faces only, prepared and copied to the card by a worker thread | The window goes on with the old picture. Copies go in parts of 8 MB, and the worker waits for each part, because one long copy also delays the frames of the window |
+| Turning a huge model | A simpler model of at most 400,000 triangles, made by joining the corners inside each box of a grid, when a full frame needs more than 30 ms | Fast to make and right for any surface. Thin walls closer than one box can join. It is never picked or saved |
+| Curved faces | Flat triangles along the true shape, 8, 4 or 2 parts for each edge, chosen once for the whole picture | No tessellation shader, which `wgpu` does not offer. Pictures, movies, picks and ray tracing share the triangles |
 | Pictures larger than 1536 pixels | Tiles with one shared projection | Screen-space occlusion would leave seams, so such a picture is ray traced when occlusion is on |
 
 ## Measured frame times

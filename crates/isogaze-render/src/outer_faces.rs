@@ -1,6 +1,6 @@
-use isogaze_core::CellBlock;
+use isogaze_core::{CellBlock, shape};
 use std::sync::{
-    Mutex,
+    Mutex, OnceLock,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -8,37 +8,19 @@ const FACES_PER_BAND: usize = 1_000_000;
 const MOST_THREADS: usize = 4;
 const NO_CORNER: u32 = u32::MAX;
 
-const TETRA: &[&[usize]] = &[&[0, 2, 1], &[0, 1, 3], &[1, 2, 3], &[2, 0, 3]];
-const HEXAHEDRON: &[&[usize]] = &[
-    &[0, 3, 2, 1],
-    &[4, 5, 6, 7],
-    &[0, 1, 5, 4],
-    &[3, 7, 6, 2],
-    &[0, 4, 7, 3],
-    &[1, 2, 6, 5],
-];
-const WEDGE: &[&[usize]] = &[
-    &[0, 1, 2],
-    &[3, 5, 4],
-    &[0, 3, 4, 1],
-    &[1, 4, 5, 2],
-    &[2, 5, 3, 0],
-];
-const PYRAMID: &[&[usize]] = &[
-    &[0, 3, 2, 1],
-    &[0, 1, 4],
-    &[1, 2, 4],
-    &[2, 3, 4],
-    &[3, 0, 4],
-];
-
 pub(crate) fn faces_of(cell_type: u8) -> &'static [&'static [usize]] {
-    match cell_type {
-        10 => TETRA,
-        12 => HEXAHEDRON,
-        13 => WEDGE,
-        14 => PYRAMID,
-        _ => &[],
+    static FACES: OnceLock<Vec<&'static [&'static [usize]]>> = OnceLock::new();
+    FACES.get_or_init(|| {
+        (0..=u8::MAX)
+            .map(|cell_type| shape::element(cell_type).map_or(&[][..], |element| element.faces))
+            .collect()
+    })[cell_type as usize]
+}
+
+pub(crate) fn face_corners(face: &[usize]) -> &[usize] {
+    match face.len() {
+        3 | 6 => &face[..3],
+        _ => &face[..4],
     }
 }
 
@@ -141,12 +123,13 @@ fn unshared_faces(
         }
         let corners = corners_of(cells, cell);
         for (face, local) in shape.iter().enumerate() {
+            let local = face_corners(local);
             let lowest = local.iter().fold(u64::MAX, |low, &at| low.min(corners[at]));
             if !lowest_corners.contains(&lowest) {
                 continue;
             }
             let mut key = [NO_CORNER; 4];
-            for (slot, &at) in key.iter_mut().zip(*local) {
+            for (slot, &at) in key.iter_mut().zip(local) {
                 *slot = corners[at] as u32;
             }
             key.sort_unstable();

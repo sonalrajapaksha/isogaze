@@ -1,9 +1,14 @@
-use std::sync::{Arc, Weak};
+use std::sync::{
+    Arc, Weak,
+    mpsc::{Receiver, channel},
+};
 
 use isogaze_core::{Association, Dataset, Field, flow::BoundaryFlow};
 
 use super::wording;
 use crate::render::{Camera, VectorDisplay, field_unit};
+
+const SUMMARIZED_AT_ONCE: usize = 100_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct KeyAnswer {
@@ -155,9 +160,14 @@ pub(super) struct AnswersCache {
     field: Option<(Association, String)>,
     boundary: Option<BoundaryFlow>,
     answers: Arc<[KeyAnswer]>,
+    pending: Option<Receiver<Vec<KeyAnswer>>>,
 }
 
 impl AnswersCache {
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(super) fn answers(
         &mut self,
         dataset: &Arc<Dataset>,
@@ -169,10 +179,32 @@ impl AnswersCache {
             || self.field.as_ref() != field
             || self.boundary.as_ref() != boundary
         {
-            self.answers = summarize_dataset(dataset, field, boundary).into();
+            if dataset.points.len().max(dataset.cells.types.len()) > SUMMARIZED_AT_ONCE {
+                let (sender, receiver) = channel();
+                let (dataset, field) = (Arc::clone(dataset), field.cloned());
+                let boundary = boundary.cloned();
+                std::thread::spawn(move || {
+                    let _ = sender.send(summarize_dataset(
+                        &dataset,
+                        field.as_ref(),
+                        boundary.as_ref(),
+                    ));
+                });
+                self.answers = Arc::default();
+                self.pending = Some(receiver);
+            } else {
+                self.answers = summarize_dataset(dataset, field, boundary).into();
+                self.pending = None;
+            }
             self.dataset = identity;
             self.field = field.cloned();
             self.boundary = boundary.cloned();
+        }
+        if let Some(pending) = &self.pending
+            && let Ok(answers) = pending.try_recv()
+        {
+            self.answers = answers.into();
+            self.pending = None;
         }
         Arc::clone(&self.answers)
     }
@@ -420,7 +452,7 @@ impl super::DesktopApp {
         let Some(snapshot) = self.render_snapshot.as_ref() else {
             return;
         };
-        let Some(bounds) = crate::render::dataset_bounds(&snapshot.dataset) else {
+        let Some(bounds) = snapshot.bounds else {
             return;
         };
         let rel = [
