@@ -1,0 +1,95 @@
+{
+  "version": 3,
+  "intent": "Find mean Nusselt number in the de Vahl Davis air square cavity at Ra = 1e3.",
+  "materials": [
+    {
+      "name": "air",
+      "density_kg_m3": 1.2,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.56e-05,
+        "prandtl_number": 0.71,
+        "volume_expansion_per_k": 0.00333
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "fluid",
+      "regions": [
+        "fluid"
+      ],
+      "material": "air"
+    }
+  ],
+  "steps": [
+    {
+      "name": "convection",
+      "analysis": "natural_convection",
+      "gravity_m_s2": [
+        0.0,
+        -9.81,
+        0.0
+      ],
+      "reference_temperature_k": 300.0,
+      "conditions": [
+        {
+          "region": "hot",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "hot",
+          "condition": "temperature",
+          "temperature_k": 300.655779
+        },
+        {
+          "region": "cold",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "cold",
+          "condition": "temperature",
+          "temperature_k": 299.344221
+        },
+        {
+          "region": "bottom",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "bottom",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "top",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "top",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "front_back",
+          "condition": "slip_wall"
+        },
+        {
+          "region": "front_back",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "mean_nusselt_number",
+      "quantity": "nusselt_number",
+      "region": "hot",
+      "length_m": 0.02,
+      "temperature_difference_k": 1.311557999999991,
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 1.118,
+        "relative_tolerance": 0.02,
+        "source": "de Vahl Davis (1983) Ra=1e3"
+      }
+    }
+  ]
+}

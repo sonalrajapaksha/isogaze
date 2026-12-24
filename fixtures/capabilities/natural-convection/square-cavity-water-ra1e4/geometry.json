@@ -1,27 +1,15 @@
 {
   "capability": "natural-convection",
-  "shape": "vertical_plate_2d",
-  "units": {
-    "length": "mm",
-    "nondimensional": "1"
-  },
+  "shape": "square_cavity_2d",
   "dimensions": {
-    "plate_height_mm": 100.0
+    "side_m": 0.01
   },
   "fluid": {
     "name": "Water",
     "prandtl": 7.0
   },
   "dimensionless_parameters": {
-    "rayleigh": 1000000.0
-  },
-  "mesh_study": {
-    "boundary_layer_cells": [
-      15,
-      30,
-      60
-    ],
-    "expected_order": 2
+    "rayleigh": 10000.0
   },
   "kind": {
     "equations": "steady-laminar-boussinesq-natural-convection",
