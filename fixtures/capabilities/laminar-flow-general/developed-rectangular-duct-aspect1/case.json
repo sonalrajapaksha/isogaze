@@ -1,10 +1,10 @@
 {
   "version": 3,
-  "intent": "Measure the outlet split of a symmetric three-port tee.",
+  "intent": "Compare fully developed laminar pressure loss in a rectangular duct of aspect ratio 1.",
   "materials": [
     {
       "name": "model-fluid",
-      "density_kg_m3": 1,
+      "density_kg_m3": 800,
       "fluid": {
         "kinematic_viscosity_m2_s": 1e-05
       }
@@ -25,18 +25,13 @@
       "analysis": "steady_flow",
       "conditions": [
         {
-          "region": "south",
+          "region": "inlet",
           "condition": "velocity_inlet",
           "mean_velocity_m_s": 0.005,
-          "profile": "uniform"
+          "profile": "fully_developed"
         },
         {
-          "region": "east",
-          "condition": "pressure_outlet",
-          "gauge_pressure_pa": 0
-        },
-        {
-          "region": "west",
+          "region": "outlet",
           "condition": "pressure_outlet",
           "gauge_pressure_pa": 0
         },
@@ -49,25 +44,15 @@
   ],
   "outputs": [
     {
-      "name": "east",
-      "quantity": "volume_flow",
-      "region": "east",
-      "relative_accuracy": 0.005,
+      "name": "pressure-loss",
+      "quantity": "pressure_drop",
+      "from": "inlet",
+      "to": "outlet",
+      "relative_accuracy": 0.03,
       "expected": {
-        "value": 2.5e-07,
-        "relative_tolerance": 0.005,
-        "source": "Conservation and reflection symmetry of the three-port tee."
-      }
-    },
-    {
-      "name": "west",
-      "quantity": "volume_flow",
-      "region": "west",
-      "relative_accuracy": 0.005,
-      "expected": {
-        "value": 2.5e-07,
-        "relative_tolerance": 0.005,
-        "source": "Conservation and reflection symmetry of the three-port tee."
+        "value": 0.6828996903901305,
+        "relative_tolerance": 0.03,
+        "source": "Exact no-slip rectangular Poiseuille solution from the separation-of-variables series."
       }
     }
   ],
