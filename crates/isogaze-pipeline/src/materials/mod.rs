@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
-pub use check::{MaterialCheckInput, check_material_validity};
+pub use check::{MaterialCheckInput, check_general_case_materials, check_material_validity};
 pub use library::{builtin_library, find_builtin};
 
 const MAX_MATERIAL_FILE_BYTES: u64 = 262_144;
@@ -409,6 +409,95 @@ pub struct ResolvedMaterial {
     pub warnings: Vec<String>,
 }
 
+impl ResolvedMaterial {
+    pub fn to_general_material(
+        &self,
+        name: crate::RegionName,
+        stress_free_temperature_k: Option<f64>,
+    ) -> crate::general::Material {
+        use crate::general;
+        let elastic = match (
+            self.scalars.get("young_modulus_pa").copied(),
+            self.scalars.get("poisson_ratio").copied(),
+        ) {
+            (Some(young_modulus_pa), Some(poisson_ratio)) => Some(general::Elastic {
+                young_modulus_pa,
+                poisson_ratio,
+            }),
+            _ => None,
+        };
+        let plastic = self.plasticity_curve.as_ref().map(|pts| general::Plastic {
+            hardening: general::Hardening::Isotropic,
+            curve: pts
+                .iter()
+                .map(|p| general::YieldPoint {
+                    plastic_strain: p.x,
+                    true_stress_pa: p.y,
+                })
+                .collect(),
+        });
+        let thermal =
+            self.scalars
+                .get("thermal_conductivity_w_mk")
+                .copied()
+                .map(|conductivity_w_m_k| general::Thermal {
+                    conductivity_w_m_k,
+                    specific_heat_j_kg_k: self.scalars.get("specific_heat_j_kgk").copied(),
+                });
+        let expansion = self
+            .scalars
+            .get("thermal_expansion_1_k")
+            .copied()
+            .filter(|_| self.kind == MaterialKind::Solid)
+            .map(|coefficient_per_k| general::Expansion {
+                coefficient_per_k,
+                stress_free_temperature_k: stress_free_temperature_k.unwrap_or(293.15),
+            });
+        let fluid =
+            self.scalars
+                .get("kinematic_viscosity_m2_s")
+                .copied()
+                .map(|kinematic_viscosity_m2_s| {
+                    let prandtl_number = match (
+                        self.scalars.get("dynamic_viscosity_pa_s").copied(),
+                        self.scalars.get("specific_heat_j_kgk").copied(),
+                        self.scalars.get("thermal_conductivity_w_mk").copied(),
+                    ) {
+                        (Some(mu), Some(cp), Some(k)) if k > 0.0 => Some(mu * cp / k),
+                        _ => None,
+                    };
+                    general::FluidLaw {
+                        kinematic_viscosity_m2_s,
+                        prandtl_number,
+                        volume_expansion_per_k: self.scalars.get("thermal_expansion_1_k").copied(),
+                    }
+                });
+        let origin = general::MaterialOrigin {
+            record: self.origin.record.clone(),
+            record_digest: self.origin.record_digest.clone(),
+            operating_temperature_k: self.origin.operating_temperature_k,
+            thickness_m: self.origin.thickness_m,
+            valid: self.origin.valid.as_ref().map(|v| general::ValidRange {
+                temperature_k: v.temperature_k,
+                thickness_m: v.thickness_m,
+                plastic_strain: v.plastic_strain,
+            }),
+            strength_pa: self.origin.strength_pa,
+            strength_is_lower_bound: self.origin.strength_is_lower_bound,
+        };
+        general::Material {
+            name,
+            density_kg_m3: self.scalars.get("density_kg_m3").copied(),
+            elastic,
+            plastic,
+            thermal,
+            expansion,
+            fluid,
+            origin: Some(origin),
+        }
+    }
+}
+
 pub fn resolve_material(
     record: &MaterialRecord,
     conditions: &MaterialOperatingConditions,
@@ -717,5 +806,40 @@ mod tests {
         });
         assert_eq!(check.outcome.verdict, Verdict::Warn);
         assert!(check.outcome.reason.contains("lower bound"));
+    }
+
+    #[test]
+    fn resolved_material_converts_to_general_case_and_parses_cleanly() {
+        let al = find_builtin("al-6061-t6").expect("al-6061-t6");
+        let resolved = resolve_material(
+            &al,
+            &MaterialOperatingConditions {
+                operating_temperature_k: Some(550.0),
+                thickness_m: Some(0.003),
+            },
+        )
+        .expect("resolve");
+        let general_mat = resolved
+            .to_general_material(crate::RegionName::new("material", "al6061").unwrap(), None);
+        let case_json = serde_json::json!({
+            "version": 3,
+            "intent": "Verify material origin integration with version 3 case.",
+            "materials": [general_mat],
+            "bodies": [{"name": "beam", "regions": ["beam"], "material": "al6061"}],
+            "steps": [{
+                "name": "load",
+                "analysis": "static",
+                "displacement": "small",
+                "conditions": [
+                    {"region": "root", "condition": "fixed", "axes": ["x", "y", "z"]},
+                    {"region": "tip", "condition": "surface_force", "force_n": [0.0, 0.0, -100.0]}
+                ]
+            }]
+        });
+        let parsed = crate::GeneralCase::parse(case_json.to_string().as_bytes())
+            .expect("general case with resolved material must parse");
+        let check = check_general_case_materials(&parsed, None, None, Some(100e6));
+        assert_eq!(check.outcome.verdict, Verdict::Warn);
+        assert!(check.outcome.reason.contains("temperature"));
     }
 }

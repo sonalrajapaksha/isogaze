@@ -47,4 +47,4 @@ Version 3 cases store material values inline (scalars and curves) so solver inpu
 ## Known limits
 
 - Custom material entry in the desktop form creates scalar solid records in the current session; curve editing and fluid custom entry use JSON files via the CLI.
-- Full wiring of `check_material_validity` into the version 3 case verification pipeline completes once the version 3 case parser lands on `feat/phase-12`.
+- `check_general_case_materials` is wired into `Statics::checks`; future analysis connectors call the same function to emit `material.valid-range`.

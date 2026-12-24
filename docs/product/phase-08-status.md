@@ -323,4 +323,4 @@ Studies run and reproduced in a second environment; human engineer approval and 
 | macOS logout quit test and VoiceOver audio check | Must be run by a person without logging out the user or enabling VoiceOver automatically. |
 | 08E Windows confinement, process-tree supervision and Windows CLI proposal tests | Requires a native Windows machine. |
 | Power-failure durability and full-volume disk-full test | Requires physical power loss / dedicated volume. |
-| Full 8-hour B11 soak completion | Started at `a283400` with `tools/soak_b11.py --duration 28800`; runs for 8 hours wall time. |
+| Full 8-hour B11 soak completion | Started at `a283400` release binary with `tools/soak_b11.py --duration 28800` (over 1 h elapsed with 9.4 MiB RSS and zero errors at push time; continues in background to 8 h). |

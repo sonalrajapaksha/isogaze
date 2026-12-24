@@ -1,6 +1,80 @@
-use super::MaterialOrigin;
+use super::{MaterialOrigin, MaterialValidRanges};
+use crate::GeneralCase;
 use isogaze_verify::{CheckOutcome, Evidence, ReportCheck, Verdict};
 use serde_json::json;
+
+pub fn check_general_case_materials(
+    case: &GeneralCase,
+    observed_temperature_k: Option<[f64; 2]>,
+    max_plastic_strain: Option<f64>,
+    max_von_mises_pa: Option<f64>,
+) -> ReportCheck {
+    let mut origins: Vec<MaterialOrigin> = case
+        .materials()
+        .iter()
+        .filter_map(|m| m.origin.as_ref())
+        .map(|o| MaterialOrigin {
+            record: o.record.clone(),
+            record_digest: o.record_digest.clone(),
+            operating_temperature_k: o.operating_temperature_k,
+            thickness_m: o.thickness_m,
+            valid: o.valid.map(|v| MaterialValidRanges {
+                temperature_k: v.temperature_k,
+                thickness_m: v.thickness_m,
+                plastic_strain: v.plastic_strain,
+            }),
+            strength_pa: o.strength_pa,
+            strength_is_lower_bound: o.strength_is_lower_bound,
+        })
+        .collect();
+    if origins.is_empty() {
+        return check_material_validity(&MaterialCheckInput::default());
+    }
+    if origins.len() == 1 {
+        return check_material_validity(&MaterialCheckInput {
+            origin: origins.pop(),
+            observed_temperature_k,
+            max_plastic_strain,
+            max_von_mises_pa,
+        });
+    }
+    let mut worst = Verdict::Pass;
+    let mut reasons = Vec::new();
+    let mut evidence = Vec::new();
+    for origin in origins {
+        let check = check_material_validity(&MaterialCheckInput {
+            origin: Some(origin),
+            observed_temperature_k,
+            max_plastic_strain,
+            max_von_mises_pa,
+        });
+        if check.outcome.verdict > worst {
+            worst = check.outcome.verdict;
+        }
+        if check.outcome.verdict != Verdict::Pass {
+            reasons.push(check.outcome.reason);
+        }
+        evidence.extend(check.outcome.evidence);
+    }
+    let reason = if reasons.is_empty() {
+        "All materials with origin records stay within their valid ranges.".into()
+    } else {
+        reasons.join("; ")
+    };
+    ReportCheck {
+        id: "material.valid-range".into(),
+        version: 1,
+        method:
+            "Compare case operating conditions and solved peak values against material valid ranges"
+                .into(),
+        thresholds: json!({}),
+        outcome: CheckOutcome {
+            verdict: worst,
+            reason,
+            evidence,
+        },
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MaterialCheckInput {

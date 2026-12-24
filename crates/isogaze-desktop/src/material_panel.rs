@@ -353,11 +353,11 @@ impl MaterialPanelState {
                     });
 
                     ui.add_space(Metrics::UNIT);
-                    if ui.button("Add custom material").clicked() {
-                        if let Err(err) = self.add_custom_from_form() {
-                            self.error_message = Some(err);
-                            self.status_message = None;
-                        }
+                    if ui.button("Add custom material").clicked()
+                        && let Err(err) = self.add_custom_from_form()
+                    {
+                        self.error_message = Some(err);
+                        self.status_message = None;
                     }
                     if let Some(msg) = &self.status_message {
                         ui.colored_label(palette.pass, msg);
