@@ -14,7 +14,7 @@ The cases of a capability are in `fixtures/capabilities/<capability-id>/<case-na
 | --- | --- |
 | `README.md` | The problem in words, the source of the reference value, the licence of the data |
 | `case.json` | The case document |
-| `mesh.json` | A mesh request with its geometry file beside it. Instead of it, `mesh.inp` or `polyMesh/` can hold an exported mesh. A version 1 case has none of them |
+| `mesh.json` | A mesh request with its geometry file beside it, or a built-in block mesh, which has a `block` entry. Instead of it, `mesh.inp` or `polyMesh/` can hold an exported mesh. A version 1 case has none of them |
 | `reference.json` | One reference or a list: `{"quantity", "unit", "value", "relative_tolerance", "source", "set"}`. `set` is `known` or `held_out` |
 
 `quantity` names a number in the `evidence` part of the solve result, for example `pressure_drop_pa`. A `/` goes into a list or an object, for example `frequencies_hz/0`. A quantity that is not there fails the case.
