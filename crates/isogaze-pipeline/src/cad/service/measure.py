@@ -181,6 +181,11 @@ def kernel_name(kind):
     return kind.name.removeprefix("GeomAbs_")
 
 
+def fingerprint(face):
+    size, centre = area(face)
+    return {"area": size, "centre": coordinates(centre), "normal": middle(face)[1]}
+
+
 def curve(edge):
     adaptor = BRepAdaptor_Curve(edge)
     kind = adaptor.GetType()

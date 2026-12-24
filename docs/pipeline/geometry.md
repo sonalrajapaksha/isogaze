@@ -19,16 +19,37 @@ Isogaze refuses to start the service when the packages are missing, and prints t
 
 ## Run the service
 
-`GeometryJob::read` reads a file. `GeometryJob::apply` makes accepted changes. `Docker::geometry` runs either job and returns a `GeometryResult`.
+`GeometryJob::read` reads a file. `GeometryJob::apply` makes accepted changes. `GeometryJob::build` runs a [build123d source](#build-a-part-from-source). `Docker::geometry` runs each of these jobs and returns a `GeometryResult`.
 
 | Field | Content |
 | --- | --- |
 | `document` | The [geometry document](#geometry-document) |
 | `view` | Triangles for each face and points for each edge, for drawing only. `deviation_m` is the requested distance to the true surface |
 | `shape` | The STEP file that the document describes. It is the source file when nothing was changed |
+| `regions` | The faces of each region that a build123d source named |
 | `packages` | The digest of the installed packages |
 
 The service runs in the pinned gmsh image with no network, a read-only file system and one core. `GEOMETRY_GRANT` gives it 1 GiB of memory and 256 MiB of disk. A CAD file may have 64 MiB, 2,000 bodies, 50,000 faces and 200,000 edges. An assembly may be 64 levels deep.
+
+### Build a part from source
+
+The source gets a dict named `parameters` and must set `part` to a build123d part, solid or compound. Labels, colours and the tree of a compound are kept. Lengths are in millimetres, as always in build123d. The source may set `regions`, a dict from a name to one face or a list of faces of `part`. A face may have several names. A name has 1 to 200 printable characters.
+
+```python
+from build123d import *
+
+with BuildPart() as plate:
+    Box(parameters["length"], 40, 10)
+    Hole(parameters["hole"] / 2)
+part = plate.part
+regions = {"bore": plate.faces().filter_by(GeomType.CYLINDER)}
+```
+
+The source runs in a process of its own. When it has ended, the service reads the STEP file that it left and measures that file, so a source cannot state its own measures. A region face that fits no face of the file, or more than one, stops the job. The same source and values give the same STEP file, byte for byte, on the same packages.
+
+The source may import `build123d`, `collections`, `copy`, `dataclasses`, `enum`, `functools`, `itertools`, `math`, `numpy` and `typing`. Isogaze refuses the job, with the line of the source, when it imports something else, opens a file, uses the network, starts a program or raises an error. It may use 70% of the time limit. These checks give clear messages. The protection is the container, because Python code can go around checks inside its own process, and a function of the kernel can open a file without them. Such a file can only be one of the image, of the packages or of the job itself.
+
+The document of a built part has findings but no proposed changes. Change the source instead.
 
 ## Geometry document
 
@@ -73,10 +94,11 @@ A change is `proposed` until someone decides. `GeometryJob::apply` takes the rev
 
 Accepted changes are made in the order of the list. Each one records the volume and area before and after it. The total for a body must stay within `maximum_volume_change` and `maximum_area_change`, which are 1% unless the caller sets them. Beyond that, the whole job is refused and nothing is returned. The area of a duplicate face does not count as a change, because it was counted twice before.
 
-A job is also refused when the kernel cannot make a change, when a change breaks a solid into pieces, or when the result is not valid.
+A job is also refused when the kernel cannot make a change, when a change breaks a solid into pieces, or when the result is not valid. After a change, the service reads the written STEP file again and refuses it when its volume or area differs from the document.
 
 ## Limits
 
+- A file that does not name its length unit is refused. Some files from the 1990s have none. Save them again in a CAD program with a unit.
 - OpenCASCADE corrects small faults while it reads a file, such as edges that miss their surface by less than the declared accuracy. The document gives the resulting tolerance but does not list these corrections one by one.
 - A wrong unit is found only when the size is unlikely or when the file states its volume or area. A part of 100 inches that is declared as 100 mm looks normal.
 - The check for thin walls samples up to five places on each face. A wall that is thin only between them is missed.
@@ -96,4 +118,5 @@ A job is also refused when the kernel cannot make a change, when a change breaks
 | `inch_plate` | Inches, a face colour, a flatness tolerance and a diameter with limits |
 | `faults/open_shell`, `wrong_unit`, `self_intersection`, `size_lie`, `twice` | The fault is named and no change is proposed |
 | `faults/cut_off` | A damaged file is refused |
-| `faults/gap`, `duplicate`, `sliver`, `small_edge`, `features` | The accepted repair gives the volume calculated by hand. The gap of 0.03 mm leaves 0.05% |
+| Sources in the tests | Parts, regions and a repeated build with the same bytes. Eight hostile or wrong sources are refused, one that never ends and one that fills the memory among them |
+| `faults/gap`, `duplicate`, `sliver`, `small_edge`, `features` | The accepted repair gives the volume calculated by hand. The kernel closes the gap of 0.03 mm in part, which leaves 0.1% |

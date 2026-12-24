@@ -160,9 +160,14 @@ impl GeometryDocument {
         {
             return Err(unsupported());
         }
-        let volume=size_m.iter().product::<f64>();
-        let area=2.*(size_m[0]*size_m[1]+size_m[1]*size_m[2]+size_m[2]*size_m[0]);
-        if !body.tolerance_m.is_finite() || body.tolerance_m<0. || body.volume_m3.is_none_or(|v| !v.is_finite() || (v-volume).abs()>area*body.tolerance_m+volume*1e-12) {
+        let volume = size_m.iter().product::<f64>();
+        let area = 2. * (size_m[0] * size_m[1] + size_m[1] * size_m[2] + size_m[2] * size_m[0]);
+        if !body.tolerance_m.is_finite()
+            || body.tolerance_m < 0.
+            || body.volume_m3.is_none_or(|v| {
+                !v.is_finite() || (v - volume).abs() > area * body.tolerance_m + volume * 1e-12
+            })
+        {
             return Err(unsupported());
         }
         let mut faces = std::collections::BTreeMap::new();
@@ -186,8 +191,12 @@ impl GeometryDocument {
                     (face.bounds.minimum_m[j] - min[j]).abs() <= body.tolerance_m
                         && (face.bounds.maximum_m[j] - max[j]).abs() <= body.tolerance_m
                 }) {
-                    let area_m2=volume/size_m[axis];
-                    if !face.area_m2.is_finite() || (face.area_m2-area_m2).abs()>4.*body.tolerance_m*size_m.iter().copied().fold(0.,f64::max)+area_m2*1e-12 {
+                    let area_m2 = volume / size_m[axis];
+                    if !face.area_m2.is_finite()
+                        || (face.area_m2 - area_m2).abs()
+                            > 4. * body.tolerance_m * size_m.iter().copied().fold(0., f64::max)
+                                + area_m2 * 1e-12
+                    {
                         return Err(unsupported());
                     }
                     found = Some(side);
