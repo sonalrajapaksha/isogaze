@@ -149,20 +149,34 @@ def main():
         model = step.read(shape, source["name"], source["sha256"], "build123d")
         model.source["shape_sha256"] = checksum(shape)
     else:
-        model = step.read(INPUT / "geometry.step", source["name"], source["sha256"])
+        given = INPUT / "geometry.step"
+        if job["stated_unit"]:
+            import units
+
+            shape.write_bytes(given.read_bytes())
+            units.state(shape, job["stated_unit"])
+            given = shape
+        model = step.read(
+            given, source["name"], source["sha256"], stated=bool(job["stated_unit"])
+        )
+        if job["stated_unit"]:
+            model.source["shape_sha256"] = checksum(shape)
     limits = repair.limits(model, job["limits"])
     findings, changes = repair.examine(model, limits)
     if building:
         changes = []
         write("regions.json", match_regions(model, WORK / "built.json"))
     if job["operation"] == "apply":
-        changes = repair.apply(model, changes, job["decisions"], limits)
+        changes = repair.apply(model, changes, job["decisions"], limits, job["skip_impossible"])
         findings = repair.examine(model, limits)[0]
         step.write(model, shape)
         repair.check_written(model, shape)
         model.source["shape_sha256"] = checksum(shape)
     write("geometry.json", measure.document(model, findings, changes))
     write("view.json", measure.view(model))
+    if job["solids"]:
+        (WORK / "solids").mkdir()
+        write("solids.json", step.write_solids(model, WORK / "solids"))
 
 
 main()

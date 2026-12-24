@@ -1,5 +1,6 @@
 import math
 
+import numpy
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
@@ -87,18 +88,35 @@ def bounds_record(shape, exact):
     }
 
 
+def remembered(measure):
+    known = {}
+
+    def once(shape):
+        for other, result in known.get(hash(shape), ()):
+            if other.IsEqual(shape):
+                return result
+        result = measure(shape)
+        known.setdefault(hash(shape), []).append((shape, result))
+        return result
+
+    return once
+
+
+@remembered
 def area(shape):
     properties = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, properties)
     return properties.Mass(), properties.CentreOfMass()
 
 
+@remembered
 def volume(shape):
     properties = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, properties)
     return properties.Mass(), properties.CentreOfMass()
 
 
+@remembered
 def length(edge):
     properties = GProp_GProps()
     BRepGProp.LinearProperties_s(edge, properties)
@@ -323,8 +341,31 @@ def diagonal(shape):
     return distance(*bounds(shape, False))
 
 
+def view_deviation(model):
+    return max(diagonal(body.shape) for body in model.bodies) * VIEW_FRACTION
+
+
+def triangles(body, deviation):
+    BRepMesh_IncrementalMesh(body.shape, deviation, False, VIEW_ANGLE_RAD, False)
+    found = {}
+    for name, face in body.faces.items():
+        location = TopLoc_Location()
+        mesh = BRep_Tool.Triangulation_s(face, location)
+        if mesh is not None:
+            move = location.Transformation()
+            points = numpy.array(
+                [
+                    coordinates(mesh.Node(index).Transformed(move))
+                    for index in range(1, mesh.NbNodes() + 1)
+                ]
+            )
+            corners = [mesh.Triangle(index).Get() for index in range(1, mesh.NbTriangles() + 1)]
+            found[name] = points[numpy.array(corners) - 1]
+    return found
+
+
 def view(model):
-    deviation = max(diagonal(body.shape) for body in model.bodies) * VIEW_FRACTION
+    deviation = view_deviation(model)
     faces, edges = [], []
     for body in model.bodies:
         BRepMesh_IncrementalMesh(body.shape, deviation, False, VIEW_ANGLE_RAD, False)

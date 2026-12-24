@@ -11,7 +11,10 @@ mod wrap;
 pub use document::*;
 pub use planning::*;
 pub use reduced::*;
-pub use service::{GEOMETRY_GRANT, GeometryJob, GeometryLimits, GeometryResult, MAXIMUM_CAD_BYTES};
+pub use service::{
+    GEOMETRY_GRANT, GeometryJob, GeometryLimits, GeometryResult, MAXIMUM_CAD_BYTES, SolidFile,
+    SolidUse,
+};
 pub use wrap::*;
 mod section;
 mod sheet;

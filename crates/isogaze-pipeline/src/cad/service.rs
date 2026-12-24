@@ -1,6 +1,6 @@
 use super::{
-    Change, ChangeId, ChangeState, FaceId, GeometryDocument, GeometryView,
-    packages::GeometryPackages,
+    BodyId, Change, ChangeId, ChangeState, FaceId, GeometryDocument, GeometryView, LengthUnit,
+    Placement, packages::GeometryPackages,
 };
 use crate::{
     DISK_BYTES, Docker, EngineDigest, GMSH_IMAGE, SolveError, SolveGrant, SolveLimits,
@@ -29,12 +29,14 @@ const MAXIMUM_REFUSAL_BYTES: u64 = 64 * 1024;
 const SCRIPT: &str = "exec python3 -I -B /input/main.py";
 const SOURCE_SHARE_OF_TIME: f64 = 0.7;
 const MAXIMUM_SOURCE_BYTES: usize = 1024 * 1024;
-const PROGRAM: [(&str, &str); 7] = [
+const PROGRAM: [(&str, &str); 9] = [
     ("build.py", include_str!("service/build.py")),
     ("main.py", include_str!("service/main.py")),
     ("outcome.py", include_str!("service/outcome.py")),
+    ("units.py", include_str!("service/units.py")),
     ("model.py", include_str!("service/model.py")),
     ("step.py", include_str!("service/step.py")),
+    ("crossing.py", include_str!("service/crossing.py")),
     ("measure.py", include_str!("service/measure.py")),
     ("repair.py", include_str!("service/repair.py")),
 ];
@@ -45,6 +47,7 @@ pub struct GeometryLimits {
     pub small_edge_m: Option<f64>,
     pub sliver_width_m: Option<f64>,
     pub small_radius_m: Option<f64>,
+    pub small_detail_m: Option<f64>,
     pub thin_wall_m: Option<f64>,
     pub gap_m: Option<f64>,
     pub maximum_volume_change: f64,
@@ -57,6 +60,7 @@ impl Default for GeometryLimits {
             small_edge_m: None,
             sliver_width_m: None,
             small_radius_m: None,
+            small_detail_m: None,
             thin_wall_m: None,
             gap_m: None,
             maximum_volume_change: 0.01,
@@ -71,6 +75,7 @@ impl GeometryLimits {
             self.small_edge_m,
             self.sliver_width_m,
             self.small_radius_m,
+            self.small_detail_m,
             self.thin_wall_m,
             self.gap_m,
         ];
@@ -116,6 +121,22 @@ pub struct GeometryResult {
     pub regions: BTreeMap<String, Vec<FaceId>>,
     pub packages: EngineDigest,
     pub container_peak_bytes: Option<u64>,
+    pub solids: Vec<SolidFile>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SolidFile {
+    pub sha256: String,
+    pub step: Vec<u8>,
+    pub uses: Vec<SolidUse>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SolidUse {
+    pub body: BodyId,
+    pub placement: Placement,
+    pub faces: Vec<FaceId>,
 }
 
 impl GeometryJob {
@@ -154,7 +175,30 @@ impl GeometryJob {
                 "the CAD file changed after the review. Read it again".into(),
             ));
         }
+        if reviewed.source.unit_stated {
+            return job.with_stated_unit(reviewed.source.unit);
+        }
         Ok(job)
+    }
+
+    pub fn with_stated_unit(mut self, unit: LengthUnit) -> Result<Self, SolveError> {
+        if unit == LengthUnit::Other || self.operation == Operation::Build {
+            return Err(SolveError::Geometry(
+                "state one of the known length units for a STEP file".into(),
+            ));
+        }
+        self.request["stated_unit"] = serde_json::json!(unit);
+        Ok(self)
+    }
+
+    pub fn with_solids(mut self) -> Self {
+        self.request["solids"] = true.into();
+        self
+    }
+
+    pub fn skipping_impossible_changes(mut self) -> Self {
+        self.request["skip_impossible"] = true.into();
+        self
     }
 
     fn on_step(
@@ -187,6 +231,9 @@ impl GeometryJob {
                 "source": {"name": name, "sha256": sha256_bytes(&bytes)},
                 "limits": limits,
                 "decisions": decisions,
+                "stated_unit": null,
+                "skip_impossible": false,
+                "solids": false,
             }),
             operation,
             input: ("geometry.step", bytes),
@@ -216,6 +263,7 @@ impl GeometryJob {
                 "source": {"name": "part.py", "sha256": sha256_bytes(source.as_bytes())},
                 "limits": limits,
                 "parameters": values,
+                "solids": false,
             }),
             operation: Operation::Build,
             input: ("part.py", source.as_bytes().to_vec()),
@@ -297,13 +345,13 @@ impl Docker {
             }
             _ => return Err(run.failure(limits)),
         }
-        let shape = if job.operation == Operation::Read {
+        let document =
+            GeometryDocument::parse(&read_bounded(&output.join("geometry.json"), DISK_BYTES)?)?;
+        let shape = if job.operation == Operation::Read && !document.source.unit_stated {
             job.input.1.clone()
         } else {
             read_bounded(&output.join("shape.step"), limits.disk_bytes.get())?
         };
-        let document =
-            GeometryDocument::parse(&read_bounded(&output.join("geometry.json"), DISK_BYTES)?)?;
         let regions = if job.operation == Operation::Build {
             named_regions(&output, &document)?
         } else {
@@ -316,8 +364,29 @@ impl Docker {
             regions,
             packages: packages.digest,
             container_peak_bytes: run.container_peak_bytes,
+            solids: if job.request["solids"] == true {
+                solid_files(&output, limits.disk_bytes.get())?
+            } else {
+                Vec::new()
+            },
         })
     }
+}
+
+fn solid_files(output: &Path, limit: u64) -> Result<Vec<SolidFile>, SolveError> {
+    let uses: Vec<Vec<SolidUse>> =
+        serde_json::from_slice(&read_bounded(&output.join("solids.json"), DISK_BYTES)?)
+            .map_err(|error| SolveError::Failed(error.to_string()))?;
+    let mut files: Vec<SolidFile> = Vec::with_capacity(uses.len());
+    for (index, uses) in uses.into_iter().enumerate() {
+        let step = read_bounded(&output.join(format!("solids/{index}.step")), limit)?;
+        let sha256 = sha256_bytes(&step);
+        match files.iter_mut().find(|file| file.sha256 == sha256) {
+            Some(same) => same.uses.extend(uses),
+            None => files.push(SolidFile { sha256, step, uses }),
+        }
+    }
+    Ok(files)
 }
 
 fn named_regions(
