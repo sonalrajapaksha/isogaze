@@ -36,6 +36,8 @@ The Docker integration test used 2 cores, 512 MiB of solver memory, 128 MiB of s
 
 A standalone CalculiX run without history explicitly reported an unavailable estimate. The next run used that result to estimate 4,535 ms and 21,553,152 bytes. It then measured 1,892 ms including connector work, with a solver peak of 21,192,704 bytes. [Estimate and result](solver-estimates.json)
 
+The stored macOS Arm64 CalculiX engine also completed the two-deck thermal stress case with a 2-core, 256 MiB solver-memory, 128 MiB staging and 3,601 s grant. Its repeat used the first solve to estimate 3,125 ms and 18,252,208 bytes. It measured 2,090 ms including connector work and 19,218,864 bytes of solver peak memory. Both native runs reported −201.592 MPa. [Native grant and estimate](native-calculix-grant.json)
+
 In a separate macOS window, the desktop exposed all four resource settings through accessibility. Saving a two-core grant wrote `solve_resources.cores = 2` to the temporary project's manifest. The test window was then closed.
 
 ## CalculiX thermal analyses

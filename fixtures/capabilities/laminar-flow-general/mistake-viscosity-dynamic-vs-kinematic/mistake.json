@@ -1,4 +1,4 @@
 {
-  "mistake": "Dynamic viscosity mu entered where kinematic viscosity nu = mu/rho is required (off by factor rho).",
-  "flagged_by": "analysis.expected-values"
+  "mistake": "Dynamic viscosity entered as kinematic viscosity (off by factor rho).",
+  "flagged_by": "material.plausible"
 }

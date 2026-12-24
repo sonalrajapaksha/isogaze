@@ -1,4 +1,4 @@
 {
-  "mistake": "Thermal conductivity entered with a 1000x unit mismatch, shifting heat flux far from expected.",
-  "flagged_by": "analysis.expected-values"
+  "mistake": "Thermal conductivity entered as 5000 W/(m*K) (unit mismatch), outside plausible solid conductivities.",
+  "flagged_by": "material.plausible"
 }

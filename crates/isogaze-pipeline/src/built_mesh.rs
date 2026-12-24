@@ -9,7 +9,10 @@ use crate::{
 };
 use isogaze_core::project::sha256_bytes;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 const MESH_VERSION: u32 = 1;
 const LARGEST_NODES: u64 = 2_000_000;
@@ -44,6 +47,8 @@ pub struct BuiltMesh {
     pub block: Option<Block>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cylinder_sector: Option<CylinderSector>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hollow_sphere: Option<HollowSphere>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipe_wedge: Option<PipeWedge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,6 +115,27 @@ pub enum SectorFace {
     Top,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HollowSphere {
+    pub inner_radius_m: f64,
+    pub outer_radius_m: f64,
+    pub angular_divisions: u32,
+    pub layers: Vec<Layer>,
+    pub element: HexahedronOrder,
+    pub faces: BTreeMap<SphereFace, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SphereFace {
+    Inner,
+    Outer,
+    XSymmetry,
+    YSymmetry,
+    ZSymmetry,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PipeWedge {
@@ -157,6 +183,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: Some(block),
             cylinder_sector: None,
+            hollow_sphere: None,
             annulus: None,
             pipe_wedge: None,
         }
@@ -167,6 +194,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: None,
             cylinder_sector: None,
+            hollow_sphere: None,
             annulus: None,
             pipe_wedge: Some(pipe),
         }
@@ -181,16 +209,68 @@ impl BuiltMesh {
                 .iter()
                 .all(|value| value.is_finite() && (1e-9..=1e6).contains(value))
         };
-        let sound = match (
-            &self.block,
-            &self.cylinder_sector,
-            &self.pipe_wedge,
-            &self.annulus,
-        ) {
-            (Some(block), None, None, None) => {
+        let count = usize::from(self.block.is_some())
+            + usize::from(self.cylinder_sector.is_some())
+            + usize::from(self.hollow_sphere.is_some())
+            + usize::from(self.pipe_wedge.is_some())
+            + usize::from(self.annulus.is_some());
+        if count != 1 {
+            return Err(
+                "a built mesh needs exactly one of block, cylinder_sector, hollow_sphere, pipe_wedge and annulus"
+                    .into(),
+            );
+        }
+        if self.pipe_wedge.is_some() {
+            return Ok(());
+        }
+        if let Some(annulus) = &self.annulus {
+            let [radial, angular, axial] = annulus.divisions.map(u64::from);
+            if !positive(&[
+                annulus.inner_radius_m,
+                annulus.outer_radius_m,
+                annulus.length_m,
+            ]) || annulus.outer_radius_m <= annulus.inner_radius_m
+                || angular < 8
+                || radial == 0
+                || axial == 0
+                || radial.saturating_mul(angular).saturating_mul(axial) > 200_000
+            {
+                return Err("an annulus needs positive ordered radii, a positive length, at least eight angular divisions and no more than 200,000 cells".into());
+            }
+            return Ok(());
+        }
+        if let Some(sphere) = &self.hollow_sphere {
+            if !positive(&[sphere.inner_radius_m, sphere.outer_radius_m])
+                || sphere.outer_radius_m <= sphere.inner_radius_m
+            {
+                return Err("the size of the shape is outside the supported range".into());
+            }
+            let nr = sphere
+                .layers
+                .iter()
+                .map(|layer| layer.divisions)
+                .fold(0u32, u32::saturating_add);
+            let n = u64::from(sphere.angular_divisions);
+            let elements = 3u64
+                .saturating_mul(n)
+                .saturating_mul(n)
+                .saturating_mul(u64::from(nr));
+            if sphere.angular_divisions == 0
+                || sphere.layers.is_empty()
+                || sphere.layers.iter().any(|layer| layer.divisions == 0)
+                || elements.saturating_mul(8) > LARGEST_NODES
+            {
+                return Err(format!(
+                    "the divisions must be at least 1 and give at most {LARGEST_NODES} nodes"
+                ));
+            }
+            return Ok(());
+        }
+        let sound = match (&self.block, &self.cylinder_sector) {
+            (Some(block), None) => {
                 positive(&block.size_m) && block.origin_m.iter().all(|value| value.abs() <= 1e6)
             }
-            (None, Some(sector), None, None) => {
+            (None, Some(sector)) => {
                 positive(&[
                     sector.inner_radius_m,
                     sector.outer_radius_m,
@@ -198,29 +278,7 @@ impl BuiltMesh {
                 ]) && sector.outer_radius_m > sector.inner_radius_m
                     && (1. ..=180.).contains(&sector.angle_deg)
             }
-            (None, None, Some(_), None) => return Ok(()),
-            (None, None, None, Some(annulus)) => {
-                let [radial, angular, axial] = annulus.divisions.map(u64::from);
-                if !positive(&[
-                    annulus.inner_radius_m,
-                    annulus.outer_radius_m,
-                    annulus.length_m,
-                ]) || annulus.outer_radius_m <= annulus.inner_radius_m
-                    || angular < 8
-                    || radial == 0
-                    || axial == 0
-                    || radial.saturating_mul(angular).saturating_mul(axial) > 200_000
-                {
-                    return Err("an annulus needs positive ordered radii, a positive length, at least eight angular divisions and no more than 200,000 cells".into());
-                }
-                return Ok(());
-            }
-            _ => {
-                return Err(
-                    "a built mesh needs exactly one of block, cylinder_sector, pipe_wedge and annulus"
-                        .into(),
-                );
-            }
+            _ => unreachable!(),
         };
         if !sound {
             return Err("the size of the shape is outside the supported range".into());
@@ -321,6 +379,9 @@ impl BuiltMesh {
     }
 
     pub(crate) fn solid(&self, sha256: String) -> Result<SolidMesh, CaseError> {
+        if let Some(sphere) = &self.hollow_sphere {
+            return build_hollow_sphere(sphere, sha256);
+        }
         let Some(lattice) = self.lattice() else {
             return Err(CaseError::MeshArgument(
                 "this built mesh is for a flow and the case needs a solid",
@@ -418,5 +479,295 @@ impl BuiltMesh {
             surfaces,
             sha256,
         })
+    }
+}
+
+struct PointTable {
+    points: Vec<Vector>,
+    index: HashMap<[i64; 3], usize>,
+    scale: f64,
+}
+
+impl PointTable {
+    fn new(scale: f64) -> Self {
+        Self {
+            points: Vec::new(),
+            index: HashMap::new(),
+            scale,
+        }
+    }
+
+    fn insert(&mut self, point: Vector) -> usize {
+        let inv = 1e9 / self.scale;
+        let eps = 1e-15 * self.scale;
+        let clean = point.map(|value| if value.abs() < eps { 0. } else { value });
+        let key = clean.map(|value| (value * inv).round() as i64);
+        if let Some(&id) = self.index.get(&key) {
+            return id;
+        }
+        let id = self.points.len();
+        self.points.push(clean);
+        self.index.insert(key, id);
+        id
+    }
+}
+
+fn is_hex_node(at: [usize; 3], is_quadratic: bool) -> bool {
+    let odd = at.iter().filter(|index| *index % 2 == 1).count();
+    odd == 0 || (is_quadratic && odd == 1)
+}
+
+fn finalize_hex_mesh<F: Ord + Copy>(
+    points: Vec<Vector>,
+    cells: Vec<[usize; 20]>,
+    volumes: Vec<(RegionName, Vec<usize>)>,
+    face_names: &BTreeMap<F, String>,
+    face_sides: BTreeMap<F, Vec<(usize, usize)>>,
+    is_quadratic: bool,
+    sha256: String,
+) -> Result<SolidMesh, CaseError> {
+    let elements = if is_quadratic {
+        Elements::QuadraticHexahedra(cells)
+    } else {
+        Elements::Hexahedra(
+            cells
+                .into_iter()
+                .map(|cell| std::array::from_fn(|node| cell[node]))
+                .collect(),
+        )
+    };
+    let surfaces = face_names
+        .iter()
+        .map(|(face, name)| {
+            let sides = face_sides.get(face).cloned().unwrap_or_default();
+            let faces: Vec<_> = sides
+                .iter()
+                .map(|&(element, side)| side_nodes(&elements, element, side))
+                .collect();
+            Ok(SolidSurface {
+                name: RegionName::new("faces", name)?,
+                measure: SurfaceMeasure::of(&points, &faces),
+                sides,
+            })
+        })
+        .collect::<Result<_, CaseError>>()?;
+    Ok(SolidMesh {
+        points,
+        elements,
+        volumes,
+        surfaces,
+        sha256,
+    })
+}
+
+fn build_hollow_sphere(sphere: &HollowSphere, sha256: String) -> Result<SolidMesh, CaseError> {
+    let n = sphere.angular_divisions as usize;
+    let nr: usize = sphere
+        .layers
+        .iter()
+        .map(|layer| layer.divisions as usize)
+        .sum();
+    let is_quadratic = sphere.element == HexahedronOrder::Hexahedron20;
+    let mut table = PointTable::new(sphere.outer_radius_m);
+    let mut cells = Vec::new();
+    let mut layer_of = Vec::with_capacity(nr);
+    for (index, layer) in sphere.layers.iter().enumerate() {
+        layer_of.extend(std::iter::repeat_n(index, layer.divisions as usize));
+    }
+    let mut volumes: Vec<(RegionName, Vec<usize>)> = sphere
+        .layers
+        .iter()
+        .map(|layer| Ok((RegionName::new("layers", &layer.name)?, Vec::new())))
+        .collect::<Result<_, CaseError>>()?;
+    let mut face_sides: BTreeMap<SphereFace, Vec<(usize, usize)>> = BTreeMap::new();
+    let n2 = 2 * n;
+    let nr2 = 2 * nr;
+
+    for patch in 0..3usize {
+        let slot = |[i, j, k]: [usize; 3]| (i * (n2 + 1) + j) * (nr2 + 1) + k;
+        let mut ids = vec![usize::MAX; (n2 + 1) * (n2 + 1) * (nr2 + 1)];
+        for i in 0..=n2 {
+            let u = i as f64 / n2 as f64;
+            for j in 0..=n2 {
+                let v = j as f64 / n2 as f64;
+                let raw = match patch {
+                    0 => [1., u, v],
+                    1 => [v, 1., u],
+                    _ => [u, v, 1.],
+                };
+                let norm = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+                let dir = raw.map(|value| value / norm);
+                for k in 0..=nr2 {
+                    if is_hex_node([i, j, k], is_quadratic) {
+                        let r = sphere.inner_radius_m
+                            + (sphere.outer_radius_m - sphere.inner_radius_m)
+                                * (k as f64 / nr2 as f64);
+                        ids[slot([i, j, k])] = table.insert(dir.map(|value| value * r));
+                    }
+                }
+            }
+        }
+        let (i_face, j_face) = match patch {
+            0 => (SphereFace::YSymmetry, SphereFace::ZSymmetry),
+            1 => (SphereFace::ZSymmetry, SphereFace::XSymmetry),
+            _ => (SphereFace::XSymmetry, SphereFace::YSymmetry),
+        };
+        for i in (0..n2).step_by(2) {
+            for j in (0..n2).step_by(2) {
+                for k in (0..nr2).step_by(2) {
+                    let cell = HEXAHEDRON_LATTICE.map(|[a, b, c]| {
+                        let at = [i + a, j + b, k + c];
+                        if is_hex_node(at, is_quadratic) {
+                            ids[slot(at)]
+                        } else {
+                            0
+                        }
+                    });
+                    let element = cells.len();
+                    cells.push(cell);
+                    volumes[layer_of[k / 2]].1.push(element);
+                    if k == 0 {
+                        face_sides
+                            .entry(SphereFace::Inner)
+                            .or_default()
+                            .push((element, 0));
+                    }
+                    if k + 2 == nr2 {
+                        face_sides
+                            .entry(SphereFace::Outer)
+                            .or_default()
+                            .push((element, 1));
+                    }
+                    if i == 0 {
+                        face_sides.entry(i_face).or_default().push((element, 5));
+                    }
+                    if j == 0 {
+                        face_sides.entry(j_face).or_default().push((element, 2));
+                    }
+                }
+            }
+        }
+    }
+
+    finalize_hex_mesh(
+        table.points,
+        cells,
+        volumes,
+        &sphere.faces,
+        face_sides,
+        is_quadratic,
+        sha256,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calculix::mesh_quality;
+    use std::f64::consts::PI;
+
+    fn tet_volume(a: Vector, b: Vector, c: Vector, d: Vector) -> f64 {
+        let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let ad = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+        let cross = [
+            ab[1] * ac[2] - ab[2] * ac[1],
+            ab[2] * ac[0] - ab[0] * ac[2],
+            ab[0] * ac[1] - ab[1] * ac[0],
+        ];
+        (cross[0] * ad[0] + cross[1] * ad[1] + cross[2] * ad[2]) / 6.
+    }
+
+    fn hex_volume(points: &[Vector], corners: [usize; 8]) -> f64 {
+        let p = corners.map(|id| points[id]);
+        tet_volume(p[0], p[1], p[3], p[4])
+            + tet_volume(p[1], p[2], p[3], p[6])
+            + tet_volume(p[1], p[4], p[5], p[6])
+            + tet_volume(p[3], p[4], p[6], p[7])
+            + tet_volume(p[1], p[3], p[4], p[6])
+    }
+
+    fn total_volume_and_min(mesh: &SolidMesh) -> (f64, f64) {
+        let corners_list: Vec<[usize; 8]> = match &mesh.elements {
+            Elements::Hexahedra(cells) => cells.clone(),
+            Elements::QuadraticHexahedra(cells) => cells
+                .iter()
+                .map(|cell| std::array::from_fn(|idx| cell[idx]))
+                .collect(),
+            Elements::QuadraticTetrahedra(_) => unreachable!(),
+        };
+        let mut total = 0.;
+        let mut min_vol = f64::INFINITY;
+        for corners in corners_list {
+            let vol = hex_volume(&mesh.points, corners);
+            min_vol = min_vol.min(vol);
+            total += vol;
+        }
+        (total, min_vol)
+    }
+
+    #[test]
+    fn hollow_sphere_has_exact_octant_geometry_and_positive_elements() {
+        let inner = 0.05;
+        let outer = 0.1;
+        let mesh = BuiltMesh {
+            version: MESH_VERSION,
+            block: None,
+            cylinder_sector: None,
+            hollow_sphere: Some(HollowSphere {
+                inner_radius_m: inner,
+                outer_radius_m: outer,
+                angular_divisions: 6,
+                layers: vec![Layer {
+                    name: "body".into(),
+                    divisions: 6,
+                }],
+                element: HexahedronOrder::Hexahedron20,
+                faces: BTreeMap::from([
+                    (SphereFace::Inner, "inner".into()),
+                    (SphereFace::Outer, "outer".into()),
+                    (SphereFace::XSymmetry, "sym_x".into()),
+                    (SphereFace::YSymmetry, "sym_y".into()),
+                    (SphereFace::ZSymmetry, "sym_z".into()),
+                ]),
+            }),
+            pipe_wedge: None,
+            annulus: None,
+        };
+        mesh.validate().unwrap();
+        let solid = mesh.solid("test".into()).unwrap();
+        let (volume, min_vol) = total_volume_and_min(&solid);
+        assert!(
+            min_vol > 0.,
+            "expected positive element volume, got {min_vol}"
+        );
+        let exact_volume = PI * (outer.powi(3) - inner.powi(3)) / 6.;
+        assert!(
+            (volume / exact_volume - 1.).abs() < 0.015,
+            "volume {volume} vs exact {exact_volume}"
+        );
+        let quality = mesh_quality(&solid.points, &solid.elements).unwrap();
+        assert!(
+            quality.minimum_scaled_jacobian > 0.5,
+            "poor jacobian {}",
+            quality.minimum_scaled_jacobian
+        );
+        let area = |name: &str| {
+            solid
+                .surfaces
+                .iter()
+                .find(|surface| surface.name.as_str() == name)
+                .unwrap()
+                .measure
+                .area
+        };
+        let exact_inner = 0.5 * PI * inner * inner;
+        let exact_outer = 0.5 * PI * outer * outer;
+        let exact_sym = 0.25 * PI * (outer * outer - inner * inner);
+        assert!((area("inner") / exact_inner - 1.).abs() < 0.015);
+        assert!((area("outer") / exact_outer - 1.).abs() < 0.015);
+        assert!((area("sym_x") / exact_sym - 1.).abs() < 0.015);
+        assert!((area("sym_y") / exact_sym - 1.).abs() < 0.015);
+        assert!((area("sym_z") / exact_sym - 1.).abs() < 0.015);
     }
 }

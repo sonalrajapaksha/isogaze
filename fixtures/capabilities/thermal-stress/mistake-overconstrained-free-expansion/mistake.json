@@ -1,4 +1,4 @@
 {
-  "mistake": "Free-expanding aluminum block fixed on opposite faces suppresses thermal elongation to zero.",
-  "flagged_by": "analysis.expected-values"
+  "mistake": "Thermal expansion coefficient entered in ppm/K (23.6 K^-1) instead of K^-1, outside valid physical range and refused.",
+  "flagged_by": "refusal"
 }

@@ -1,0 +1,45 @@
+{
+  "capability": "steady-conduction",
+  "shape": "hollow_sphere",
+  "units": {
+    "length": "m",
+    "conductivity": "W/(m*K)",
+    "temperature": "K",
+    "htc": "W/(m^2*K)",
+    "heat_rate": "W"
+  },
+  "dimensions": {
+    "inner_radius_m": 0.05,
+    "outer_radius_m": 0.1
+  },
+  "material": {
+    "name": "Alumina ceramic",
+    "conductivity_w_mk": 2.5
+  },
+  "boundary_conditions": [
+    {
+      "region": "inner_surface",
+      "type": "dirichlet",
+      "temperature_k": 500.0
+    },
+    {
+      "region": "outer_surface",
+      "type": "convection",
+      "ambient_temperature_k": 300.0,
+      "htc_w_m2k": 25.0
+    }
+  ],
+  "mesh_study": {
+    "radial_divisions": [
+      6,
+      12,
+      24
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-steady-heat-conduction",
+    "step_type": "heat-transfer-steady",
+    "element_family": "DC3D20"
+  }
+}

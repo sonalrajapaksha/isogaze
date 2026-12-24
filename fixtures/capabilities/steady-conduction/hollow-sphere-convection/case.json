@@ -1,9 +1,9 @@
 {
   "version": 3,
-  "intent": "Find radial heat rate and outer surface temperature of a 90-degree hollow ceramic cylinder sector with outer convection.",
+  "intent": "Find total heat rate and outer surface temperature of an alumina hollow sphere with inner fixed temperature and outer convection.",
   "materials": [
     {
-      "name": "ceramic",
+      "name": "alumina",
       "thermal": {
         "conductivity_w_m_k": 2.5
       }
@@ -11,16 +11,16 @@
   ],
   "bodies": [
     {
-      "name": "pipe",
+      "name": "sphere",
       "regions": [
         "body"
       ],
-      "material": "ceramic"
+      "material": "alumina"
     }
   ],
   "steps": [
     {
-      "name": "conduction",
+      "name": "heat",
       "analysis": "steady_heat",
       "conditions": [
         {
@@ -35,19 +35,15 @@
           "ambient_temperature_k": 300.0
         },
         {
-          "region": "sym1",
+          "region": "sym_x",
           "condition": "adiabatic"
         },
         {
-          "region": "sym2",
+          "region": "sym_y",
           "condition": "adiabatic"
         },
         {
-          "region": "bot",
-          "condition": "adiabatic"
-        },
-        {
-          "region": "top",
+          "region": "sym_z",
           "condition": "adiabatic"
         }
       ]
@@ -55,14 +51,14 @@
   ],
   "outputs": [
     {
-      "name": "sector_heat_rate",
+      "name": "total_heat_rate",
       "quantity": "heat_flow",
-      "region": "inner",
+      "region": "outer",
       "relative_accuracy": 0.015,
       "expected": {
-        "value": 66.564417,
+        "value": 39.269908125,
         "relative_tolerance": 0.015,
-        "source": "Exact cylindrical conduction with Robin BC"
+        "source": "Exact spherical steady conduction (1/8 octant)"
       }
     },
     {
@@ -72,9 +68,9 @@
       "statistic": "mean",
       "relative_accuracy": 0.01,
       "expected": {
-        "value": 441.25408,
+        "value": 400.0,
         "relative_tolerance": 0.01,
-        "source": "Exact cylindrical conduction with Robin BC"
+        "source": "Exact spherical steady conduction"
       }
     }
   ]

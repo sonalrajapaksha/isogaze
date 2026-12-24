@@ -1,4 +1,4 @@
 {
-  "mistake": "Lateral support omitted at column end creates a mechanism and collapses the buckling load factor.",
-  "flagged_by": "analysis.expected-values"
+  "mistake": "Buckling step omits all fixed displacement supports, leaving a rigid-body mechanism that must be refused.",
+  "flagged_by": "refusal"
 }

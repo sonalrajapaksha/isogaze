@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Seeded mistake: missing lateral support at clamped-pinned tip lowers buckling load.",
+  "intent": "Seeded mistake: buckling step with zero fixed supports must be refused.",
   "materials": [
     {
       "name": "ti6al4v",
@@ -27,18 +27,13 @@
       "conditions": [
         {
           "region": "root",
-          "condition": "fixed",
-          "axes": [
-            "x",
-            "y",
-            "z"
-          ]
+          "condition": "free"
         },
         {
           "region": "tip",
           "condition": "surface_force",
           "force_n": [
-            -1000.0,
+            -1.0,
             0.0,
             0.0
           ]
