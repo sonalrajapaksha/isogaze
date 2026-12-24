@@ -10,7 +10,7 @@ Detail specs written before the pivot cite sections of the [archived ParaView-al
 | Full platform | [Plan](product/full-platform/README.md), [Capability matrix](product/full-platform/capability-matrix.md), [Leads](product/full-platform/leads.md), [Architecture](product/full-platform/architecture.md), [Physics build-out](product/full-platform/physics.md), [Evidence](product/full-platform/evidence.md) |
 | Agent | [Agent tool interface and permissions](agent/interface.md), [Design proposals](agent/proposals.md), [Design study](agent/design-study.md), [Phase 05 agent evidence](product/phase-05-status.md), [Phase 06 isolation evidence](product/phase-06-status.md) |
 | Verification | [Verification checks and reports](science/verification.md) |
-| Pipeline | [Solver, mesher and case setup connectors](pipeline/connectors.md) |
+| Pipeline | [Solver, mesher and case setup connectors](pipeline/connectors.md), [geometry service](pipeline/geometry.md) |
 | Design | [Workspace and screen specifications](design/workspace.md), [layout and workflow wireframes](design/layouts.md), [Interaction and accessibility](design/interaction.md) |
 | Architecture | [System boundaries and contracts](architecture/system.md), [Decision register](architecture/decisions/README.md) |
 | Data | [Canonical model](data/model.md), [Format compatibility](data/formats.md), [Indexing and storage](data/ingest.md), [Phase 02 fixtures](data/phase-02-fixtures.md), [Phase 02 time series](data/phase-02-time-series.md), [Phase 04 multiblock](data/phase-04-multiblock.md), [Phase 04 selective PVD](data/phase-04-selective-pvd.md), [Phase 04 VTK adapter](data/phase-04-vtk-adapter.md) |

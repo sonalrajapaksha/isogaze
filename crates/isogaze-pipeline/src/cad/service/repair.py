@@ -1,0 +1,615 @@
+import math
+from collections import defaultdict
+
+from OCP.BOPAlgo import BOPAlgo_ArgumentAnalyzer, BOPAlgo_SelfIntersect
+from OCP.BRep import BRep_Builder, BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepTopAdaptor import BRepTopAdaptor_FClass2d
+from OCP.BRepTools import BRepTools, BRepTools_ReShape
+from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Pnt2d
+from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+from OCP.ShapeFix import ShapeFix_FixSmallFace, ShapeFix_Shape, ShapeFix_Wireframe
+from OCP.TopAbs import TopAbs_IN, TopAbs_OUT, TopAbs_SHELL, TopAbs_SOLID
+from OCP.TopoDS import TopoDS, TopoDS_Shell
+
+from measure import (
+    Topology,
+    area,
+    bounds,
+    diagonal,
+    distance,
+    dot,
+    length,
+    metres,
+    outward,
+    surface,
+    volume,
+)
+from model import METRES, explore, faces_of
+from outcome import refuse
+
+FULL_TURN = 2 * math.pi - 1e-3
+LARGEST_LIKELY = 10_000.0
+SMALLEST_LIKELY = 1.0
+SAME_FACE = 1e-6
+CHECKED_FACES = 1_000
+DECLARED_MISMATCH = 0.01
+DEFAULTS = {
+    "small_edge_m": 1e-3,
+    "sliver_width_m": 5e-4,
+    "small_radius_m": 1e-2,
+    "thin_wall_m": 5e-3,
+    "gap_m": 2e-3,
+}
+
+
+def limits(model, asked):
+    size = max(diagonal(body.shape) for body in model.bodies)
+    chosen = {
+        name: size * fraction if asked[name] is None else asked[name] / METRES
+        for name, fraction in DEFAULTS.items()
+    }
+    chosen["volume"] = asked["maximum_volume_change"]
+    chosen["area"] = asked["maximum_area_change"]
+    return chosen
+
+
+def millimetres(value):
+    return f"{value:.4g} mm"
+
+
+class Report:
+    def __init__(self):
+        self.findings = []
+        self.changes = []
+
+    def add(self, kind, message, body, faces=(), edges=(), size=None, at=None, change=None):
+        entry = {
+            "message": message,
+            "size_m": None if size is None else size * METRES,
+            "at_m": at and [value * METRES for value in at],
+            "bodies": [item.id for item in (body if isinstance(body, list) else [body])],
+            "faces": list(faces),
+            "edges": list(edges),
+        }
+        self.findings.append({"kind": kind, **entry})
+        if change:
+            self.changes.append(
+                {
+                    "id": f"change-{len(self.changes) + 1}",
+                    "kind": change,
+                    "reason": message,
+                    "size_m": (size or 0.0) * METRES,
+                    "bodies": entry["bodies"],
+                    "faces": entry["faces"],
+                    "edges": entry["edges"],
+                    "state": "proposed",
+                    "effect": None,
+                }
+            )
+
+
+def examine(model, allowed):
+    report = Report()
+    check_size(model, report)
+    for body in model.bodies:
+        topology = Topology(body)
+        measured = {name: area(face) for name, face in body.faces.items()}
+        kinds = {name: surface(face) for name, face in body.faces.items()}
+        duplicates = find_duplicates(report, body, measured, kinds)
+        find_openings(report, body, topology, allowed)
+        slivers = find_slivers(report, body, topology, measured, allowed, duplicates)
+        find_small_edges(report, body, topology, allowed, slivers)
+        find_round_features(report, body, topology, kinds, allowed)
+        check_shape(model, report, body)
+        if body.solid and len(body.faces) <= CHECKED_FACES:
+            find_thin_walls(report, body, kinds, allowed)
+    find_repeated_bodies(report, model)
+    return report.findings, report.changes
+
+
+def note_unchecked(model, body, what):
+    entry = {
+        "entity": what,
+        "count": len(body.faces),
+        "meaning": f"{body.id} has more than {CHECKED_FACES} faces, so this check did not run",
+    }
+    if entry not in model.not_read:
+        model.not_read.append(entry)
+
+
+def check_size(model, report):
+    corners = [bounds(body.shape, False) for body in model.bodies]
+    low = [min(corner[0][axis] for corner in corners) for axis in range(3)]
+    high = [max(corner[1][axis] for corner in corners) for axis in range(3)]
+    size = distance(low, high)
+    if not SMALLEST_LIKELY <= size <= LARGEST_LIKELY:
+        report.add(
+            "unlikely_size",
+            f"The model is {size * METRES:.4g} m across in the declared unit, "
+            f"{model.source['unit']}. Check the unit before you use it",
+            model.bodies,
+            size=size,
+        )
+    for title, declared, bodies in model.declared:
+        measured = {
+            "volume": sum(volume(body.shape)[0] for body in bodies if body.solid),
+            "area": sum(area(body.shape)[0] for body in bodies),
+        }
+        for name, value in declared.items():
+            if abs(measured[name] - value) > DECLARED_MISMATCH * max(abs(value), 1e-12):
+                power = {"volume": 3, "area": 2}[name]
+                report.add(
+                    "size_mismatch",
+                    f"{title}: the file states a {name} of {value * METRES**power:.6g} m{power}, "
+                    f"but the shape has {measured[name] * METRES**power:.6g} m{power}. "
+                    "The unit or the shape in the file is wrong",
+                    bodies,
+                )
+
+
+def find_openings(report, body, topology, allowed):
+    loose = [name for name, kind in topology.joins.items() if kind == "open"]
+    if not loose:
+        return
+    size, at = 0.0, None
+    matched = True
+    for name in loose:
+        nearest, place = min(
+            (
+                edge_offset(body.edges[name], body.edges[other])
+                for other in loose
+                if other != name
+            ),
+            default=(math.inf, None),
+            key=lambda item: item[0],
+        )
+        if nearest > allowed["gap_m"]:
+            matched = False
+        elif nearest >= size:
+            size, at = nearest, place
+    faces = sorted({face for name in loose for face in topology.faces[name]})
+    if matched:
+        report.add(
+            "gap",
+            f"{len(loose)} edges are not joined. The widest gap is {millimetres(size)}",
+            body,
+            faces,
+            loose,
+            size,
+            at,
+            "close_gap",
+        )
+    else:
+        report.add(
+            "open_shell",
+            f"The surface is open at {len(loose)} edges, so the body has no volume. "
+            "A face is missing. Isogaze does not invent it",
+            body,
+            faces,
+            loose,
+            at=[value / METRES for value in metres(length(body.edges[loose[0]])[1])],
+        )
+
+
+def edge_offset(first, second):
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+
+    curve = BRepAdaptor_Curve(first)
+    start, end = curve.FirstParameter(), curve.LastParameter()
+    worst, place = 0.0, None
+    for step in (0.0, 0.25, 0.5, 0.75, 1.0):
+        point = curve.Value(start + (end - start) * step)
+        gap = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(point).Vertex(), second).Value()
+        if gap >= worst:
+            worst, place = gap, [point.X(), point.Y(), point.Z()]
+    return worst, place
+
+
+def find_duplicates(report, body, measured, kinds):
+    groups = defaultdict(list)
+    for name, (size, centre) in measured.items():
+        place = tuple(round(value, 4) for value in (centre.X(), centre.Y(), centre.Z()))
+        groups[(round(size, 4), place, kinds[name][0]["type"])].append(name)
+    extra = set()
+    for names in groups.values():
+        if len(names) > 1 and all(
+            abs(dot(kinds[names[0]][1], kinds[name][1])) > 1 - SAME_FACE for name in names[1:]
+        ):
+            extra.update(names[1:])
+            report.add(
+                "duplicate_face",
+                f"{', '.join(names)} are the same face {len(names)} times",
+                body,
+                names[1:],
+                size=math.sqrt(measured[names[0]][0]),
+                change="remove_duplicate_face",
+            )
+    return extra
+
+
+def find_repeated_bodies(report, model):
+    seen = {}
+    for body in model.bodies:
+        if not body.solid:
+            continue
+        size, centre = volume(body.shape)
+        key = tuple(
+            round(value, 4) for value in (size, centre.X(), centre.Y(), centre.Z(), area(body.shape)[0])
+        )
+        if key in seen:
+            report.add(
+                "duplicate_face",
+                f"{body.id} is in the same place as {seen[key].id}. Remove one of them in the CAD file",
+                [seen[key], body],
+            )
+        seen.setdefault(key, body)
+
+
+def find_slivers(report, body, topology, measured, allowed, skipped):
+    found = set()
+    for name, (size, centre) in measured.items():
+        around = sum(length(body.edges[edge])[0] for edge in topology.edges[name])
+        width = 2 * size / around if around else 0.0
+        if name not in skipped and around and width < allowed["sliver_width_m"]:
+            found.add(name)
+            report.add(
+                "sliver_face",
+                f"{name} is only {millimetres(width)} wide and {millimetres(around / 2)} long",
+                body,
+                [name],
+                size=width,
+                at=[centre.X(), centre.Y(), centre.Z()],
+                change="remove_sliver_face",
+            )
+    return found
+
+
+def find_small_edges(report, body, topology, allowed, slivers):
+    for name, edge in body.edges.items():
+        size, centre = length(edge)
+        if size < allowed["small_edge_m"] and not slivers.intersection(topology.faces[name]):
+            report.add(
+                "small_edge",
+                f"{name} is only {millimetres(size)} long",
+                body,
+                topology.faces[name],
+                [name],
+                size,
+                [centre.X(), centre.Y(), centre.Z()],
+                "remove_small_edge",
+            )
+
+
+def turn_of(face):
+    first, last, _, _ = BRepTools.UVBounds_s(face)
+    return last - first
+
+
+def find_round_features(report, body, topology, kinds, allowed):
+    holes = defaultdict(list)
+    fillets = set()
+    for name, (kind, _) in kinds.items():
+        radius = kind.get("minor_radius_m", kind.get("radius_m"))
+        if radius is None or radius / METRES >= allowed["small_radius_m"]:
+            continue
+        if kind["type"] == "cylinder" and kind["hollow"]:
+            holes[hole_key(kind)].append(name)
+        smooth = [edge for edge in topology.edges[name] if topology.joins[edge] == "smooth"]
+        if len(smooth) >= 2 or (kind["type"] != "cylinder" and smooth):
+            fillets.add(name)
+    for names in holes.values():
+        if sum(turn_of(body.faces[name]) for name in names) < FULL_TURN:
+            continue
+        fillets.difference_update(names)
+        group = set(names)
+        grown = True
+        while grown:
+            inside = {
+                other
+                for name in group
+                for other in topology.neighbours[name]
+                if other not in group and set(topology.neighbours[other]) <= group
+            }
+            group |= inside
+            grown = bool(inside)
+        radius = kinds[names[0]][0]["radius_m"] / METRES
+        report.add(
+            "small_hole",
+            f"A hole of {millimetres(2 * radius)} diameter",
+            body,
+            sorted(group),
+            size=2 * radius,
+            at=[value / METRES for value in metres(area(body.faces[names[0]])[1])],
+            change="remove_hole",
+        )
+    while fillets:
+        chain, open_ends = set(), [min(fillets)]
+        while open_ends:
+            name = open_ends.pop()
+            if name in fillets:
+                fillets.discard(name)
+                chain.add(name)
+                open_ends.extend(
+                    other
+                    for edge in topology.edges[name]
+                    if topology.joins[edge] == "smooth"
+                    for other in topology.faces[edge]
+                    if other in fillets
+                )
+        radii = [
+            kinds[name][0].get("minor_radius_m", kinds[name][0].get("radius_m")) / METRES
+            for name in chain
+        ]
+        first = min(chain)
+        report.add(
+            "small_fillet",
+            f"A fillet of {millimetres(max(radii))} radius"
+            + (f" on {len(chain)} faces" if len(chain) > 1 else ""),
+            body,
+            sorted(chain),
+            size=max(radii),
+            at=[value / METRES for value in metres(area(body.faces[first])[1])],
+            change="remove_fillet",
+        )
+
+
+def hole_key(kind):
+    axis = kind["axis"]
+    lead = next(value for value in axis if abs(value) > 1e-9)
+    axis = [value if lead > 0 else -value for value in axis]
+    origin = [value / METRES for value in kind["origin_m"]]
+    along = dot(axis, origin)
+    foot = [value - along * part for value, part in zip(origin, axis)]
+    return tuple(round(value, 4) + 0.0 for value in (*axis, *foot, kind["radius_m"] / METRES))
+
+
+def check_shape(model, report, body):
+    if not BRepCheck_Analyzer(body.shape).IsValid():
+        report.add(
+            "invalid_shape",
+            f"OpenCASCADE finds {body.id} invalid. A mesh of it may fail",
+            body,
+        )
+    if len(body.faces) > CHECKED_FACES:
+        note_unchecked(model, body, "self-intersection and thin walls")
+        return
+    analyzer = BOPAlgo_ArgumentAnalyzer()
+    analyzer.SetShape1(body.shape)
+    analyzer.ArgumentTypeMode = False
+    analyzer.SelfInterMode = True
+    analyzer.SmallEdgeMode = False
+    analyzer.RebuildFaceMode = False
+    analyzer.TangentMode = False
+    analyzer.MergeVertexMode = False
+    analyzer.MergeEdgeMode = False
+    analyzer.ContinuityMode = False
+    analyzer.Perform()
+    touched = set()
+    for result in analyzer.GetCheckResult():
+        if result.GetCheckStatus() == BOPAlgo_SelfIntersect:
+            for shape in result.GetFaultyShapes1():
+                name = model.identifier(body, shape)
+                if name:
+                    touched.add(name)
+    if analyzer.HasFaulty():
+        report.add(
+            "self_intersection",
+            f"{body.id} cuts through itself. Correct it in the CAD file",
+            body,
+            sorted(name for name in touched if name.startswith("face")),
+            sorted(name for name in touched if name.startswith("edge")),
+        )
+
+
+def inner_points(face):
+    first_u, last_u, first_v, last_v = BRepTools.UVBounds_s(face)
+    classifier = BRepTopAdaptor_FClass2d(face, 1e-6)
+    for u in (0.5, 0.25, 0.75, 0.1, 0.9):
+        for v in (0.5, 0.25, 0.75, 0.1, 0.9):
+            place = (first_u + (last_u - first_u) * u, first_v + (last_v - first_v) * v)
+            if classifier.Perform(gp_Pnt2d(*place)) == TopAbs_IN:
+                yield place
+                break
+
+
+def find_thin_walls(report, body, kinds, allowed):
+    search = IntCurvesFace_ShapeIntersector()
+    search.Load(body.shape, 1e-6)
+    thin = {}
+    names = {hash(face): name for name, face in body.faces.items()}
+    for name, face in body.faces.items():
+        for u, v in inner_points(face):
+            point, normal = outward(face, u, v)
+            line = gp_Lin(gp_Pnt(*point), gp_Dir(*[-value for value in normal]))
+            search.PerformNearest(line, 1e-4, allowed["thin_wall_m"])
+            if not search.IsDone() or search.NbPnt() == 0:
+                continue
+            other = names.get(hash(search.Face(1)))
+            depth = search.WParameter(1)
+            if other is None or other == name:
+                continue
+            far = outward(body.faces[other], search.UParameter(1), search.VParameter(1))[1]
+            if dot(normal, far) > -0.9:
+                continue
+            pair = tuple(sorted((name, other)))
+            if pair not in thin or depth < thin[pair][0]:
+                thin[pair] = (depth, point)
+    for pair, (depth, point) in thin.items():
+        report.add(
+            "thin_wall",
+            f"The wall between {pair[0]} and {pair[1]} is {millimetres(depth)} thick",
+            body,
+            pair,
+            size=depth,
+            at=point,
+        )
+
+
+def apply(model, proposed, decisions, allowed):
+    before = {}
+    for change in proposed:
+        reviewed = decisions.get(change["id"])
+        if reviewed is None:
+            continue
+        for key in ("kind", "faces", "edges"):
+            if reviewed[key] != change[key]:
+                refuse(
+                    f"{change['id']} is not the change that was reviewed. Read the file again"
+                )
+        change["state"] = reviewed["state"]
+    unknown = decisions.keys() - {change["id"] for change in proposed}
+    if unknown:
+        refuse(f"{', '.join(sorted(unknown))} is not a proposed change of this file")
+    bodies = {body.id: body for body in model.bodies}
+    for change in proposed:
+        if change["state"] != "accepted":
+            continue
+        body = bodies[change["bodies"][0]]
+        first = measures(body)
+        baseline = before.setdefault(body.id, list(first))
+        if change["kind"] == "remove_duplicate_face":
+            baseline[1] -= sum(area(body.faces[name])[0] for name in change["faces"])
+        make(model, body, change, allowed)
+        last = measures(body)
+        change["effect"] = {
+            "volume_before_m3": first[0] and first[0] * METRES**3,
+            "volume_after_m3": last[0] and last[0] * METRES**3,
+            "area_before_m2": first[1] * METRES**2,
+            "area_after_m2": last[1] * METRES**2,
+        }
+        for index, name in enumerate(("volume", "area")):
+            start = baseline[index]
+            if start is None:
+                continue
+            moved = abs((last[index] or 0.0) - start) / start
+            if moved > allowed[name]:
+                refuse(
+                    f"{change['id']} changes the {name} of {body.id} by {moved:.3%} in total, "
+                    f"more than the declared {allowed[name]:.3%}. Nothing was changed"
+                )
+    return proposed
+
+
+def measures(body):
+    return (volume(body.shape)[0] if body.solid else None, area(body.shape)[0])
+
+
+def make(model, body, change, allowed):
+    kind = change["kind"]
+    names = [*change["faces"], *change["edges"]]
+    listed = {**body.faces, **body.edges}
+    if kind != "close_gap" and any(name not in listed for name in names):
+        refuse(f"an earlier accepted change already removed what {change['id']} needs")
+    if kind == "close_gap":
+        shape, follow = sew(body.shape, allowed["gap_m"])
+    elif kind == "remove_duplicate_face":
+        shape, follow = drop(body, change["faces"])
+    elif kind == "remove_small_edge":
+        shape, follow = merge_edges(body.shape, change["size_m"] / METRES * 1.01)
+    else:
+        shape, follow = defeature(body, change["faces"])
+        if shape is None and kind == "remove_sliver_face":
+            shape, follow = merge_face(body.shape, change["size_m"] / METRES)
+    if shape is None:
+        refuse(f"OpenCASCADE cannot make {change['id']} ({kind.replace('_', ' ')}). Refuse it or correct the CAD file")
+    solids = list(explore(shape, TopAbs_SOLID))
+    if body.solid and len(solids) != 1:
+        refuse(f"{change['id']} would break {body.id} into {len(solids)} solids")
+    result = solids[0] if solids else shape
+    if solids and not BRepCheck_Analyzer(result).IsValid():
+        refuse(f"{change['id']} would leave an invalid shape")
+    if set(change["faces"]) and kind not in ("close_gap", "remove_small_edge"):
+        left = {hash(face) for face in faces_of(result)}
+        if any(hash(body.faces[name]) in left for name in change["faces"]):
+            refuse(f"OpenCASCADE did not remove all faces of {change['id']}")
+    body.solid = bool(solids)
+    model.replace(body, result, follow)
+
+
+def defeature(body, names):
+    tool = BRepAlgoAPI_Defeaturing()
+    tool.SetShape(body.shape)
+    for name in names:
+        tool.AddFaceToRemove(body.faces[name])
+    tool.SetToFillHistory(True)
+    tool.Build()
+    if not tool.IsDone():
+        return None, None
+
+    def follow(shape):
+        if tool.IsDeleted(shape):
+            return []
+        return list(tool.Modified(shape)) or [shape]
+
+    return tool.Shape(), follow
+
+
+def follow_context(context):
+    def follow(shape):
+        new = context.Apply(shape)
+        return [] if new.IsNull() else [new]
+
+    return follow
+
+
+def as_solid(shape):
+    shells = [TopoDS.Shell_s(item) for item in explore(shape, TopAbs_SHELL)]
+    if len(shells) != 1 or not BRep_Tool.IsClosed_s(shells[0]):
+        return shape
+    solid = BRepBuilderAPI_MakeSolid(shells[0]).Solid()
+    outside = BRepClass3d_SolidClassifier(solid)
+    outside.PerformInfinitePoint(1e-6)
+    if outside.State() != TopAbs_OUT:
+        solid = BRepBuilderAPI_MakeSolid(TopoDS.Shell_s(shells[0].Reversed())).Solid()
+    return solid
+
+
+def sew(shape, tolerance):
+    tool = BRepBuilderAPI_Sewing(tolerance)
+    for face in faces_of(shape):
+        tool.Add(face)
+    tool.Perform()
+
+    def follow(old):
+        return [tool.ModifiedSubShape(old)] if tool.IsModifiedSubShape(old) else [old]
+
+    return as_solid(tool.SewedShape()), follow
+
+
+def drop(body, names):
+    context = BRepTools_ReShape()
+    for name in names:
+        context.Remove(body.faces[name])
+    left = context.Apply(body.shape)
+    shell, builder = TopoDS_Shell(), BRep_Builder()
+    builder.MakeShell(shell)
+    for face in faces_of(left):
+        builder.Add(shell, face)
+    return sew(shell, 1e-5)
+
+
+def merge_edges(shape, tolerance):
+    tool = ShapeFix_Wireframe(shape)
+    tool.SetPrecision(tolerance)
+    tool.SetMaxTolerance(tolerance)
+    tool.ModeDropSmallEdges = True
+    tool.FixSmallEdges()
+    return tool.Shape(), follow_context(tool.Context())
+
+
+def merge_face(shape, width):
+    tool = ShapeFix_FixSmallFace()
+    tool.Init(shape)
+    tool.SetPrecision(width * 2)
+    tool.SetMaxTolerance(width * 4)
+    tool.Perform()
+    clean = ShapeFix_Shape(tool.FixShape())
+    clean.Perform()
+    return clean.Shape(), follow_context(tool.Context())
