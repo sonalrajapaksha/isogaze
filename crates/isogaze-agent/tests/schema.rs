@@ -29,7 +29,7 @@ fn generated_outputs_describe_tool_specific_payloads() {
     use isogaze_agent::{JobHandle, SliceResult, ToolResult, definitions};
 
     let tools = definitions();
-    assert_eq!(tools.len(), 24);
+    assert_eq!(tools.len(), 29);
     for tool in &tools {
         for schema in [&tool.input_schema, &tool.output_schema] {
             let value = serde_json::to_value(schema).unwrap();

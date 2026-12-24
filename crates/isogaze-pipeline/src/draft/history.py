@@ -21,7 +21,7 @@ def ig_surface(face):
         if ig_round(along) < ig_round(along * -1):
             along = along * -1
         base = axis.position - along * axis.position.dot(along)
-        return (kind, ig_round(along), ig_round(base), round(face.radius, 3)), kind
+        return (kind, ig_round(along), ig_round(base), round(face.geom_adaptor().Cylinder().Radius(), 3)), kind
     return (kind, ig_round(face.center()), round(face.area, 3)), kind
 
 

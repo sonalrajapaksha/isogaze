@@ -125,6 +125,18 @@ fn mates_place_a_part_and_refuse_a_contradiction() {
 }
 
 #[test]
+fn blades_that_split_a_round_boss_keep_its_faces() {
+    let part = Part {
+        source: "part = Cylinder(16, 18) + Pos(0, 0, 6) * Cylinder(40, 6)\nfor angle in range(0, 360, 60):\n    part += Rot(0, 0, angle) * Pos(24, 0, -2) * Box(24, 6, 14)\npart -= Cylinder(8, 20)".into(),
+        ..Part::default()
+    };
+    let Some(built) = build(&part) else {
+        return;
+    };
+    assert_eq!(built.unwrap().geometry.document.bodies.len(), 1);
+}
+
+#[test]
 fn a_parameter_cannot_hide_a_name_of_the_language() {
     let mut part = Part {
         source: "part = Box(10, 10, 10)".into(),
