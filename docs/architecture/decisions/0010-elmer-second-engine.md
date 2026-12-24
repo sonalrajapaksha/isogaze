@@ -14,8 +14,10 @@ Build effort is a comparison of the upstream build environments. Overlap describ
 - [Elmer official software documentation](https://docs.csc.fi/apps/elmer/) · [Elmer license policy](https://github.com/ElmerCSC/elmerfem/blob/devel/license_texts/ElmerLicensePolicy.md)
 - [SU2 source and build instructions](https://github.com/su2code/SU2) · [SU2 theory](https://su2code.github.io/docs_v7/Theory/)
 
-Select Elmer for the share of both solid and fluid physics one future connector could cover and the available serial build. Pin Elmer 9.0 in the [local engine store](../../pipeline/engine-store.md) and keep the exact source and license files with each build. Independent thermal path agreement requires both Elmer and CalculiX to meet the same analytic case tolerance. Engine changes must invalidate the solve result even if the case and mesh are identical.
+Select Elmer for the share of both solid and fluid physics one connector could cover and the available serial build. Pin Elmer 9.0 in the [local engine store](../../pipeline/engine-store.md) and keep the exact source and license files with each build. Independent thermal path agreement requires both Elmer and CalculiX to meet the same analytic case tolerance. Engine changes must invalidate the solve result even if the case and mesh are identical.
 
 The [comparison fixture](../../../fixtures/phase12/engine-comparison/README.md) uses a shared two-element slab and a fixed 0.001 K tolerance on its four midplane temperatures.
 
-The Linux Arm64 serial build passed the direct comparison. Both executables returned 350 K at all four midplane nodes. Integration with the version 3 connector and project rerouting remains open.
+The Linux Arm64 serial build passed the direct comparison. Both executables returned 350 K at all four midplane nodes.
+
+The version 3 project connector also passed a [64 W conduction slab](../../../fixtures/phase12/engine-comparison/project-conduction/README.md) and a [steady duct](../../../fixtures/phase12/engine-comparison/project-duct/README.md) after changing the engine digest. The slab starts with CalculiX and the duct starts with OpenFOAM. Both use the same offline Elmer installation for the second solve. The duct comparison validates outlet flow. The 17% difference in pressure loss needs further study.

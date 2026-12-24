@@ -2,9 +2,9 @@
   {
     "quantity": "outputs/midspan_tangential_displacement/value",
     "unit": "m",
-    "value": 0.0010820270779218163,
+    "value": 0.00017582940016229516,
     "relative_tolerance": 0.03,
-    "source": "Elastic-perfectly-plastic circular shaft torsion",
+    "source": "Circular shaft with an elastic core of radius 0.8 R",
     "set": "known"
   }
 ]

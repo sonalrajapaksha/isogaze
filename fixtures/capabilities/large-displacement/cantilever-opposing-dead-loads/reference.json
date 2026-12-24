@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/tip_horizontal_displacement/value",
+    "unit": "m",
+    "value": -0.02693358974588703,
+    "relative_tolerance": 0.02,
+    "source": "Inextensible elastica under opposed dead loads, shooting and Green integral",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/tip_vertical_displacement/value",
+    "unit": "m",
+    "value": -0.1270029223829547,
+    "relative_tolerance": 0.02,
+    "source": "Inextensible elastica under opposed dead loads, shooting and Green integral",
+    "set": "known"
+  }
+]
