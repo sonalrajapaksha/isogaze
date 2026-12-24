@@ -855,3 +855,28 @@ fn container_exit_reasons_are_typed() {
         "{failed}"
     );
 }
+
+#[test]
+fn wall_spacing_changes_the_swept_section_and_cache_key() {
+    let job = MeshJob::read(&fixtures().join("pipe-swept.json")).unwrap();
+    let signature = job.stage().unwrap();
+    let wall = job.request().maximum_size_m / 8.;
+    let layered = job.with_wall_spacing(wall).unwrap();
+    assert_ne!(signature, layered.stage().unwrap());
+    let Some(docker) = gmsh_and(Solver::OpenFoam) else {
+        return;
+    };
+    let result = run(&docker, &layered).unwrap();
+    assert_eq!(result.mesh.element(), Element::Wedge6);
+    let nearest = result
+        .mesh
+        .points()
+        .iter()
+        .map(|p| 0.005 - p[1].hypot(p[2]))
+        .filter(|&d| d > 1e-8)
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        nearest <= 1.5 * wall,
+        "nearest interior node {nearest}, requested {wall}"
+    );
+}

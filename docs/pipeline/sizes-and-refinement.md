@@ -15,3 +15,7 @@ Compare two successful solves on the same design with identical supports, materi
 The independent CalculiX study in `tools/mesher/static_study.py` halves in-plane spacing on a quarter plate with a circular hole and a re-entrant L. It compares work under distributed traction. A single solid layer through thickness and a symmetry condition on the bottom are common to every level. The study measures in-plane convergence only.
 
 For near-wall flow, call `MeshJob::with_wall_spacing` before staging a sweep. The requested transverse spacing must be smaller than the bulk edge length. The section uses all perimeter curves with a Gmsh boundary layer field, growth factor 1.2 and total requested width capped at the lesser of five first spacings and one bulk edge. The extrusion carries those triangles along the duct. Inspect the resulting first interior distances and quality before accepting. The uniform sweep remains the default for existing requests.
+
+### Reading static evidence
+
+A maximum at an edge tagged concave and shared by exactly two planes is a potential elastic singularity when the nodal coordinates lie on the line within modelling tolerance. The CAD edge ID identifies the location for inspection. A fillet has a finite radius and needs its own curvature-resolved comparison. Constraint and force membership describe the boundary conditions at a peak. A unique shape cause requires review of the load path.
