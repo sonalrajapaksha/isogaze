@@ -66,7 +66,13 @@ fn modal_and_user_header_records_do_not_stop_the_results() {
     let text = std::str::from_utf8(ASCII).unwrap();
     let headers = "    1PGM                1.000000E+00\n    1PGK                2.000000E+03\n    1PHID                         -1\n    1PSUBC                         0\n    1PMODE                         1\n    1PSTEP";
     let modal = text.replace("    1PSTEP", headers);
-    assert_eq!(read_frd_bytes(modal.as_bytes(), 1).unwrap(), plain);
+    let modes = read_frd_bytes(modal.as_bytes(), 1).unwrap();
+    assert_eq!(modes.len(), plain.len());
+    for (mode, plain) in modes.into_iter().zip(plain) {
+        let mut data = (*mode.dataset).clone();
+        assert_eq!(data.mode_shape.take().unwrap().number, 1);
+        assert_eq!(data, *plain.dataset);
+    }
     assert!(read_frd_bytes(text.replace("    1PSTEP", "    1XSTEP").as_bytes(), 1).is_err());
     assert!(read_frd_bytes(format!("    1PSTEP 1 1 1\n{text}").as_bytes(), 1).is_err());
 }

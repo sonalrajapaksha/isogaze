@@ -1,6 +1,8 @@
 use super::*;
 use crate::{
-    adapter::{AdapterConfig, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter},
+    adapter::{
+        AdapterConfig, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter_with_results,
+    },
     admission::SourceEstimate,
     formats::{
         DECODE_RESERVATION, Format, ReadProgress, read_frd_file_admitted, read_mesh,
@@ -220,14 +222,30 @@ pub fn open_imported_source_with_progress(
                 extent: None,
             };
             let authority = SourceGeneration::default();
-            let result = read_adapter(
-                &config,
-                &request,
-                budgets.budget(),
-                cancellation,
-                &authority,
-                authority.current(),
-            )
+            let read = |exodus_results| {
+                read_adapter_with_results(
+                    &config,
+                    &request,
+                    budgets.budget(),
+                    cancellation,
+                    &authority,
+                    authority.current(),
+                    exodus_results,
+                )
+            };
+            let result = read(actual == AdapterFormat::Exodus);
+            let result = if actual == AdapterFormat::Exodus
+                && let Some(expected) = decoded_sha256.as_ref()
+                && !result
+                    .as_ref()
+                    .is_ok_and(|read| &read.decoded_sha256 == expected)
+                && let Ok(previous) = read(false)
+                && &previous.decoded_sha256 == expected
+            {
+                Ok(previous)
+            } else {
+                result
+            }
             .map_err(failed)?;
             *decoded_sha256 = Some(result.decoded_sha256);
             (

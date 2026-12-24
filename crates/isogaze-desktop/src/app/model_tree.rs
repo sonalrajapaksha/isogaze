@@ -850,9 +850,17 @@ impl DesktopTabViewer<'_> {
             ui.weak("Open a result to see key measurements.");
             return;
         };
-        let answers =
-            self.key_answers_cache
-                .answers(ds, self.active_field.as_ref(), self.boundary_flow);
+        let shown_frame = self
+            .time_series
+            .zip(self.time_display.displayed_index)
+            .and_then(|(series, index)| series.frames.get(index));
+        let ds = shown_frame.map_or(ds, |frame| &frame.dataset);
+        let answers = self.key_answers_cache.answers(
+            ds,
+            self.active_field.as_ref(),
+            self.boundary_flow,
+            self.source_kind,
+        );
         if self.key_answers_cache.is_pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
@@ -862,6 +870,14 @@ impl DesktopTabViewer<'_> {
         emphasis_label(ui, "Key results", Metrics::BODY);
         ui.add_space(Metrics::UNIT);
         for answer in answers.iter() {
+            let Some(binding) = &answer.field_binding else {
+                ui.label(&answer.label).on_hover_text(&answer.exact_tooltip);
+                if !answer.value_text.is_empty() {
+                    ui.weak(&answer.value_text)
+                        .on_hover_text(&answer.exact_tooltip);
+                }
+                continue;
+            };
             let avail_w = ui.available_width().max(120.0);
             let (rect, resp) =
                 ui.allocate_exact_size(egui::vec2(avail_w, 24.0), egui::Sense::click());
@@ -907,8 +923,8 @@ impl DesktopTabViewer<'_> {
                     });
                     self.actions.focus_world_point = Some(pos);
                 }
-                if self.active_field.as_ref() != Some(&answer.field_binding) {
-                    *self.active_field = Some(answer.field_binding.clone());
+                if self.active_field.as_ref() != Some(binding) {
+                    *self.active_field = Some(binding.clone());
                     self.actions.rebuild_snapshot = true;
                 }
             }

@@ -767,6 +767,7 @@ mod tests {
         Dataset {
             schema_version: 1,
             source_generation: 1,
+            mode_shape: None,
             points: points.into(),
             cells: isogaze_core::CellBlock {
                 types: vec![cell_type].into(),

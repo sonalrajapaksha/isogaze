@@ -297,3 +297,74 @@ fn selected_vtk_adapter_projects_reopen_through_the_confined_reader() {
         assert_eq!(before.fields, after.fields, "{file}");
     }
 }
+
+#[test]
+fn an_exodus_project_with_the_earlier_decoded_fingerprint_still_opens() {
+    if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
+        isogaze_test_support::skip("the saved Exodus fingerprint test: set ISOGAZE_VTK_PYTHON");
+        return;
+    }
+    use isogaze_core::{
+        Association,
+        adapter::{AdapterConfig, AdapterRequest, read_adapter},
+        project_source::AdapterBlock,
+        vtk_series::SourceGeneration,
+    };
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-04/tetra-stress.e");
+    let budgets = budgets();
+    let token = CancellationToken::default();
+    let authority = SourceGeneration::default();
+    let mut config = AdapterConfig::discover_default().unwrap();
+    if isogaze_core::confinement::FilesystemConfinement::available() {
+        config.readable_roots = Some(vec![path.parent().unwrap().canonicalize().unwrap()]);
+    }
+    let request = AdapterRequest {
+        format: "exodus".into(),
+        source: path.clone(),
+        block: Some("block_1".into()),
+        object_kind: None,
+        time: Some(0.0),
+        fields: None,
+        extent: None,
+    };
+    let old = read_adapter(
+        &config,
+        &request,
+        budgets.budget(),
+        &token,
+        &authority,
+        authority.current(),
+    )
+    .unwrap();
+    assert!(old.dataset.field(Association::Cell, "S_Mises").is_none());
+    let (now, admission) = open_imported_source(&path, None, &budgets, &token, 1).unwrap();
+    assert!(
+        now.frame_dataset(0)
+            .unwrap()
+            .field(Association::Cell, "S_Mises")
+            .is_some()
+    );
+    drop(admission);
+
+    let selection = SourceSelection::Adapter {
+        format: request.format,
+        block: Some(AdapterBlock {
+            name: request.block.unwrap(),
+            index: Some(0),
+        }),
+        time: request.time,
+        decoded_sha256: Some(old.decoded_sha256),
+    };
+    let (reopened, _) = open_imported_source(&path, Some(&selection), &budgets, &token, 1).unwrap();
+    let manifest = path.with_extension("json");
+    let project = default_project_for_source(&reopened, &manifest).unwrap();
+    assert_eq!(
+        SourceSelection::from_project(&project).unwrap(),
+        Some(selection)
+    );
+    assert_eq!(
+        reopened.frame_dataset(0).unwrap().fields,
+        old.dataset.fields
+    );
+}

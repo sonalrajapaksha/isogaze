@@ -251,3 +251,50 @@ fn a_byte_order_mark_does_not_hide_the_start_of_a_text_file() {
         }
     }
 }
+
+#[test]
+fn gmsh_result_sections_match_entity_tags_in_both_versions() {
+    for &(format, text) in MESHES.iter().filter(|(format, _)| *format == Format::Msh) {
+        let results = r#"$NodeData
+1
+"DISP"
+1
+0.0
+3
+0
+3
+2
+16 6 8 0
+3 0 0 0
+$EndNodeData
+$ElementData
+1
+"SMises"
+1
+0.0
+3
+0
+1
+1
+1 42
+$EndElementData
+"#;
+        let dataset = read_mesh_bytes(format!("{text}{results}").as_bytes(), format, 1).unwrap();
+        let movement = dataset
+            .field(isogaze_core::Association::Point, "DISP")
+            .unwrap();
+        assert_eq!(movement.values.value_f64(6), Some(6.0));
+        assert!(movement.values.value_f64(3).unwrap().is_nan());
+        let stress = dataset
+            .field(isogaze_core::Association::Cell, "SMises")
+            .unwrap();
+        assert_eq!(stress.values.value_f64(0), Some(42.0));
+        for damaged in [
+            results.trim_end_matches("$EndElementData\n").to_owned(),
+            results.replace("\n1\n1 42\n", "\n18446744073709551615\n1 42\n"),
+            results.replace("\n16 6 8 0\n", "\n3 6 8 0\n"),
+        ] {
+            assert!(read_mesh_bytes(format!("{text}{damaged}").as_bytes(), format, 1).is_err());
+        }
+    }
+}

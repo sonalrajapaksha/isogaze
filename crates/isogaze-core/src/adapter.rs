@@ -446,6 +446,26 @@ pub fn read_adapter(
     authority: &SourceGeneration,
     generation: u64,
 ) -> Result<AdapterResult, AdapterError> {
+    read_adapter_with_results(
+        config,
+        request,
+        budget,
+        cancellation,
+        authority,
+        generation,
+        false,
+    )
+}
+
+pub(crate) fn read_adapter_with_results(
+    config: &AdapterConfig,
+    request: &AdapterRequest,
+    budget: &Budget,
+    cancellation: &CancellationToken,
+    authority: &SourceGeneration,
+    generation: u64,
+    exodus_results: bool,
+) -> Result<AdapterResult, AdapterError> {
     if cancellation.is_cancelled() {
         return Err(ResourceError::Cancelled.into());
     }
@@ -489,6 +509,9 @@ pub fn read_adapter(
         .to_str()
         .ok_or_else(|| AdapterError::InvalidRequest("temporary path must be valid UTF-8".into()))?;
     let mut value = json!({"format": request.format, "source": source, "output": output, "confined": config.readable_roots.is_some()});
+    if exodus_results {
+        value["exodus_results"] = json!(true);
+    }
     if let Some(block) = &request.block {
         value["block"] = json!(block);
     }
