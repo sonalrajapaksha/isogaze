@@ -54,7 +54,7 @@ pub enum OpenedSource {
     },
     Imported {
         path: PathBuf,
-        sha256: String,
+        fingerprint: Result<String, String>,
         catalog: VtuCatalog,
         series: TimeSeries,
         selection: SourceSelection,
@@ -64,7 +64,7 @@ pub enum OpenedSource {
 impl OpenedSource {
     pub(crate) fn imported(
         path: PathBuf,
-        sha256: String,
+        fingerprint: Result<String, String>,
         selection: SourceSelection,
         series: TimeSeries,
     ) -> Result<Self, WorkflowError> {
@@ -75,7 +75,7 @@ impl OpenedSource {
         let catalog = VtuCatalog::from_dataset(&dataset.dataset);
         Ok(Self::Imported {
             path,
-            sha256,
+            fingerprint,
             catalog,
             series,
             selection,
@@ -91,6 +91,7 @@ impl OpenedSource {
     }
 
     pub fn record_selection(&self, project: &mut PreviewProject) -> Result<(), ProjectError> {
+        self.project_fingerprint()?;
         if let Self::Imported { selection, .. } = self {
             selection.set(&mut project.extensions)?;
         }
@@ -143,9 +144,29 @@ impl OpenedSource {
 
     pub fn sha256(&self) -> &str {
         match self {
-            Self::Static { sha256, .. }
-            | Self::Series { sha256, .. }
-            | Self::Imported { sha256, .. } => sha256,
+            Self::Static { sha256, .. } | Self::Series { sha256, .. } => sha256,
+            Self::Imported { fingerprint, .. } => fingerprint.as_deref().unwrap_or_default(),
+        }
+    }
+
+    pub fn save_unavailable_reason(&self) -> Option<&str> {
+        match self {
+            Self::Imported {
+                fingerprint: Err(reason),
+                ..
+            } => Some(reason),
+            _ => None,
+        }
+    }
+
+    fn project_fingerprint(&self) -> Result<&str, ProjectError> {
+        if let Some(reason) = self.save_unavailable_reason() {
+            Err(ProjectError::InvalidField {
+                field: "source_sha256",
+                reason: reason.to_owned(),
+            })
+        } else {
+            Ok(self.sha256())
         }
     }
 
@@ -258,6 +279,8 @@ impl WorkflowOutputs {
 pub enum WorkflowError {
     #[error("{0}")]
     Imported(String),
+    #[error(transparent)]
+    ImportedFormat(crate::formats::FormatError),
     #[error("unsupported source extension for '{path}'; expected .vtu or .pvd")]
     UnsupportedSourceExtension { path: PathBuf },
     #[error(transparent)]
@@ -402,6 +425,7 @@ pub fn default_project_for_source(
     source: &OpenedSource,
     project_path: impl AsRef<Path>,
 ) -> Result<PreviewProject, WorkflowError> {
+    let sha256 = source.project_fingerprint()?;
     let rel_path = portable_relative_source_path(&project_path, source.path())?;
     let frame_index = if source.frame_count() >= 3 {
         source.frame_count() / 2
@@ -453,7 +477,7 @@ pub fn default_project_for_source(
         name,
         source_path: rel_path,
         source_kind: source.source_kind(),
-        source_sha256: source.sha256().to_string(),
+        source_sha256: sha256.to_owned(),
         selected_frame_index: frame_index,
         selected_time: source.frame_time(frame_index),
         display_field: scalar_point.clone(),

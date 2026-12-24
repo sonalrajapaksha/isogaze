@@ -35,9 +35,12 @@ impl JobManager {
             format!("Sample {} as a volume", request.name),
             move |job_id| {
                 let result = VolumeGrid::resample(&dataset, &request, &token)
-                    .map(|grid| SampledVolume {
-                        grid: Arc::new(grid),
-                        _reserved: reserved,
+                    .map(|grid| {
+                        reserved.mark_allocated();
+                        SampledVolume {
+                            grid: Arc::new(grid),
+                            _reserved: reserved,
+                        }
                     })
                     .map_err(|error| error.to_string());
                 JobEvent::VolumeSampled { job_id, result }

@@ -54,12 +54,16 @@ struct Account {
     peak_used: Resources,
     active_leases: usize,
     refusals: u64,
+    unallocated: BTreeMap<u64, Resources>,
+    next_lease: u64,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct MemoryHeadroom {
     pub memory: Option<u64>,
     pub shared: Option<u64>,
+    pub most_shared: Option<u64>,
+    pub is_one_pool: bool,
     pub host_free: Option<u64>,
 }
 
@@ -94,6 +98,8 @@ impl Budget {
                 peak_used: Resources::default(),
                 active_leases: 0,
                 refusals: 0,
+                unallocated: BTreeMap::new(),
+                next_lease: 0,
             })),
             refresh: None,
         }
@@ -115,41 +121,36 @@ impl Budget {
     pub(crate) fn try_reserve_observed(
         &self,
         amount: Resources,
-    ) -> Result<Lease, ReservationFailure> {
+    ) -> Result<Lease, Box<ReservationFailure>> {
         let mut account = self.account.lock().unwrap();
         let headroom = self
             .refresh
             .as_ref()
             .map_or_else(MemoryHeadroom::default, |probe| probe(amount));
-        if let Some(memory) = headroom.memory {
-            account.limit.memory = account.used.memory.saturating_add(memory);
-        }
-        if let Some(shared) = headroom.shared {
-            account.limit.shared = account.used.shared.saturating_add(shared);
-        }
+        account.measure(&headroom);
         if amount.memory > account.limit.memory
             || amount.disk > account.limit.disk
             || amount.shared > account.limit.shared
         {
             account.refusals = account.refusals.saturating_add(1);
-            return Err(ReservationFailure {
+            return Err(Box::new(ReservationFailure {
                 error: ResourceError::TooLarge,
                 limit: account.limit,
                 used: account.used,
                 headroom,
-            });
+            }));
         }
         if amount.memory > account.limit.memory - account.used.memory
             || amount.disk > account.limit.disk - account.used.disk
             || amount.shared > account.limit.shared - account.used.shared
         {
             account.refusals = account.refusals.saturating_add(1);
-            return Err(ReservationFailure {
+            return Err(Box::new(ReservationFailure {
                 error: ResourceError::Busy,
                 limit: account.limit,
                 used: account.used,
                 headroom,
-            });
+            }));
         }
         account.used.memory += amount.memory;
         account.used.disk += amount.disk;
@@ -158,9 +159,13 @@ impl Budget {
         account.peak_used.memory = account.peak_used.memory.max(account.used.memory);
         account.peak_used.disk = account.peak_used.disk.max(account.used.disk);
         account.active_leases += 1;
+        let id = account.next_lease;
+        account.next_lease += 1;
+        account.unallocated.insert(id, amount);
         Ok(Lease {
             account: Arc::clone(&self.account),
             amount,
+            id,
         })
     }
 
@@ -191,6 +196,31 @@ impl Budget {
 }
 
 impl Account {
+    fn measure(&mut self, headroom: &MemoryHeadroom) {
+        let promised = |part: fn(&Resources) -> u64| {
+            self.unallocated
+                .values()
+                .map(part)
+                .fold(0, u64::saturating_add)
+        };
+        let (mut memory, mut shared) = (promised(|r| r.memory), promised(|r| r.shared));
+        if headroom.is_one_pool {
+            memory = memory.saturating_add(shared);
+            shared = memory;
+        }
+        if let Some(free) = headroom.memory {
+            self.limit.memory = self.used.memory.saturating_add(free.saturating_sub(memory));
+        }
+        if let Some(free) = headroom.shared {
+            self.limit.shared = self
+                .used
+                .shared
+                .saturating_add(free.saturating_sub(shared))
+                .min(headroom.most_shared.unwrap_or(u64::MAX))
+                .max(self.used.shared);
+        }
+    }
+
     fn snapshot(&self) -> BudgetSnapshot {
         BudgetSnapshot {
             limit: self.limit,
@@ -206,19 +236,44 @@ impl Account {
 pub struct Lease {
     account: Arc<Mutex<Account>>,
     amount: Resources,
+    id: u64,
 }
 
 impl Lease {
     pub fn shrink(&mut self, memory: u64) {
         let freed = self.amount.memory.saturating_sub(memory);
-        self.account.lock().unwrap().used.memory -= freed;
         self.amount.memory -= freed;
+        let mut account = self.account.lock().unwrap();
+        account.used.memory -= freed;
+        if let Some(unallocated) = account.unallocated.get_mut(&self.id) {
+            unallocated.memory = unallocated.memory.min(self.amount.memory);
+        }
     }
 
     pub fn shrink_shared(&mut self, shared: u64) {
         let freed = self.amount.shared.saturating_sub(shared);
-        self.account.lock().unwrap().used.shared -= freed;
         self.amount.shared -= freed;
+        let mut account = self.account.lock().unwrap();
+        account.used.shared -= freed;
+        if let Some(unallocated) = account.unallocated.get_mut(&self.id) {
+            unallocated.shared = unallocated.shared.min(self.amount.shared);
+        }
+    }
+
+    pub fn mark_allocated(&self) {
+        self.account.lock().unwrap().unallocated.remove(&self.id);
+    }
+
+    pub(crate) fn mark_memory_allocated(&self) {
+        if let Some(unallocated) = self.account.lock().unwrap().unallocated.get_mut(&self.id) {
+            unallocated.memory = 0;
+        }
+    }
+
+    pub(crate) fn mark_shared_allocated(&self, shared: u64) {
+        if let Some(unallocated) = self.account.lock().unwrap().unallocated.get_mut(&self.id) {
+            unallocated.shared = self.amount.shared.saturating_sub(shared);
+        }
     }
 
     pub fn amount(&self) -> Resources {
@@ -233,6 +288,7 @@ impl Drop for Lease {
         a.used.disk -= self.amount.disk;
         a.used.shared -= self.amount.shared;
         a.active_leases = a.active_leases.saturating_sub(1);
+        a.unallocated.remove(&self.id);
     }
 }
 

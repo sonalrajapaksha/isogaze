@@ -7,6 +7,14 @@ fn available_at_launch(
     bytes: u64,
     explicit_memory: Option<u64>,
 ) -> (ProductBudgets, Arc<AtomicU64>) {
+    available_with_device_cap(bytes, explicit_memory, None)
+}
+
+fn available_with_device_cap(
+    bytes: u64,
+    explicit_memory: Option<u64>,
+    unified_device_cap: Option<u64>,
+) -> (ProductBudgets, Arc<AtomicU64>) {
     let available = Arc::new(AtomicU64::new(bytes));
     let live = Arc::clone(&available);
     let probe = Arc::new(move || {
@@ -26,7 +34,8 @@ fn available_at_launch(
         probe,
         memory: explicit_memory.is_none(),
         shared: true,
-        unified_device_cap: None,
+        is_one_pool: true,
+        unified_device_cap,
     };
     budgets.budget = budgets
         .budget
@@ -58,6 +67,7 @@ fn low_at_launch_accepts_the_same_request_after_memory_is_freed() {
 fn falling_free_memory_prevents_a_stale_admission() {
     let (budgets, available) = available_at_launch(2048 * MIB, None);
     let held = budgets.reserve(memory(256 * MIB), "first model").unwrap();
+    held.mark_allocated();
     available.store(512 * MIB, Ordering::Relaxed);
     let error = budgets
         .reserve(memory(512 * MIB), "next model")
@@ -108,4 +118,92 @@ fn direct_picture_reservations_remeasure_the_shared_pool() {
         budgets.budget().try_reserve(picture).unwrap().amount(),
         picture
     );
+}
+
+fn shared(bytes: u64) -> Resources {
+    Resources {
+        shared: bytes,
+        ..Resources::default()
+    }
+}
+
+fn headroom_of(available_bytes: u64) -> u64 {
+    MemoryPolicy::default()
+        .compute_budgets(
+            &HostMemorySnapshot {
+                available_bytes,
+                total_bytes: 8192 * MIB,
+                unified_memory: true,
+            },
+            None,
+        )
+        .host_budget_bytes
+}
+
+#[test]
+fn reserved_bytes_that_are_not_allocated_yet_are_not_free() {
+    let (budgets, _) = available_at_launch(4096 * MIB, None);
+    let headroom = headroom_of(4096 * MIB);
+    let _opening = budgets
+        .reserve(memory(headroom / 10 * 8), "first model")
+        .unwrap();
+    assert!(
+        budgets
+            .reserve(memory(headroom / 10 * 3), "second model")
+            .is_err()
+    );
+    budgets
+        .reserve(memory(headroom / 10), "small model")
+        .unwrap();
+}
+
+#[test]
+fn a_reading_model_and_a_picture_share_one_pool() {
+    let (budgets, _) = available_with_device_cap(4096 * MIB, None, Some(u64::MAX));
+    let headroom = headroom_of(4096 * MIB);
+    let _opening = budgets.reserve(memory(headroom / 10 * 8), "model").unwrap();
+    assert!(
+        budgets
+            .reserve(shared(headroom / 10 * 3), "picture")
+            .is_err()
+    );
+}
+
+#[test]
+fn the_device_cap_limits_the_total_of_all_pictures() {
+    let (budgets, _) = available_with_device_cap(4096 * MIB, None, Some(300 * MIB));
+    let _first = budgets.reserve(shared(200 * MIB), "first").unwrap();
+    assert!(budgets.reserve(shared(150 * MIB), "second").is_err());
+    let _second = budgets.reserve(shared(100 * MIB), "second").unwrap();
+    assert_eq!(budgets.limits().shared, 300 * MIB);
+}
+
+#[test]
+fn a_model_that_was_read_is_counted_once() {
+    let (budgets, available) = available_at_launch(4096 * MIB, None);
+    let reserved = budgets
+        .reserve(memory(headroom_of(4096 * MIB) / 2), "model")
+        .unwrap();
+    let mut admission = SourceAdmission::holding(reserved);
+    admission.finish_reading_bytes(512 * MIB);
+    available.store(3584 * MIB, Ordering::Relaxed);
+    let headroom = headroom_of(3584 * MIB);
+    budgets.reserve(memory(headroom), "next model").unwrap();
+    assert!(budgets.reserve(memory(headroom + 1), "too large").is_err());
+}
+
+#[test]
+fn the_picture_share_of_a_model_is_free_only_while_a_picture_uses_it() {
+    let (budgets, _) = available_with_device_cap(4096 * MIB, None, Some(u64::MAX));
+    let headroom = headroom_of(4096 * MIB);
+    let share = 192 * MIB;
+    let admission = SourceAdmission::holding(budgets.reserve(shared(share), "model").unwrap());
+    let fits = |bytes| budgets.reserve(shared(bytes), "picture").is_ok();
+    assert!(fits(headroom - share) && !fits(headroom - share + 1));
+    admission.use_for_picture(share);
+    admission.use_for_picture(share);
+    admission.picture_was_released(share);
+    assert!(fits(headroom));
+    admission.picture_was_released(share);
+    assert!(fits(headroom - share) && !fits(headroom - share + 1));
 }

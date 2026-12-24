@@ -29,7 +29,7 @@ use isogaze_verify::{ReportError, VerificationReport};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{CliError, file_formats, product_budgets};
+use crate::{CliError, file_formats, picture_memory::PictureMemory, product_budgets};
 
 pub(super) const PROTOCOL: u32 = 1;
 const MAX_LINE: u64 = 256 * 1024;
@@ -300,6 +300,11 @@ impl Session {
                     &request,
                     self.generation,
                     &self.cancellation,
+                    &PictureMemory {
+                        budgets: &self.budgets,
+                        source_share: 0,
+                        copies: 1,
+                    },
                 )?;
                 Ok(json!({"path": path}))
             }
@@ -423,7 +428,7 @@ pub(super) fn open(
             }
             Err(isogaze_core::workflow::WorkflowError::Admission(AdmissionError::Vtu(error)))
                 if format == Format::Vtu && is_extended_vtu(&error) => {}
-            Err(error) => return Err(issue(error)),
+            Err(error) => return Err(CliError::from_workflow(error)),
         }
     }
     if frame != 0 {
@@ -618,7 +623,9 @@ fn picture(
     request: &PictureRequest,
     generation: u64,
     cancellation: &CancellationToken,
+    memory: &PictureMemory,
 ) -> Result<(), CliError> {
+    let expected = memory.before_building(&dataset)?;
     let snapshot = RenderSnapshot::build(
         dataset.clone(),
         None,
@@ -629,6 +636,7 @@ fn picture(
         ColorMap::default(),
         false,
     );
+    let _more = memory.after_building(snapshot.memory(), &expected)?;
     let mut camera = Camera::default();
     camera.reset_to_bounds(snapshot.radius);
     camera.frame_picture(&snapshot, request.size, false);
@@ -699,4 +707,60 @@ pub(super) fn write_picture(
         warnings: vec![],
     };
     write_rgb_png(path, width, height, rgb, &provenance).map_err(issue)
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    fn frd_open_fixture() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/frd/tetra-ascii.frd")
+    }
+
+    #[test]
+    fn frd_open_preserves_the_memory_refusal_code() {
+        let small = ProductBudgets::with_limits(Resources {
+            memory: 1,
+            disk: 1 << 30,
+            shared: 1 << 30,
+        });
+        let error = open(
+            &frd_open_fixture(),
+            0,
+            &small,
+            &CancellationToken::default(),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.code, crate::EXIT_REFUSED, "{}", error.message);
+    }
+
+    #[test]
+    fn frd_open_preserves_the_unsupported_code() {
+        let normal = ProductBudgets::with_limits(Resources {
+            memory: 1 << 30,
+            disk: 1 << 30,
+            shared: 1 << 30,
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let unsupported = folder.path().join("unsupported.frd");
+        let text = std::fs::read_to_string(frd_open_fixture()).unwrap();
+        let text = text
+            .lines()
+            .map(|line| {
+                if line.trim_start().starts_with("2C") {
+                    let line = line.trim_end();
+                    format!("{}9", &line[..line.len() - 1])
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&unsupported, text).unwrap();
+        let error = open(&unsupported, 0, &normal, &CancellationToken::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.code, crate::EXIT_UNSUPPORTED, "{}", error.message);
+    }
 }

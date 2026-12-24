@@ -236,6 +236,7 @@ fn admit_execution(
         ..Resources::default()
     })?;
     let outputs = execute(graph, source, authoritative_revision, cancellation)?;
+    lease.mark_allocated();
     Ok(AdmittedExecution {
         outputs,
         _lease: lease,

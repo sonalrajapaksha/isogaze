@@ -136,6 +136,10 @@ impl Painter {
         }
     }
 
+    pub fn copies_of_the_model(&self, request: &PictureRequest) -> u64 {
+        1 + u64::from(self.gpu.is_some() && !request.needs_tracing())
+    }
+
     pub fn path_for(&self, request: &PictureRequest) -> String {
         if request.needs_tracing() {
             return "ray traced by the processor".into();

@@ -139,6 +139,7 @@ fn keep_model(
         )
         .map_err(|error| error.to_string())?;
     let model = TracedModel::build(snapshot, cancellation).ok_or("Ray tracing was stopped")?;
+    lease.mark_allocated();
     *kept = Some((Arc::downgrade(snapshot), model, lease));
     Ok(())
 }

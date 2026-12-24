@@ -47,3 +47,17 @@ fn a_cancelled_load_stops() {
         Err(GpuError::Stopped)
     ));
 }
+
+#[test]
+fn a_lost_card_ends_a_load_with_an_error() {
+    let Ok(window) = GpuRenderer::without_window() else {
+        return;
+    };
+    let mut loader = window.loader();
+    window.device().destroy();
+    let loaded = loader.load(
+        &plain(sphere(600, 1.0)).with_simpler(),
+        &CancellationToken::default(),
+    );
+    assert!(matches!(loaded, Err(GpuError::Device(_))));
+}

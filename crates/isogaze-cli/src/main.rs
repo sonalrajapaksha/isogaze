@@ -4,6 +4,7 @@ mod filters;
 mod parent_lifetime;
 mod partition;
 mod picture;
+mod picture_memory;
 mod pipeline;
 mod plugins;
 mod proposal;
@@ -212,6 +213,7 @@ impl CliError {
                 message: error.to_string(),
             },
             WorkflowError::Admission(e) => Self::from_admission(e),
+            WorkflowError::ImportedFormat(e) => file_formats::format_error(e),
             WorkflowError::Vtu(e) => Self::from_vtu(e),
             WorkflowError::Series(e) => Self::from_series(e),
             WorkflowError::Project(e) => Self::from_project(e),

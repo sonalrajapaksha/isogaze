@@ -6,7 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use wgpu::util::DeviceExt;
 
@@ -37,6 +37,7 @@ struct GpuPoint {
     kind: u32,
 }
 
+pub(super) const CARD_PATIENCE: Duration = Duration::from_secs(60);
 const BETWEEN_POLLS: Duration = Duration::from_micros(200);
 const PART_BYTES: usize = 8 << 20;
 const GLYPH_LINE: u32 = 3;
@@ -70,23 +71,58 @@ fn line_style(kind: u32, width: u8) -> u32 {
 pub(super) fn wait_without_blocking_others(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    patience: &Patience,
 ) -> Result<(), GpuError> {
     let is_done = Arc::new(AtomicBool::new(false));
     let done = Arc::clone(&is_done);
     queue.on_submitted_work_done(move || done.store(true, Ordering::Release));
-    while !is_done.load(Ordering::Acquire) {
+    patience.wait_until(|| {
         device
             .poll(wgpu::PollType::Poll)
             .map_err(|error| GpuError::Device(error.to_string()))?;
-        std::thread::sleep(BETWEEN_POLLS);
-    }
-    Ok(())
+        Ok(is_done.load(Ordering::Acquire))
+    })
 }
+
+pub(super) struct Patience<'a> {
+    pub(super) cancellation: &'a CancellationToken,
+    pub(super) is_lost: &'a AtomicBool,
+    pub(super) limit: Duration,
+}
+
+impl Patience<'_> {
+    fn wait_until(
+        &self,
+        mut is_done: impl FnMut() -> Result<bool, GpuError>,
+    ) -> Result<(), GpuError> {
+        let started = Instant::now();
+        loop {
+            if self.cancellation.is_cancelled() {
+                return Err(GpuError::Stopped);
+            }
+            if self.is_lost.load(Ordering::Acquire) {
+                return Err(GpuError::lost());
+            }
+            if is_done()? {
+                return Ok(());
+            }
+            if started.elapsed() >= self.limit {
+                return Err(GpuError::silent(self.limit));
+            }
+            std::thread::sleep(BETWEEN_POLLS);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "patience_tests.rs"]
+mod patience_tests;
 
 pub(super) struct Loading<'a> {
     pub(super) device: &'a wgpu::Device,
     pub(super) queue: &'a wgpu::Queue,
     pub(super) cancellation: &'a CancellationToken,
+    pub(super) is_lost: &'a AtomicBool,
 }
 
 impl Loading<'_> {
@@ -101,7 +137,15 @@ impl Loading<'_> {
         self.stop_if_cancelled()?;
         self.queue.write_buffer(buffer, offset, part);
         self.queue.submit([]);
-        wait_without_blocking_others(self.device, self.queue)
+        wait_without_blocking_others(
+            self.device,
+            self.queue,
+            &Patience {
+                cancellation: self.cancellation,
+                is_lost: self.is_lost,
+                limit: CARD_PATIENCE,
+            },
+        )
     }
 
     fn storage<T: Pod>(

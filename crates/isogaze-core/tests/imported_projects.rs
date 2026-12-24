@@ -368,3 +368,196 @@ fn an_exodus_project_with_the_earlier_decoded_fingerprint_still_opens() {
         old.dataset.fields
     );
 }
+
+#[test]
+fn accepting_changed_adapter_content_reopens_the_relinked_project_strictly() {
+    if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
+        isogaze_test_support::skip("the adapter relink test: set ISOGAZE_VTK_PYTHON");
+        return;
+    }
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-04");
+    let folder = tempdir().unwrap();
+    let manifest = folder.path().join("project.json");
+    let original = folder.path().join("original.e");
+    fs::copy(fixtures.join("cube-time.e"), &original).unwrap();
+    let token = CancellationToken::default();
+    let budgets = budgets();
+    let (opened, _) = open_imported_source(&original, None, &budgets, &token, 1).unwrap();
+    default_project_for_source(&opened, &manifest)
+        .unwrap()
+        .save_atomic(&manifest)
+        .unwrap();
+
+    let changed = folder.path().join("reexport.e");
+    let mut bytes = fs::read(&original).unwrap();
+    let pressure = 135_f32.to_be_bytes();
+    let replacement = 250_f32.to_be_bytes();
+    let value = bytes
+        .windows(4)
+        .position(|bytes| bytes == pressure)
+        .unwrap();
+    bytes[value..value + 4].copy_from_slice(&replacement);
+    fs::write(&changed, bytes).unwrap();
+    assert!(
+        relink_preview_source(&manifest, &changed, RelinkDecision::AcceptChangedContent)
+            .unwrap()
+            .content_changed
+    );
+    let (_, read, _, _) = run_project_file_admitted(&manifest, 1, true, &token, &budgets).unwrap();
+    assert_eq!(
+        read.frame_dataset(0)
+            .unwrap()
+            .field(isogaze_core::Association::Cell, "p")
+            .unwrap()
+            .values
+            .value_f64(0),
+        Some(250.0)
+    );
+}
+
+fn copied_openfoam_case(folder: &Path) -> std::path::PathBuf {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-04/openfoam-cube");
+    for rel in [
+        "case.foam",
+        "0/p",
+        "1/p",
+        "constant/polyMesh/owner",
+        "constant/polyMesh/boundary",
+        "constant/polyMesh/neighbour",
+        "constant/polyMesh/points",
+        "constant/polyMesh/faces",
+    ] {
+        let file = folder.join(rel);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::copy(fixture.join(rel), file).unwrap();
+    }
+    folder.join("case.foam")
+}
+
+fn assert_viewable_openfoam(path: &Path, reason: &str) {
+    let (source, _) =
+        open_imported_source(path, None, &budgets(), &CancellationToken::default(), 1).unwrap();
+    assert_eq!(source.frame_dataset(0).unwrap().cells.types.len(), 1);
+    let error = default_project_for_source(&source, path.with_extension("json")).unwrap_err();
+    assert!(error.to_string().contains(reason), "{error}");
+}
+
+#[test]
+fn an_openfoam_case_beyond_the_save_limit_is_viewable() {
+    if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
+        isogaze_test_support::skip("the large case test: set ISOGAZE_VTK_PYTHON");
+        return;
+    }
+    let folder = tempdir().unwrap();
+    let path = copied_openfoam_case(folder.path());
+    fs::File::create(folder.path().join("1/large"))
+        .unwrap()
+        .set_len(6 << 30)
+        .unwrap();
+    assert_viewable_openfoam(&path, "size limit");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_openfoam_case_with_linked_mesh_files_is_viewable() {
+    if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
+        isogaze_test_support::skip("the linked case test: set ISOGAZE_VTK_PYTHON");
+        return;
+    }
+    let folder = tempdir().unwrap();
+    let path = copied_openfoam_case(folder.path());
+    let mesh = folder.path().join("constant/polyMesh");
+    fs::rename(&mesh, folder.path().join("mesh")).unwrap();
+    std::os::unix::fs::symlink("../mesh", mesh).unwrap();
+    assert_viewable_openfoam(&path, "symbolic links");
+}
+
+#[test]
+fn collated_case_inputs_participate_in_the_fingerprint_and_watch_paths() {
+    let folder = tempdir().unwrap();
+    let path = copied_openfoam_case(folder.path());
+    let selection = SourceSelection::Adapter {
+        format: "openfoam".into(),
+        block: None,
+        time: None,
+        decoded_sha256: None,
+    };
+    for dir in ["processors4", "processors4_0-1"] {
+        let field = folder.path().join(dir).join("1/p");
+        fs::create_dir_all(field.parent().unwrap()).unwrap();
+        fs::write(&field, "before").unwrap();
+        assert!(
+            selection
+                .dependency_paths(&path)
+                .unwrap()
+                .iter()
+                .any(|path| path.ends_with(format!("{dir}/1/p")))
+        );
+        let before = selection.fingerprint(&path).unwrap();
+        fs::write(&field, "after").unwrap();
+        assert_ne!(before, selection.fingerprint(&path).unwrap());
+    }
+}
+
+#[test]
+fn an_openfoam_case_being_written_is_viewable() {
+    if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
+        isogaze_test_support::skip("the changing case test: set ISOGAZE_VTK_PYTHON");
+        return;
+    }
+    let folder = tempdir().unwrap();
+    let path = copied_openfoam_case(folder.path());
+    let solver_output = folder.path().join("1/p");
+    let original = fs::read_to_string(&solver_output).unwrap();
+    let (stop, writing) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let mut step = 0;
+        while matches!(
+            writing.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ) {
+            let temporary = solver_output
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("solver-next");
+            fs::write(&temporary, format!("{original}\n// solver write {step}\n")).unwrap();
+            fs::rename(temporary, &solver_output).unwrap();
+            step += 1;
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    });
+    let opened = open_imported_source(&path, None, &budgets(), &CancellationToken::default(), 1);
+    stop.send(()).unwrap();
+    writer.join().unwrap();
+    let (source, _) = opened.unwrap();
+    assert_eq!(source.frame_dataset(0).unwrap().cells.types.len(), 1);
+    let error = default_project_for_source(&source, path.with_extension("json")).unwrap_err();
+    assert!(error.to_string().contains("changed"), "{error}");
+}
+
+#[test]
+fn an_exodus_file_beyond_the_save_limit_is_viewable() {
+    if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
+        isogaze_test_support::skip("the large Exodus test: set ISOGAZE_VTK_PYTHON");
+        return;
+    }
+    let folder = tempdir().unwrap();
+    let path = folder.path().join("large.e");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-04/tetra-stress.e");
+    fs::copy(fixture, &path).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(5 << 30)
+        .unwrap();
+    let (source, _) =
+        open_imported_source(&path, None, &budgets(), &CancellationToken::default(), 1).unwrap();
+    assert_eq!(source.frame_dataset(0).unwrap().cells.types.len(), 1);
+    let error = default_project_for_source(&source, path.with_extension("json")).unwrap_err();
+    assert!(error.to_string().contains("size limit"), "{error}");
+}

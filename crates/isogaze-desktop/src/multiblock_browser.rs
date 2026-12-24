@@ -379,7 +379,7 @@ impl MultiblockBrowser {
                     .lookup_block(&indices)
                     .ok_or_else(|| format!("The selected block {indices:?} is missing"))?;
                 let selection = SourceSelection::multiblock(entry);
-                let (source, admission) = open_imported_source(
+                let (source, mut admission) = open_imported_source(
                     &base,
                     Some(&selection),
                     &budgets,
@@ -387,6 +387,9 @@ impl MultiblockBrowser {
                     revision,
                 )
                 .map_err(|error| error.to_string())?;
+                if let Some(dataset) = source.frame_dataset(0) {
+                    admission.finish_reading([&*dataset]);
+                }
                 sink.try_publish(revision, revision, ticket.cancellation(), source)
                     .map(|snapshot| SelectedLeaf {
                         source_watch: Arc::new(SourceWatch::capture(&base, Some(&snapshot.output))),

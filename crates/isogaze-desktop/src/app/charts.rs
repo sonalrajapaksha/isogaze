@@ -303,6 +303,7 @@ impl ChartPanel {
                     cancelled.is_cancelled()
                 })
                 .map_err(|e| e.to_string())?;
+                lease.mark_allocated();
                 Ok(Arc::new(ChartResult {
                     chart,
                     source_path,

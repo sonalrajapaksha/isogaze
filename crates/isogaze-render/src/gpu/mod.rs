@@ -12,7 +12,7 @@ use bytemuck::{Pod, Zeroable};
 use isogaze_core::graph::CancellationToken;
 pub use loader::{LoadedPicture, SceneLoader, TurningCost};
 use pipelines::Pipelines;
-use scene::{GpuScene, Loading, SceneBuffers};
+use scene::{CARD_PATIENCE, GpuScene, Loading, SceneBuffers};
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
@@ -36,6 +36,19 @@ pub enum GpuError {
     Device(String),
     #[error("the upload to the graphics card was stopped")]
     Stopped,
+}
+
+impl GpuError {
+    fn lost() -> Self {
+        Self::Device("the device was lost".into())
+    }
+
+    fn silent(waited: std::time::Duration) -> Self {
+        Self::Device(format!(
+            "it did not finish its work in {} seconds",
+            waited.as_secs()
+        ))
+    }
 }
 
 #[repr(C)]
@@ -454,14 +467,20 @@ impl GpuRenderer {
 
     pub fn wait(&self) -> Result<(), GpuError> {
         self.device
-            .poll(wgpu::PollType::wait_indefinitely())
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(CARD_PATIENCE),
+            })
             .map(|_| ())
-            .map_err(|error| GpuError::Device(error.to_string()))
+            .map_err(|error| match error {
+                wgpu::PollError::Timeout => GpuError::silent(CARD_PATIENCE),
+                error => GpuError::Device(error.to_string()),
+            })
     }
 
     fn check_lost(&self) -> Result<(), GpuError> {
         if self.is_lost() {
-            return Err(GpuError::Device("the device was lost".into()));
+            return Err(GpuError::lost());
         }
         Ok(())
     }
@@ -488,6 +507,7 @@ impl GpuRenderer {
                 device: &self.device,
                 queue: &self.queue,
                 cancellation: &CancellationToken::default(),
+                is_lost: &self.is_lost,
             }
             .scene(snapshot)
         })?;

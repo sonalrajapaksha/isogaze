@@ -1,4 +1,5 @@
 use super::MOVING_LAYERS;
+use super::scene::{CARD_PATIENCE, Patience, wait_without_blocking_others};
 use super::{
     CancellationToken, GpuError, GpuRenderer, Loading, NO_PRIMITIVE, SceneBuffers, begin, guarded,
 };
@@ -79,6 +80,7 @@ impl GpuRenderer {
         snapshot: &RenderSnapshot,
         triangles: std::ops::Range<u32>,
         [color, depth]: [&wgpu::TextureView; 2],
+        cancellation: &CancellationToken,
     ) -> Result<(), GpuError> {
         let mut camera = Camera::default();
         camera.reset_to_bounds(snapshot.radius);
@@ -117,7 +119,15 @@ impl GpuRenderer {
             pass.draw(triangles.start * 3..triangles.end * 3, 0..1);
         }
         self.queue.submit([encoder.finish()]);
-        super::scene::wait_without_blocking_others(&self.device, &self.queue)
+        wait_without_blocking_others(
+            &self.device,
+            &self.queue,
+            &Patience {
+                cancellation,
+                is_lost: &self.is_lost,
+                limit: CARD_PATIENCE,
+            },
+        )
     }
 }
 
@@ -139,6 +149,7 @@ impl SceneLoader {
                     device: &self.renderer.device,
                     queue: &self.renderer.queue,
                     cancellation,
+                    is_lost: &self.renderer.is_lost,
                 }
                 .scene(shown)
             })?;
@@ -178,12 +189,10 @@ impl SceneLoader {
         let mut total = Duration::ZERO;
         for is_timed in [false, true] {
             for first in (0..count).step_by(TRIANGLES_IN_A_PART as usize) {
-                if cancellation.is_cancelled() {
-                    return Err(GpuError::Stopped);
-                }
                 let started = Instant::now();
                 let part = first..count.min(first + TRIANGLES_IN_A_PART);
-                self.renderer.draw_part(snapshot, part, [&color, &depth])?;
+                self.renderer
+                    .draw_part(snapshot, part, [&color, &depth], cancellation)?;
                 if is_timed {
                     total += started.elapsed();
                 }

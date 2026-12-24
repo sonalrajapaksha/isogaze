@@ -266,19 +266,20 @@ impl DesktopApp {
     }
 
     pub(super) fn save_picture(&mut self, theme: egui::Theme) -> Result<(), String> {
-        match self.picture_work.state() {
-            Some(super::picture_work::PictureState::Preparing { .. }) => {
+        use super::picture_work::PictureState;
+        let state = self.picture_work.state();
+        match &state {
+            Some(PictureState::Preparing { .. }) => {
                 return Err(
                     "The full picture is still being prepared. Wait for it before saving".into(),
                 );
             }
-            Some(
-                super::picture_work::PictureState::Stopped
-                | super::picture_work::PictureState::Failed(_),
-            ) => {
-                return Err(
-                    "The full picture was not prepared. Refresh the view before saving".into(),
-                );
+            Some(PictureState::Stopped | PictureState::Failed(_)) => {
+                let button = super::viewport::picture_retry_label(state.as_ref());
+                return Err(format!(
+                    "The full picture was not prepared. Press {} in the 3D view before saving",
+                    button.unwrap_or_default()
+                ));
             }
             _ => {}
         }
@@ -717,7 +718,7 @@ mod tests {
         app.wait_for_the_picture();
         assert_eq!(
             app.save_picture(egui::Theme::Light),
-            Err("The full picture was not prepared. Refresh the view before saving".into())
+            Err("The full picture was not prepared. Press Prepare picture in the 3D view before saving".into())
         );
         assert!(!path.exists());
 

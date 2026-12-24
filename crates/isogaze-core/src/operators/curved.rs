@@ -95,6 +95,22 @@ pub(super) fn value_range(cell_type: u8, values: &[f64]) -> [f64; 2] {
     )
 }
 
+pub(super) fn reached_range(cell_type: u8, values: &[f64]) -> [f64; 2] {
+    let widen = |[low, high]: [f64; 2], value: f64| [low.min(value), high.max(value)];
+    let nothing = [f64::INFINITY, f64::NEG_INFINITY];
+    curved_element(cell_type).map_or_else(
+        || values.iter().copied().fold(nothing, widen),
+        |element| {
+            element
+                .split(MAX_LEVEL)
+                .places
+                .iter()
+                .map(|place| blend(place.weights.iter().copied(), |node| values[node]))
+                .fold(nothing, widen)
+        },
+    )
+}
+
 pub(super) fn cell_box(dataset: &Dataset, cell: usize) -> [[f64; 2]; 3] {
     let ids = cell_corners(&dataset.cells, cell);
     std::array::from_fn(|axis| {

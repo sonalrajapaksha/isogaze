@@ -1,4 +1,5 @@
 use super::chrome::{panel_palette, ui_control};
+use super::picture_work::PictureState;
 use super::*;
 use crate::design::{
     BUSY_SHOW_DELAY_MS, Calibration, CellKind, Column, ControlKind, Icon, Metrics, ReviewCell,
@@ -6,6 +7,16 @@ use crate::design::{
 };
 
 impl DesktopApp {
+    fn show_cancel(&mut self, ui: &mut egui::Ui) {
+        if ui_control(ui, "Cancel", ControlKind::Quiet, true)
+            .on_hover_text("Cancel [X]")
+            .clicked()
+        {
+            self.picture_work.cancel();
+            self.jobs.request_cancel();
+        }
+    }
+
     pub(super) fn show_time_and_tasks_bars(&mut self, ui: &mut egui::Ui, time_visible: bool) {
         let colors = panel_palette(ui);
         let state = self.time.display_state();
@@ -36,18 +47,20 @@ impl DesktopApp {
                                 colors.secondary,
                                 format!("{} — {}{progress}", active.label, active.state.label()),
                             );
-                            if ui_control(ui, "Cancel", ControlKind::Quiet, true)
-                                .on_hover_text("Cancel [X]")
-                                .clicked()
-                            {
-                                self.picture_work.cancel();
-                                self.jobs.request_cancel();
-                            }
+                            self.show_cancel(ui);
                         } else {
                             ui.ctx().request_repaint_after(Duration::from_millis(
                                 BUSY_SHOW_DELAY_MS.saturating_sub(elapsed_ms).max(16),
                             ));
                         }
+                    } else if let Some((preparing, _)) = self
+                        .picture_work
+                        .state()
+                        .filter(|state| matches!(state, PictureState::Preparing { .. }))
+                        .and_then(|state| state.note())
+                    {
+                        ui.colored_label(colors.secondary, preparing);
+                        self.show_cancel(ui);
                     } else if let Some((msg, is_err)) = &self.status_banner
                         && (*is_err || !msg.starts_with("Committed "))
                     {
