@@ -316,13 +316,25 @@ impl DesktopTabViewer<'_> {
                 self.actions.pick_position = Some([u, v]);
             }
         } else {
+            let palette = panel_palette(ui);
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.35);
-                    ui.label("Open a simulation result or project to view it in 3D.");
-                    ui.add_space(Metrics::GAP);
-                    if ui_control(ui, "Open…", ControlKind::Primary, true).clicked() {
-                        self.actions.open_modal = true;
+                    if let Some((note, is_err)) = empty_viewport_note(
+                        self.picture_state.as_ref(),
+                        self.active_dataset.is_some(),
+                    ) {
+                        if is_err {
+                            ui.colored_label(palette.fault, note);
+                        } else {
+                            ui.label(note);
+                        }
+                    } else {
+                        ui.label("Open a simulation result or project to view it in 3D.");
+                        ui.add_space(Metrics::GAP);
+                        if ui_control(ui, "Open…", ControlKind::Primary, true).clicked() {
+                            self.actions.open_modal = true;
+                        }
                     }
                 });
             });
@@ -335,6 +347,16 @@ impl DesktopTabViewer<'_> {
             verification_for_view(self.verification_panel, self.shown_project),
         )
     }
+}
+
+pub(super) fn empty_viewport_note(
+    picture_state: Option<&super::picture_work::PictureState>,
+    has_dataset: bool,
+) -> Option<(String, bool)> {
+    if let Some(note) = picture_state.and_then(super::picture_work::PictureState::note) {
+        return Some(note);
+    }
+    has_dataset.then(|| ("Preparing 3D view…".to_owned(), false))
 }
 
 pub(super) fn verification_for_view<'a>(
@@ -467,6 +489,23 @@ mod trust_tests {
         assert_eq!(
             trust_state_for_verification(false, stale_case.as_ref()),
             TrustState::OutOfDate("the inlet speed changed")
+        );
+    }
+
+    #[test]
+    fn empty_viewport_shows_preparing_or_failure_instead_of_open_prompt() {
+        assert_eq!(empty_viewport_note(None, false), None);
+        assert_eq!(
+            empty_viewport_note(None, true),
+            Some(("Preparing 3D view…".to_owned(), false))
+        );
+        let failed = super::picture_work::PictureState::Failed("memory budget exceeded".into());
+        assert_eq!(
+            empty_viewport_note(Some(&failed), true),
+            Some((
+                "The picture was not updated: memory budget exceeded".to_owned(),
+                true
+            ))
         );
     }
 }
