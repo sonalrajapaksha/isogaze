@@ -38,6 +38,14 @@ Refine spatial element size $h$ and time step $\Delta t$ across three levels ($h
 | `slab-convective-cooling-aluminum` | Planar slab | Al 6061 | mm, W, K, s | Centerline & surface $T(20\text{ s})$ |
 | `slab-step-surface-titanium` | Planar slab | Ti-6Al-4V | US customary -> SI | Centerline $T(60\text{ s})$ |
 
+## Builder cases
+
+The known reference cases above were written by the examiner. These builder cases add coverage.
+
+- `adiabatic-source-ramp`. A time-varying internal heat source.
+- `cold-faces-step`. An independent time-step refinement study with fixed mesh.
+- `slab-with-two-films`. Equal film coefficients with different ambient temperatures on opposing faces.
+
 ## Declared kind
 
 - **Equations:** `linear-transient-heat-conduction`

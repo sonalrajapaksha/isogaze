@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Check the linear temperature field and heat rate in a plane wall.",
+  "intent": "Check the temperature rise from a uniform imposed heat flux.",
   "materials": [
     {
       "name": "material",
@@ -63,27 +63,8 @@
       "name": "primary",
       "quantity": "temperature",
       "relative_accuracy": 0.005,
-      "expected": {
-        "value": 340.0,
-        "relative_tolerance": 0.005,
-        "source": "Analytic solution in this case's README"
-      },
-      "point_m": [
-        0.04,
-        0.02,
-        0.02
-      ]
-    },
-    {
-      "name": "hot_face_power",
-      "quantity": "heat_flow",
-      "relative_accuracy": 0.005,
-      "expected": {
-        "value": 64.0,
-        "relative_tolerance": 0.005,
-        "source": "Analytic solution in this case's README"
-      },
-      "region": "x_min"
+      "region": "x_min",
+      "statistic": "mean"
     }
   ]
 }
