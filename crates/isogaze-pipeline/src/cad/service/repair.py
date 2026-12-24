@@ -15,6 +15,7 @@ from OCP.BRepTools import BRepTools, BRepTools_ReShape
 from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Pnt2d
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.ShapeFix import ShapeFix_FixSmallFace, ShapeFix_Shape, ShapeFix_Wireframe
+from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.TopAbs import TopAbs_IN, TopAbs_OUT, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopoDS import TopoDS, TopoDS_Shell
 
@@ -559,7 +560,9 @@ def make(model, body, change, allowed):
     else:
         shape, follow = defeature(body, change["faces"])
         if shape is None and kind == "remove_sliver_face":
-            shape, follow = merge_face(body.shape, change["size_m"] / METRES)
+            shape, follow = unite_neighbours(body, change["faces"])
+            if shape is None:
+                shape, follow = merge_face(body.shape, change["size_m"] / METRES)
     if shape is None:
         refuse(f"OpenCASCADE cannot make {change['id']} ({kind.replace('_', ' ')}). Refuse it or correct the CAD file")
     solids = list(explore(shape, TopAbs_SOLID))
@@ -656,6 +659,27 @@ def merge_edges(shape, tolerance):
     tool.ModeDropSmallEdges = True
     tool.FixSmallEdges()
     return tool.Shape(), follow_context(tool.Context())
+
+
+def unite_neighbours(body, names):
+    allowed = {hash(edge) for name in names for edge in edges_of(body.faces[name])}
+    tool = ShapeUpgrade_UnifySameDomain(body.shape, False, True, False)
+    for edge in edges_of(body.shape):
+        if hash(edge) not in allowed:
+            tool.KeepShape(edge)
+    tool.Build()
+    result = tool.Shape()
+    left = {hash(face) for face in faces_of(result)}
+    if any(hash(body.faces[name]) in left for name in names):
+        return None, None
+    history = tool.History()
+
+    def follow(old):
+        if history.IsRemoved(old):
+            return []
+        return list(history.Modified(old)) or [old]
+
+    return result, follow
 
 
 def merge_face(shape, width):
