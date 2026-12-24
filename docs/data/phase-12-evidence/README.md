@@ -25,3 +25,9 @@ The pinned Arm64 OpenFOAM 2412 container solved the duct to iteration 900. A sec
 ## CalculiX restart state
 
 The pinned amd64 CalculiX 2.23 container ran two restrained thermal expansion steps. The separate restart used an overlay checkpoint written at the end of step one, and its final 48 nodal stress components matched the uninterrupted run to the solver's printed precision. This direct engine check used absolute and relative tolerances of 0.0001 Pa and 0.000001. [Stress component comparison](calculix-direct-restart.json)
+
+The sparse range probe read 134,217,728 selected bytes from a 17,609,365,913-byte logical input in 60.687 ms p95 and matched the expected checksum in all ten trials. The refusal-and-recovery probe admitted the next request in every trial. [Larger sparse range](sparse_range.csv) · [Admission recovery](b03_resilience.csv)
+
+The active-reader probe cancelled a 192 MiB file after at least one quarter of the read, preserved the prior result and closed its file in all ten trials. Its request-to-return p95 was 1.132 ms, and peak RSS was 60,178,432 bytes. [Active read cancellation](read_cancel_active.csv)
+
+The Docker integration test used 2 cores, 512 MiB of solver memory, 128 MiB of staging and a 3,601 s limit. Isogaze cancelled and saved iteration 700 in 1,166 ms. Uninterrupted and resumed pressure drops both printed 0.323424221 Pa and each reported field component met its tolerance. The uninterrupted engine took 21,141 ms and reached 17,727,488 bytes of peak memory. The resumed engine took 13,173 ms and reached 18,038,784 bytes. The same test run verified that an infeasible host memory grant was refused with a reason.
