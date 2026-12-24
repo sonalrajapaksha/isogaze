@@ -52,7 +52,7 @@ When a draft is finished, its proposal waits in the [proposal review](../agent/p
 
 ## Change a draft by hand
 
-The engineer and the agent edit the same draft. Each change of the engineer is built first and shown beside the iteration it starts from, with the volume and the area before and after. Enter a reason and select **Add to draft** to make it the next iteration, or select **Discard**. A change that cannot be built cannot be added. If the draft advances during preview, discard the preview and repeat the edit on the latest iteration. Once saving starts, wait for its result before discarding.
+The engineer and the agent edit the same draft. Each change of the engineer is built first and shown beside the iteration it starts from, with the volume and the area before and after. Enter a reason and select **Add to draft** to make it the next iteration, or select **Discard**. A change that cannot be built cannot be added. If the draft advances during preview, discard the preview and repeat the edit on the latest iteration. Iterations that failed without a shape do not count, so an edit can still follow the last shape before them. Once saving starts, wait for its result before discarding.
 
 | Change | Where |
 | --- | --- |
@@ -89,7 +89,7 @@ A part has one sketch. A new sketch takes the place of the earlier one.
 
 ## Missing shapes and names
 
-The view says why it is empty: the shape has no faces, all parts are hidden, or the iteration was refused, with the reason that was recorded. A part that the modelling kernel did not name appears as "Unnamed part".
+The view says why it is empty: the shape has no faces, all parts are hidden, or the iteration was refused, with the reason that was recorded. If a shape could not be loaded, for example because Docker was not running, select **Try again**. A part that the modelling kernel did not name appears as "Unnamed part".
 
 An iteration names each region that was not simply kept: split, assigned again or new. A region that is lost or ambiguous stops the iteration, and its card shows the reason.
 
