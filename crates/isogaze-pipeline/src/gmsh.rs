@@ -397,16 +397,33 @@ impl MeshJob {
                 "Local refinement requires the same solid request and source digest".into(),
             ));
         }
-        let count = previous.mesh.cells().len() as u64;
-        if count > budget / 8 {
-            return Err(SolveError::InvalidMesh(format!(
-                "A half-size retry could need {} cells against {budget}",
-                count.saturating_mul(8)
-            )));
-        }
         let worst = previous.worst_tetrahedron().ok_or_else(|| {
             SolveError::InvalidMesh("No quadratic tetrahedron can be located".into())
         })?;
+        let spacing = previous.provenance.request.maximum_size_m;
+        let mut predicted = previous.mesh.cells().len() as f64;
+        for cell in previous.mesh.cells() {
+            let mut low = [f64::INFINITY; 3];
+            let mut high = [f64::NEG_INFINITY; 3];
+            for &id in cell {
+                let point = previous.mesh.points()[id as usize];
+                for axis in 0..3 {
+                    low[axis] = low[axis].min(point[axis]);
+                    high[axis] = high[axis].max(point[axis]);
+                }
+            }
+            let nearest = std::array::from_fn(|i| worst.centre_m[i].clamp(low[i], high[i]));
+            let distance =
+                crate::geometry::norm(crate::geometry::subtract(nearest, worst.centre_m));
+            let fraction = (0.5 + (distance / spacing - 1.).max(0.) / 4.).min(1.);
+            predicted += fraction.powi(-3) - 1.;
+        }
+        if !predicted.is_finite() || predicted.ceil() > budget as f64 {
+            return Err(SolveError::InvalidMesh(format!(
+                "A local retry is estimated at {:.0} cells against {budget}",
+                predicted.ceil()
+            )));
+        }
         self.refinement_centre_m = Some(worst.centre_m);
         Ok(self)
     }
