@@ -57,8 +57,19 @@ def assign(dimension, kind, entities, names, requested, tolerance):
                     f"region {name} includes {kind} {tag}, which does not bound one volume",
                 )
             claim(name, int(tag))
+    records = {}
     for region in requested:
         if region["select"]["by"] == "remaining":
+            continue
+        if region["select"]["by"] == "cad_face":
+            if not records:
+                records = {tag: record(2, tag) for tag in entities}
+            selection = region["select"]
+            target = (selection["area_m2"], selection["centre_m"])
+            matches = [tag for tag, info in records.items() if same_shape(target, info, tolerance)]
+            if len(matches) != 1:
+                stop(INVALID_REQUEST, f"CAD face {region['name']} matches {len(matches)} surfaces by area and centre")
+            claim(region["name"], matches[0])
             continue
         for tag in entities:
             bounds = gmsh.model.getBoundingBox(dimension, tag)
@@ -234,6 +245,17 @@ def main():
     if job["sweep"]:
         gmsh.model.mesh.generate(3)
     else:
+        if job.get("refinement_centre_m"):
+            x, y, z = job["refinement_centre_m"]
+            field = gmsh.model.mesh.field
+            ball = field.add("Ball")
+            for key, value in {
+                "XCenter": x, "YCenter": y, "ZCenter": z,
+                "Radius": largest_edge, "Thickness": 2 * largest_edge,
+                "VIn": largest_edge / 2, "VOut": largest_edge,
+            }.items():
+                field.setNumber(ball, key, value)
+            field.setAsBackgroundMesh(ball)
         gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
         gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
         gmsh.model.mesh.generate(3)

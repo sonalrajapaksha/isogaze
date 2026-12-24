@@ -36,6 +36,7 @@ impl GeometryDocument {
             size = size.min(contact / 3.);
         }
         let mut volume = 0.;
+        let mut area = 0.;
         for body in &self.bodies {
             if body.kind != BodyKind::Solid {
                 return Err(invalid());
@@ -45,17 +46,29 @@ impl GeometryDocument {
                 return Err(invalid());
             }
             volume += v;
-            size = size.min(2. * v / body.area_m2 / 3.);
+            area += body.area_m2;
         }
+        size = size.min(2. * volume / area / 3.);
+        let mut cells = volume * 6. * 2f64.sqrt() / size.powi(3);
         for face in &self.faces {
             let radius = match face.surface {
                 Surface::Cylinder { radius_m, .. } | Surface::Sphere { radius_m, .. } => radius_m,
                 Surface::Torus { minor_radius_m, .. } => minor_radius_m,
                 _ => continue,
             };
-            size = size.min(radius * std::f64::consts::TAU / 24.);
+            if !radius.is_finite()
+                || radius <= 0.
+                || !face.area_m2.is_finite()
+                || face.area_m2 <= 0.
+            {
+                return Err(invalid());
+            }
+            let local = radius * std::f64::consts::TAU / 24.;
+            if local < size {
+                cells += 6. * 2f64.sqrt() * face.area_m2 * (local.powi(-2) - size.powi(-2));
+            }
         }
-        let count = (volume * 6. * 2f64.sqrt() / size.powi(3)).ceil();
+        let count = cells.ceil();
         if !count.is_finite() || count < 1. || count > budget as f64 {
             return Err(SolveError::InvalidMesh(format!(
                 "Estimated {count} tetrahedra exceed the available {budget} cells or the geometry has invalid dimensions"
@@ -73,24 +86,42 @@ impl GeometryDocument {
         source: PathBuf,
         plan: &SizePlan,
     ) -> Result<MeshRequest, SolveError> {
-        let [body] = self.bodies.as_slice() else {
-            return Err(SolveError::Unsupported(
-                "Select one closed body for tetrahedral meshing".into(),
-            ));
-        };
-        if body.kind != BodyKind::Solid || !self.not_read.is_empty() {
+        if self.bodies.is_empty()
+            || self.bodies.iter().any(|body| body.kind != BodyKind::Solid)
+            || !self.not_read.is_empty()
+        {
             return Err(SolveError::InvalidMesh(
-                "Incomplete or open geometry cannot define a solid".into(),
+                "A tetrahedral request needs complete closed solids".into(),
             ));
         }
+        let tolerance = self
+            .bodies
+            .iter()
+            .map(|body| body.tolerance_m)
+            .fold(1e-9, f64::max);
+        let volumes = self
+            .bodies
+            .iter()
+            .map(|body| VolumeSelection {
+                name: body.id.0.clone(),
+                select: if self.bodies.len() == 1 {
+                    VolumeSelector::Remaining {}
+                } else {
+                    VolumeSelector::Box {
+                        minimum_m: body.bounds.minimum_m,
+                        maximum_m: body.bounds.maximum_m,
+                    }
+                },
+            })
+            .collect();
         let boundaries = self
             .faces
             .iter()
             .map(|face| BoundarySelection {
                 name: face.id.0.clone(),
-                select: BoundarySelector::Box {
-                    minimum_m: face.bounds.minimum_m,
-                    maximum_m: face.bounds.maximum_m,
+                select: BoundarySelector::CadFace {
+                    area_m2: face.area_m2,
+                    centre_m: face.centre_m,
                 },
             })
             .collect();
@@ -99,12 +130,9 @@ impl GeometryDocument {
             geometry: source,
             solver: Solver::Calculix,
             maximum_size_m: plan.maximum_size_m,
-            selection_tolerance_m: body.tolerance_m.max(1e-9),
+            selection_tolerance_m: tolerance,
             boundaries,
-            volumes: vec![VolumeSelection {
-                name: body.id.0.clone(),
-                select: VolumeSelector::Remaining {},
-            }],
+            volumes,
             sweep: None,
             edges_per_turn: Some(plan.edges_per_turn),
         })
@@ -118,7 +146,7 @@ impl SizePlan {
         result: &crate::MeshResult,
         budget: u64,
     ) -> Result<(), SolveError> {
-        if result.provenance.geometry_sha256 != document.source.sha256 {
+        if result.provenance.geometry_sha256 != document.source.shape_sha256 {
             return Err(SolveError::InvalidMesh(
                 "Mesh and geometry have different source digests".into(),
             ));
@@ -324,7 +352,7 @@ mod tests {
             source: GeometrySource {
                 name: "plate.step".into(),
                 sha256: "a".repeat(64),
-                shape_sha256: "a".repeat(64),
+                shape_sha256: "b".repeat(64),
                 format: SourceFormat::Step,
                 unit: LengthUnit::Metre,
                 metres_per_unit: 1.,
@@ -395,6 +423,61 @@ mod tests {
         let shell = doc.reduce_block(&plan, 10000).unwrap();
         assert!(shell.require_solver().is_err());
         assert!(matches!(shell,ReducedMesh::Shell{quads,..} if quads.len()==10000));
+        let peak = crate::StressPeak {
+            point_m: [0., 0., 0.025],
+            von_mises_pa: 10.,
+            regions: vec!["face0".into(), "face2".into()],
+            likely_cause: crate::PeakCause::SurfaceJunction,
+            element_span_m: 0.01,
+        };
+        doc.edges.push(Edge {
+            id: EdgeId("inside".into()),
+            body: BodyId("plate".into()),
+            curve: Curve::Line {
+                direction: [0., 0., 1.],
+            },
+            length_m: 0.05,
+            ends_m: Some([[0.; 3], [0., 0., 0.05]]),
+            centre_m: peak.point_m,
+            join: EdgeJoin::Convex,
+            faces: vec![FaceId("face0".into()), FaceId("face2".into())],
+        });
+        assert!(peak.singular_corner(&doc, 1e-8).is_none());
+        doc.edges[0].join = EdgeJoin::Concave;
+        assert_eq!(
+            peak.singular_corner(&doc, 1e-8),
+            Some(EdgeId("inside".into()))
+        );
+        let mut curved = doc.clone();
+        curved.faces[0].surface = Surface::Cylinder {
+            axis: [0., 0., 1.],
+            origin_m: [0.; 3],
+            radius_m: 0.001,
+            hollow: true,
+        };
+        curved.faces[0].area_m2 = 1e-5;
+        let local = curved.plan_size(0.1, &[0.03], 1000000).unwrap();
+        assert_eq!(local.maximum_size_m, plan.maximum_size_m);
+        assert!(local.estimated_cells > plan.estimated_cells);
+        let mut assembly = doc.clone();
+        let mut other = doc.bodies[0].clone();
+        other.id = BodyId("other".into());
+        other.bounds.minimum_m[0] += 2.;
+        other.bounds.maximum_m[0] += 2.;
+        assembly.bodies.push(other);
+        for mut face in doc.faces.clone() {
+            face.id.0.push_str("_other");
+            face.body = BodyId("other".into());
+            face.bounds.minimum_m[0] += 2.;
+            face.bounds.maximum_m[0] += 2.;
+            assembly.faces.push(face);
+        }
+        let request = assembly
+            .tetra_request("assembly.step".into(), &plan)
+            .unwrap();
+        assert_eq!(request.volumes.len(), 2);
+        assert_eq!(request.volumes[1].name, "other");
+        assert_eq!(request.boundaries.len(), 12);
         doc.faces.pop();
         assert!(doc.sweep_block(&plan, 50000).is_err());
     }
