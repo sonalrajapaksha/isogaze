@@ -389,11 +389,11 @@ mod tests {
         let resolved = panel
             .resolved_selected()
             .expect("default material resolves");
-        assert!(resolved.warnings.is_empty());
+        assert!(resolved.warnings.iter().any(|w| w.contains("estimate")));
 
         panel.operating_temp_k = "600".into();
         let warned = panel.resolved_selected().expect("out-of-range resolves");
-        assert!(!warned.warnings.is_empty());
+        assert!(warned.warnings.len() >= 2);
 
         let count_before = panel.records.len();
         panel.add_custom_from_form().expect("custom material added");
@@ -402,5 +402,10 @@ mod tests {
             panel.selected_record().map(|r| r.id.as_str()),
             Some("customer-alloy")
         );
+        panel.operating_temp_k = "300".into();
+        let custom_resolved = panel
+            .resolved_selected()
+            .expect("custom lower-bound material resolves");
+        assert!(custom_resolved.warnings.is_empty());
     }
 }

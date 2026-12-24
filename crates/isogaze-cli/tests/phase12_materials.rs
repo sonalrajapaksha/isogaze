@@ -25,7 +25,15 @@ fn material_cli_lists_shows_resolves_and_creates_custom_records() {
     let shown: Value = serde_json::from_slice(&show_out.stdout).expect("parse show");
     assert_eq!(
         shown["properties"]["yield_strength_pa"]["is_lower_bound"],
-        true
+        false
+    );
+    assert_eq!(
+        shown["properties"]["yield_strength_pa"]["provenance"]["rank"],
+        "estimate"
+    );
+    assert_eq!(
+        shown["properties"]["young_modulus_pa"]["provenance"]["rank"],
+        "standard"
     );
 
     let warn_out = Command::new(isogaze_bin())
@@ -45,7 +53,7 @@ fn material_cli_lists_shows_resolves_and_creates_custom_records() {
     let warnings = resolved["warnings"].as_array().expect("warnings array");
     assert!(warnings.len() >= 2);
     assert_eq!(resolved["origin"]["record"], "al-6061-t6");
-    assert_eq!(resolved["origin"]["strength_is_lower_bound"], true);
+    assert_eq!(resolved["origin"]["strength_is_lower_bound"], false);
 
     let dir = tempfile::tempdir().expect("tempdir");
     let custom_path = dir.path().join("custom-alloy.json");
