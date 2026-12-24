@@ -34,7 +34,7 @@ The new project lets the agent use the part tools, propose requirements and read
 
 `part_edit` takes a `reason` and any of these changes: `part`, `source`, `parameters`, `values`, `features`, `remove`, `regions`, `sketch` and `undo`. A change with a wrong name, a missing feature or a value outside its range is refused and uses no iteration. They apply in the order undo or part, remove, source, parameters, values, features, regions, sketch.
 
-The result of an iteration holds the size, the volume, the mass, the regions and the features. For a solved shape it adds each requirement with value, limit and margin, the requirement with the smallest margin, and `worst`. `worst` says where the highest stress is, which features meet there, and what lowers it. This text comes from fixed rules on the shape and the stress. It is a hint and not a proof.
+The result of an iteration holds the size, the volume, the mass, the shortest edge, the regions and the features. For a solved shape it adds each requirement with value, limit and margin, the requirement with the smallest margin, and `worst`. `worst` says where the highest stress is, which features meet there, and what lowers it. This text comes from fixed rules on the shape and the stress. It is a hint and not a proof.
 
 A negative margin means that the requirement is not met. `meets_requirements` is true only when every margin is at least 0, every check of the result passed, and the highest stress is not on a sharp corner.
 

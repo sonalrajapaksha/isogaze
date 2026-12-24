@@ -481,6 +481,7 @@ fn make(
         "volume_mm3": document.bodies.iter().filter_map(|body| body.volume_m3).sum::<f64>() * 1e9,
         "bodies": document.bodies.len(),
         "size_mm": size_mm(document),
+        "shortest_edge": analysis::shortest_edge(&built),
     });
     let Some(setup) = &start.setup else {
         result["regions"] = json!(built.regions);

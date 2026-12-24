@@ -547,6 +547,37 @@ fn find_worst(
     Ok(explain(built, mesh.points[node], stress[node]))
 }
 
+fn maker(built: &BuiltPart, id: &FaceId) -> Option<String> {
+    let document = &built.geometry.document;
+    if document.bodies.len() > 1 {
+        let owner = &document.face(id)?.body;
+        let body = document.bodies.iter().find(|body| body.id == *owner)?;
+        return Some(document.part(&body.part)?.name.clone());
+    }
+    let origin = built.origins.get(id)?;
+    Some(origin.split('/').next().unwrap_or(origin).to_owned())
+}
+
+pub(super) fn shortest_edge(built: &BuiltPart) -> Option<Value> {
+    let edge = built
+        .geometry
+        .document
+        .edges
+        .iter()
+        .filter(|edge| edge.length_m > 0.)
+        .min_by(|a, b| a.length_m.total_cmp(&b.length_m))?;
+    let near: BTreeSet<_> = edge
+        .faces
+        .iter()
+        .filter_map(|face| maker(built, face))
+        .collect();
+    Some(json!({
+        "length_mm": edge.length_m * 1e3,
+        "at_mm": edge.centre_m.map(|value| value * 1e3),
+        "features": near,
+    }))
+}
+
 fn around(built: &BuiltPart, point: Vector, tolerance: f64) -> (Vec<FaceId>, Vec<String>) {
     let document = &built.geometry.document;
     let faces: Vec<FaceId> = document
@@ -564,11 +595,7 @@ fn around(built: &BuiltPart, point: Vector, tolerance: f64) -> (Vec<FaceId>, Vec
         })
         .map(|face| face.id.clone())
         .collect();
-    let features: BTreeSet<String> = faces
-        .iter()
-        .filter_map(|face| built.origins.get(face))
-        .map(|origin| origin.split('/').next().unwrap_or(origin).to_owned())
-        .collect();
+    let features: BTreeSet<String> = faces.iter().filter_map(|face| maker(built, face)).collect();
     (faces, features.into_iter().collect())
 }
 

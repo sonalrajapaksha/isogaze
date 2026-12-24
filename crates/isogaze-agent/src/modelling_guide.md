@@ -30,7 +30,7 @@ The load case is locked at the start. Every load and support has a place: a cent
 
 Work in this order.
 
-1. Build without `solve` and look at the part with `part_look`. Look from several sides.
+1. Build without `solve` and look at the part with `part_look`. Look from several sides. Read `shortest_edge`. An edge that is much shorter than the walls is usually a mistake, and it spoils the mesh.
 2. Solve. Read `worst.why`, look at the stress, and find out why the part is weak there.
 3. Change the shape, not only a number. Use a rib, a fillet, more height, a shorter lever, a hole where the stress is low. Give the reason.
 4. When a sharp corner is the worst place, its stress is not reliable. Add a fillet first.
