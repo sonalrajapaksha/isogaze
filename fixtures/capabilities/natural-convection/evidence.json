@@ -11,14 +11,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:54:28Z",
+      "recorded_at": "2026-12-24T10:18:06Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 28.995185896605765,
+            "value": 28.99517455772559,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -59,7 +59,7 @@
             "measure": {
               "kind": "nusselt_number"
             },
-            "measured": 1.1186168593484436
+            "measured": 1.1186171365655682
           }
         ],
         "mesh_study": {
@@ -74,15 +74,15 @@
           "points": [
             {
               "size": 0.002,
-              "measured": 1.1303092224633269
+              "measured": 1.1303092039026337
             },
             {
               "size": 0.001,
-              "measured": 1.1213876583742244
+              "measured": 1.1213877759310704
             },
             {
               "size": 0.0005,
-              "measured": 1.1186168593484436
+              "measured": 1.1186171365655682
             }
           ]
         }
@@ -97,14 +97,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:54:39Z",
+      "recorded_at": "2026-12-24T10:18:29Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 14.418734677054852,
+            "value": 14.418734817917759,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -145,7 +145,7 @@
             "measure": {
               "kind": "nusselt_number"
             },
-            "measured": 2.252984677536991
+            "measured": 2.2529846575140358
           }
         ],
         "mesh_study": {
@@ -160,15 +160,15 @@
           "points": [
             {
               "size": 0.0033333333333333335,
-              "measured": 2.367148923753881
+              "measured": 2.367148891402362
             },
             {
               "size": 0.0016666666666666668,
-              "measured": 2.2781291748400627
+              "measured": 2.2781291915937696
             },
             {
               "size": 0.0008333333333333334,
-              "measured": 2.252984677536991
+              "measured": 2.2529846575140358
             }
           ]
         }
@@ -183,14 +183,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:54:54Z",
+      "recorded_at": "2026-12-24T10:18:59Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 29.543445065523127,
+            "value": 29.543442093076102,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -231,7 +231,7 @@
             "measure": {
               "kind": "nusselt_number"
             },
-            "measured": 4.522134190855045
+            "measured": 4.522134635641976
           }
         ]
       }
@@ -245,14 +245,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:56:13Z",
+      "recorded_at": "2026-12-24T10:20:24Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 17.65512925796936,
+            "value": 17.65512840992756,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -293,7 +293,7 @@
             "measure": {
               "kind": "nusselt_number"
             },
-            "measured": 8.83888945679471
+            "measured": 8.838889878868855
           }
         ]
       }
@@ -307,7 +307,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:57:53Z",
+      "recorded_at": "2026-12-24T10:22:33Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Missing thermal condition on a natural_convection wall must be refused.",
@@ -325,14 +325,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:57:53Z",
+      "recorded_at": "2026-12-24T10:22:33Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 3.2883134968181804,
+            "value": 3.288313554231508,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -375,7 +375,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:58:05Z",
+      "recorded_at": "2026-12-24T10:22:42Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Exceed the supported Boussinesq density variation.",
@@ -393,14 +393,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:58:09Z",
+      "recorded_at": "2026-12-24T10:22:44Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 2.622559126535583,
+            "value": 2.622559117149402,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -443,7 +443,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:58:12Z",
+      "recorded_at": "2026-12-24T10:22:45Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Set the gravity vector to zero.",
@@ -461,14 +461,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:58:12Z",
+      "recorded_at": "2026-12-24T10:22:45Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 29.347198039524454,
+            "value": 29.34720031645353,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -511,7 +511,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:58:20Z",
+      "recorded_at": "2026-12-24T10:22:52Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Zero gravity vector in natural_convection must be refused.",
@@ -529,14 +529,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:58:20Z",
+      "recorded_at": "2026-12-24T10:22:52Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 28.991392102348108,
+            "value": 28.991383570091703,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -577,7 +577,7 @@
             "measure": {
               "kind": "nusselt_number"
             },
-            "measured": 1.1187096257472995
+            "measured": 1.118709834411625
           }
         ]
       }
@@ -591,7 +591,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:58:30Z",
+      "recorded_at": "2026-12-24T10:23:06Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
@@ -639,7 +639,7 @@
             "measure": {
               "kind": "nusselt_number"
             },
-            "measured": 0.9999966621398926
+            "measured": 0.9999972922599988
           }
         ]
       }
@@ -653,14 +653,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:58:37Z",
+      "recorded_at": "2026-12-24T10:23:18Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 8.444437428823418,
+            "value": 8.44443774798429,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -701,7 +701,7 @@
             "measure": {
               "kind": "nusselt_number"
             },
-            "measured": 1.0211017131805413
+            "measured": 1.021101691552499
           }
         ],
         "failures": [
@@ -718,14 +718,14 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:58:38Z",
+      "recorded_at": "2026-12-24T10:23:22Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
           "effective_wall_cells": {
-            "value": 3.1802707465125963,
+            "value": 3.1802707287549192,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -766,7 +766,7 @@
             "measure": {
               "kind": "nusselt_number"
             },
-            "measured": 2.139622792601586
+            "measured": 2.1396228033525007
           }
         ],
         "failures": [

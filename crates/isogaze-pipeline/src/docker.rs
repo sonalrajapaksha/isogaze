@@ -415,7 +415,7 @@ impl Docker {
             }
         };
         let interior_pressure_drop = match &case.setup {
-            Setup::Flow(setup) => behind_uniform_inlet(setup, &dataset, &evidence),
+            Setup::Flow(setup) => behind_uniform_inlet(setup, &work, &evidence),
             Setup::Solid(_) | Setup::General(_) => None,
         };
         let mut parser = ProgressParser::default();

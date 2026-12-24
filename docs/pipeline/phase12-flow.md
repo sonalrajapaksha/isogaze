@@ -112,3 +112,9 @@ For each requested OpenFOAM pressure drop, Nusselt number or wall heat flow, `fl
 ## Pressure loss at a uniform inlet
 
 A uniform velocity profile changes abruptly to zero at a shared no-slip edge. Pressure there is singular. OpenFOAM reports a warning for each pressure difference using that inlet plane. A capability mesh study covers only the output it refines. A standalone solve carries no study evidence. Elmer refuses that pressure output even with a study. Use a fully developed inlet or measure between sections away from the inlet. Flow-rate outputs and slip walls alone do not trigger this restriction.
+
+### Precision of a pressure difference inside a duct
+
+The uniform-inlet pipe reports a pressure difference from a section two hydraulic diameters downstream. The former calculation used the display field, which stores the pressure in binary32. In a linear-gradient test, shifting both ends by 100000 m²/s² moved the reported drop from 101.056 to 101.548 Pa. The reader now integrates the original OpenFOAM pressure in binary64 using the centres and volumes of the solver cells. The regression repeats the shift and requires agreement within 0.1%. The pressure at the outlet comes from the reported area mean. A missing field leaves the optional interior measurement unavailable.
+
+The OpenFOAM patch pressure and the two successive velocity fields already parse as binary64. CalculiX temperature frames and Elmer heat-balance integration also use binary64 arithmetic. The accuracy of written solver data still bounds the precision of those measurements.
