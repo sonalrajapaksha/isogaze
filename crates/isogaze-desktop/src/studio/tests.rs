@@ -384,6 +384,11 @@ fn a_draft_result_is_met_only_with_a_margin_and_without_an_error() {
         verdict(json!({"margin": 1, "error": "missing solid"})),
         Verdict::Failed
     );
+    let regions = json!({"region_state": {"bolts": "kept", "load": "split", "rib": "new"}});
+    assert_eq!(
+        outcome(&regions).facts,
+        [("Regions", "load: split, rib: new".to_owned())]
+    );
 }
 
 #[test]
