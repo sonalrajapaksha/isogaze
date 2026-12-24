@@ -189,23 +189,12 @@ pub struct B29Report {
     pub files: Vec<B29FileResult>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct B29Options {
     pub limits: B29Limits,
     pub offset: usize,
     pub limit: Option<usize>,
     pub only: Option<String>,
-}
-
-impl Default for B29Options {
-    fn default() -> Self {
-        Self {
-            limits: B29Limits::default(),
-            offset: 0,
-            limit: None,
-            only: None,
-        }
-    }
 }
 
 #[derive(Deserialize)]
