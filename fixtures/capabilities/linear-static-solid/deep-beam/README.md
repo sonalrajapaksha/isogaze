@@ -9,3 +9,7 @@ The tolerance of 1% was set before this folder was first run. The same shapes we
 The mesh study halves the element size twice. Second-order elements would give order 4 for a smooth solution. The stress is singular along the edge of the clamped face, with an exponent near 0.7 for this Poisson ratio, and this limits the order of the deflection to about 1.4.
 
 The geometry and the case are our own work, under the licence of this repository.
+
+## Result of the study
+
+The study fails and stays in the list. The errors are -0.43%, -0.46% and -0.14%, so the first refinement does not help. The first mesh has one element through the height. The [stocky aluminium beam](../stocky-aluminium-beam/README.md) repeats the study with meshes that are fine enough.

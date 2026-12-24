@@ -1,4 +1,4 @@
 {
   "mistake": "The drawing says 0.9 m and the modelled part is 1.0 m long",
-  "flagged_by": "fea.reference-comparison"
+  "flagged_by": "refusal"
 }
