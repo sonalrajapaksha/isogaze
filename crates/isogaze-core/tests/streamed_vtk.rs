@@ -256,11 +256,15 @@ fn binary_legacy_four_and_five_match_the_bounded_reader() {
                     .flat_map(f32::to_be_bytes),
             );
             if modern {
-                bytes
-                    .extend(format!("\n{types} 2 {word_count}\nOFFSETS vtktypeint32\n").as_bytes());
+                let ids = if mesh == "POLYDATA" {
+                    "vtkIdType"
+                } else {
+                    "vtktypeint32"
+                };
+                bytes.extend(format!("\n{types} 2 {word_count}\nOFFSETS {ids}\n").as_bytes());
                 bytes.extend(0i32.to_be_bytes());
                 bytes.extend((word_count as i32).to_be_bytes());
-                bytes.extend(b"\nCONNECTIVITY vtktypeint32\n");
+                bytes.extend(format!("\nCONNECTIVITY {ids}\n").as_bytes());
             } else {
                 bytes.extend(format!("\n{types} 1 {}\n", word_count + 1).as_bytes());
                 bytes.extend((word_count as i32).to_be_bytes());

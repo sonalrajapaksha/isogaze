@@ -130,7 +130,7 @@ pub(super) fn dtype(name: Option<&str>) -> Result<VtkDtype, FormatError> {
         "unsigned_char" => VtkDtype::UInt8,
         "short" => VtkDtype::Int16,
         "unsigned_short" => VtkDtype::UInt16,
-        "int" | "vtktypeint32" => VtkDtype::Int32,
+        "int" | "vtktypeint32" | "vtkIdType" | "vtkidtype" => VtkDtype::Int32,
         "unsigned_int" | "vtktypeuint32" => VtkDtype::UInt32,
         "long_long" | "vtktypeint64" => VtkDtype::Int64,
         "unsigned_long_long" | "vtktypeuint64" => VtkDtype::UInt64,
