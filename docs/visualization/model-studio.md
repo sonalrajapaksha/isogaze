@@ -86,3 +86,11 @@ A part has one sketch. A new sketch takes the place of the earlier one.
 - Constraints: fixed, horizontal, vertical, joined points and distance. Tangent, parallel, equal and angle constraints are not supported.
 - Outlines that cross themselves are not detected.
 - The diameter of a circle is a value and not a constraint.
+
+## Missing shapes and names
+
+The view says why it is empty: the shape has no faces, all parts are hidden, or the iteration was refused, with the reason that was recorded. A part that the modelling kernel did not name appears as "Unnamed part".
+
+## Dependency
+
+The desktop uses `tempfile` (MIT or Apache-2.0) for the working folder of a preview build. The pipeline already depends on it. The folder is removed when the build ends or is cancelled.

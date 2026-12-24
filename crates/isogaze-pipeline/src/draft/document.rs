@@ -185,7 +185,6 @@ pub fn create_project(path: &Path, name: &str, agent_scope: &Value) -> Result<()
         geometry: GEOMETRY_FILE.into(),
         solver: Solver::Calculix,
         maximum_size_m: 1e-3,
-        region_sizes_m: Default::default(),
         selection_tolerance_m: 1e-6,
         boundaries: Vec::new(),
         volumes: vec![VolumeSelection {

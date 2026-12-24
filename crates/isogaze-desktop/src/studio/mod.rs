@@ -509,7 +509,7 @@ impl StudioState {
             let before = self
                 .agent
                 .compared_with
-                .map(|against| (against, self.shape_before(against)));
+                .map(|against| (against, shape_before(&self.agent, &self.shapes, against)));
             let model = match after {
                 None => {
                     centred(ui, "Reading the shape");
@@ -560,20 +560,6 @@ impl StudioState {
         }
     }
 
-    fn shape_before(&self, against: Against) -> Result<&CadModel, String> {
-        let Some(path) = self.agent.shape_against(against) else {
-            return Err(match against {
-                Against::Design => "The draft did not start from a design.".into(),
-                Against::Iteration(at) => self.agent.why_no_shape(at),
-            });
-        };
-        match self.shapes.ready.get(&path) {
-            None => Err("Reading the shape".into()),
-            Some(Err(error)) => Err(error.clone()),
-            Some(Ok(model)) => Ok(model),
-        }
-    }
-
     fn choose(&mut self, chosen: ViewAction, drafted: Option<&Path>) {
         match chosen {
             ViewAction::Clear => self.forget_selection(),
@@ -609,6 +595,24 @@ fn frame(framed: &mut Option<String>, view: &mut CadView, of: Option<&String>, m
     if framed.as_ref() != of {
         *framed = of.cloned();
         view.camera.fit(model);
+    }
+}
+
+fn shape_before<'a>(
+    agent: &AgentState,
+    shapes: &'a Shapes,
+    against: Against,
+) -> Result<&'a CadModel, String> {
+    let Some(path) = agent.shape_against(against) else {
+        return Err(match against {
+            Against::Design => "The draft did not start from a design.".into(),
+            Against::Iteration(at) => agent.why_no_shape(at),
+        });
+    };
+    match shapes.ready.get(&path) {
+        None => Err("Reading the shape".into()),
+        Some(Err(error)) => Err(error.clone()),
+        Some(Ok(model)) => Ok(model),
     }
 }
 

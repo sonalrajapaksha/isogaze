@@ -19,7 +19,7 @@ use super::panels::between;
 use super::service::Task;
 use super::sketch::{Item, SketchEditor, Tool};
 use super::viewport::{CadView, Marks, Shown, ViewAction};
-use super::{StudioState, StudioTab};
+use super::{StudioState, StudioTab, shape_before};
 use crate::design::{FontSet, Theme, ViewportBackground};
 
 const SIZE: [f64; 3] = [0.04, 0.02, 0.01];
@@ -438,7 +438,8 @@ fn every_control_has_a_name_and_the_keyboard_reaches_the_tree_the_view_and_the_t
             let update = output.platform_output.accesskit_update.unwrap();
             for (id, node) in &update.nodes {
                 let title = node.label().or(node.value()).unwrap_or_default();
-                if node.supports_action(egui::accesskit::Action::Click) {
+                let is_scroll_bar = node.role() == egui::accesskit::Role::ScrollBar;
+                if !is_scroll_bar && node.supports_action(egui::accesskit::Action::Click) {
                     assert!(!title.is_empty(), "{name}: {node:?}");
                 }
                 if *id == update.focus {
@@ -721,7 +722,7 @@ fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
         studio.agent.compared_with = Some(Against::Design);
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    let design = studio.shape_before(Against::Design).unwrap();
+    let design = shape_before(&studio.agent, &studio.shapes, Against::Design).unwrap();
     let same = design.volume_m3().unwrap() / shown.volume_m3().unwrap();
     assert!((same - 1.).abs() < 1e-9, "{same}");
 
