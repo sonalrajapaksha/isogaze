@@ -95,6 +95,8 @@ impl DesktopApp {
                                 | DockPane::VerificationReport
                                 | DockPane::IterationComparison
                                 | DockPane::AgentReview
+                                | DockPane::Requirements
+                                | DockPane::Capabilities
                         )
                     })
         });

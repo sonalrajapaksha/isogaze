@@ -1,0 +1,90 @@
+{
+  "version": 3,
+  "intent": "Find temperature at x = 0.05 m in a thick concrete wall at 1800 s after a step surface temperature raise.",
+  "materials": [
+    {
+      "name": "concrete",
+      "density_kg_m3": 2300.0,
+      "thermal": {
+        "conductivity_w_m_k": 1.4,
+        "specific_heat_j_kg_k": 880.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "wall",
+      "regions": [
+        "body"
+      ],
+      "material": "concrete",
+      "initial_temperature_k": 290.0
+    }
+  ],
+  "steps": [
+    {
+      "name": "heat",
+      "analysis": "transient_heat",
+      "duration_s": 1800.0,
+      "time_step_s": 30.0,
+      "conditions": [
+        {
+          "region": "left",
+          "condition": "temperature",
+          "temperature_k": 390.0
+        },
+        {
+          "region": "right",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "ymin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "ymax",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmax",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "temperature_at_50mm_1800s",
+      "quantity": "temperature",
+      "point_m": [
+        0.05,
+        0.0,
+        0.0
+      ],
+      "time_s": 1800.0,
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 321.635221,
+        "relative_tolerance": 0.01,
+        "source": "Exact semi-infinite erf similarity solution"
+      }
+    },
+    {
+      "name": "surface_heat_flux_at_1800s",
+      "quantity": "heat_flow",
+      "region": "left",
+      "per_area": true,
+      "time_s": 1800.0,
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": 2238.505073,
+        "relative_tolerance": 0.015,
+        "source": "Exact semi-infinite erf similarity solution"
+      }
+    }
+  ]
+}

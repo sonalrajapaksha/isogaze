@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "geometry": "part.geo",
+  "solver": "open_foam",
+  "maximum_size_m": 0.0012
+}

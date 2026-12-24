@@ -43,7 +43,7 @@
         {
           "region": "x_max",
           "condition": "convection",
-          "ambient_temperature_k": 300.0,
+          "ambient_temperature_k": 320.0,
           "film_coefficient_w_m2_k": 300.0
         },
         {
@@ -73,7 +73,7 @@
       "quantity": "temperature",
       "relative_accuracy": 0.01,
       "expected": {
-        "value": 378.7036120562749,
+        "value": 378.86566054924054,
         "relative_tolerance": 0.01,
         "source": "Analytic solution in this case's README"
       },

@@ -1,0 +1,283 @@
+{
+  "version": 1,
+  "capability": "transient-conduction",
+  "cases": [
+    {
+      "name": "lumped-capacitance-copper-cube",
+      "set": "known",
+      "case_sha256": "febb44f11418675ab1e0ecb68cbd39dfa8c11f6d352e7e1930b8bf37d10c3c08",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:35Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/cube_temperature_at_300s/value",
+              "unit": "K",
+              "value": 418.690319,
+              "relative_tolerance": 0.005,
+              "source": "Exact lumped capacitance cooling",
+              "set": "known"
+            },
+            "measured": 419.529
+          },
+          {
+            "reference": {
+              "quantity": "outputs/cube_temperature_at_900s/value",
+              "unit": "K",
+              "value": 341.800925,
+              "relative_tolerance": 0.005,
+              "source": "Exact lumped capacitance cooling",
+              "set": "known"
+            },
+            "measured": 342.671
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-coarse-time-step-oscillation",
+      "set": "known",
+      "case_sha256": "8ef5149efa6f7fce3bd57448bfbe40a07193a59492d651263377a4e32c3610af",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:40Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Missing initial_temperature_k on transient heat body must be refused.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: body slab cannot run: a transient heat step needs its initial_temperature_k"
+      }
+    },
+    {
+      "name": "mistake-diffusivity-unit-mismatch",
+      "set": "known",
+      "case_sha256": "10821c47129a546d4ad34b9c732d7e440af10ed729bcf7e4598ec9c2dcd60225",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:41Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Density entered as 7.85 kg/m^3 (g/cm^3 unit error), outside plausible solid densities.",
+        "flagged_by": "material.plausible",
+        "found": false,
+        "detail": "analysis.expected-values: centerline_temperature_at_100s is 3.000000e2 K and 3.352967e2 was expected within 0.5%"
+      }
+    },
+    {
+      "name": "mistake-zero-specific-heat",
+      "set": "known",
+      "case_sha256": "efc56e16c2740db997b7ed440e581e7f39439917c2200be31332dab90677996b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:49Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Specific heat cp set to 0 J/(kg*K) in transient heat conduction case.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].thermal.specific_heat_j_kg_k is 0, outside the supported range 1e0 to 1e5"
+      }
+    },
+    {
+      "name": "semi-infinite-concrete-wall-step",
+      "set": "known",
+      "case_sha256": "5265e3db6e2c68d60da8144cfb87036371e5a0fbcad8a5e22af5e5b3052eb5b4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:49Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/temperature_at_50mm_1800s/value",
+              "unit": "K",
+              "value": 321.635221,
+              "relative_tolerance": 0.01,
+              "source": "Exact semi-infinite erf similarity solution",
+              "set": "known"
+            },
+            "measured": 321.467
+          },
+          {
+            "reference": {
+              "quantity": "outputs/surface_heat_flux_at_1800s/value",
+              "unit": "W/m^2",
+              "value": 2238.505073,
+              "relative_tolerance": 0.015,
+              "source": "Exact semi-infinite erf similarity solution",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "the result has no quantity outputs/surface_heat_flux_at_1800s/value",
+          "thermal.energy-balance: The thermal energy residual is compared with the heat moved or stored."
+        ]
+      }
+    },
+    {
+      "name": "slab-convective-cooling-aluminum",
+      "set": "known",
+      "case_sha256": "10acada6c4090f0559e9ad163057272b6566b81527176676c014d7f6bfb71c39",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:25:13Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/centerline_temperature_at_20s/value",
+              "unit": "K",
+              "value": 412.286462,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D Sturm-Liouville slab with Robin BC",
+              "set": "known"
+            },
+            "measured": 412.461
+          },
+          {
+            "reference": {
+              "quantity": "outputs/surface_temperature_at_20s/value",
+              "unit": "K",
+              "value": 389.968924,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D Sturm-Liouville slab with Robin BC",
+              "set": "known"
+            },
+            "measured": 390.1120000000001
+          }
+        ]
+      }
+    },
+    {
+      "name": "slab-step-surface-temperature-steel",
+      "set": "known",
+      "case_sha256": "6ca3f71c73953f63c869fba1c85843dee8b9530c1154597e6b2e5bb768e33238",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:25:20Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/centerline_temperature_at_100s/value",
+              "unit": "K",
+              "value": 335.296716,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D Fourier series for planar slab step BC",
+              "set": "known"
+            },
+            "measured": 335.872
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/centerline_temperature_at_100s/value",
+          "against": "reference",
+          "reference": 335.296716,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.016666666666666666,
+              "measured": 335.859
+            },
+            {
+              "size": 0.008333333333333333,
+              "measured": 335.871
+            },
+            {
+              "size": 0.004166666666666667,
+              "measured": 335.872
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "slab-step-surface-titanium",
+      "set": "known",
+      "case_sha256": "99c08abef0726ffb09c14cac412d319933b0f68ab7aa7836989cfcb78c6dfdb0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:25:42Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/centerline_temperature_at_60s/value",
+              "unit": "K",
+              "value": 431.418296,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D Fourier slab cooling",
+              "set": "known"
+            },
+            "measured": 431.822
+          }
+        ]
+      }
+    }
+  ]
+}

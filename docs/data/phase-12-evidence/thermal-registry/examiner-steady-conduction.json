@@ -1,0 +1,287 @@
+{
+  "version": 1,
+  "capability": "steady-conduction",
+  "cases": [
+    {
+      "name": "composite-wall-series",
+      "set": "known",
+      "case_sha256": "8d43cb0b30d077829a8dc860c210cc028d7162921df826f5324d471219eb0757",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:27Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/total_heat_flow/value",
+              "unit": "W",
+              "value": 99.009901,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D series thermal resistance network",
+              "set": "known"
+            },
+            "measured": null
+          },
+          {
+            "reference": {
+              "quantity": "outputs/interface_temperature/value",
+              "unit": "K",
+              "value": 399.009901,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D series thermal resistance network",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "the mesh fails its quality limits: maximum_aspect_ratio is 2.5000e1 against a limit of 20"
+        ]
+      }
+    },
+    {
+      "name": "convective-fin-titanium",
+      "set": "known",
+      "case_sha256": "d8bb736b6877702caa9693dadc1f73be8f4a36b7b5ac93bdb25f58ec047e5124",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:27Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/fin_tip_temperature/value",
+              "unit": "K",
+              "value": 313.854968,
+              "relative_tolerance": 0.015,
+              "source": "Exact 1D convective fin with adiabatic tip",
+              "set": "known"
+            },
+            "measured": 313.87575
+          },
+          {
+            "reference": {
+              "quantity": "outputs/fin_heat_flow/value",
+              "unit": "W",
+              "value": 9.632855,
+              "relative_tolerance": 0.02,
+              "source": "Exact 1D convective fin with adiabatic tip",
+              "set": "known"
+            },
+            "measured": 9.358632000000002
+          }
+        ],
+        "failures": [
+          "analysis.expected-values: fin_heat_flow is 9.358632e0 W and 9.632855e0 was expected within 2%",
+          "thermal.energy-balance: The thermal energy residual is compared with the heat moved or stored."
+        ]
+      }
+    },
+    {
+      "name": "hollow-cylinder-radial",
+      "set": "known",
+      "case_sha256": "f57d84d9f50e44adf8f81cf3269afc4bd8c8402a78a230efa3bf5b1dd07f016b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:29Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/sector_heat_rate/value",
+              "unit": "W",
+              "value": 10560.082119,
+              "relative_tolerance": 0.01,
+              "source": "Exact cylindrical steady conduction (90 deg sector)",
+              "set": "known"
+            },
+            "measured": null
+          },
+          {
+            "reference": {
+              "quantity": "outputs/mid_radius_temperature/value",
+              "unit": "K",
+              "value": 324.290766,
+              "relative_tolerance": 0.005,
+              "source": "Exact cylindrical steady conduction",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "the mesh fails its quality limits: maximum_aspect_ratio is 5.3333e1 against a limit of 20",
+          "mesh study: the mesh fails its quality limits: maximum_aspect_ratio is 2.6667e1 against a limit of 20"
+        ]
+      }
+    },
+    {
+      "name": "hollow-sphere-convection",
+      "set": "known",
+      "case_sha256": "8e525f24e4911f3b08e79dcceb849ca471ba7a6e9c5f421baaf89b047b71ba69",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:31Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/total_heat_rate/value",
+              "unit": "W",
+              "value": 314.159265,
+              "relative_tolerance": 0.015,
+              "source": "Exact spherical steady conduction with Robin BC",
+              "set": "known"
+            },
+            "measured": -39.26871143967309
+          },
+          {
+            "reference": {
+              "quantity": "outputs/outer_surface_temperature/value",
+              "unit": "K",
+              "value": 400.0,
+              "relative_tolerance": 0.01,
+              "source": "Exact spherical steady conduction with Robin BC",
+              "set": "known"
+            },
+            "measured": 400.00266665408145
+          }
+        ],
+        "failures": [
+          "analysis.expected-values: total_heat_rate is -3.926871e1 W and 3.926991e1 was expected within 1.5%"
+        ]
+      }
+    },
+    {
+      "name": "mistake-all-neumann-unbounded",
+      "set": "known",
+      "case_sha256": "362801a8e302f6a09f4bf89efd97a954564cbf216cc3e2262b0bb52e05b542a4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:32Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "All boundaries specified as insulated Neumann with nonzero internal heat generation (no steady solution).",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step conduction cannot run: a steady temperature needs at least one region with a temperature or with convection, or it has no fixed level"
+      }
+    },
+    {
+      "name": "mistake-conductivity-unit-mismatch",
+      "set": "known",
+      "case_sha256": "4f09186d32a7dfa9c5343ddcc1f5ce15cf9c186bda7f4d1df6432007a76c8e31",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:32Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Thermal conductivity entered as 5000 W/(m*K) (unit mismatch), outside plausible solid conductivities.",
+        "flagged_by": "material.plausible",
+        "found": false,
+        "detail": "analysis.expected-values: max_centerline_temperature is 3.200800e2 K and 3.223952e2 was expected within 0.5%"
+      }
+    },
+    {
+      "name": "mistake-negative-conductivity",
+      "set": "known",
+      "case_sha256": "6231c1eb8fa972ea2185dbe1b75b4a9c97ebb0513b273da9abd2ed758f856698",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:34Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Thermal conductivity supplied as k = -10 W/(m*K).",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].thermal.conductivity_w_m_k is -10, outside the supported range 1e-4 to 1e4"
+      }
+    },
+    {
+      "name": "slab-uniform-heat-generation",
+      "set": "known",
+      "case_sha256": "eed124084569707bf04eb9f64bfad26da53fbb4966e67003fb5df64aa237d3e9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:24:34Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/max_centerline_temperature/value",
+              "unit": "K",
+              "value": 322.39521,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D Poisson conduction with uniform generation",
+              "set": "known"
+            },
+            "measured": 322.395
+          },
+          {
+            "reference": {
+              "quantity": "outputs/face_heat_flow/value",
+              "unit": "W",
+              "value": 32.0,
+              "relative_tolerance": 0.005,
+              "source": "Exact global energy balance",
+              "set": "known"
+            },
+            "measured": -30.66665
+          }
+        ],
+        "failures": [
+          "analysis.expected-values: face_heat_flow is -3.066665e1 W and 3.200000e1 was expected within 0.5%"
+        ]
+      }
+    }
+  ]
+}

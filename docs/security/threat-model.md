@@ -42,6 +42,8 @@ An agent proposes design changes, and only an engineer applies them. [What appro
 | Instructions in a rationale or design file | Shown as escaped text and never followed |
 | `isogaze proposal approve` in a script | The command needs an interactive terminal and a typed code |
 
+An agent also proposes requirements, assumptions and claims, and only an engineer confirms them. It cannot raise a capability level, because the evidence is compiled into Isogaze. It cannot state a value or a margin, because Isogaze reads both from the stored result. A draft with a `confirmed` field is refused. [Product model](../pipeline/product-model.md)
+
 An agent with a shell under the engineer's account can bypass all of these. Run it under another account that cannot write to the project directory.
 
 Define data retention, enterprise audit access and privacy obligations before exposing hosted capabilities. Review distributor rights on optional adapters and fixture permissions before publication. Document incident reporting and readiness gates in [release engineering](../delivery/release.md).

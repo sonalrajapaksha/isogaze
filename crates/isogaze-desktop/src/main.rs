@@ -48,6 +48,8 @@ fn main() -> eframe::Result {
                 "verification-report" => Some(DockPane::VerificationReport),
                 "iteration-comparison" => Some(DockPane::IterationComparison),
                 "agent-review" => Some(DockPane::AgentReview),
+                "requirements" => Some(DockPane::Requirements),
+                "capabilities" => Some(DockPane::Capabilities),
                 "pipeline" => Some(DockPane::Pipeline),
                 "catalog" => Some(DockPane::Catalog),
                 "viewport" => Some(DockPane::Viewport),

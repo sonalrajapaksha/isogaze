@@ -90,6 +90,18 @@
       "region": "outer",
       "statistic": "mean",
       "component": "von_mises"
+    },
+    {
+      "name": "bore_equivalent_plastic_strain",
+      "quantity": "plastic_strain",
+      "region": "inner",
+      "statistic": "mean",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 0.003751282051282053,
+        "relative_tolerance": 0.03,
+        "source": "Spherical elastoplastic equilibrium and plastic incompressibility"
+      }
     }
   ]
 }

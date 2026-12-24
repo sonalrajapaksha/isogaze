@@ -110,6 +110,9 @@ record!(ProposalSubmitArgs {
     changes: Vec<isogaze_pipeline::ChangeRequest>,
     rationale: String,
 });
+record!(ProductProposeArgs {
+    draft: isogaze_pipeline::ProductDraft
+});
 record!(ProposalStatusArgs {
     proposal_id: Option<isogaze_pipeline::ProposalId>
 });
@@ -269,6 +272,9 @@ tools! {
     Solve: SolveArgs, "solve_run", Long, StartsProcess, JobHandle;
     ProposalSubmit: ProposalSubmitArgs, "proposal_submit", Bounded, ChangesDesign, isogaze_pipeline::Proposal;
     ProposalStatus: ProposalStatusArgs, "proposal_status", Bounded, None, ProposalStatusResult;
+    Capabilities: ProjectArgs, "capability_list", Instant, None, CapabilityListResult;
+    ProductRead: ProjectArgs, "product_read", Bounded, None, ProductResult;
+    ProductPropose: ProductProposeArgs, "product_propose", Bounded, WritesOutputs, isogaze_pipeline::ProductEntry;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;
 }
@@ -276,6 +282,7 @@ tools! {
 mod errors;
 mod operations;
 mod pipeline;
+mod product;
 mod proposals;
 mod service;
 mod verification;

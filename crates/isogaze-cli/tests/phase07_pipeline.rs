@@ -831,3 +831,86 @@ fn a_result_is_current_only_with_proof_for_every_stage_and_the_shown_report() {
     fs::rename(project.stage("mesh"), project.path("moved")).unwrap();
     assert_out_of_date(&project, "stored mesh files are missing");
 }
+
+#[test]
+fn a_claim_holds_on_a_real_solve_until_its_requirement_is_withdrawn() {
+    let _containers = CONTAINERS.lock().unwrap_or_else(|error| error.into_inner());
+    if !tools_available(Solver::Calculix) {
+        return;
+    }
+    let project = Project::new("cantilever", Template::LinearCantilever.document());
+    let reference = fixtures().join("capabilities/linear-static-solid/square-steel-beam");
+    for file in ["case.json", "mesh.json", "part.geo"] {
+        fs::copy(reference.join(file), project.path(file)).unwrap();
+    }
+    let original = fs::read(project.manifest()).unwrap();
+    let (output, _) = project.attempt();
+    assert!(output.status.success());
+    let solved = fs::read(project.manifest()).unwrap();
+    assert_ne!(original, solved);
+
+    let product = |action: &str| {
+        let mut command = project.command();
+        command
+            .args(["product", action])
+            .arg(project.path("project.json"));
+        command
+    };
+    let propose = |draft: Value| {
+        fs::write(project.path("draft.json"), draft.to_string()).unwrap();
+        product("propose")
+            .arg(project.path("draft.json"))
+            .output()
+            .unwrap()
+    };
+    let decide = |command: &mut Command| {
+        let (accepted, shown) = terminal::converse(command, terminal::requested_code);
+        assert!(accepted, "{shown}");
+    };
+    let confirm = |id: &str| {
+        decide(product("confirm").args([id, "--engineer", "A. Engineer"]));
+    };
+    let requirement = |quantity: &str, unit: &str, limit: f64| {
+        json!({"requirement": {
+            "quantity": quantity, "unit": unit, "limit": {"at_most": limit},
+            "load_case": "Force on the free end", "safety_factor": 1.5, "source": "Test"
+        }})
+    };
+
+    let first = propose(requirement("tip_displacement_m", "m", 1.0));
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    let copy = first["copy_of_old_project"].as_str().unwrap();
+    assert_eq!(fs::read(copy).unwrap(), solved);
+    assert!(
+        propose(requirement("root_stress_pa", "Pa", 1e12))
+            .status
+            .success()
+    );
+    confirm("requirement-1");
+    confirm("requirement-2");
+
+    let refused = propose(json!({"claim": {"requirement": "requirement-2"}}));
+    assert_eq!(refused.status.code(), Some(6));
+    let claimed = propose(json!({"claim": {"requirement": "requirement-1"}}));
+    assert!(
+        claimed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&claimed.stderr)
+    );
+    confirm("claim-1");
+    let state = || {
+        let shown = product("show").output().unwrap();
+        serde_json::from_slice::<Value>(&shown.stdout).unwrap()["claim_states"]["claim-1"]["state"]
+            .clone()
+    };
+    assert_eq!(state(), json!("current"));
+
+    decide(product("withdraw").args([
+        "requirement-1",
+        "--engineer",
+        "A. Engineer",
+        "--reason",
+        "Replaced",
+    ]));
+    assert_ne!(state(), json!("current"));
+}
