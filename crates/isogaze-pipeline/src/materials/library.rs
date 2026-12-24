@@ -4,10 +4,67 @@ use super::{
 };
 use std::collections::BTreeMap;
 
-const PUBLIC_DOMAIN_US_GOV: &str = "Public Domain (U.S. Government work, 17 U.S.C. 105)";
+const LICENSE_NIST_NON_SRD: &str = "NIST non-SRD work (17 U.S.C. 105, not subject to copyright in the United States; foreign copyright may apply; https://www.nist.gov/open/license)";
+const LICENSE_US_GOV_1976: &str = "U.S. Government work (17 U.S.C. 105, NASA-TM-X-74335 / NOAA-S/T 76-1562); typical estimates carry no third-party copyrighted data";
+const LICENSE_FORMULA_AND_ESTIMATE: &str = "Density computed from published mathematical formula (Tanaka et al., Metrologia 38:301-309, 2001); other values are unverified typical estimates with no third-party copyrighted data";
+const LICENSE_ESTIMATE_ONLY: &str =
+    "No third-party copyrighted data (unverified typical engineering estimates only)";
+const ESTIMATE_SOURCE: &str =
+    "Typical engineering estimate (not verified against a primary standard table)";
+const ESTIMATE_SCATTER: &str = "Unverified typical value; do not use for strength claims";
+
+const URL_NIST_6061: &str =
+    "https://trc.nist.gov/cryogenics/materials/6061%20Aluminum/6061_T6Aluminum_rev.htm";
+const URL_NIST_304: &str =
+    "https://trc.nist.gov/cryogenics/materials/304Stainless/304Stainless_rev.htm";
+const URL_NIST_TI64: &str = "https://trc.nist.gov/cryogenics/materials/Ti6Al4V/Ti6Al4V_rev.htm";
+const URL_US_STD_ATMOS_1976: &str = "https://ntrs.nasa.gov/citations/19770009539";
+const URL_TANAKA_2001: &str = "https://doi.org/10.1088/0026-1394/38/4/3";
+
+fn eval_poly4(c: [f64; 5], t: f64) -> f64 {
+    c[0] + t * (c[1] + t * (c[2] + t * (c[3] + t * c[4])))
+}
+
+fn eval_log10_poly(c: &[f64], t: f64) -> f64 {
+    let x = t.log10();
+    let mut sum = 0.0;
+    let mut pow = 1.0;
+    for &coef in c {
+        sum += coef * pow;
+        pow *= x;
+    }
+    10.0_f64.powf(sum)
+}
+
+fn sample_points(temps: &[f64], f: impl Fn(f64) -> f64) -> Vec<(f64, f64)> {
+    temps.iter().map(|&t| (t, f(t))).collect()
+}
+
+fn air_density_1976(t_k: f64) -> f64 {
+    let p0 = 101_325.0;
+    let r_specific = 8314.32 / 28.9644;
+    p0 / (r_specific * t_k)
+}
+
+fn air_dynamic_viscosity_1976(t_k: f64) -> f64 {
+    let beta = 1.458e-6;
+    let s = 110.4;
+    beta * t_k.powf(1.5) / (t_k + s)
+}
+
+fn water_density_tanaka_2001(t_k: f64) -> f64 {
+    let t_c = t_k - 273.15;
+    let a1 = -3.983035;
+    let a2 = 301.797;
+    let a3 = 522_528.9;
+    let a4 = 69.34881;
+    let a5 = 999.974950;
+    a5 * (1.0 - (t_c + a1).powi(2) * (t_c + a2) / (a3 * (t_c + a4)))
+}
 
 fn prov(
     source: &str,
+    license: &str,
     condition: &str,
     thickness_m: Option<[f64; 2]>,
     temp_k: [f64; 2],
@@ -16,13 +73,25 @@ fn prov(
 ) -> ValueProvenance {
     ValueProvenance {
         source: source.into(),
-        license: PUBLIC_DOMAIN_US_GOV.into(),
+        license: license.into(),
         condition: condition.into(),
         thickness_range_m: thickness_m.map(|[a, b]| ValidRange::new(a, b, "m")),
         temperature_range_k: ValidRange::new(temp_k[0], temp_k[1], "K"),
         scatter: scatter.into(),
         rank,
     }
+}
+
+fn est_prov(condition: &str, temp_k: [f64; 2]) -> ValueProvenance {
+    prov(
+        ESTIMATE_SOURCE,
+        LICENSE_ESTIMATE_ONLY,
+        condition,
+        None,
+        temp_k,
+        ESTIMATE_SCATTER,
+        MaterialRank::Estimate,
+    )
 }
 
 fn val(
@@ -85,60 +154,143 @@ pub fn find_builtin(id: &str) -> Option<MaterialRecord> {
 }
 
 fn al_6061_t6() -> MaterialRecord {
-    let src = "MIL-HDBK-5J (2003), Table 3.6.2.0(b1) & Figs. 3.6.2.1.1(a), 3.6.2.1.4(a), U.S. DoD";
-    let cond = "T6 temper, bare sheet and plate";
-    let t_range = [294.0, 477.0];
-    let th_range = Some([0.00025, 0.00635]);
-    let p_typical = prov(
-        src,
+    let cond = "6061-T6 aluminum (UNS A96061), room temperature nominal 293 K";
+    let e_coef = [
+        7.771221e1,
+        1.030646e-2,
+        -2.924100e-4,
+        8.993600e-7,
+        -1.070900e-9,
+    ];
+    let k_coef = [
+        0.07918, 1.0957, -0.07277, 0.08084, 0.02803, -0.09464, 0.04179, -0.00571, 0.0,
+    ];
+    let cp_coef = [
+        46.6467, -314.292, 866.662, -1298.3, 1162.27, -637.795, 210.351, -38.3094, 2.96344,
+    ];
+
+    let p_e = prov(
+        &format!(
+            "NIST Cryogenic Material Properties, 6061-T6 Aluminum (GPa converted to Pa, equation range 2-295 K): {URL_NIST_6061}"
+        ),
+        LICENSE_NIST_NON_SRD,
         cond,
-        th_range,
-        t_range,
-        "Typical nominal",
+        None,
+        [2.0, 295.0],
+        "1% curve fit error relative to data (per NIST page)",
         MaterialRank::Standard,
     );
-    let p_a_basis = prov(
-        src,
+    let p_k = prov(
+        &format!(
+            "NIST Cryogenic Material Properties, 6061-T6 Aluminum (W/(m*K), equation range 1-300 K): {URL_NIST_6061}"
+        ),
+        LICENSE_NIST_NON_SRD,
         cond,
-        th_range,
-        t_range,
-        "A-basis lower bound (99% population, 95% confidence)",
+        None,
+        [4.0, 300.0],
+        "0.5% curve fit error relative to data (per NIST page)",
         MaterialRank::Standard,
     );
-    let tr = ValidRange::new(t_range[0], t_range[1], "K");
+    let p_cp = prov(
+        &format!(
+            "NIST Cryogenic Material Properties, 6061-T6 Aluminum (J/(kg*K), equation range 4-300 K): {URL_NIST_6061}"
+        ),
+        LICENSE_NIST_NON_SRD,
+        cond,
+        None,
+        [4.0, 300.0],
+        "5% curve fit error relative to data (per NIST page)",
+        MaterialRank::Standard,
+    );
+    let p_est = est_prov(cond, [273.15, 373.15]);
+
+    let e_pts = sample_points(&[20.0, 77.0, 150.0, 200.0, 250.0, 293.0, 295.0], |t| {
+        eval_poly4(e_coef, t) * 1e9
+    });
+    let k_pts = sample_points(&[20.0, 77.0, 150.0, 200.0, 250.0, 293.0, 300.0], |t| {
+        eval_log10_poly(&k_coef, t)
+    });
 
     let mut properties = BTreeMap::new();
     properties.insert(
         "young_modulus_pa".into(),
-        val(68.9e9, "Pa", false, tr.clone(), p_typical.clone()),
+        val(
+            eval_poly4(e_coef, 293.0) * 1e9,
+            "Pa",
+            false,
+            ValidRange::new(2.0, 295.0, "K"),
+            p_e.clone(),
+        ),
     );
     properties.insert(
         "poisson_ratio".into(),
-        val(0.33, "1", false, tr.clone(), p_typical.clone()),
+        val(
+            0.33,
+            "1",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "density_kg_m3".into(),
-        val(2700.0, "kg/m^3", false, tr.clone(), p_typical.clone()),
+        val(
+            2700.0,
+            "kg/m^3",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "yield_strength_pa".into(),
-        val(241.0e6, "Pa", true, tr.clone(), p_a_basis.clone()),
+        val(
+            241.0e6,
+            "Pa",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "ultimate_strength_pa".into(),
-        val(290.0e6, "Pa", true, tr.clone(), p_a_basis.clone()),
+        val(
+            290.0e6,
+            "Pa",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(167.0, "W/(m*K)", false, tr.clone(), p_typical.clone()),
+        val(
+            eval_log10_poly(&k_coef, 293.0),
+            "W/(m*K)",
+            false,
+            ValidRange::new(4.0, 300.0, "K"),
+            p_k.clone(),
+        ),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(896.0, "J/(kg*K)", false, tr.clone(), p_typical.clone()),
+        val(
+            eval_log10_poly(&cp_coef, 293.0),
+            "J/(kg*K)",
+            false,
+            ValidRange::new(4.0, 300.0, "K"),
+            p_cp,
+        ),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(23.6e-6, "1/K", false, tr, p_typical.clone()),
+        val(
+            23.6e-6,
+            "1/K",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
 
     let curves = vec![
@@ -148,29 +300,19 @@ fn al_6061_t6() -> MaterialRecord {
             "K",
             "young_modulus",
             "Pa",
-            &[
-                (294.0, 68.9e9),
-                (366.0, 66.1e9),
-                (422.0, 62.7e9),
-                (477.0, 57.9e9),
-            ],
-            Some("Piecewise linear from MIL-HDBK-5J Fig. 3.6.2.1.4(a)"),
-            p_typical.clone(),
+            &e_pts,
+            Some("1% relative to data (NIST Cryogenic polynomial)"),
+            p_e,
         ),
         curve(
-            "yield_strength_vs_temperature",
+            "thermal_conductivity_vs_temperature",
             "temperature",
             "K",
-            "yield_strength",
-            "Pa",
-            &[
-                (294.0, 241.0e6),
-                (366.0, 224.0e6),
-                (422.0, 198.0e6),
-                (477.0, 152.0e6),
-            ],
-            Some("A-basis scaled by MIL-HDBK-5J Fig. 3.6.2.1.1(a)"),
-            p_a_basis.clone(),
+            "thermal_conductivity",
+            "W/(m*K)",
+            &k_pts,
+            Some("0.5% relative to data (NIST Cryogenic log10 polynomial)"),
+            p_k,
         ),
         curve(
             "plasticity_true_stress_strain",
@@ -185,8 +327,8 @@ fn al_6061_t6() -> MaterialRecord {
                 (0.05, 298.0e6),
                 (0.08, 310.0e6),
             ],
-            Some("Lower-bound isotropic hardening curve anchored to A-basis yield"),
-            p_a_basis,
+            None,
+            p_est,
         ),
     ];
 
@@ -195,373 +337,361 @@ fn al_6061_t6() -> MaterialRecord {
         name: "Aluminum 6061-T6".into(),
         kind: MaterialKind::Solid,
         default_condition: cond.into(),
-        source_summary: src.into(),
-        license: PUBLIC_DOMAIN_US_GOV.into(),
-        rank: MaterialRank::Standard,
+        source_summary: format!(
+            "NIST Cryogenic database for E, k, cp ({URL_NIST_6061}); other properties are unverified typical estimates"
+        ),
+        license: LICENSE_NIST_NON_SRD.into(),
+        rank: MaterialRank::Estimate,
         properties,
         curves,
     }
 }
 
 fn al_7075_t6() -> MaterialRecord {
-    let src = "MIL-HDBK-5J (2003), Table 3.7.4.0(b) & Figs. 3.7.4.1.1(a), 3.7.4.1.4(a), U.S. DoD";
-    let cond = "T6 temper, bare sheet and plate";
-    let t_range = [294.0, 422.0];
-    let th_range = Some([0.0010, 0.00635]);
-    let p_typical = prov(
-        src,
-        cond,
-        th_range,
-        t_range,
-        "Typical nominal",
-        MaterialRank::Standard,
-    );
-    let p_a_basis = prov(
-        src,
-        cond,
-        th_range,
-        t_range,
-        "A-basis lower bound (99% population, 95% confidence)",
-        MaterialRank::Standard,
-    );
+    let cond = "Aluminum 7075-T6, room temperature typical estimate";
+    let t_range = [273.15, 373.15];
+    let p_est = est_prov(cond, t_range);
     let tr = ValidRange::new(t_range[0], t_range[1], "K");
 
     let mut properties = BTreeMap::new();
     properties.insert(
         "young_modulus_pa".into(),
-        val(71.7e9, "Pa", false, tr.clone(), p_typical.clone()),
+        val(71.7e9, "Pa", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "poisson_ratio".into(),
-        val(0.33, "1", false, tr.clone(), p_typical.clone()),
+        val(0.33, "1", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "density_kg_m3".into(),
-        val(2810.0, "kg/m^3", false, tr.clone(), p_typical.clone()),
+        val(2810.0, "kg/m^3", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "yield_strength_pa".into(),
-        val(455.0e6, "Pa", true, tr.clone(), p_a_basis.clone()),
+        val(455.0e6, "Pa", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "ultimate_strength_pa".into(),
-        val(524.0e6, "Pa", true, tr.clone(), p_a_basis.clone()),
+        val(524.0e6, "Pa", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(130.0, "W/(m*K)", false, tr.clone(), p_typical.clone()),
+        val(130.0, "W/(m*K)", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(960.0, "J/(kg*K)", false, tr.clone(), p_typical.clone()),
+        val(960.0, "J/(kg*K)", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(23.4e-6, "1/K", false, tr, p_typical.clone()),
+        val(23.4e-6, "1/K", false, tr, p_est.clone()),
     );
 
-    let curves = vec![
-        curve(
-            "young_modulus_vs_temperature",
-            "temperature",
-            "K",
-            "young_modulus",
-            "Pa",
-            &[(294.0, 71.7e9), (366.0, 68.1e9), (422.0, 63.8e9)],
-            Some("Piecewise linear from MIL-HDBK-5J Fig. 3.7.4.1.4(a)"),
-            p_typical,
-        ),
-        curve(
-            "plasticity_true_stress_strain",
-            "plastic_strain",
-            "1",
-            "true_stress",
-            "Pa",
-            &[
-                (0.0, 455.0e6),
-                (0.01, 490.0e6),
-                (0.03, 528.0e6),
-                (0.06, 552.0e6),
-            ],
-            Some("Lower-bound isotropic hardening curve anchored to A-basis yield"),
-            p_a_basis,
-        ),
-    ];
+    let curves = vec![curve(
+        "plasticity_true_stress_strain",
+        "plastic_strain",
+        "1",
+        "true_stress",
+        "Pa",
+        &[
+            (0.0, 455.0e6),
+            (0.01, 490.0e6),
+            (0.03, 528.0e6),
+            (0.06, 552.0e6),
+        ],
+        None,
+        p_est,
+    )];
 
     MaterialRecord {
         id: "al-7075-t6".into(),
         name: "Aluminum 7075-T6".into(),
         kind: MaterialKind::Solid,
         default_condition: cond.into(),
-        source_summary: src.into(),
-        license: PUBLIC_DOMAIN_US_GOV.into(),
-        rank: MaterialRank::Standard,
+        source_summary: ESTIMATE_SOURCE.into(),
+        license: LICENSE_ESTIMATE_ONLY.into(),
+        rank: MaterialRank::Estimate,
         properties,
         curves,
     }
 }
 
 fn steel_4130_norm() -> MaterialRecord {
-    let src = "MIL-HDBK-5J (2003), Table 2.3.1.0(b1), U.S. DoD";
-    let cond = "Normalized sheet and plate";
-    let t_range = [294.0, 644.0];
-    let th_range = Some([0.0005, 0.00635]);
-    let p_typical = prov(
-        src,
-        cond,
-        th_range,
-        t_range,
-        "Typical nominal",
-        MaterialRank::Standard,
-    );
-    let p_s_basis = prov(
-        src,
-        cond,
-        th_range,
-        t_range,
-        "S-basis specification minimum",
-        MaterialRank::Standard,
-    );
+    let cond = "AISI 4130 normalized steel, room temperature typical estimate";
+    let t_range = [273.15, 373.15];
+    let p_est = est_prov(cond, t_range);
     let tr = ValidRange::new(t_range[0], t_range[1], "K");
 
     let mut properties = BTreeMap::new();
     properties.insert(
         "young_modulus_pa".into(),
-        val(200.0e9, "Pa", false, tr.clone(), p_typical.clone()),
+        val(200.0e9, "Pa", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "poisson_ratio".into(),
-        val(0.29, "1", false, tr.clone(), p_typical.clone()),
+        val(0.29, "1", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "density_kg_m3".into(),
-        val(7850.0, "kg/m^3", false, tr.clone(), p_typical.clone()),
+        val(7850.0, "kg/m^3", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "yield_strength_pa".into(),
-        val(483.0e6, "Pa", true, tr.clone(), p_s_basis.clone()),
+        val(483.0e6, "Pa", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "ultimate_strength_pa".into(),
-        val(621.0e6, "Pa", true, tr.clone(), p_s_basis.clone()),
+        val(621.0e6, "Pa", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(42.7, "W/(m*K)", false, tr.clone(), p_typical.clone()),
+        val(42.7, "W/(m*K)", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(477.0, "J/(kg*K)", false, tr.clone(), p_typical.clone()),
+        val(477.0, "J/(kg*K)", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(11.3e-6, "1/K", false, tr, p_typical.clone()),
+        val(11.3e-6, "1/K", false, tr, p_est.clone()),
     );
 
-    let curves = vec![
-        curve(
-            "young_modulus_vs_temperature",
-            "temperature",
-            "K",
-            "young_modulus",
-            "Pa",
-            &[
-                (294.0, 200.0e9),
-                (477.0, 188.0e9),
-                (589.0, 178.0e9),
-                (644.0, 172.0e9),
-            ],
-            Some("Piecewise linear from MIL-HDBK-5J Ch. 2"),
-            p_typical,
-        ),
-        curve(
-            "plasticity_true_stress_strain",
-            "plastic_strain",
-            "1",
-            "true_stress",
-            "Pa",
-            &[
-                (0.0, 483.0e6),
-                (0.01, 535.0e6),
-                (0.04, 610.0e6),
-                (0.10, 675.0e6),
-            ],
-            Some("Lower-bound isotropic hardening curve anchored to S-basis yield"),
-            p_s_basis,
-        ),
-    ];
+    let curves = vec![curve(
+        "plasticity_true_stress_strain",
+        "plastic_strain",
+        "1",
+        "true_stress",
+        "Pa",
+        &[
+            (0.0, 483.0e6),
+            (0.01, 535.0e6),
+            (0.04, 610.0e6),
+            (0.10, 675.0e6),
+        ],
+        None,
+        p_est,
+    )];
 
     MaterialRecord {
         id: "steel-4130-norm".into(),
         name: "AISI 4130 Steel (Normalized)".into(),
         kind: MaterialKind::Solid,
         default_condition: cond.into(),
-        source_summary: src.into(),
-        license: PUBLIC_DOMAIN_US_GOV.into(),
-        rank: MaterialRank::Standard,
+        source_summary: ESTIMATE_SOURCE.into(),
+        license: LICENSE_ESTIMATE_ONLY.into(),
+        rank: MaterialRank::Estimate,
         properties,
         curves,
     }
 }
 
 fn steel_a36() -> MaterialRecord {
-    let src = "FHWA-NHI-15-044 / NIST Technical Note 1907 (U.S. Government public domain)";
-    let cond = "Hot-rolled structural carbon steel plate";
-    let t_range = [293.15, 673.15];
-    let th_range = Some([0.003, 0.200]);
-    let p_typical = prov(
-        src,
-        cond,
-        th_range,
-        t_range,
-        "Typical nominal",
-        MaterialRank::Standard,
-    );
-    let p_min = prov(
-        src,
-        cond,
-        th_range,
-        t_range,
-        "Specification minimum lower bound",
-        MaterialRank::Standard,
-    );
+    let cond = "Structural carbon steel A36, room temperature typical estimate";
+    let t_range = [273.15, 373.15];
+    let p_est = est_prov(cond, t_range);
     let tr = ValidRange::new(t_range[0], t_range[1], "K");
 
     let mut properties = BTreeMap::new();
     properties.insert(
         "young_modulus_pa".into(),
-        val(200.0e9, "Pa", false, tr.clone(), p_typical.clone()),
+        val(200.0e9, "Pa", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "poisson_ratio".into(),
-        val(0.30, "1", false, tr.clone(), p_typical.clone()),
+        val(0.30, "1", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "density_kg_m3".into(),
-        val(7850.0, "kg/m^3", false, tr.clone(), p_typical.clone()),
+        val(7850.0, "kg/m^3", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "yield_strength_pa".into(),
-        val(250.0e6, "Pa", true, tr.clone(), p_min.clone()),
+        val(250.0e6, "Pa", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "ultimate_strength_pa".into(),
-        val(400.0e6, "Pa", true, tr.clone(), p_min.clone()),
+        val(400.0e6, "Pa", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(50.0, "W/(m*K)", false, tr.clone(), p_typical.clone()),
+        val(50.0, "W/(m*K)", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(490.0, "J/(kg*K)", false, tr.clone(), p_typical.clone()),
+        val(490.0, "J/(kg*K)", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(12.0e-6, "1/K", false, tr, p_typical.clone()),
+        val(12.0e-6, "1/K", false, tr, p_est.clone()),
     );
 
-    let curves = vec![
-        curve(
-            "young_modulus_vs_temperature",
-            "temperature",
-            "K",
-            "young_modulus",
-            "Pa",
-            &[
-                (293.15, 200.0e9),
-                (473.15, 180.0e9),
-                (573.15, 160.0e9),
-                (673.15, 140.0e9),
-            ],
-            Some("NIST elevated-temperature structural steel reduction factors"),
-            p_typical,
-        ),
-        curve(
-            "plasticity_true_stress_strain",
-            "plastic_strain",
-            "1",
-            "true_stress",
-            "Pa",
-            &[
-                (0.0, 250.0e6),
-                (0.015, 255.0e6),
-                (0.05, 340.0e6),
-                (0.15, 445.0e6),
-            ],
-            Some("Lower-bound elastic-plastic curve anchored to 250 MPa minimum yield"),
-            p_min,
-        ),
-    ];
+    let curves = vec![curve(
+        "plasticity_true_stress_strain",
+        "plastic_strain",
+        "1",
+        "true_stress",
+        "Pa",
+        &[
+            (0.0, 250.0e6),
+            (0.015, 255.0e6),
+            (0.05, 340.0e6),
+            (0.15, 445.0e6),
+        ],
+        None,
+        p_est,
+    )];
 
     MaterialRecord {
         id: "steel-a36".into(),
         name: "Structural Steel A36".into(),
         kind: MaterialKind::Solid,
         default_condition: cond.into(),
-        source_summary: src.into(),
-        license: PUBLIC_DOMAIN_US_GOV.into(),
-        rank: MaterialRank::Standard,
+        source_summary: ESTIMATE_SOURCE.into(),
+        license: LICENSE_ESTIMATE_ONLY.into(),
+        rank: MaterialRank::Estimate,
         properties,
         curves,
     }
 }
 
 fn ss_304_annealed() -> MaterialRecord {
-    let src = "NIST Cryogenic Material Properties Database & MIL-HDBK-5J Ch. 2, U.S. Government";
-    let cond = "Annealed austenitic stainless steel sheet/plate";
-    let t_range = [77.0, 573.0];
-    let th_range = Some([0.0005, 0.050]);
-    let p_typical = prov(
-        src,
+    let cond = "AISI 304 stainless steel (UNS S30400), room temperature nominal 293 K";
+    let e_coef = [
+        2.100593e2,
+        1.534883e-1,
+        -1.617390e-3,
+        5.117060e-6,
+        -6.154600e-9,
+    ];
+    let k_coef = [
+        -1.4087, 1.3982, 0.2543, -0.6260, 0.2334, 0.4256, -0.4658, 0.1650, -0.0199,
+    ];
+    let cp_coef = [
+        22.0061, -127.5528, 303.647, -381.0098, 274.0328, -112.9212, 24.7593, -2.239153, 0.0,
+    ];
+
+    let p_e = prov(
+        &format!(
+            "NIST Cryogenic Material Properties, 304 Stainless (GPa converted to Pa, equation range 57-293 K): {URL_NIST_304}"
+        ),
+        LICENSE_NIST_NON_SRD,
         cond,
-        th_range,
-        t_range,
-        "Typical nominal",
+        None,
+        [57.0, 293.0],
+        "1% curve fit error relative to data (per NIST page)",
         MaterialRank::Standard,
     );
-    let p_min = prov(
-        src,
+    let p_k = prov(
+        &format!(
+            "NIST Cryogenic Material Properties, 304 Stainless (W/(m*K), equation range 1-300 K): {URL_NIST_304}"
+        ),
+        LICENSE_NIST_NON_SRD,
         cond,
-        th_range,
-        t_range,
-        "Specification minimum lower bound",
+        None,
+        [4.0, 300.0],
+        "2% curve fit error relative to data (per NIST page)",
         MaterialRank::Standard,
     );
-    let tr = ValidRange::new(t_range[0], t_range[1], "K");
+    let p_cp = prov(
+        &format!(
+            "NIST Cryogenic Material Properties, 304 Stainless (J/(kg*K), equation range 4-300 K): {URL_NIST_304}"
+        ),
+        LICENSE_NIST_NON_SRD,
+        cond,
+        None,
+        [4.0, 300.0],
+        "5% curve fit error relative to data (per NIST page)",
+        MaterialRank::Standard,
+    );
+    let p_est = est_prov(cond, [273.15, 373.15]);
+
+    let e_pts = sample_points(&[57.0, 77.0, 150.0, 200.0, 250.0, 293.0], |t| {
+        eval_poly4(e_coef, t) * 1e9
+    });
+    let k_pts = sample_points(&[20.0, 77.0, 150.0, 200.0, 250.0, 293.0, 300.0], |t| {
+        eval_log10_poly(&k_coef, t)
+    });
 
     let mut properties = BTreeMap::new();
     properties.insert(
         "young_modulus_pa".into(),
-        val(193.0e9, "Pa", false, tr.clone(), p_typical.clone()),
+        val(
+            eval_poly4(e_coef, 293.0) * 1e9,
+            "Pa",
+            false,
+            ValidRange::new(57.0, 293.0, "K"),
+            p_e.clone(),
+        ),
     );
     properties.insert(
         "poisson_ratio".into(),
-        val(0.29, "1", false, tr.clone(), p_typical.clone()),
+        val(
+            0.29,
+            "1",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "density_kg_m3".into(),
-        val(8000.0, "kg/m^3", false, tr.clone(), p_typical.clone()),
+        val(
+            8000.0,
+            "kg/m^3",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "yield_strength_pa".into(),
-        val(205.0e6, "Pa", true, tr.clone(), p_min.clone()),
+        val(
+            205.0e6,
+            "Pa",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "ultimate_strength_pa".into(),
-        val(515.0e6, "Pa", true, tr.clone(), p_min.clone()),
+        val(
+            515.0e6,
+            "Pa",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(16.2, "W/(m*K)", false, tr.clone(), p_typical.clone()),
+        val(
+            eval_log10_poly(&k_coef, 293.0),
+            "W/(m*K)",
+            false,
+            ValidRange::new(4.0, 300.0, "K"),
+            p_k.clone(),
+        ),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(500.0, "J/(kg*K)", false, tr.clone(), p_typical.clone()),
+        val(
+            eval_log10_poly(&cp_coef, 293.0),
+            "J/(kg*K)",
+            false,
+            ValidRange::new(4.0, 300.0, "K"),
+            p_cp,
+        ),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(17.2e-6, "1/K", false, tr, p_typical.clone()),
+        val(
+            17.2e-6,
+            "1/K",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
 
     let curves = vec![
@@ -571,15 +701,19 @@ fn ss_304_annealed() -> MaterialRecord {
             "K",
             "young_modulus",
             "Pa",
-            &[
-                (77.0, 209.0e9),
-                (200.0, 201.0e9),
-                (293.0, 193.0e9),
-                (473.0, 179.0e9),
-                (573.0, 171.0e9),
-            ],
-            Some("NIST Cryogenic & elevated-temperature curve fit (<= 2% residual)"),
-            p_typical,
+            &e_pts,
+            Some("1% relative to data (NIST Cryogenic polynomial)"),
+            p_e,
+        ),
+        curve(
+            "thermal_conductivity_vs_temperature",
+            "temperature",
+            "K",
+            "thermal_conductivity",
+            "W/(m*K)",
+            &k_pts,
+            Some("2% relative to data (NIST Cryogenic log10 polynomial)"),
+            p_k,
         ),
         curve(
             "plasticity_true_stress_strain",
@@ -593,8 +727,8 @@ fn ss_304_annealed() -> MaterialRecord {
                 (0.10, 460.0e6),
                 (0.25, 620.0e6),
             ],
-            Some("Lower-bound isotropic hardening curve anchored to 205 MPa minimum yield"),
-            p_min,
+            None,
+            p_est,
         ),
     ];
 
@@ -603,86 +737,130 @@ fn ss_304_annealed() -> MaterialRecord {
         name: "AISI 304 Stainless Steel (Annealed)".into(),
         kind: MaterialKind::Solid,
         default_condition: cond.into(),
-        source_summary: src.into(),
-        license: PUBLIC_DOMAIN_US_GOV.into(),
-        rank: MaterialRank::Standard,
+        source_summary: format!(
+            "NIST Cryogenic database for E, k, cp ({URL_NIST_304}); other properties are unverified typical estimates"
+        ),
+        license: LICENSE_NIST_NON_SRD.into(),
+        rank: MaterialRank::Estimate,
         properties,
         curves,
     }
 }
 
 fn ti_6al_4v_annealed() -> MaterialRecord {
-    let src = "MIL-HDBK-5J (2003), Table 5.4.1.0(b), U.S. DoD";
-    let cond = "Annealed sheet and plate";
-    let t_range = [294.0, 589.0];
-    let th_range = Some([0.0005, 0.00475]);
-    let p_typical = prov(
-        src,
+    let cond = "Ti-6Al-4V (UNS R56400), room temperature nominal 293 K";
+    let k_coef = [
+        -5107.8774, 19240.422, -30789.064, 27134.756, -14226.379, 4438.2154, -763.07767, 55.796592,
+        0.0,
+    ];
+    let p_k = prov(
+        &format!(
+            "NIST Cryogenic Material Properties, Ti-6Al-4V (W/(m*K), equation range 20-300 K): {URL_NIST_TI64}"
+        ),
+        LICENSE_NIST_NON_SRD,
         cond,
-        th_range,
-        t_range,
-        "Typical nominal",
+        None,
+        [23.0, 300.0],
+        "2% curve fit error relative to data (per NIST page)",
         MaterialRank::Standard,
     );
-    let p_a_basis = prov(
-        src,
-        cond,
-        th_range,
-        t_range,
-        "A-basis lower bound (99% population, 95% confidence)",
-        MaterialRank::Standard,
-    );
-    let tr = ValidRange::new(t_range[0], t_range[1], "K");
+    let p_est = est_prov(cond, [273.15, 373.15]);
+    let k_pts = sample_points(&[23.0, 77.0, 150.0, 200.0, 250.0, 293.0, 300.0], |t| {
+        eval_log10_poly(&k_coef, t)
+    });
 
     let mut properties = BTreeMap::new();
     properties.insert(
         "young_modulus_pa".into(),
-        val(110.3e9, "Pa", false, tr.clone(), p_typical.clone()),
+        val(
+            110.3e9,
+            "Pa",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "poisson_ratio".into(),
-        val(0.31, "1", false, tr.clone(), p_typical.clone()),
+        val(
+            0.31,
+            "1",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "density_kg_m3".into(),
-        val(4430.0, "kg/m^3", false, tr.clone(), p_typical.clone()),
+        val(
+            4430.0,
+            "kg/m^3",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "yield_strength_pa".into(),
-        val(827.0e6, "Pa", true, tr.clone(), p_a_basis.clone()),
+        val(
+            827.0e6,
+            "Pa",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "ultimate_strength_pa".into(),
-        val(896.0e6, "Pa", true, tr.clone(), p_a_basis.clone()),
+        val(
+            896.0e6,
+            "Pa",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(6.7, "W/(m*K)", false, tr.clone(), p_typical.clone()),
+        val(
+            eval_log10_poly(&k_coef, 293.0),
+            "W/(m*K)",
+            false,
+            ValidRange::new(23.0, 300.0, "K"),
+            p_k.clone(),
+        ),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(526.0, "J/(kg*K)", false, tr.clone(), p_typical.clone()),
+        val(
+            526.0,
+            "J/(kg*K)",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(8.6e-6, "1/K", false, tr, p_typical.clone()),
+        val(
+            8.6e-6,
+            "1/K",
+            false,
+            ValidRange::new(273.15, 373.15, "K"),
+            p_est.clone(),
+        ),
     );
 
     let curves = vec![
         curve(
-            "young_modulus_vs_temperature",
+            "thermal_conductivity_vs_temperature",
             "temperature",
             "K",
-            "young_modulus",
-            "Pa",
-            &[
-                (294.0, 110.3e9),
-                (422.0, 102.6e9),
-                (533.0, 96.0e9),
-                (589.0, 92.7e9),
-            ],
-            Some("Piecewise linear from MIL-HDBK-5J Fig. 5.4.1.1.4"),
-            p_typical,
+            "thermal_conductivity",
+            "W/(m*K)",
+            &k_pts,
+            Some("2% relative to data (NIST Cryogenic log10 polynomial)"),
+            p_k,
         ),
         curve(
             "plasticity_true_stress_strain",
@@ -696,8 +874,8 @@ fn ti_6al_4v_annealed() -> MaterialRecord {
                 (0.04, 920.0e6),
                 (0.08, 960.0e6),
             ],
-            Some("Lower-bound isotropic hardening curve anchored to A-basis yield"),
-            p_a_basis,
+            None,
+            p_est,
         ),
     ];
 
@@ -706,142 +884,175 @@ fn ti_6al_4v_annealed() -> MaterialRecord {
         name: "Ti-6Al-4V (Annealed)".into(),
         kind: MaterialKind::Solid,
         default_condition: cond.into(),
-        source_summary: src.into(),
-        license: PUBLIC_DOMAIN_US_GOV.into(),
-        rank: MaterialRank::Standard,
+        source_summary: format!(
+            "NIST Cryogenic database for k ({URL_NIST_TI64}); other properties are unverified typical estimates"
+        ),
+        license: LICENSE_NIST_NON_SRD.into(),
+        rank: MaterialRank::Estimate,
         properties,
         curves,
     }
 }
 
 fn water_liquid() -> MaterialRecord {
-    let src = "NIST Chemistry WebBook (IAPWS-95 reference tables at 101.325 kPa), U.S. Government";
-    let cond = "Pure liquid water at 101.325 kPa, nominal 293.15 K";
-    let t_range = [278.15, 368.15];
-    let p_ref = prov(
-        src,
+    let cond = "Pure air-free liquid water (VSMOW) at 101.325 kPa, nominal 293.15 K";
+    let p_rho = prov(
+        &format!(
+            "Computed from CIPM formula, Tanaka et al., Metrologia 38(4):301-309 (2001), 0-40 C: {URL_TANAKA_2001}"
+        ),
+        LICENSE_FORMULA_AND_ESTIMATE,
         cond,
         None,
-        t_range,
-        "Reference standard (<= 0.1% uncertainty)",
+        [273.15, 313.15],
+        "Published CIPM formula for air-free VSMOW water at 101.325 kPa",
         MaterialRank::Standard,
     );
-    let tr = ValidRange::new(t_range[0], t_range[1], "K");
+    let p_est = est_prov(cond, [278.15, 313.15]);
+
+    let rho_pts = sample_points(
+        &[273.15, 278.15, 283.15, 293.15, 303.15, 313.15],
+        water_density_tanaka_2001,
+    );
 
     let mut properties = BTreeMap::new();
     properties.insert(
         "density_kg_m3".into(),
-        val(998.2, "kg/m^3", false, tr.clone(), p_ref.clone()),
+        val(
+            water_density_tanaka_2001(293.15),
+            "kg/m^3",
+            false,
+            ValidRange::new(273.15, 313.15, "K"),
+            p_rho.clone(),
+        ),
     );
     properties.insert(
         "kinematic_viscosity_m2_s".into(),
-        val(1.004e-6, "m^2/s", false, tr.clone(), p_ref.clone()),
+        val(
+            1.004e-6,
+            "m^2/s",
+            false,
+            ValidRange::new(278.15, 313.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "dynamic_viscosity_pa_s".into(),
-        val(1.002e-3, "Pa*s", false, tr.clone(), p_ref.clone()),
+        val(
+            1.002e-3,
+            "Pa*s",
+            false,
+            ValidRange::new(278.15, 313.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(0.598, "W/(m*K)", false, tr.clone(), p_ref.clone()),
+        val(
+            0.598,
+            "W/(m*K)",
+            false,
+            ValidRange::new(278.15, 313.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(4184.0, "J/(kg*K)", false, tr.clone(), p_ref.clone()),
+        val(
+            4184.0,
+            "J/(kg*K)",
+            false,
+            ValidRange::new(278.15, 313.15, "K"),
+            p_est.clone(),
+        ),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(2.07e-4, "1/K", false, tr, p_ref.clone()),
+        val(
+            2.07e-4,
+            "1/K",
+            false,
+            ValidRange::new(278.15, 313.15, "K"),
+            p_est,
+        ),
     );
 
-    let curves = vec![
-        curve(
-            "density_vs_temperature",
-            "temperature",
-            "K",
-            "density",
-            "kg/m^3",
-            &[
-                (278.15, 999.97),
-                (293.15, 998.21),
-                (313.15, 992.22),
-                (333.15, 983.20),
-                (353.15, 971.79),
-                (368.15, 961.89),
-            ],
-            Some("IAPWS-95 tabulated points at 101.325 kPa"),
-            p_ref.clone(),
-        ),
-        curve(
-            "kinematic_viscosity_vs_temperature",
-            "temperature",
-            "K",
-            "kinematic_viscosity",
-            "m^2/s",
-            &[
-                (278.15, 1.519e-6),
-                (293.15, 1.004e-6),
-                (313.15, 6.580e-7),
-                (333.15, 4.745e-7),
-                (353.15, 3.648e-7),
-                (368.15, 3.095e-7),
-            ],
-            Some("IAPWS-95 tabulated points at 101.325 kPa"),
-            p_ref,
-        ),
-    ];
+    let curves = vec![curve(
+        "density_vs_temperature",
+        "temperature",
+        "K",
+        "density",
+        "kg/m^3",
+        &rho_pts,
+        None,
+        p_rho,
+    )];
 
     MaterialRecord {
         id: "water-liquid".into(),
         name: "Water (Liquid, 1 atm)".into(),
         kind: MaterialKind::Fluid,
         default_condition: cond.into(),
-        source_summary: src.into(),
-        license: PUBLIC_DOMAIN_US_GOV.into(),
-        rank: MaterialRank::Standard,
+        source_summary: format!(
+            "Density computed from Tanaka et al. (2001) CIPM formula ({URL_TANAKA_2001}); transport properties are unverified typical estimates"
+        ),
+        license: LICENSE_FORMULA_AND_ESTIMATE.into(),
+        rank: MaterialRank::Estimate,
         properties,
         curves,
     }
 }
 
 fn air_dry_std() -> MaterialRecord {
-    let src = "U.S. Standard Atmosphere (1976, NOAA-S/T 76-1562) & NIST Reference Fluid Tables";
     let cond = "Dry air at 101.325 kPa, nominal 293.15 K";
     let t_range = [223.15, 473.15];
-    let p_ref = prov(
-        src,
+    let p_1976 = prov(
+        &format!(
+            "Computed from U.S. Standard Atmosphere, 1976 (NASA-TM-X-74335 / NOAA-S/T 76-1562) ideal gas law and Sutherland's law: {URL_US_STD_ATMOS_1976}"
+        ),
+        LICENSE_US_GOV_1976,
         cond,
         None,
         t_range,
-        "Reference standard (<= 0.5% uncertainty)",
+        "Published U.S. Standard Atmosphere 1976 model equations",
         MaterialRank::Standard,
     );
+    let p_est = est_prov(cond, t_range);
     let tr = ValidRange::new(t_range[0], t_range[1], "K");
+
+    let rho_293 = air_density_1976(293.15);
+    let mu_293 = air_dynamic_viscosity_1976(293.15);
+    let nu_293 = mu_293 / rho_293;
+
+    let temps = [223.15, 273.15, 288.15, 293.15, 373.15, 473.15];
+    let rho_pts = sample_points(&temps, air_density_1976);
+    let nu_pts = sample_points(&temps, |t| {
+        air_dynamic_viscosity_1976(t) / air_density_1976(t)
+    });
 
     let mut properties = BTreeMap::new();
     properties.insert(
         "density_kg_m3".into(),
-        val(1.204, "kg/m^3", false, tr.clone(), p_ref.clone()),
+        val(rho_293, "kg/m^3", false, tr.clone(), p_1976.clone()),
     );
     properties.insert(
         "kinematic_viscosity_m2_s".into(),
-        val(1.511e-5, "m^2/s", false, tr.clone(), p_ref.clone()),
+        val(nu_293, "m^2/s", false, tr.clone(), p_1976.clone()),
     );
     properties.insert(
         "dynamic_viscosity_pa_s".into(),
-        val(1.820e-5, "Pa*s", false, tr.clone(), p_ref.clone()),
+        val(mu_293, "Pa*s", false, tr.clone(), p_1976.clone()),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(0.0257, "W/(m*K)", false, tr.clone(), p_ref.clone()),
+        val(0.0257, "W/(m*K)", false, tr.clone(), p_est.clone()),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(1005.0, "J/(kg*K)", false, tr.clone(), p_ref.clone()),
+        val(1005.0, "J/(kg*K)", false, tr.clone(), p_est),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(3.41e-3, "1/K", false, tr, p_ref.clone()),
+        val(1.0 / 293.15, "1/K", false, tr, p_1976.clone()),
     );
 
     let curves = vec![
@@ -851,15 +1062,9 @@ fn air_dry_std() -> MaterialRecord {
             "K",
             "density",
             "kg/m^3",
-            &[
-                (223.15, 1.582),
-                (273.15, 1.292),
-                (293.15, 1.204),
-                (373.15, 0.946),
-                (473.15, 0.746),
-            ],
-            Some("Ideal gas at 101.325 kPa"),
-            p_ref.clone(),
+            &rho_pts,
+            None,
+            p_1976.clone(),
         ),
         curve(
             "kinematic_viscosity_vs_temperature",
@@ -867,15 +1072,9 @@ fn air_dry_std() -> MaterialRecord {
             "K",
             "kinematic_viscosity",
             "m^2/s",
-            &[
-                (223.15, 9.21e-6),
-                (273.15, 1.330e-5),
-                (293.15, 1.511e-5),
-                (373.15, 2.306e-5),
-                (473.15, 3.463e-5),
-            ],
-            Some("Sutherland viscosity / ideal-gas density at 101.325 kPa"),
-            p_ref,
+            &nu_pts,
+            None,
+            p_1976,
         ),
     ];
 
@@ -884,9 +1083,11 @@ fn air_dry_std() -> MaterialRecord {
         name: "Dry Air (1 atm)".into(),
         kind: MaterialKind::Fluid,
         default_condition: cond.into(),
-        source_summary: src.into(),
-        license: PUBLIC_DOMAIN_US_GOV.into(),
-        rank: MaterialRank::Standard,
+        source_summary: format!(
+            "Density and viscosity computed from U.S. Standard Atmosphere, 1976 ({URL_US_STD_ATMOS_1976}); k and cp are unverified typical estimates"
+        ),
+        license: LICENSE_US_GOV_1976.into(),
+        rank: MaterialRank::Estimate,
         properties,
         curves,
     }
