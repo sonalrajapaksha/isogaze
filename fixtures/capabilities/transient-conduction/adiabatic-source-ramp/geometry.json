@@ -1,0 +1,7 @@
+{
+  "kind": {
+    "equations": "linear-transient-heat-conduction",
+    "step_type": "heat-transfer-transient",
+    "element_family": "C3D20R"
+  }
+}

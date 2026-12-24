@@ -77,8 +77,10 @@ A condition acts on a boundary `region`, or on a `body` for `uniform_temperature
 | `buckling` | `fixed`, `surface_force`, `pressure`, `free` |
 | `harmonic` | `surface_force`, `pressure`, `free`. The supports come from the frequency step |
 | `steady_heat`, `transient_heat` | `temperature`, `heat_flux` (into the body), `convection`, `heat_source`, `adiabatic`. In a transient step, `history` multiplies the value over time |
-| `steady_flow` | `velocity_inlet`, `pressure_outlet`, `no_slip_wall`, `slip_wall` |
+| `steady_flow` | `velocity_inlet`, `pressure_outlet`, `no_slip_wall`, `slip_wall`, `moving_wall`, `rotating_wall` |
 | `natural_convection` | One wall condition and one heat condition for each region |
+
+Steady flow accepts `{"region":"wall","moving_wall":{"velocity_m_s":[0.1,0,0]}}` or `{"region":"wall","rotating_wall":{"origin_m":[0,0,0],"axis":[0,0,1],"rad_s":2}}`. Wall motion must be tangent to each face. A closed volume can be driven by wall motion. With openings, give each inlet and outlet its own condition.
 
 ## Outputs
 
@@ -107,7 +109,9 @@ A case takes one of these with `--mesh`:
 }
 ```
 
-`divisions` counts the elements along x and y. Each layer along z is a volume region of its own, and all elements along z have the same height. A face without a name is free of any condition. `hexahedron8` uses incompatible modes, and `hexahedron20` uses reduced integration. `cylinder_sector` has `inner_radius_m`, `outer_radius_m`, `angle_deg` up to 180 and `length_m`, with `divisions` along the radius and the angle and the faces `inner`, `outer`, `start_angle`, `end_angle`, `bottom` and `top`. `pipe_wedge` is the axisymmetric pipe mesh of version 1.
+`divisions` counts the elements along x and y. Each layer along z is a volume region of its own, and all elements along z have the same height. A face without a name is free of any condition. `hexahedron8` uses incompatible modes, and `hexahedron20` uses reduced integration. `cylinder_sector` has `inner_radius_m`, `outer_radius_m`, `angle_deg` up to 180 and `length_m`, with `divisions` along the radius and the angle and the faces `inner`, `outer`, `start_angle`, `end_angle`, `bottom` and `top`. `hollow_sphere` is a positive-octant (one-eighth) three-block cubed-sphere mesh with `inner_radius_m`, `outer_radius_m`, `angular_divisions`, radial `layers`, and faces `inner`, `outer`, `x_symmetry`, `y_symmetry` and `z_symmetry`. `pipe_wedge` is the axisymmetric pipe mesh of version 1.
+
+The built-in `annulus` uses `inner_radius_m`, `outer_radius_m`, `length_m` and `divisions` in radial, angular and axial order. Its `fluid` volume has `inner`, `outer`, `inlet` at z = 0 and `outlet` at z = length_m. The end region names also work with wall conditions.
 
 ## Conversion
 

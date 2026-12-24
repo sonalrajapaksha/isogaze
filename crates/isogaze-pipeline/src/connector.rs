@@ -53,22 +53,29 @@ pub(crate) fn connect(
                 Capability::LinearStaticSolid => {
                     Arc::new(solid_analysis::Statics::new(case, mesh)?)
                 }
+                Capability::SteadyConduction
+                | Capability::TransientConduction
+                | Capability::ThermalStress => Arc::new(solid_analysis::Thermal::new(case, mesh)?),
                 other => return Err(without_connector(other)),
             };
             Ok((Setup::General(connector), sha256))
         }
         Solver::OpenFoam => {
-            if BuiltMesh::is_document(mesh) {
-                let (built, sha256) = BuiltMesh::read_hashed(mesh)?;
-                let pipe = built.pipe_wedge.ok_or(CaseError::MeshArgument(
-                    "a flow needs a polyMesh folder or a pipe wedge, and this mesh is a solid",
-                ))?;
-                let wedge = case.as_wedge_flow(&pipe)?;
-                let setup = FlowSetup::structured(&wedge).expect("a wedge flow is a pipe case");
-                return Ok((Setup::Flow(setup), sha256));
-            }
             let mut budget = MeshBudget::new(token);
-            let mesh = PolyMesh::read(mesh, &mut budget)?;
+            let mesh = if BuiltMesh::is_document(mesh) {
+                let (built, sha256) = BuiltMesh::read_hashed(mesh)?;
+                if let Some(pipe) = built.pipe_wedge {
+                    let wedge = case.as_wedge_flow(&pipe)?;
+                    let setup = FlowSetup::structured(&wedge).expect("a wedge flow is a pipe case");
+                    return Ok((Setup::Flow(setup), sha256));
+                }
+                let annulus = built.annulus.ok_or(CaseError::MeshArgument(
+                    "a flow needs a polyMesh folder, annulus or pipe wedge",
+                ))?;
+                PolyMesh::annulus(annulus, sha256, &mut budget)?
+            } else {
+                PolyMesh::read(mesh, &mut budget)?
+            };
             case.check_regions(&mesh.regions())?;
             let sha256 = mesh.sha256.clone();
             if mesh.is_tetrahedral() {

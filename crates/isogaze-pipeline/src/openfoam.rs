@@ -77,13 +77,15 @@ fn velocity_entry(role: &PatchRole) -> String {
         PatchRole::Inlet {
             velocity: InletVelocity::Uniform(velocity),
             ..
-        } => {
+        }
+        | PatchRole::MovingWall(InletVelocity::Uniform(velocity)) => {
             format!(" value uniform {};", vector(*velocity))
         }
         PatchRole::Inlet {
             velocity: InletVelocity::PerFace(velocities),
             ..
-        } => format!(
+        }
+        | PatchRole::MovingWall(InletVelocity::PerFace(velocities)) => format!(
             " value nonuniform List<vector> {}\n(\n{}\n);",
             velocities.len(),
             velocities
@@ -194,15 +196,19 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
         setup,
         pressure_entry,
     )?;
-    let outlet = &setup.outlet().name;
+    let outlet = setup
+        .patches
+        .iter()
+        .find(|patch| matches!(patch.role, PatchRole::Outlet { .. }));
     let mut functions = String::new();
     for patch in setup.patches.iter().map(|patch| &patch.name) {
         for (operation, field) in [("areaAverage", "p"), ("sum", "phi")] {
-            let write_control = if patch == outlet && field == "phi" {
-                "timeStep; writeInterval 1"
-            } else {
-                "writeTime"
-            };
+            let write_control =
+                if outlet.is_some_and(|outlet| patch == &outlet.name) && field == "phi" {
+                    "timeStep; writeInterval 1"
+                } else {
+                    "writeTime"
+                };
             functions.push_str(&format!(
                 r#"
 {patch}_{field} {{
@@ -268,11 +274,16 @@ solvers {{
     p {{ {} tolerance 1e-10; relTol 0.01; }}
     U {{ solver smoothSolver; smoother symGaussSeidel; tolerance 1e-11; relTol 0.01; }}
 }}
-SIMPLE {{ nNonOrthogonalCorrectors {}; }}
+SIMPLE {{ nNonOrthogonalCorrectors {};{} }}
 relaxationFactors {{ fields {{ p {}; }} equations {{ U {}; }} }}
 "#,
             setup.numerics.pressure_solver,
             setup.numerics.non_orthogonal_correctors,
+            if outlet.is_none() {
+                " pRefCell 0; pRefValue 0;"
+            } else {
+                ""
+            },
             setup.numerics.pressure_relaxation,
             setup.numerics.velocity_relaxation
         ),
@@ -410,11 +421,15 @@ pub(crate) fn read_flow(
     };
     let dataset = match &setup.mesh {
         FlowMesh::External(mesh) => {
-            let label = setup.inlet().name.as_str();
-            let patch = crate::RegionName::new("inlet region", label)
-                .ok()
-                .and_then(|name| mesh.patch(&name));
-            if let Some(patch) = patch {
+            let inlet = setup
+                .patches
+                .iter()
+                .find(|patch| matches!(patch.role, PatchRole::Inlet { .. }));
+            if let Some((label, patch)) = inlet.and_then(|inlet| {
+                let label = inlet.name.as_str();
+                let patch = mesh.patch(&crate::RegionName::new("inlet region", label).ok()?)?;
+                Some((label, patch))
+            }) {
                 let points = inlet_vertices(mesh, patch, &dataset);
                 dataset.with_inlet(label, points)
             } else {

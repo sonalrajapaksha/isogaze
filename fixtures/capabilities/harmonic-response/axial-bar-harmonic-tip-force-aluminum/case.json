@@ -30,9 +30,7 @@
           "region": "root",
           "condition": "fixed",
           "axes": [
-            "x",
-            "y",
-            "z"
+            "x"
           ]
         },
         {
@@ -43,33 +41,23 @@
           "region": "ymin",
           "condition": "fixed",
           "axes": [
-            "y",
-            "z"
+            "y"
           ]
         },
         {
           "region": "ymax",
-          "condition": "fixed",
-          "axes": [
-            "y",
-            "z"
-          ]
+          "condition": "free"
         },
         {
           "region": "zmin",
           "condition": "fixed",
           "axes": [
-            "y",
             "z"
           ]
         },
         {
           "region": "zmax",
-          "condition": "fixed",
-          "axes": [
-            "y",
-            "z"
-          ]
+          "condition": "free"
         }
       ]
     },

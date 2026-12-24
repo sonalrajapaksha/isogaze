@@ -135,6 +135,7 @@ pub(crate) fn solve(args: &[String]) -> Result<(), CliError> {
         admitted.case(),
         limits,
         estimate_from.filter(|_| !continuation.active()),
+        engine.as_ref(),
     ));
     let run = || {
         if let Some(engine) = &engine {

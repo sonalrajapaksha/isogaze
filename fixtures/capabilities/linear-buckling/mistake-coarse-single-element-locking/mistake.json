@@ -1,4 +1,4 @@
 {
-  "mistake": "Single element through bending thickness causes locking and overpredicts critical buckling load.",
-  "flagged_by": "analysis.expected-values"
+  "mistake": "Single linear element through bending thickness causes locking and fails error estimate / mesh convergence.",
+  "flagged_by": "buckling.error-estimate"
 }

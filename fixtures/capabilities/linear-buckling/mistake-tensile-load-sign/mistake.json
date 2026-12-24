@@ -1,4 +1,4 @@
 {
-  "mistake": "Reference axial load applied in tension instead of compression, producing a negative buckling load factor.",
-  "flagged_by": "analysis.expected-values"
+  "mistake": "Reference axial load applied in tension instead of compression, producing a negative or missing positive buckling load factor.",
+  "flagged_by": "buckling.load-factor"
 }

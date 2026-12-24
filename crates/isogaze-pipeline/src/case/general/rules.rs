@@ -80,7 +80,12 @@ impl Analysis {
             ),
             Self::SteadyFlow => matches!(
                 condition,
-                VelocityInlet { .. } | PressureOutlet { .. } | NoSlipWall | SlipWall
+                VelocityInlet { .. }
+                    | PressureOutlet { .. }
+                    | NoSlipWall
+                    | SlipWall
+                    | MovingWall { .. }
+                    | RotatingWall { .. }
             ),
             Self::NaturalConvection { .. } => matches!(
                 condition,
@@ -108,6 +113,8 @@ impl ConditionKind {
             Self::PressureOutlet { .. } => "pressure_outlet",
             Self::NoSlipWall => "no_slip_wall",
             Self::SlipWall => "slip_wall",
+            Self::MovingWall { .. } => "moving_wall",
+            Self::RotatingWall { .. } => "rotating_wall",
         }
     }
 
@@ -149,6 +156,8 @@ impl ConditionKind {
                         | Self::PressureOutlet { .. }
                         | Self::NoSlipWall
                         | Self::SlipWall
+                        | Self::MovingWall { .. }
+                        | Self::RotatingWall { .. }
                 )
             })
             || self
@@ -452,14 +461,18 @@ impl GeneralCase {
                 "a steady temperature needs at least one region with a temperature or with convection, or it has no fixed level",
             ),
             Analysis::SteadyFlow => {
-                require(
-                    has(|kind| matches!(kind, ConditionKind::VelocityInlet { .. })),
-                    "it needs at least one velocity_inlet",
-                )?;
-                require(
-                    has(|kind| matches!(kind, ConditionKind::PressureOutlet { .. })),
-                    "it needs at least one pressure_outlet",
-                )
+                let inlet = has(|kind| matches!(kind, ConditionKind::VelocityInlet { .. }));
+                let outlet = has(|kind| matches!(kind, ConditionKind::PressureOutlet { .. }));
+                let driven = has(|kind| {
+                    matches!(kind,
+                        ConditionKind::MovingWall { velocity_m_s } if *velocity_m_s != [0.; 3]
+                    ) || matches!(kind, ConditionKind::RotatingWall { rad_s, .. } if *rad_s != 0.)
+                });
+                if !inlet && !outlet && driven {
+                    return Ok(());
+                }
+                require(inlet, "it needs at least one velocity_inlet")?;
+                require(outlet, "it needs at least one pressure_outlet")
             }
             Analysis::NaturalConvection { .. } => {
                 require(

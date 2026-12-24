@@ -1,4 +1,4 @@
 {
-  "mistake": "Purely linear elastic material used above yield, producing zero residual plastic strain on unload.",
-  "flagged_by": "analysis.expected-values"
+  "mistake": "Elastic-only analysis run above material yield stress without plasticity enabled.",
+  "flagged_by": "statics.elastic-yield"
 }
