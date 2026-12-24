@@ -138,6 +138,10 @@ pub struct B29FileResult {
     #[serde(default)]
     pub refinement_attempted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refinement_blocked: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_metrics: Option<B29Metrics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_repair: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<B29Metrics>,
@@ -429,6 +433,8 @@ impl Docker {
         let mut simplifications = Vec::new();
         let mut peak_memory_bytes = None;
         let mut refinement_attempted = false;
+        let mut refinement_blocked = None;
+        let mut initial_metrics = None;
         let mut refused_repair = None;
         let mut compute_wall_ms = None;
         let attempt = (|| {
@@ -516,7 +522,6 @@ impl Docker {
                 }
             }
             let document = &read.document;
-            cause = B29FailureCause::MeshGenerationError;
             let target = document
                 .bodies
                 .iter()
@@ -547,16 +552,17 @@ impl Docker {
                 budget()?;
                 return Ok(initial);
             }
-            refinement_attempted = true;
             let refined = match job.refine_worst(&result, CELL_BUDGET) {
                 Ok(job) => job,
-                Err(SolveError::InvalidMesh(_)) => {
-                    refinement_attempted = false;
+                Err(SolveError::InvalidMesh(reason)) => {
+                    refinement_blocked = Some(reason);
                     budget()?;
                     return Ok(initial);
                 }
                 Err(error) => return Err(error),
             };
+            refinement_attempted = true;
+            initial_metrics = Some(initial);
             drop(result);
             result = self.mesh(
                 &refined.stage()?,
@@ -599,6 +605,8 @@ impl Docker {
                 );
                 failed.simplifications = simplifications;
                 failed.refinement_attempted = refinement_attempted;
+                failed.initial_metrics = initial_metrics;
+                failed.refinement_blocked = refinement_blocked;
                 failed.refused_repair = refused_repair;
                 return Ok(failed);
             }
@@ -620,6 +628,8 @@ impl Docker {
             area_within_deviation,
             simplifications,
             refinement_attempted,
+            initial_metrics,
+            refinement_blocked,
             refused_repair,
             metrics: Some(metrics),
             wall_ms,
@@ -725,6 +735,8 @@ fn failed_file(
         area_within_deviation: false,
         simplifications: Vec::new(),
         refinement_attempted: false,
+        initial_metrics: None,
+        refinement_blocked: None,
         refused_repair: None,
         metrics: None,
         wall_ms,
