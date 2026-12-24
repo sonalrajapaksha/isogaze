@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod design;
 pub mod direct;
 pub mod drafts;
 pub mod model;
@@ -27,6 +28,7 @@ use crate::design::{
 use crate::native_open::{NativeOpenResult, open_dialog_async};
 
 use agent::{Against, AgentAction, AgentState};
+use design::{DesignState, RegionRow, picked_faces};
 use direct::DirectEdit;
 use model::{CadModel, DOCUMENT_FILE, Picked};
 use panels::{AssignmentForm, button, heading, help, status};
@@ -43,6 +45,7 @@ const SHAPE_TYPES: [&str; 3] = ["step", "stp", "json"];
 pub enum StudioTab {
     #[default]
     Agent,
+    Design,
     Properties,
     Changes,
     Parameters,
@@ -50,8 +53,9 @@ pub enum StudioTab {
 }
 
 impl StudioTab {
-    pub const ALL: [(Self, &'static str); 5] = [
+    pub const ALL: [(Self, &'static str); 6] = [
         (Self::Agent, "Agent"),
+        (Self::Design, "Design"),
         (Self::Properties, "Properties"),
         (Self::Changes, "Repairs"),
         (Self::Parameters, "Parameters"),
@@ -59,9 +63,10 @@ impl StudioTab {
     ];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StudioAction {
     ReviewProposal,
+    ReviewEntry(String),
 }
 
 #[derive(Default)]
@@ -93,6 +98,8 @@ pub struct StudioState {
     preview: Option<Preview>,
     framed: Option<String>,
     edit: DirectForm,
+    pub design: DesignState,
+    draft_regions: Option<(PathBuf, Vec<RegionRow>)>,
 }
 
 pub fn is_shape_file(path: &Path) -> bool {
@@ -134,6 +141,7 @@ impl StudioState {
         self.opening.is_some()
             || !self.shapes.loading.is_empty()
             || self.preview.as_ref().is_some_and(Preview::is_busy)
+            || self.design.is_busy()
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
@@ -210,6 +218,18 @@ impl StudioState {
             .then_some(self.agent.iteration)
             .flatten()
             .and_then(|at| self.agent.shape(at));
+        let drafted = if self.tab == StudioTab::Design {
+            self.design.poll(project);
+            self.design.shape_key()
+        } else {
+            drafted
+        };
+        if let Some(path) = &drafted
+            && self.tab != StudioTab::Design
+            && self.draft_regions.as_ref().is_none_or(|(of, _)| of != path)
+        {
+            self.draft_regions = Some((path.clone(), self.agent.draft_regions()));
+        }
         let wanted: Vec<_> = [
             drafted.clone(),
             self.preview
@@ -238,6 +258,12 @@ impl StudioState {
         }
         for path in wanted {
             if !self.shapes.ready.contains_key(&path) && !self.shapes.loading.contains_key(&path) {
+                let is_design = Some(&path) == self.design.shape_key().as_ref();
+                if is_design && let Some(project) = self.design.project() {
+                    let task = design::read_design(project, path.clone());
+                    self.shapes.loading.insert(path, task);
+                    continue;
+                }
                 let task = match self.agent.design() {
                     Some(part) if path.file_name().is_some_and(|name| name == "design") => {
                         Task::build(part.clone())
@@ -258,8 +284,8 @@ impl StudioState {
             .show(ui, |ui| self.left_side(ui, drafted.as_deref()));
         egui::Panel::right("studio-side")
             .resizable(true)
-            .default_size(350.)
-            .min_size(290.)
+            .default_size(380.)
+            .min_size(360.)
             .frame(frame)
             .show(ui, |ui| {
                 action = self.right_side(ui, palette, drafted.as_deref());
@@ -303,7 +329,10 @@ impl StudioState {
                             SHAPE_TYPES.to_vec(),
                         ));
                     }
-                    if self.shows_draft && self.agent.iteration.is_some() {
+                    if self.shows_draft
+                        && self.tab != StudioTab::Design
+                        && self.agent.iteration.is_some()
+                    {
                         if self.model.is_some()
                             && button(ui, "Back to the design", ControlKind::Secondary, true)
                         {
@@ -369,25 +398,31 @@ impl StudioState {
             help(ui, "The parts of the shape appear here.");
             return;
         };
-        egui::Panel::bottom("studio-regions")
-            .resizable(true)
-            .default_size(150.)
-            .frame(egui::Frame::new())
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let changed =
-                            panels::regions(ui, model, &mut self.shown_region, drafted.is_some());
-                        if changed.is_some() {
-                            self.notice = changed;
-                        }
-                    });
-            });
+        if self.tab != StudioTab::Design {
+            egui::Panel::bottom("studio-regions")
+                .resizable(true)
+                .default_size(150.)
+                .frame(egui::Frame::new())
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let changed = panels::regions(
+                                ui,
+                                model,
+                                &mut self.shown_region,
+                                drafted.is_some(),
+                            );
+                            if changed.is_some() {
+                                self.notice = changed;
+                            }
+                        });
+                });
+        }
         if let Some((item, add)) = self.tree.ui(ui, model, &self.picked) {
             select(&mut self.picked, item, add);
             self.shown_change = None;
-            if self.tab != StudioTab::Parameters {
+            if !matches!(self.tab, StudioTab::Parameters | StudioTab::Design) {
                 self.tab = StudioTab::Properties;
             }
         }
@@ -434,6 +469,14 @@ impl StudioState {
                         }
                         None => {}
                     },
+                    (StudioTab::Design, Some(model)) => {
+                        let units = model.units();
+                        action = self
+                            .design
+                            .ui(ui, &self.picked, units)
+                            .map(StudioAction::ReviewEntry);
+                    }
+                    (StudioTab::Design, None) => help(ui, &self.design.why_empty()),
                     (StudioTab::Parameters, _) => candidate = self.agent.parameters_ui(ui),
                     (StudioTab::Sketch, _) => {
                         let regions = self.agent.regions();
@@ -459,8 +502,24 @@ impl StudioState {
                         if saved.is_some() {
                             self.notice = saved;
                         }
-                        if drafted.is_some() {
+                        if let Some(path) = drafted {
                             candidate = self.edit.ui(ui, &self.agent, model, &self.picked);
+                            let faces = picked_faces(&self.picked);
+                            if let Some((of, rows)) = &self.draft_regions
+                                && of == path
+                                && self.agent.takes_changes()
+                                && let Some(name) = design::draft_regions_ui(
+                                    ui,
+                                    rows,
+                                    &faces,
+                                    &mut self.shown_region,
+                                )
+                            {
+                                let faces: Vec<_> =
+                                    faces.iter().filter_map(|id| model.face(id)).collect();
+                                let source = direct::region(&faces, &model.document.faces);
+                                candidate = self.agent.with_region(&name, source);
+                            }
                         }
                     }
                     (StudioTab::Changes, Some(model)) => {
@@ -519,6 +578,48 @@ impl StudioState {
             self.sketch.canvas(ui);
             return;
         }
+        if self.tab == StudioTab::Design {
+            let shape = drafted.and_then(|path| Some((path, self.shapes.ready.get(path)?)));
+            let (path, model) = match shape {
+                Some((path, Ok(model))) => (path, model),
+                Some((_, Err(error))) => {
+                    centred(ui, error);
+                    return;
+                }
+                None => {
+                    centred(ui, &self.design.why_empty());
+                    return;
+                }
+            };
+            frame(&mut self.framed, &mut self.view, Some(&model.key), model);
+            let units = model.units();
+            let places: Vec<_> = self
+                .design
+                .leaks()
+                .iter()
+                .map(|leak| {
+                    let width = units.length(leak.width_m);
+                    (leak.place_m, format!("Leak, at least {width} wide"))
+                })
+                .collect();
+            mouse_help(ui);
+            let chosen = self.view.ui(
+                ui,
+                "cad-design",
+                &Shown {
+                    model,
+                    marks: self.design.marks(&self.picked),
+                    notice: None,
+                    background,
+                    inside: self.design.volume(),
+                    places: &places,
+                },
+            );
+            if let Some(chosen) = chosen {
+                self.choose(chosen, Some(path));
+            }
+            return;
+        }
         if self.shows_draft
             && let Some(at) = self.agent.iteration
         {
@@ -542,7 +643,15 @@ impl StudioState {
                 }
                 Some(Ok(model)) => model,
             };
-            let marks = marks(model, &self.picked, &self.shown_region, &self.shown_change);
+            let mut marks = marks(model, &self.picked, &self.shown_region, &self.shown_change);
+            if let Some((of, rows)) = &self.draft_regions
+                && of == path
+                && let Some(row) = rows
+                    .iter()
+                    .find(|row| Some(&row.name) == self.shown_region.as_ref())
+            {
+                marks.region = row.faces.iter().cloned().collect();
+            }
             let draft = self.agent.current().map(|draft| &draft.id);
             frame(&mut self.framed, &mut self.view, draft, model);
             let title = if before.is_some() { "After" } else { "Draft" };
@@ -574,6 +683,8 @@ impl StudioState {
                 marks,
                 notice: None,
                 background,
+                inside: None,
+                places: &[],
             },
         );
         if let Some(chosen) = chosen {
@@ -583,7 +694,10 @@ impl StudioState {
 
     fn choose(&mut self, chosen: ViewAction, drafted: Option<&Path>) {
         match chosen {
-            ViewAction::Clear => self.forget_selection(),
+            ViewAction::Clear => {
+                self.forget_selection();
+                self.design.focus = None;
+            }
             ViewAction::Pick { item, add } => {
                 let model = match drafted {
                     Some(path) => self
@@ -598,7 +712,9 @@ impl StudioState {
                 }
                 self.shown_change = None;
                 select(&mut self.picked, item, add);
-                self.tab = StudioTab::Properties;
+                if self.tab != StudioTab::Design {
+                    self.tab = StudioTab::Properties;
+                }
             }
         }
     }
@@ -651,6 +767,8 @@ fn side_by_side(
         marks,
         notice: Some(title),
         background,
+        inside: None,
+        places: &[],
     };
     let Some((model, title)) = before else {
         return main.ui(ui, "cad-after", &after);
@@ -668,6 +786,8 @@ fn side_by_side(
                     marks: Marks::default(),
                     notice: Some(&title),
                     background,
+                    inside: None,
+                    places: &[],
                 };
                 other.ui(&mut columns[0], "cad-before", &before);
             }

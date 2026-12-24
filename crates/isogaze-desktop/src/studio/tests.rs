@@ -8,12 +8,14 @@ use isogaze_pipeline::draft::{
 };
 use isogaze_pipeline::sketch::{Operation, Plane};
 use isogaze_pipeline::{
-    ChangeId, ChangeKind, ChangeState, Docker, EdgeId, FaceId, GEOMETRY_GRANT, GeometryDocument,
-    GeometryJob, GeometryLimits, GeometryView, SolveError, WallTime,
+    ChangeId, ChangeKind, ChangeState, ContactState, Docker, EdgeId, FaceId, FaceOrigins,
+    GEOMETRY_GRANT, GeometryDocument, GeometryJob, GeometryLimits, GeometryView, ProductStore,
+    Region, RegionDocument, SolveError, WallTime,
 };
 use serde_json::{Value, json};
 
 use super::agent::{Against, AgentState};
+use super::design::{DesignState, Fate, Focus, draft_regions};
 use super::direct::{self, DirectEdit, hole};
 use super::drafts::{self, Progress, Verdict, differences, outcome};
 use super::model::{CadModel, DOCUMENT_FILE, OpenError, Picked, VIEW_FILE, number};
@@ -24,6 +26,7 @@ use super::viewport::{CadView, Marks, Shown, ViewAction};
 use super::{StudioState, StudioTab, shape_before};
 use crate::design::{FontSet, Theme, ViewportBackground};
 use isogaze_core::project::sha256_bytes;
+use isogaze_core::workflow::{default_project_for_source, open_source};
 
 const SIZE: [f64; 3] = [0.04, 0.02, 0.01];
 
@@ -238,6 +241,8 @@ fn a_click_picks_the_face_or_edge_in_front_and_not_one_behind_it() {
         ] {
             let _ = frame(&ctx, events, |ui| {
                 let shown = Shown {
+                    inside: None,
+                    places: &[],
                     model: &model,
                     marks: Marks::default(),
                     notice: None,
@@ -938,4 +943,248 @@ fn a_missing_curve_point_keeps_the_existing_sketch_open() {
         .push(isogaze_pipeline::sketch::Curve::Line([0, 99]));
     assert!(editor.load(broken).is_err());
     assert_eq!(editor.sketch, original);
+}
+
+fn shape_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/phase13/regions")
+        .join(name)
+}
+
+pub(super) fn project_of(folder: &Path, shape: &str) -> PathBuf {
+    let root = folder.canonicalize().unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cube = root.join("cube.vtu");
+    std::fs::copy(repository.join("fixtures/phase-02/f-cube.vtu"), &cube).unwrap();
+    let project = root.join("project.json");
+    default_project_for_source(&open_source(&cube).unwrap(), &project)
+        .unwrap()
+        .save_atomic(&project)
+        .unwrap();
+    let write =
+        |name: &str, value: Value| std::fs::write(root.join(name), value.to_string()).unwrap();
+    let regions = [("root", "face-1"), ("tip", "face-2")].map(|(name, id)| Region {
+        name: name.into(),
+        faces: vec![face(id)],
+    });
+    let before = GeometryDocument::read(&shape_fixture("cantilever.geometry.json")).unwrap();
+    let record = RegionDocument::record(before, FaceOrigins::new(), regions.to_vec()).unwrap();
+    write("regions.json", json!(record));
+    for (from, to) in [("geometry.json", "geometry.json"), ("step", "shape.step")] {
+        std::fs::copy(shape_fixture(&format!("{shape}.{from}")), root.join(to)).unwrap();
+    }
+    write(
+        "mesh.json",
+        json!({
+            "version": 1, "geometry": "shape.step", "solver": "calculix", "maximum_size_m": 0.02,
+            "boundaries": [{"name": "root", "select": {"by": "region"}}],
+            "volumes": [{"name": "beam", "select": {"by": "remaining"}}]
+        }),
+    );
+    std::fs::copy(
+        repository.join("crates/isogaze-pipeline/templates/linear-cantilever.json"),
+        root.join("case.json"),
+    )
+    .unwrap();
+    let mut document: Value = serde_json::from_slice(&std::fs::read(&project).unwrap()).unwrap();
+    document["pipeline"] = json!({
+        "version": 1, "mesh": "mesh.json", "case": "case.json",
+        "regions": {"record": "regions.json", "geometry": "geometry.json"}
+    });
+    std::fs::write(&project, document.to_string()).unwrap();
+    project
+}
+
+pub(super) fn settle(design: &mut DesignState, project: &Path) {
+    design.poll(Some(project));
+    while design.is_busy() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        design.poll(Some(project));
+    }
+}
+
+fn fates(design: &DesignState) -> Vec<(String, Fate)> {
+    let facts = design.facts.as_ref().unwrap().as_ref().unwrap();
+    let rows = facts.regions.as_ref().unwrap();
+    rows.iter()
+        .map(|row| (row.name.clone(), row.fate))
+        .collect()
+}
+
+fn needs_docker<T>(result: &Option<Result<T, String>>) -> bool {
+    match result {
+        Some(Err(error)) if error.contains("not installed") || error.contains("Docker") => {
+            eprintln!("skipped: {error}");
+            true
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn a_moved_region_is_kept_and_a_lost_one_is_assigned_by_picking_and_an_engineer() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = project_of(folder.path(), "longer-cantilever");
+    let mut design = DesignState::default();
+    settle(&mut design, &project);
+    assert_eq!(
+        fates(&design),
+        [("root".into(), Fate::Kept), ("tip".into(), Fate::Moved)]
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let project = project_of(folder.path(), "housing");
+    settle(&mut design, &project);
+    let lost = [("root".into(), Fate::Lost), ("tip".into(), Fate::Lost)];
+    assert_eq!(fates(&design), lost);
+    design.assigned = BTreeMap::from([
+        ("root".into(), vec![face("face-3")]),
+        ("tip".into(), vec![face("face-2")]),
+    ]);
+    design.focus = Some(Focus::Region("root".into()));
+    assert_eq!(design.marks(&[]).region, BTreeSet::from([face("face-3")]));
+    design.reason = "The part is a pipe now".into();
+    design.propose_regions();
+    settle(&mut design, &project);
+    assert!(matches!(design.said, Some(Ok(_))), "{:?}", design.said);
+    assert_eq!(fates(&design), lost);
+    let store = ProductStore::new(&project);
+    let entry = store.read().unwrap().entries.pop().unwrap();
+    store.confirm(&entry, "Test Engineer").unwrap();
+    let mut design = DesignState::default();
+    settle(&mut design, &project);
+    assert!(fates(&design).iter().all(|(_, fate)| *fate == Fate::Kept));
+}
+
+#[test]
+fn a_draft_names_the_region_that_needs_faces_and_shows_its_candidates() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project.json");
+    draft_with_a_lost_region(&project);
+    let mut found = Vec::new();
+    drafts::refresh(&project, &mut found).unwrap();
+    let rows = draft_regions(&found[0], 1);
+    assert_eq!(rows[0].fate, Fate::Kept);
+    assert_eq!(
+        (rows[1].name.as_str(), rows[1].fate),
+        ("tip", Fate::NeedsYou)
+    );
+    assert_eq!(rows[1].faces, [face("face-2"), face("face-3")]);
+    assert!(draft_regions(&found[0], 0).is_empty());
+}
+
+pub(super) fn draft_with_a_lost_region(project: &Path) {
+    let id = drafts::create(project, "A longer beam").unwrap();
+    let directory = drafts::folder(project).join(id);
+    let regions = [("root", "face-1", "a"), ("tip", "face-2", "b")];
+    for (at, shape, tip, result) in [
+        (0, "cantilever", "face-2", json!({})),
+        (
+            1,
+            "longer-cantilever",
+            "face-3",
+            json!({"error": "regions"}),
+        ),
+    ] {
+        let files = directory.join(at.to_string());
+        std::fs::create_dir_all(&files).unwrap();
+        let document = shape_fixture(&format!("{shape}.geometry.json"));
+        std::fs::copy(document, files.join(DOCUMENT_FILE)).unwrap();
+        let names = json!({"regions": {"root": ["face-1"], "tip": [tip]}, "origins": {}});
+        std::fs::write(files.join("names.json"), names.to_string()).unwrap();
+        let iteration = Iteration {
+            part: Part {
+                regions: regions
+                    .map(|(name, _, source)| (name.into(), source.into()))
+                    .into(),
+                ..part(10.)
+            },
+            reason: "Try it".into(),
+            result,
+            solve_ms: 0,
+        };
+        record(&directory, iteration, 9, 9).unwrap();
+    }
+}
+
+#[test]
+fn contacts_are_found_shown_and_decided_only_by_an_engineer() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = project_of(folder.path(), "blocks");
+    let mut design = DesignState::default();
+    settle(&mut design, &project);
+    design.find_contacts();
+    settle(&mut design, &project);
+    if needs_docker(&design.said) {
+        return;
+    }
+    let contacts = |design: &DesignState| {
+        let facts = design.facts.as_ref().unwrap().as_ref().unwrap();
+        facts.contacts.as_ref().unwrap().clone()
+    };
+    let found = contacts(&design);
+    assert_eq!(found.len(), 3, "{:?}", design.said);
+    assert!(
+        found
+            .iter()
+            .all(|view| view.state == ContactState::Proposed)
+    );
+    design.focus = Some(Focus::Contact(found[0].entry.clone()));
+    let marks = design.marks(&[]);
+    let pair = &found[0].contact.pairs[0];
+    assert!(marks.fades);
+    assert!(marks.region.contains(&pair.first_face) && marks.region.contains(&pair.second_face));
+    let store = ProductStore::new(&project);
+    let model = store.read().unwrap();
+    let engineer = "Test Engineer";
+    store
+        .confirm(model.entry(&found[0].entry).unwrap(), engineer)
+        .unwrap();
+    let refused = store.read().unwrap();
+    store
+        .withdraw(refused.entry(&found[1].entry).unwrap(), engineer, "Too far")
+        .unwrap();
+    let mut design = DesignState::default();
+    settle(&mut design, &project);
+    let states: Vec<_> = contacts(&design).iter().map(|view| view.state).collect();
+    assert_eq!(
+        states,
+        [
+            ContactState::Accepted,
+            ContactState::Refused,
+            ContactState::Proposed
+        ]
+    );
+}
+
+#[test]
+fn a_fluid_volume_is_shown_inside_the_part_and_a_leak_is_pointed_at() {
+    let extracted = |shape: &str, outlet: &str| {
+        let folder = tempfile::tempdir().unwrap();
+        let project = project_of(folder.path(), shape);
+        let mut design = DesignState::default();
+        settle(&mut design, &project);
+        for (name, id) in [("inlet", "face-3"), ("outlet", outlet)] {
+            design.opening = name.into();
+            design.add_opening(&[Picked::Face(face(id))]).unwrap();
+        }
+        design.opening = "inlet".into();
+        assert!(design.add_opening(&[Picked::Face(face("face-3"))]).is_err());
+        design.extract();
+        settle(&mut design, &project);
+        design
+    };
+    let closed = extracted("housing", "face-2");
+    if needs_docker(&closed.fluid) {
+        return;
+    }
+    if let Some(Err(error)) = &closed.fluid {
+        panic!("{error}");
+    }
+    let volume = closed.volume().expect("a closed volume");
+    assert!((volume.volume_m3().unwrap() / (PI * 1e-5) - 1.).abs() < 1e-6);
+    assert!(closed.marks(&[]).fades && closed.leaks().is_empty());
+    let leaking = extracted("leaking-housing", "face-4");
+    assert!(leaking.volume().is_none());
+    let place = leaking.leaks().first().expect("a leak").place_m;
+    assert!((place[2] - 0.06).abs() < 0.003, "{place:?}");
 }

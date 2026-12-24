@@ -98,6 +98,13 @@ impl AgentState {
         self.current()?.shape_path(iteration)
     }
 
+    pub fn draft_regions(&self) -> Vec<super::design::RegionRow> {
+        self.current()
+            .zip(self.iteration)
+            .map(|(draft, at)| super::design::draft_regions(draft, at))
+            .unwrap_or_default()
+    }
+
     pub fn why_no_shape(&self, iteration: usize) -> String {
         let why = self
             .current()

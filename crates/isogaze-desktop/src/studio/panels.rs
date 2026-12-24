@@ -393,7 +393,7 @@ pub fn regions(
     )
 }
 
-fn region_row(
+pub fn region_row(
     ui: &mut egui::Ui,
     palette: Palette,
     name: &str,

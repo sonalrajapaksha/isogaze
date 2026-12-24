@@ -12,7 +12,7 @@ use thiserror::Error;
 
 pub const DOCUMENT_FILE: &str = "geometry.json";
 pub const VIEW_FILE: &str = "view.json";
-const NAMES_FILE: &str = "names.json";
+pub const NAMES_FILE: &str = "names.json";
 
 #[derive(serde::Deserialize)]
 struct DraftNames {
@@ -598,7 +598,10 @@ impl Units {
 pub fn part_name(name: &str) -> &str {
     match name {
         "" | "COMPOUND" | "SOLID" => "Unnamed part",
-        name => name,
+        name => name
+            .strip_prefix("Open CASCADE STEP translator ")
+            .and_then(|rest| rest.split_once(' '))
+            .map_or(name, |(_, number)| number),
     }
 }
 
