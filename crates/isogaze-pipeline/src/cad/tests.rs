@@ -142,7 +142,7 @@ fn an_inch_part_keeps_its_unit_colour_and_tolerances() {
     let [flatness, diameter] = &document.tolerances[..] else {
         panic!("{:?}", document.tolerances)
     };
-    assert_eq!(flatness.faces, [red.id.clone()]);
+    assert_eq!(flatness.faces.as_slice(), std::slice::from_ref(&red.id));
     assert!(near(flatness.value_m.unwrap(), 0.002 * 0.0254));
     assert!(near(diameter.value_m.unwrap(), 0.0127));
     assert!(near(diameter.lower_m.unwrap(), -0.001 * 0.0254));
