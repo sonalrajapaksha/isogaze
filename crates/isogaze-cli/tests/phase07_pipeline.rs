@@ -90,22 +90,6 @@ impl Project {
         self.root.path().join(name)
     }
 
-    fn make_the_beam_ten_times_thinner(&self) {
-        let path = self.path("cantilever.step");
-        let mut step = fs::read_to_string(&path).unwrap();
-        for (thick, thin) in [
-            (",-20.", ",-2."),
-            (",20.", ",2."),
-            ("(40.,", "(4.,"),
-            (",40.)", ",4.)"),
-            (",-40.)", ",-4.)"),
-        ] {
-            assert!(step.contains(thick));
-            step = step.replace(thick, thin);
-        }
-        fs::write(path, step).unwrap();
-    }
-
     fn manifest(&self) -> PathBuf {
         self.path("project.json")
     }
@@ -438,7 +422,7 @@ fn a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it() {
         return;
     }
     let project = Project::new("cantilever", Template::LinearCantilever.document());
-    project.make_the_beam_ten_times_thinner();
+    isogaze_test_support::make_the_beam_ten_times_thinner(&project.path("cantilever.step"));
     project.edit("case.json", |case| {
         for name in ["width_m", "height_m"] {
             case["reference"][name] = json!(0.004);

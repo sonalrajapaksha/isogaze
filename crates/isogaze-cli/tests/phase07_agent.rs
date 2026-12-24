@@ -535,6 +535,7 @@ fn a_poor_generated_mesh_comes_with_a_warning_and_is_not_solved() {
     authorize_solves(&project);
     let mut client = solver_client(&project);
     let request = mesh_source(&project, "cantilever", 1.0);
+    isogaze_test_support::make_the_beam_ten_times_thinner(&project.root.join("cantilever.step"));
     let job = client.tool(
         "mesh_generate",
         json!({"path":request,"destination":"mesh.json","export":"poor"}),
@@ -543,18 +544,22 @@ fn a_poor_generated_mesh_comes_with_a_warning_and_is_not_solved() {
     assert_eq!(outcome["state"], "completed", "{outcome}");
     assert!(outcome.to_string().contains("fails its quality limits"));
     let case = project.root.join("case.json");
-    fs::write(
-        &case,
-        isogaze_pipeline::Template::LinearCantilever.document(),
-    )
-    .unwrap();
+    let mut document: Value =
+        serde_json::from_str(isogaze_pipeline::Template::LinearCantilever.document()).unwrap();
+    for name in ["width_m", "height_m"] {
+        document["reference"][name] = json!(0.004);
+    }
+    fs::write(&case, document.to_string()).unwrap();
     let job = client.tool(
         "solve_run",
         json!({"path":case,"mesh":"poor/mesh.inp","destination":"result.json"}),
     );
     let outcome = client.complete(job);
     assert_eq!(outcome["error"]["code"], "InvalidInput", "{outcome}");
-    assert!(outcome.to_string().contains("fails its quality limits"));
+    assert!(
+        outcome.to_string().contains("fails its quality limits"),
+        "{outcome}"
+    );
     assert!(!project.root.join("result.json").exists());
 }
 

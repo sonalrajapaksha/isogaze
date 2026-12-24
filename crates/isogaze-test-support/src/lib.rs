@@ -14,6 +14,21 @@ fn requires_tools(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| !value.is_empty() && value != "0")
 }
 
+pub fn make_the_beam_ten_times_thinner(path: &std::path::Path) {
+    let mut step = std::fs::read_to_string(path).unwrap();
+    for (thick, thin) in [
+        (",-20.", ",-2."),
+        (",20.", ",2."),
+        ("(40.,", "(4.,"),
+        (",40.)", ",4.)"),
+        (",-40.)", ",-4.)"),
+    ] {
+        assert!(step.contains(thick));
+        step = step.replace(thick, thin);
+    }
+    std::fs::write(path, step).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
