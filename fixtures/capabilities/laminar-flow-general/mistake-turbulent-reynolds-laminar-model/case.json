@@ -1,53 +1,42 @@
 {
   "version": 3,
-  "intent": "Measure the outlet split of a connected four-port cross.",
+  "intent": "Seeded mistake: turbulent Reynolds number Re = 50000 in laminar pipe must be refused.",
   "materials": [
     {
-      "name": "model-fluid",
-      "density_kg_m3": 1,
+      "name": "water",
+      "density_kg_m3": 998.0,
       "fluid": {
-        "kinematic_viscosity_m2_s": 1e-09
+        "kinematic_viscosity_m2_s": 1e-06
       }
     }
   ],
   "bodies": [
     {
-      "name": "domain",
+      "name": "fluid",
       "regions": [
         "fluid"
       ],
-      "material": "model-fluid"
+      "material": "water"
     }
   ],
   "steps": [
     {
-      "name": "run",
+      "name": "flow",
       "analysis": "steady_flow",
       "conditions": [
         {
-          "region": "north",
+          "region": "inlet",
           "condition": "velocity_inlet",
-          "mean_velocity_m_s": 0.005,
+          "mean_velocity_m_s": 0.5,
           "profile": "uniform"
         },
         {
-          "region": "south",
-          "condition": "velocity_inlet",
-          "mean_velocity_m_s": 0.005,
-          "profile": "uniform"
-        },
-        {
-          "region": "east",
+          "region": "outlet",
           "condition": "pressure_outlet",
-          "gauge_pressure_pa": 0
+          "gauge_pressure_pa": 0.0
         },
         {
-          "region": "west",
-          "condition": "pressure_outlet",
-          "gauge_pressure_pa": 0
-        },
-        {
-          "region": "walls",
+          "region": "wall",
           "condition": "no_slip_wall"
         }
       ]
@@ -55,32 +44,17 @@
   ],
   "outputs": [
     {
-      "name": "east",
-      "quantity": "volume_flow",
-      "region": "east",
-      "relative_accuracy": 0.005,
-      "expected": {
-        "value": 5e-07,
-        "relative_tolerance": 0.005,
-        "source": "Conservation and reflection symmetry of the four-port cross."
-      }
-    },
-    {
-      "name": "west",
-      "quantity": "volume_flow",
-      "region": "west",
-      "relative_accuracy": 0.005,
-      "expected": {
-        "value": 5e-07,
-        "relative_tolerance": 0.005,
-        "source": "Conservation and reflection symmetry of the four-port cross."
-      }
+      "name": "pressure_drop",
+      "quantity": "pressure_drop",
+      "from": "inlet",
+      "to": "outlet",
+      "relative_accuracy": 0.02
     }
   ],
   "engine": {
     "open_foam": {
-      "iterations": 1000,
-      "non_orthogonal_correctors": 1,
+      "iterations": 500,
+      "non_orthogonal_correctors": 0,
       "pressure_relaxation": 0.3,
       "velocity_relaxation": 0.7
     }

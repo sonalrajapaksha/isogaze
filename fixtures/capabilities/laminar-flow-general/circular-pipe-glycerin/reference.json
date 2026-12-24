@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/pressure_drop/value",
+    "unit": "Pa",
+    "value": 150.0,
+    "relative_tolerance": 0.02,
+    "source": "Exact Hagen-Poiseuille circular pipe",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/volume_flow/value",
+    "unit": "m\u00b3/s",
+    "value": 0.00012566371,
+    "relative_tolerance": 0.01,
+    "source": "Exact Hagen-Poiseuille circular pipe",
+    "set": "known"
+  }
+]

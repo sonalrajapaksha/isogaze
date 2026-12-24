@@ -1,42 +1,42 @@
 {
   "version": 3,
-  "intent": "Compare fully developed laminar pressure loss in a rectangular duct of aspect ratio 2.",
+  "intent": "Seeded mistake: dynamic viscosity entered as kinematic viscosity shifts pressure drop by factor rho.",
   "materials": [
     {
-      "name": "model-fluid",
-      "density_kg_m3": 800,
+      "name": "water_bad",
+      "density_kg_m3": 998.0,
       "fluid": {
-        "kinematic_viscosity_m2_s": 0.008
+        "kinematic_viscosity_m2_s": 0.001002
       }
     }
   ],
   "bodies": [
     {
-      "name": "domain",
+      "name": "fluid",
       "regions": [
         "fluid"
       ],
-      "material": "model-fluid"
+      "material": "water_bad"
     }
   ],
   "steps": [
     {
-      "name": "run",
+      "name": "flow",
       "analysis": "steady_flow",
       "conditions": [
         {
           "region": "inlet",
           "condition": "velocity_inlet",
-          "mean_velocity_m_s": 0.005,
-          "profile": "fully_developed"
+          "mean_velocity_m_s": 0.02,
+          "profile": "uniform"
         },
         {
           "region": "outlet",
           "condition": "pressure_outlet",
-          "gauge_pressure_pa": 0
+          "gauge_pressure_pa": 0.0
         },
         {
-          "region": "walls",
+          "region": "wall",
           "condition": "no_slip_wall"
         }
       ]
@@ -44,22 +44,22 @@
   ],
   "outputs": [
     {
-      "name": "pressure-loss",
+      "name": "pressure_drop",
       "quantity": "pressure_drop",
       "from": "inlet",
       "to": "outlet",
-      "relative_accuracy": 0.03,
+      "relative_accuracy": 0.02,
       "expected": {
-        "value": 0.41979751594341896,
-        "relative_tolerance": 0.03,
-        "source": "Exact no-slip rectangular Poiseuille solution from the separation-of-variables series."
+        "value": 0.668,
+        "relative_tolerance": 0.02,
+        "source": "Exact Hagen-Poiseuille"
       }
     }
   ],
   "engine": {
     "open_foam": {
-      "iterations": 1000,
-      "non_orthogonal_correctors": 1,
+      "iterations": 500,
+      "non_orthogonal_correctors": 0,
       "pressure_relaxation": 0.3,
       "velocity_relaxation": 0.7
     }
