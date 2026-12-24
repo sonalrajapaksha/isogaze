@@ -1,0 +1,56 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: steady flow without pressure_outlet must be refused.",
+  "materials": [
+    {
+      "name": "water",
+      "density_kg_m3": 998.0,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.0040080160320641e-06
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "fluid",
+      "regions": [
+        "fluid"
+      ],
+      "material": "water"
+    }
+  ],
+  "steps": [
+    {
+      "name": "flow",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inlet",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.02,
+          "profile": "uniform"
+        },
+        {
+          "region": "wall",
+          "condition": "no_slip_wall"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "volume_flow",
+      "quantity": "volume_flow",
+      "region": "inlet",
+      "relative_accuracy": 0.01
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 500,
+      "non_orthogonal_correctors": 0,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}
