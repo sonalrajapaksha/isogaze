@@ -3,7 +3,7 @@ use crate::{
     CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError, SolveLimits,
     Solver, WallTime, case,
     engineer_override::utc_time,
-    general::Analysis,
+    general::{Analysis, ConditionKind, Place, Quantity, Target},
     list,
     stage_store::{self, tree_files},
 };
@@ -126,6 +126,7 @@ struct Solved {
     solution: Solution,
     report: VerificationReport,
     used: CapabilityUse,
+    prescribed: Vec<String>,
 }
 
 pub(crate) fn case_sha256(directory: &Path) -> io::Result<String> {
@@ -284,6 +285,16 @@ impl Runner<'_> {
                     failures.push(format!("the case uses {}", solved.used.capability));
                 }
                 evidence.conditions = Some(solved.used.conditions.clone());
+                comparisons.retain(|comparison| {
+                    output_name(&comparison.reference.quantity)
+                        .is_none_or(|name| !solved.prescribed.iter().any(|fixed| fixed == name))
+                });
+                if comparisons.is_empty() {
+                    failures.push(
+                        "all reference outputs are fixed by the boundary conditions or continuity"
+                            .into(),
+                    );
+                }
                 for comparison in &mut comparisons {
                     comparison.measure = output_name(&comparison.reference.quantity)
                         .and_then(|name| solved.used.outputs.get(name).cloned());
@@ -404,6 +415,14 @@ impl Runner<'_> {
                 Some(measured) => measured,
                 None => {
                     let solved = self.solve(folder, case, mesh.as_deref())?;
+                    if output_name(&study.quantity)
+                        .is_some_and(|name| solved.prescribed.iter().any(|fixed| fixed == name))
+                    {
+                        return Err(SolveError::InvalidCase(
+                            "a study must measure a result independent of the prescribed conditions"
+                                .into(),
+                        ));
+                    }
                     if study.measure.is_none() {
                         study.measure = output_name(&study.quantity)
                             .and_then(|name| solved.used.outputs.get(name).cloned());
@@ -492,6 +511,7 @@ impl Runner<'_> {
             }
             mesh => mesh.map(Path::to_path_buf),
         };
+        let prescribed = prescribed_outputs(&document);
         let case = PreparedCase::new(document, mesh.as_deref(), self.token)?;
         let stage = case.stage()?;
         let case = case.admit()?;
@@ -517,8 +537,60 @@ impl Runner<'_> {
             solution,
             report,
             used,
+            prescribed,
         })
     }
+}
+
+pub(super) fn prescribed_outputs(document: &CaseDocument) -> Vec<String> {
+    let CaseDocument::General(case) = document else {
+        return Vec::new();
+    };
+    let mut fixed = Vec::new();
+    for step in case.steps() {
+        let mut outlets = Vec::new();
+        let mut inlets = Vec::new();
+        let mut temperatures = Vec::new();
+        let mut heat_fluxes = Vec::new();
+        for condition in &step.conditions {
+            let Target::Region(region) = &condition.target else {
+                continue;
+            };
+            match condition.kind {
+                ConditionKind::VelocityInlet { .. } => inlets.push(region),
+                ConditionKind::PressureOutlet { .. } => outlets.push(region),
+                ConditionKind::Temperature { .. } => temperatures.push(region),
+                ConditionKind::HeatFlux { .. } | ConditionKind::Adiabatic => {
+                    heat_fluxes.push(region)
+                }
+                _ => {}
+            }
+        }
+        for output in case.outputs() {
+            if output.step.as_ref().is_some_and(|name| name != &step.name) {
+                continue;
+            }
+            let imposed = match &output.quantity {
+                Quantity::Temperature {
+                    place: Place::Region { region, .. },
+                    ..
+                } => temperatures.contains(&region),
+                Quantity::HeatFlow { region, .. } => heat_fluxes.contains(&region),
+                Quantity::VolumeFlow { region } => {
+                    inlets.contains(&region)
+                        || outlets.len() == 1 && outlets.contains(&region) && !inlets.is_empty()
+                }
+                Quantity::PressureDrop { from, to } => {
+                    outlets.contains(&from) && outlets.contains(&to)
+                }
+                _ => false,
+            };
+            if imposed {
+                fixed.push(output.name.to_string());
+            }
+        }
+    }
+    fixed
 }
 
 fn require_references(references: &[Reference]) -> Result<(), SolveError> {
