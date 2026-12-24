@@ -200,18 +200,18 @@
     {
       "name": "mistake-model-of-another-length",
       "set": "known",
-      "case_sha256": "458020892d8536b659c359f14b576f95b3673d04dc80d6fefa887cc3ecb5f624",
+      "case_sha256": "51525f56c3737994fd6398f0b3c3fe03e0a21ce93f7b80c3aaaa178aa568e0d6",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T05:31:19Z",
+      "recorded_at": "2026-12-24T05:40:05Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The drawing says 0.9 m and the modelled part is 1.0 m long",
-        "flagged_by": "fea.reference-comparison",
-        "found": false,
+        "flagged_by": "refusal",
+        "found": true,
         "detail": "invalid case: reference.length_m does not describe this case: the fixed and loaded faces are 1.0000e0 m apart"
       }
     },
@@ -341,6 +341,82 @@
             "measured": 0.0007423595833333326
           }
         ]
+      }
+    },
+    {
+      "name": "stocky-aluminium-beam",
+      "set": "known",
+      "case_sha256": "789e859782c9d4cee9fb0ff574ca74c7bcf3cd3bb5f93d1dfff6def69c4e80a2",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:39:27Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra",
+          "shape": "clamped rectangular beam, force across the free end"
+        },
+        "parameters": {
+          "elements_through_thinnest_side": {
+            "value": 2.146095032381792,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_height": {
+            "value": 5.999999999999999,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "width_to_height": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "tip_displacement_m",
+              "unit": "m",
+              "value": 0.00009957048558,
+              "relative_tolerance": 0.01,
+              "source": "Three-dimensional elasticity, tools/clamped_beam_reference.py",
+              "set": "known"
+            },
+            "measured": 0.00009947523789331422
+          }
+        ],
+        "mesh_study": {
+          "quantity": "tip_displacement_m",
+          "against": "reference",
+          "reference": 0.00009957048558,
+          "expected_order": 1.4,
+          "order_tolerance": 0.4,
+          "points": [
+            {
+              "size": 0.025,
+              "measured": 0.00009911112499999993
+            },
+            {
+              "size": 0.0166667,
+              "measured": 0.0000993863628093418
+            },
+            {
+              "size": 0.01,
+              "measured": 0.00009947523789331422
+            }
+          ]
+        }
       }
     },
     {
