@@ -114,7 +114,7 @@ def artifacts(binary, cli, base):
             snap("clip")
             source_row()
             command("filter: streamlines")
-            time.sleep(12)
+            time.sleep(28)
             snap("streamlines")
             key("ctrl+s")
             until(project.exists, "Ctrl+S did not save the copied dataset")
@@ -123,15 +123,20 @@ def artifacts(binary, cli, base):
             if sorted(kinds) != ["clip", "slice", "streamlines"]:
                 raise RuntimeError(f"saved filter graph did not contain the three desktop edits: {kinds}")
             command("reopen saved project")
-            time.sleep(12)
+            time.sleep(45)
             snap("reopened")
             if app.poll() is not None:
                 raise RuntimeError("desktop exited while reopening its project")
             key("t")
             time.sleep(2)
             snap("reopened-dark")
-            with (out / "linux-posts-execute.json").open("w") as result:
+            proof = out / "linux-posts-execute.json"
+            with proof.open("w") as result:
                 run(cli, "execute", project, stdout=result, timeout=60)
+            executed = json.loads(proof.read_text())
+            cells = {item["filter"]: item["cells"] for item in executed["outputs"]["filters"]}
+            if executed["status"] != "passed" or sorted(cells) != sorted(kinds) or min(cells.values()) <= 0:
+                raise RuntimeError(f"reopened graph did not return all three filter results: {cells}")
         finally:
             if app.poll() is None:
                 app.terminate()
