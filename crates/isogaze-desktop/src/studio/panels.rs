@@ -177,14 +177,10 @@ pub fn properties(
     if faces.is_empty() {
         return None;
     }
-    heading(ui, "Name this region");
     if is_draft {
-        help(
-            ui,
-            "The regions of a draft belong to its part. The agent names them there.",
-        );
         return None;
     }
+    heading(ui, "Name this region");
     help(ui, "A load or a support refers to this name.");
     ui.add_space(Metrics::UNIT);
     let mut saved = None;

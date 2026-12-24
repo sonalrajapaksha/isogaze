@@ -2,19 +2,20 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use isogaze_pipeline::draft::{Iteration, Parameter, Part};
+use isogaze_pipeline::draft::{Iteration, Parameter, Part, create_project, record};
+use isogaze_pipeline::sketch::{Operation, Plane};
 use isogaze_pipeline::{
     ChangeId, ChangeKind, ChangeState, Docker, EdgeId, FaceId, GEOMETRY_GRANT, GeometryDocument,
     GeometryJob, GeometryLimits, GeometryView, SolveError, WallTime,
 };
 use serde_json::{Value, json};
 
-use super::agent::{AgentState, add_iteration};
-use super::direct::{DirectEdit, hole};
+use super::agent::AgentState;
+use super::direct::{self, DirectEdit, hole};
 use super::drafts::{self, Progress, Verdict, differences, outcome};
 use super::model::{CadModel, DOCUMENT_FILE, OpenError, Picked, VIEW_FILE, number};
 use super::panels::between;
-use super::service::Work;
+use super::service::Task;
 use super::sketch::{Item, SketchEditor, Tool};
 use super::viewport::{CadView, Marks, Shown, ViewAction};
 use super::{StudioState, StudioTab};
@@ -344,9 +345,15 @@ fn a_draft_is_asked_for_followed_changed_by_the_engineer_and_stopped() {
     assert!(!drafts::refresh(&project, &mut found).unwrap());
     assert_eq!(found[0].progress(), Progress::Waiting);
     let directory = found[0].directory.clone();
-    assert_eq!(add_iteration(&directory, part(12.), "start"), Ok(0));
-    assert_eq!(add_iteration(&directory, part(10.), "lighter"), Ok(1));
-    assert!(add_iteration(&directory, part(50.), "outside its range").is_err());
+    for thickness in [12., 10.] {
+        let iteration = Iteration {
+            part: part(thickness),
+            reason: "Try it".into(),
+            result: json!({}),
+            solve_ms: 0,
+        };
+        record(&directory, iteration, 9, 9).unwrap();
+    }
     drafts::refresh(&project, &mut found).unwrap();
     assert_eq!(found[0].iterations.len(), 2);
     assert_eq!(found[0].progress(), Progress::Working);
@@ -368,6 +375,10 @@ fn a_draft_result_is_met_only_with_a_margin_and_without_an_error() {
     assert_eq!(verdict(json!({"margin": 0.1})), Verdict::Met);
     assert_eq!(verdict(json!({"margin": -0.1})), Verdict::Missed);
     assert_eq!(verdict(json!({"value": 5})), Verdict::NotChecked);
+    assert_eq!(
+        verdict(json!({"margin": 0.1, "meets_requirements": false})),
+        Verdict::Unreliable
+    );
     assert_eq!(
         verdict(json!({"margin": 1, "error": "missing solid"})),
         Verdict::Failed
@@ -422,17 +433,14 @@ fn a_drawn_rectangle_is_sized_and_saved_in_the_draft_and_an_open_line_is_not() {
     let mut agent = AgentState::default();
     agent.set_project(Some(&project));
     agent.poll(&egui::Context::default());
-    let mut found = Vec::new();
-    agent.add_sketch(sketch, "Base plate").unwrap();
-    drafts::refresh(&project, &mut found).unwrap();
-    let saved = found[0].iterations.last().unwrap();
-    assert_eq!(saved.part.sketch.as_ref().unwrap().curves.len(), 4);
-    assert!(saved.reason.contains("Base plate"));
+    let candidate = agent.with_sketch(sketch).unwrap();
+    assert_eq!(candidate.part.sketch.unwrap().curves.len(), 4);
+    assert!(agent.with_feature("Move face", String::new()).is_none());
 }
 
 #[test]
 fn a_step_file_is_read_repaired_saved_and_read_again() {
-    let finish = |work: Work| {
+    let finish = |work: Task<CadModel>| {
         loop {
             if let Some(loaded) = work.finished() {
                 return loaded;
@@ -446,7 +454,7 @@ fn a_step_file_is_read_repaired_saved_and_read_again() {
         .join("../../fixtures/phase13/geometry/faults/features.step");
     std::fs::copy(fixture, &path).unwrap();
     let source = std::fs::read(&path).unwrap();
-    let mut model = match finish(Work::open(path.clone())) {
+    let mut model = match finish(Task::open(path.clone())) {
         Ok(model) => model,
         Err(error) => {
             let error = error.to_string();
@@ -473,14 +481,14 @@ fn a_step_file_is_read_repaired_saved_and_read_again() {
         model.decide_kind(kind, ChangeState::Accepted);
     }
     let before = model.volume_m3().unwrap();
-    let mut repaired = finish(Work::apply(&model)).unwrap();
+    let mut repaired = finish(Task::apply(&model)).unwrap();
     assert!(repaired.repaired.is_some());
     assert_ne!(repaired.volume_m3().unwrap(), before);
     assert!(repaired.unmatched.is_none(), "{:?}", repaired.unmatched);
     let saved = repaired.save_repaired().unwrap();
     assert_ne!(saved, path);
     assert_eq!(std::fs::read(&path).unwrap(), source);
-    let again = finish(Work::open(saved)).unwrap();
+    let again = finish(Task::open(saved)).unwrap();
     assert!((again.volume_m3().unwrap() / repaired.volume_m3().unwrap() - 1.).abs() < 1e-9);
     assert_eq!(again.region_faces("load").len(), 1);
 }
@@ -551,4 +559,76 @@ fn a_face_is_moved_and_a_hole_changed_by_a_feature_that_finds_them_by_their_meas
     );
     let error = build(&gone).unwrap_err().to_string();
     assert!(error.contains("not there any more"), "{error}");
+}
+
+#[test]
+fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
+    fn wait<T>(task: Task<T>) -> Result<T, String> {
+        loop {
+            if let Some(result) = task.finished() {
+                return result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().canonicalize().unwrap().join("project.json");
+    create_project(&project, "Plate", &json!({})).unwrap();
+    let id = drafts::create(&project, "A plate with a hole").unwrap();
+    let first = Part {
+        source: "part = Box(40, 20, thickness) - Pos(8, 0, 0) * Cylinder(4, thickness)".into(),
+        ..part(10.)
+    };
+    let add = |part: Part| wait(Task::record(&project, &id, "A plate", part, "Try it"));
+    match add(first) {
+        Err(error) if error.contains("not installed") || error.contains("Docker") => {
+            eprintln!("skipped: {error}");
+            return;
+        }
+        added => assert_eq!(added, Ok(0)),
+    }
+    let mut agent = AgentState::default();
+    agent.set_project(Some(&project));
+    agent.poll(&egui::Context::default());
+    let shown = wait(Task::open(agent.shape(0).unwrap())).unwrap();
+    let top = shown
+        .document
+        .faces
+        .iter()
+        .find(|face| face.normal[2] > 0.9)
+        .unwrap();
+    let source = DirectEdit::MoveFace { mm: 2. }.source(top).unwrap();
+    let candidate = agent.with_feature("move_face", source).unwrap();
+    let preview = wait(Task::build(candidate.part.clone())).unwrap();
+    let grown = preview.volume_m3().unwrap() / shown.volume_m3().unwrap();
+    assert!((grown - 1.2).abs() < 1e-6, "{grown}");
+    assert_eq!(add(candidate.part.clone()), Ok(1));
+    let mut found = Vec::new();
+    drafts::refresh(&project, &mut found).unwrap();
+    assert_eq!(found[0].iterations.len(), 2);
+    assert!(found[0].shape_path(1).is_some());
+
+    let on_top = agent
+        .with_region("top", direct::region(&[top], &shown.document.faces))
+        .unwrap();
+    let mut boss = SketchEditor::default();
+    boss.sketch.plane = Plane::Region("top".into());
+    boss.sketch.operation = Operation::ExtrudeMm(3.);
+    boss.tool = Tool::Rectangle;
+    boss.click([-12., -5.]);
+    boss.click([-2., 5.]);
+    let with_boss = Part {
+        sketch: Some(boss.finished().unwrap()),
+        ..on_top.part
+    };
+    let raised = wait(Task::build(with_boss)).unwrap();
+    let added = 1e9 * (raised.volume_m3().unwrap() - shown.volume_m3().unwrap());
+    assert!((added - 300.).abs() < 1e-3, "{added}");
+    let mut gone = candidate.part.clone();
+    gone.regions
+        .insert("top".into(), direct::region(&[top], &shown.document.faces));
+    gone.sketch.clone_from(&boss.finished().ok());
+    assert!(wait(Task::build(gone)).is_err());
+    found[0].request_stop().unwrap();
+    assert!(add(candidate.part).unwrap_err().contains("stopped"));
 }

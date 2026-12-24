@@ -212,6 +212,20 @@ def rebuild_as_sweep(job, boundary_regions, volume_regions, tolerance):
     return regions, {name: volume for name in volume_regions}, largest_edge
 
 
+def mesh_solids(volumes, retry):
+    gmsh.model.mesh.generate(3)
+    if not retry:
+        return
+    selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
+    if len(selected) != 1:
+        stop(INVALID_REQUEST, "the failed cell must belong to exactly one solid")
+    gmsh.model.mesh.clear(selected)
+    gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 1)
+    gmsh.option.setNumber("Mesh.Algorithm3D", 4)
+    gmsh.model.mesh.generate(3)
+    gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
+
+
 def main():
     with open("/input/job.json", encoding="utf-8") as file:
         job = json.load(file)
@@ -275,8 +289,11 @@ def main():
             field.setAsBackgroundMesh(ball)
         gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
         gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
-        gmsh.model.mesh.generate(3)
+        mesh_solids(volumes, job.get("refinement_centre_m"))
         gmsh.model.mesh.optimize("Netgen")
+        if job["element_order"] == 2:
+            moved = improve_interior(gmsh.model.mesh)
+            print(f"isogaze_relocated {moved}", flush=True)
         gmsh.model.mesh.setOrder(job["element_order"])
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)

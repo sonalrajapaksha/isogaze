@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use isogaze_pipeline::draft::{Iteration, Parameter, Part, record};
+use isogaze_pipeline::draft::{Feature, Iteration, Parameter, Part};
 use isogaze_pipeline::sketch::Sketch;
 
 use crate::design::{Control, ControlKind, ControlState, Icon, Metrics, Palette, emphasis_label};
@@ -11,7 +11,9 @@ use crate::design::{Control, ControlKind, ControlState, Icon, Metrics, Palette, 
 use super::drafts::{self, Draft, Outcome, Progress, Verdict, differences, outcome};
 use super::model::number;
 use super::panels::{button, card, fact, heading, help, status};
+use super::preview::{Candidate, Preview};
 
+const SKETCH_PLACE: &str = "sketch";
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
@@ -26,7 +28,6 @@ pub struct AgentState {
     looked: Option<Instant>,
     error: Option<String>,
     edits: BTreeMap<String, f64>,
-    reason: String,
 }
 
 pub enum AgentAction {
@@ -263,7 +264,7 @@ impl AgentState {
     pub fn regions(&self) -> Vec<String> {
         self.current()
             .and_then(|draft| draft.iterations.last())
-            .map(|last| last.part.regions.clone())
+            .map(|last| last.part.regions.keys().cloned().collect())
             .unwrap_or_default()
     }
 
@@ -271,42 +272,92 @@ impl AgentState {
         self.current()?.iterations.last()?.part.sketch.clone()
     }
 
-    pub fn add_sketch(&mut self, sketch: Sketch, reason: &str) -> Result<usize, String> {
-        let draft = self
-            .current()
-            .filter(|_| self.takes_changes())
-            .ok_or("This draft is closed.")?;
-        let part = Part {
-            sketch: Some(sketch),
-            ..draft
+    pub fn last_part(&self) -> Option<Part> {
+        let draft = self.current().filter(|_| self.takes_changes())?;
+        Some(
+            draft
                 .iterations
                 .last()
-                .map_or_else(Part::default, |last| last.part.clone())
-        };
-        let added = add_iteration(&draft.directory, part, reason)?;
-        self.looked = None;
-        self.follows = true;
-        Ok(added)
+                .map(|last| last.part.clone())
+                .or_else(|| Some(draft.record.start.as_ref()?.part.clone()))
+                .unwrap_or_default(),
+        )
     }
 
-    pub fn parameters_ui(&mut self, ui: &mut egui::Ui) {
-        let palette = Palette::for_ui(ui);
+    pub fn with_sketch(&self, sketch: Sketch) -> Option<Candidate> {
+        Some(Candidate {
+            what: "the sketch".into(),
+            part: Part {
+                sketch: Some(sketch),
+                ..self.last_part()?
+            },
+        })
+    }
+
+    pub fn with_feature(&self, what: &str, source: String) -> Option<Candidate> {
+        let draft = self.current().filter(|_| self.takes_changes())?;
+        let mut part = draft.iterations.get(self.iteration?)?.part.clone();
+        let is_named = |part: &Part, name: &str| part.features.iter().any(|it| it.name == name);
+        if part.sketch.is_some() && !is_named(&part, SKETCH_PLACE) {
+            part.features.push(Feature {
+                name: SKETCH_PLACE.into(),
+                source: String::new(),
+            });
+        }
+        let name = (1..)
+            .map(|number| format!("{what}_{number}"))
+            .find(|name| !is_named(&part, name))?;
+        part.features.push(Feature {
+            name: name.clone(),
+            source,
+        });
+        Some(Candidate { what: name, part })
+    }
+
+    pub fn with_region(&self, name: &str, faces: String) -> Option<Candidate> {
+        let draft = self.current().filter(|_| self.takes_changes())?;
+        let mut part = draft.iterations.get(self.iteration?)?.part.clone();
+        part.regions.insert(name.to_owned(), faces);
+        Some(Candidate {
+            what: format!("region {name}"),
+            part,
+        })
+    }
+
+    pub fn preview(&self, candidate: Candidate) -> Option<Preview> {
+        let draft = self.current()?;
+        Some(Preview::new(
+            candidate,
+            draft.id.clone(),
+            draft.record.request.clone(),
+        ))
+    }
+
+    pub fn show_last(&mut self) {
+        self.edits.clear();
+        self.looked = None;
+        self.follows = true;
+    }
+
+    pub fn project(&self) -> Option<&Path> {
+        self.project.as_deref()
+    }
+
+    pub fn parameters_ui(&mut self, ui: &mut egui::Ui) -> Option<Candidate> {
         heading(ui, "Parameters");
-        let Some((directory, part)) = self.current().and_then(|draft| {
-            Some((
-                draft.directory.clone(),
-                draft.iterations.last()?.part.clone(),
-            ))
-        }) else {
+        let Some(part) = self
+            .current()
+            .and_then(|draft| Some(draft.iterations.last()?.part.clone()))
+        else {
             help(
                 ui,
                 "Parameters belong to a parametric part in a draft. Ask for a part under Agent first. A STEP file has none.",
             );
-            return;
+            return None;
         };
         if part.parameters.is_empty() {
             help(ui, "This part declares no parameters.");
-            return;
+            return None;
         }
         help(
             ui,
@@ -326,10 +377,10 @@ impl AgentState {
         });
         if !open {
             help(ui, "This draft is closed. Start a new one to change it.");
-            return;
+            return None;
         }
         if self.edits.is_empty() {
-            return;
+            return None;
         }
         let mut edited = part.clone();
         for (name, value) in &self.edits {
@@ -345,56 +396,20 @@ impl AgentState {
                 .map(|it| (it.what, it.before, it.after)),
         );
         ui.add_space(Metrics::UNIT);
-        let reason = ui.add(
-            egui::TextEdit::singleline(&mut self.reason)
-                .desired_width(f32::INFINITY)
-                .hint_text("Why do you change it?"),
-        );
-        reason.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Reason for the change")
-        });
-        let mut failed = None;
+        let mut candidate = None;
         ui.horizontal(|ui| {
-            if button(
-                ui,
-                "Add to draft",
-                ControlKind::Primary,
-                !self.reason.trim().is_empty(),
-            ) {
-                match add_iteration(&directory, edited, &self.reason) {
-                    Ok(_) => {
-                        self.edits.clear();
-                        self.reason.clear();
-                        self.looked = None;
-                        self.follows = true;
-                    }
-                    Err(error) => failed = Some(error),
-                }
+            if button(ui, "Preview", ControlKind::Primary, true) {
+                candidate = Some(Candidate {
+                    what: "parameters".into(),
+                    part: edited,
+                });
             }
             if button(ui, "Undo my change", ControlKind::Secondary, true) {
                 self.edits.clear();
             }
         });
-        if let Some(error) = failed {
-            status(ui, Icon::Error, palette.fault, &error);
-            self.error = Some(error);
-        }
+        candidate
     }
-}
-
-pub fn add_iteration(directory: &Path, part: Part, reason: &str) -> Result<usize, String> {
-    record(
-        directory,
-        Iteration {
-            part,
-            reason: format!("Engineer: {}", reason.trim()),
-            result: serde_json::json!({}),
-            solve_ms: 0,
-        },
-        usize::MAX,
-        u64::MAX,
-    )
-    .map_err(|error| format!("The change was not saved: {error}"))
 }
 
 fn parameter_field(
@@ -468,6 +483,11 @@ fn iteration_card(
         let (icon, colour, text) = match outcome.verdict {
             Verdict::Met => (Icon::Check, palette.pass, "Requirement met"),
             Verdict::Missed => (Icon::Warning, palette.caution, "Requirement missed"),
+            Verdict::Unreliable => (
+                Icon::Warning,
+                palette.caution,
+                "Margin found, but the result is not reliable yet",
+            ),
             Verdict::Failed => (Icon::Error, palette.fault, "Failed"),
             Verdict::NotChecked => (Icon::Info, palette.secondary, "Not checked"),
         };
@@ -536,7 +556,7 @@ fn compared_facts(before: &Outcome, after: &Outcome) -> Vec<(String, String, Str
         .collect()
 }
 
-fn comparison_table(ui: &mut egui::Ui, rows: impl Iterator<Item = (String, String, String)>) {
+pub fn comparison_table(ui: &mut egui::Ui, rows: impl Iterator<Item = (String, String, String)>) {
     let palette = Palette::for_ui(ui);
     egui::Grid::new(ui.next_auto_id())
         .num_columns(3)

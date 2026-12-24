@@ -3,6 +3,7 @@ pub mod direct;
 pub mod drafts;
 pub mod model;
 pub mod panels;
+mod preview;
 mod raster;
 mod service;
 pub mod sketch;
@@ -17,7 +18,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
 use eframe::egui;
-use isogaze_pipeline::ChangeId;
+use isogaze_pipeline::{ChangeId, FaceId};
 
 use crate::design::{
     ControlKind, ControlState, Icon, Metrics, Palette, ViewportBackground, icon_label_button,
@@ -26,9 +27,11 @@ use crate::design::{
 use crate::native_open::{NativeOpenResult, open_dialog_async};
 
 use agent::{AgentAction, AgentState};
+use direct::DirectEdit;
 use model::{CadModel, DOCUMENT_FILE, Picked};
 use panels::{AssignmentForm, button, heading, help, status};
-use service::{Work, is_step};
+use preview::{Candidate, Preview, PreviewEnd};
+use service::{Task, is_step};
 use sketch::SketchEditor;
 use tree::TreeState;
 use viewport::{CadView, Marks, Shown, ViewAction};
@@ -64,7 +67,7 @@ pub enum StudioAction {
 #[derive(Default)]
 struct Shapes {
     ready: HashMap<PathBuf, Result<CadModel, String>>,
-    loading: HashMap<PathBuf, Work>,
+    loading: HashMap<PathBuf, Task<CadModel>>,
 }
 
 #[derive(Default)]
@@ -77,7 +80,7 @@ pub struct StudioState {
     shown_region: Option<String>,
     region_name: String,
     notice: Option<Result<String, String>>,
-    opening: Option<Work>,
+    opening: Option<Task<CadModel>>,
     as_read: Option<CadModel>,
     assignment: AssignmentForm,
     dialog: Option<Receiver<NativeOpenResult>>,
@@ -87,7 +90,9 @@ pub struct StudioState {
     tree: TreeState,
     pub agent: AgentState,
     pub sketch: SketchEditor,
-    sketch_reason: String,
+    preview: Option<Preview>,
+    previewed: Option<String>,
+    edit: DirectForm,
 }
 
 pub fn is_shape_file(path: &Path) -> bool {
@@ -97,7 +102,7 @@ pub fn is_shape_file(path: &Path) -> bool {
 impl StudioState {
     pub fn open(&mut self, path: PathBuf) {
         self.notice = None;
-        self.opening = Some(Work::open(path));
+        self.opening = Some(Task::open(path));
     }
 
     pub fn show_model(&mut self, model: CadModel) {
@@ -116,15 +121,27 @@ impl StudioState {
         self.shown_region = None;
     }
 
+    fn end_preview(&mut self, end: PreviewEnd) {
+        self.preview = None;
+        if let PreviewEnd::Added(at) = end {
+            self.notice = Some(Ok(format!("Your change is iteration {at} of the draft.")));
+            self.agent.show_last();
+            self.shows_draft = true;
+            self.forget_selection();
+        }
+    }
+
     pub fn is_busy(&self) -> bool {
-        self.opening.is_some() || !self.shapes.loading.is_empty()
+        self.opening.is_some()
+            || !self.shapes.loading.is_empty()
+            || self.preview.as_ref().is_some_and(Preview::is_busy)
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
         if self.is_busy() {
             ctx.request_repaint_after(LOADING);
         }
-        if let Some(loaded) = self.opening.as_ref().and_then(Work::finished) {
+        if let Some(loaded) = self.opening.as_ref().and_then(Task::finished) {
             self.opening = None;
             match loaded {
                 Ok(model) if model.repaired.is_some() => {
@@ -136,7 +153,7 @@ impl StudioState {
                     self.tab = StudioTab::Changes;
                 }
                 Ok(model) => self.show_model(model),
-                Err(error) => self.notice = Some(Err(error.to_string())),
+                Err(error) => self.notice = Some(Err(error)),
             }
         }
         if let Some(dialog) = &self.dialog {
@@ -155,13 +172,14 @@ impl StudioState {
                 }
             }
         }
+        if let Some(end) = self.preview.as_mut().and_then(Preview::poll) {
+            self.end_preview(end);
+        }
         let shapes = &mut self.shapes;
         shapes.loading.retain(|path, work| match work.finished() {
             None => true,
             Some(loaded) => {
-                shapes
-                    .ready
-                    .insert(path.clone(), loaded.map_err(|error| error.to_string()));
+                shapes.ready.insert(path.clone(), loaded);
                 false
             }
         });
@@ -193,7 +211,7 @@ impl StudioState {
         .flatten()
         {
             if !self.shapes.ready.contains_key(&path) && !self.shapes.loading.contains_key(&path) {
-                self.shapes.loading.insert(path.clone(), Work::open(path));
+                self.shapes.loading.insert(path.clone(), Task::open(path));
             }
         }
         let frame = egui::Frame::new()
@@ -262,7 +280,7 @@ impl StudioState {
                     self.repaired_ui(ui);
                     if let Some(work) = &self.opening {
                         ui.spinner();
-                        ui.label(format!("{} {}", work.what, work.path.display()));
+                        ui.label(&work.what);
                         if button(ui, "Cancel", ControlKind::Secondary, true) {
                             work.cancel();
                         }
@@ -347,10 +365,22 @@ impl StudioState {
     ) -> Option<StudioAction> {
         segmented_control(ui, palette, &mut self.tab, &StudioTab::ALL);
         let mut action = None;
+        let mut candidate = None;
         egui::ScrollArea::vertical()
             .id_salt(("studio-side", self.tab as u8))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if let (Some(preview), Some(project)) = (&mut self.preview, self.agent.project()) {
+                    let before = self
+                        .agent
+                        .iteration
+                        .and_then(|at| self.agent.shape(at))
+                        .and_then(|path| self.shapes.ready.get(&path)?.as_ref().ok());
+                    if let Some(end) = preview.ui(ui, project, before) {
+                        self.end_preview(end);
+                    }
+                    return;
+                }
                 let model = match drafted {
                     Some(path) => self
                         .shapes
@@ -370,18 +400,11 @@ impl StudioState {
                         }
                         None => {}
                     },
-                    (StudioTab::Parameters, _) => self.agent.parameters_ui(ui),
+                    (StudioTab::Parameters, _) => candidate = self.agent.parameters_ui(ui),
                     (StudioTab::Sketch, _) => {
                         let regions = self.agent.regions();
                         self.sketch.controls(ui, &regions);
-                        if let Some(saved) = save_sketch(
-                            ui,
-                            &mut self.agent,
-                            &mut self.sketch,
-                            &mut self.sketch_reason,
-                        ) {
-                            self.notice = Some(saved);
-                        }
+                        candidate = preview_sketch(ui, &self.agent, &mut self.sketch);
                     }
                     (StudioTab::Properties, Some(model)) => {
                         let assigned = panels::unmatched_regions(
@@ -402,6 +425,9 @@ impl StudioState {
                         if saved.is_some() {
                             self.notice = saved;
                         }
+                        if drafted.is_some() {
+                            candidate = self.edit.ui(ui, &self.agent, model, &self.picked);
+                        }
                     }
                     (StudioTab::Changes, Some(model)) => {
                         if panels::changes(
@@ -411,12 +437,16 @@ impl StudioState {
                             &mut self.picked,
                             self.opening.is_some(),
                         ) {
-                            self.opening = Some(Work::apply(model));
+                            self.opening = Some(Task::apply(model));
                         }
                     }
                     (_, None) => help(ui, "Open a shape first."),
                 }
             });
+        if let Some(candidate) = candidate {
+            self.preview = self.agent.preview(candidate);
+            self.notice = None;
+        }
         action
     }
 
@@ -426,6 +456,35 @@ impl StudioState {
         background: ViewportBackground,
         drafted: Option<&Path>,
     ) {
+        if let Some(preview) = &self.preview {
+            let before = self
+                .agent
+                .iteration
+                .and_then(|at| Some((at, self.agent.shape(at)?)))
+                .and_then(|(at, path)| Some((at, self.shapes.ready.get(&path)?.as_ref().ok()?)));
+            match &preview.shape {
+                None => centred(ui, "Building the shape"),
+                Some(Err(_)) => centred(
+                    ui,
+                    "This change gives no shape. See the reason on the right.",
+                ),
+                Some(Ok(after)) => {
+                    if self.previewed.as_ref() != Some(&after.key) {
+                        self.previewed = Some(after.key.clone());
+                        self.view.camera.fit(after);
+                    }
+                    side_by_side(
+                        ui,
+                        [&mut self.other_view, &mut self.view],
+                        before.map(|(at, model)| (model, format!("Before: iteration {at}"))),
+                        (after, "After: preview, not added yet"),
+                        Marks::default(),
+                        background,
+                    );
+                }
+            }
+            return;
+        }
         if self.tab == StudioTab::Sketch {
             self.sketch.canvas(ui);
             return;
@@ -455,49 +514,16 @@ impl StudioState {
                 Some(Ok(model)) => model,
             };
             let marks = marks(model, &self.picked, &self.shown_region, &self.shown_change);
-            let mut chosen = None;
-            match before {
-                Some((other, Ok(before))) => {
-                    self.other_view.camera = self.view.camera;
-                    ui.columns(2, |columns| {
-                        self.other_view.ui(
-                            &mut columns[0],
-                            "cad-before",
-                            &Shown {
-                                model: before,
-                                marks: Marks::default(),
-                                notice: Some(&format!("Before: iteration {other}")),
-                                background,
-                            },
-                        );
-                        if self.other_view.camera != self.view.camera {
-                            self.view.camera = self.other_view.camera;
-                        }
-                        chosen = self.view.ui(
-                            &mut columns[1],
-                            "cad-after",
-                            &Shown {
-                                model,
-                                marks,
-                                notice: Some(&format!("After: iteration {at}")),
-                                background,
-                            },
-                        );
-                    });
-                }
-                _ => {
-                    chosen = self.view.ui(
-                        ui,
-                        "cad-draft",
-                        &Shown {
-                            model,
-                            marks,
-                            notice: Some(&format!("Draft, iteration {at}")),
-                            background,
-                        },
-                    );
-                }
-            }
+            let before = before.and_then(|(at, before)| Some((at, before.as_ref().ok()?)));
+            let title = if before.is_some() { "After" } else { "Draft" };
+            let chosen = side_by_side(
+                ui,
+                [&mut self.other_view, &mut self.view],
+                before.map(|(at, model)| (model, format!("Before: iteration {at}"))),
+                (model, &format!("{title}: iteration {at}")),
+                marks,
+                background,
+            );
             if let Some(chosen) = chosen {
                 self.choose(chosen, Some(path));
             }
@@ -550,49 +576,198 @@ impl StudioState {
     }
 }
 
-fn save_sketch(
+fn side_by_side(
     ui: &mut egui::Ui,
-    agent: &mut AgentState,
+    [other, main]: [&mut CadView; 2],
+    before: Option<(&CadModel, String)>,
+    (after, title): (&CadModel, &str),
+    marks: Marks,
+    background: ViewportBackground,
+) -> Option<ViewAction> {
+    let after = Shown {
+        model: after,
+        marks,
+        notice: Some(title),
+        background,
+    };
+    let Some((model, title)) = before else {
+        return main.ui(ui, "cad-after", &after);
+    };
+    other.camera = main.camera;
+    ui.columns(2, |columns| {
+        let before = Shown {
+            model,
+            marks: Marks::default(),
+            notice: Some(&title),
+            background,
+        };
+        other.ui(&mut columns[0], "cad-before", &before);
+        if other.camera != main.camera {
+            main.camera = other.camera;
+        }
+        main.ui(&mut columns[1], "cad-after", &after)
+    })
+}
+
+fn preview_sketch(
+    ui: &mut egui::Ui,
+    agent: &AgentState,
     editor: &mut SketchEditor,
-    reason: &mut String,
-) -> Option<Result<String, String>> {
+) -> Option<Candidate> {
     heading(ui, "Draft");
     if !agent.takes_changes() {
         help(
             ui,
-            "A sketch is saved in a draft. Start one under Agent, then come back here.",
+            "A sketch is added to a draft. Start one under Agent, then come back here.",
         );
         return None;
     }
-    if let Some(sketch) = agent.sketch()
-        && button(ui, "Load the sketch of the draft", ControlKind::Quiet, true)
-    {
-        *editor = SketchEditor::new(sketch);
+    if let Some(sketch) = agent.sketch() {
+        help(ui, "The part has one sketch. Yours takes its place.");
+        if button(ui, "Load the sketch of the draft", ControlKind::Quiet, true) {
+            *editor = SketchEditor::new(sketch);
+        }
     }
-    let field = ui.add(
-        egui::TextEdit::singleline(reason)
-            .desired_width(f32::INFINITY)
-            .hint_text("What is this sketch for?"),
-    );
-    field.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Reason for the sketch")
-    });
     let finished = editor.finished();
-    if !button(
-        ui,
-        "Add to draft",
-        ControlKind::Primary,
-        finished.is_ok() && !reason.trim().is_empty(),
-    ) {
+    if !button(ui, "Preview", ControlKind::Primary, finished.is_ok()) {
         return None;
     }
-    let saved = finished
-        .and_then(|sketch| agent.add_sketch(sketch, reason))
-        .map(|at| format!("The sketch is iteration {at} of the draft. It is not built yet."));
-    if saved.is_ok() {
-        reason.clear();
+    agent.with_sketch(finished.ok()?)
+}
+
+#[derive(Default)]
+struct DirectForm {
+    face: Option<FaceId>,
+    mm: f64,
+    diameter_mm: f64,
+    region: String,
+}
+
+impl DirectForm {
+    fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        agent: &AgentState,
+        model: &CadModel,
+        picked: &[Picked],
+    ) -> Option<Candidate> {
+        self.region_ui(ui, agent, model, picked)
+            .or(self.face_ui(ui, agent, model, picked))
     }
-    Some(saved)
+
+    fn region_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        agent: &AgentState,
+        model: &CadModel,
+        picked: &[Picked],
+    ) -> Option<Candidate> {
+        let faces: Vec<_> = picked
+            .iter()
+            .filter_map(|item| match item {
+                Picked::Face(id) => model.face(id),
+                _ => None,
+            })
+            .collect();
+        if faces.is_empty() || !agent.takes_changes() {
+            return None;
+        }
+        heading(ui, "Name a region of the draft");
+        help(ui, "A sketch can lie on a region that is one flat face.");
+        let mut wanted = false;
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.region)
+                    .desired_width(150.)
+                    .hint_text("Letters, digits and _"),
+            );
+            field.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Name of the draft region")
+            });
+            wanted = button(
+                ui,
+                "Preview region",
+                ControlKind::Secondary,
+                !self.region.trim().is_empty(),
+            );
+        });
+        wanted
+            .then(|| {
+                agent.with_region(
+                    self.region.trim(),
+                    direct::region(&faces, &model.document.faces),
+                )
+            })
+            .flatten()
+    }
+
+    fn face_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        agent: &AgentState,
+        model: &CadModel,
+        picked: &[Picked],
+    ) -> Option<Candidate> {
+        let [Picked::Face(id)] = picked else {
+            return None;
+        };
+        let face = model.face(id)?;
+        if self.face.as_ref() != Some(id) {
+            *self = Self {
+                face: Some(id.clone()),
+                region: std::mem::take(&mut self.region),
+                mm: 1.,
+                diameter_mm: direct::hole(face).map_or(0., |hole| 2. * hole.radius_mm),
+            };
+        }
+        let (value, label, name) = if direct::is_flat(face) {
+            (&mut self.mm, "Move outwards by", "Move face")
+        } else {
+            direct::hole(face).ok()?;
+            (&mut self.diameter_mm, "New diameter", "Change hole")
+        };
+        heading(ui, name);
+        if !agent.takes_changes() {
+            help(ui, "This draft is closed. Start a new one to change it.");
+            return None;
+        }
+        let mut wanted = false;
+        ui.horizontal(|ui| {
+            ui.label(label);
+            let field = ui.add(
+                egui::DragValue::new(value)
+                    .speed(0.1)
+                    .max_decimals(4)
+                    .suffix(" mm"),
+            );
+            field.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::SpinButton,
+                    true,
+                    format!("{label}, in millimetres"),
+                )
+            });
+            wanted = button(ui, "Preview", ControlKind::Primary, true);
+        });
+        let edit = if name == "Move face" {
+            help(ui, "A negative distance moves the face inwards.");
+            DirectEdit::MoveFace { mm: self.mm }
+        } else {
+            DirectEdit::ResizeHole {
+                diameter_mm: self.diameter_mm,
+            }
+        };
+        match edit.source(face) {
+            Ok(source) if wanted => {
+                agent.with_feature(&name.to_lowercase().replace(' ', "_"), source)
+            }
+            Ok(_) => None,
+            Err(why) => {
+                help(ui, &why);
+                None
+            }
+        }
+    }
 }
 
 fn centred(ui: &mut egui::Ui, text: &str) {

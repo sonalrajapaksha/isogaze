@@ -2,8 +2,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use isogaze_pipeline::draft::{Iteration, Part};
-use serde::{Deserialize, Serialize};
+use isogaze_pipeline::draft::{DraftRecord, DraftState, Iteration, Part};
 use serde_json::Value;
 
 use super::model::{DOCUMENT_FILE, number};
@@ -13,22 +12,6 @@ const STOP_FILE: &str = "stop";
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const MOST_REQUEST_BYTES: usize = 4_000;
 const MOST_ITERATIONS: usize = 1_000;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DraftState {
-    Running,
-    Stopped,
-    Finished,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DraftRecord {
-    pub request: String,
-    pub state: DraftState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub proposal_id: Option<String>,
-}
 
 #[derive(Debug)]
 pub struct Draft {
@@ -108,6 +91,7 @@ pub fn create(project: &Path, request: &str) -> Result<String, String> {
             request: request.to_owned(),
             state: DraftState::Running,
             proposal_id: None,
+            start: None,
         };
         let part = directory.join(".draft.json.part");
         let mut file = File::create_new(&part).map_err(failed)?;
@@ -237,16 +221,30 @@ pub fn differences(before: &Part, after: &Part) -> Vec<Difference> {
         };
         add(name.clone(), shown(before), shown(after));
     }
-    let names = before.features.keys().chain(after.features.keys());
-    for name in names.collect::<std::collections::BTreeSet<_>>() {
-        let shown = |part: &Part| part.features.get(name).cloned().unwrap_or_else(none);
-        add(format!("Feature {name}"), shown(before), shown(after));
+    let features = |part: &Part| -> Vec<(String, String)> {
+        part.features
+            .iter()
+            .map(|it| (it.name.clone(), it.source.trim().to_owned()))
+            .collect()
+    };
+    let regions =
+        |part: &Part| -> Vec<(String, String)> { part.regions.clone().into_iter().collect() };
+    for (kind, before, after) in [
+        ("Feature", features(before), features(after)),
+        ("Region", regions(before), regions(after)),
+    ] {
+        let mut names: Vec<_> = before.iter().chain(&after).map(|(name, _)| name).collect();
+        names.sort_unstable();
+        names.dedup();
+        for name in names {
+            let shown = |list: &[(String, String)]| {
+                list.iter()
+                    .find(|(own, _)| own == name)
+                    .map_or_else(none, |(_, source)| source.clone())
+            };
+            add(format!("{kind} {name}"), shown(&before), shown(&after));
+        }
     }
-    add(
-        "Regions".into(),
-        before.regions.join(", "),
-        after.regions.join(", "),
-    );
     if before.source != after.source {
         let lines = |part: &Part| format!("{} lines", part.source.lines().count());
         found.push(Difference {
@@ -279,6 +277,7 @@ fn none() -> String {
 pub enum Verdict {
     Met,
     Missed,
+    Unreliable,
     Failed,
     NotChecked,
 }
@@ -312,9 +311,14 @@ pub fn outcome(result: &Value) -> Outcome {
     if let Some(mass) = result.get("mass").and_then(Value::as_f64) {
         facts.push(("Mass", format!("{} kg", number(mass))));
     }
+    if let Some(why) = result.pointer("/worst/why").and_then(Value::as_str) {
+        facts.push(("Why there", why.to_owned()));
+    }
+    let is_unreliable = result.get("meets_requirements") == Some(&Value::Bool(false));
     Outcome {
         verdict: match (&error, margin) {
             (Some(_), _) => Verdict::Failed,
+            (None, Some(margin)) if margin >= 0. && is_unreliable => Verdict::Unreliable,
             (None, Some(margin)) if margin >= 0. => Verdict::Met,
             (None, Some(_)) => Verdict::Missed,
             (None, None) => Verdict::NotChecked,

@@ -27,7 +27,7 @@ def ig_profile(points, curves):
 
 
 def ig_sketch(part, plane, points, curves, operation):
-    profile = plane * ig_profile(points, curves)
+    profile = plane * ig_profile([tuple(point) for point in points], curves)
     kind, size = next(iter(operation.items()))
     if kind == "cut_mm":
         if part is None:
