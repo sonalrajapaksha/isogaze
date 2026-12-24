@@ -1533,6 +1533,7 @@ dependencies = [
  "isogaze-test-support",
  "isogaze-verify",
  "objc2 0.6.5",
+ "pollster",
  "serde",
  "serde_json",
  "tempfile",

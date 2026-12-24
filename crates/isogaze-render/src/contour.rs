@@ -1,5 +1,6 @@
 use super::{
-    CONTOUR_OUTLINE, RenderSegment, RenderSnapshot, SLICE_OUTLINE, is_solid, shaded_triangle,
+    CONTOUR_OUTLINE, RenderSegment, RenderSnapshot, SLICE_OUTLINE, curved, is_solid,
+    shaded_triangle,
 };
 use isogaze_core::{
     CellBlock, Dataset,
@@ -15,17 +16,24 @@ pub(super) const MODEL_OUTLINE: [u8; 3] = [128, 132, 138];
 #[derive(Default)]
 pub struct OutlineCache {
     mesh: Option<(Arc<[[f64; 3]]>, CellBlock)>,
-    edges: Vec<[u64; 2]>,
+    edges: Vec<[[f64; 3]; 2]>,
 }
 
 impl OutlineCache {
-    pub(super) fn of(&mut self, dataset: &Dataset) -> &[[u64; 2]] {
+    pub(super) fn of(&mut self, dataset: &Dataset) -> &[[[f64; 3]; 2]] {
         let is_known = self
             .mesh
             .as_ref()
             .is_some_and(|(points, cells)| *points == dataset.points && *cells == dataset.cells);
         if !is_known {
-            self.edges = model_outline(dataset, CREASE_DEGREES);
+            self.edges = if curved::has_curves(&dataset.cells) {
+                curved::outline(dataset, CREASE_DEGREES)
+            } else {
+                model_outline(dataset, CREASE_DEGREES)
+                    .into_iter()
+                    .map(|edge| edge.map(|point| dataset.points[point as usize]))
+                    .collect()
+            };
             self.mesh = Some((Arc::clone(&dataset.points), dataset.cells.clone()));
         }
         &self.edges
@@ -91,7 +99,7 @@ impl RenderSnapshot {
             return;
         }
         for edge in outlines.of(&self.dataset) {
-            let [a, b] = edge.map(|point| self.relative(self.dataset.points[point as usize]));
+            let [a, b] = edge.map(|point| self.relative(point));
             self.overlay_edges.push(RenderSegment {
                 a,
                 b,
