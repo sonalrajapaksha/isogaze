@@ -48,6 +48,7 @@ mod proposal;
 mod quality;
 mod result_fields;
 mod section;
+pub mod sketch;
 mod solid;
 mod solid_analysis;
 mod solid_cylinder;
