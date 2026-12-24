@@ -113,7 +113,7 @@ impl SourceAdmission {
             .fold(0, u64::saturating_add);
         let mut kept = 0;
         for lease in &mut self._leases {
-            lease.shrink_memory(left);
+            lease.shrink(left);
             let memory = lease.amount().memory;
             left -= memory;
             kept += memory;

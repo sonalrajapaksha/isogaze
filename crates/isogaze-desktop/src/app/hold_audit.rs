@@ -1,4 +1,5 @@
 use super::{DesktopApp, picture_work::PictureState};
+use eframe::egui;
 use std::time::{Duration, Instant};
 
 const REPORTED_HOLD: Duration = Duration::from_millis(50);
