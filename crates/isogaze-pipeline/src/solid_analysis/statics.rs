@@ -97,11 +97,7 @@ impl Connector for Statics {
             other => unreachable!("a parsed static case has no output {other:?}"),
         })?;
         let evidence = StaticEvidence {
-            force_scale_n: applied
-                .values()
-                .map(|&force| norm(force))
-                .sum::<f64>()
-                .max(held.keys().map(|&node| norm(reaction(node))).sum()),
+            force_scale_n: model.largest_region_force(step, reaction),
             applied_force_n: applied
                 .values()
                 .fold([0.; 3], |sum, &force| add(sum, force)),

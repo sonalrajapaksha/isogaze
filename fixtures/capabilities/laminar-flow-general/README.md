@@ -29,3 +29,11 @@ Refine mesh across three structured levels ($h_0, h_0/2, h_0/4$).
 | `taylor-couette-rotating-cylinders-glycerin` | Rotating concentric cylinders | Glycerin-water | SI (m, Pa, s) | Inner cylinder torque, mid-gap speed |
 | `rectangular-duct-air-aspect2` | 2:1 rectangular duct | Air | SI (m, Pa, s) | Volume flow rate, $f\text{Re}$ |
 | `two-branch-parallel-pipes-manifold` | 2-branch parallel pipe manifold | Light oil | US customary -> SI | Branch flow rates, pressure drop |
+
+## Declared kind
+
+- **Equations:** `steady-incompressible-laminar-navier-stokes`
+- **Step type:** `steady-laminar-flow`
+- **Element family:** `fv-hexahedra-2nd-order`
+- **Mesh study case:** `concentric-annulus-water` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-turbulent-reynolds-laminar-model`, `mistake-viscosity-dynamic-vs-kinematic`, `mistake-mass-imbalance-outlet`

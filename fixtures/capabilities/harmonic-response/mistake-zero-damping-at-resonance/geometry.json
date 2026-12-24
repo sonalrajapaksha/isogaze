@@ -1,0 +1,10 @@
+{
+  "capability": "harmonic-response",
+  "kind": {
+    "equations": "linear-steady-state-harmonic-dynamics",
+    "step_type": "steady-state-dynamics",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-zero-damping-at-resonance",
+  "description": "Undamped harmonic solve requested directly at natural frequency omega = omega_n (singular)."
+}

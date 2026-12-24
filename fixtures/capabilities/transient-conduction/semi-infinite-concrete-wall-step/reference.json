@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "temperature_at_50mm_1800s",
+    "quantity": "outputs/temperature_at_50mm_1800s/value",
     "unit": "K",
     "value": 321.635221,
     "relative_tolerance": 0.01,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "surface_heat_flux_at_1800s",
+    "quantity": "outputs/surface_heat_flux_at_1800s/value",
     "unit": "W/m^2",
     "value": 2238.505073,
     "relative_tolerance": 0.015,

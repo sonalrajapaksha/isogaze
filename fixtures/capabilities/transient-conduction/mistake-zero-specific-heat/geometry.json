@@ -1,0 +1,10 @@
+{
+  "capability": "transient-conduction",
+  "kind": {
+    "equations": "linear-transient-heat-conduction",
+    "step_type": "heat-transfer-transient",
+    "element_family": "DC3D20"
+  },
+  "seeded_mistake": "mistake-zero-specific-heat",
+  "description": "Specific heat cp set to 0 J/(kg*K) in transient heat conduction case."
+}

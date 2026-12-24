@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/critical_buckling_load_mode_1/value",
+  "against": "reference",
+  "expected_order": 2.0,
+  "order_tolerance": 0.5,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 0.075
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 0.0375
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.01875
+    }
+  ]
+}

@@ -29,3 +29,11 @@ Refine mesh ($h_0, h_0/2, h_0/4$) and for modal-superposition harmonic analysis 
 | `simply-supported-steel-beam-midspan-harmonic` | Simply supported beam | Steel ($\zeta=0.02$) | mm-MPa-N-Hz | Midspan amplitude at $0.8 f_1$ & $f_1$ |
 | `cantilever-titanium-beam-base-excitation` | Cantilever beam | Ti-6Al-4V ($\zeta=0.03$) | SI (m, Pa, Hz) | Resonant relative tip amplitude |
 | `two-dof-coupled-oscillator-antiresonance` | 2-DOF vibration absorber | Tuned mass damper | SI (m, N, Hz) | Main mass & absorber amplitudes |
+
+## Declared kind
+
+- **Equations:** `linear-steady-state-harmonic-dynamics`
+- **Step type:** `steady-state-dynamics`
+- **Element family:** `C3D20`
+- **Mesh study case:** `axial-bar-harmonic-tip-force-aluminum` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-zero-damping-at-resonance`, `mistake-insufficient-retained-modes`, `mistake-rad-s-vs-hz-frequency-error`

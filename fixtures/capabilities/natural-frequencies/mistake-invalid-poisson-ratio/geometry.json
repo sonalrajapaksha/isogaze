@@ -1,0 +1,10 @@
+{
+  "capability": "natural-frequencies",
+  "kind": {
+    "equations": "linear-elastodynamics-modal",
+    "step_type": "frequency",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-invalid-poisson-ratio",
+  "description": "Isotropic material supplied with Poisson ratio nu = 0.55 (>= 0.5)."
+}

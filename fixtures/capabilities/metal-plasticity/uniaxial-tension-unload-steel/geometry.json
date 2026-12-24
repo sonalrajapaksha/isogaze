@@ -29,5 +29,10 @@
       16
     ],
     "expected_order": 2
+  },
+  "kind": {
+    "equations": "small-strain-j2-elastoplasticity",
+    "step_type": "static-plasticity",
+    "element_family": "C3D20R"
   }
 }

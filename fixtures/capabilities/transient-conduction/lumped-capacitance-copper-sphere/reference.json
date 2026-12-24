@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "sphere_temperature_at_300s",
+    "quantity": "outputs/sphere_temperature_at_300s/value",
     "unit": "K",
     "value": 418.690319,
     "relative_tolerance": 0.005,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "sphere_temperature_at_900s",
+    "quantity": "outputs/sphere_temperature_at_900s/value",
     "unit": "K",
     "value": 341.800925,
     "relative_tolerance": 0.005,

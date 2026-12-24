@@ -29,3 +29,11 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-step conve
 | `two-bar-von-mises-truss` | Shallow 2-bar truss | Titanium | mm-MPa-N | Vertical deflection at $0.5 P_{\text{snap}}$ |
 | `axially-restrained-cable-uniform-load` | Taut slender rod/cable | Steel | SI (m, Pa, N/m) | Midspan sag and axial tension |
 | `cantilever-inclined-tip-force` | Slender strip | Copper | US customary -> SI | Tip $u_x$, $u_y$ ($45^\circ$ load, $\alpha=2$) |
+
+## Declared kind
+
+- **Equations:** `nonlinear-static-elasticity-nlgeom`
+- **Step type:** `static-nlgeom`
+- **Element family:** `C3D20R`
+- **Mesh study case:** `cantilever-elastica-tip-force` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-nlgeom-disabled`, `mistake-excessive-single-step`, `mistake-follower-load-mismatch`

@@ -1,0 +1,4 @@
+{
+  "mistake": "Corrupted outlet boundary flux violates global mass conservation.",
+  "flagged_by": "cfd.mass-balance"
+}

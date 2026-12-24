@@ -1,0 +1,4 @@
+{
+  "mistake": "Dynamic viscosity mu entered where kinematic viscosity nu = mu/rho is required (off by factor rho).",
+  "flagged_by": "cfd.reference-comparison"
+}

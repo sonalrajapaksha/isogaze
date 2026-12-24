@@ -1,0 +1,4 @@
+{
+  "mistake": "All displacement constraints removed on a clamped cantilever, producing six near-zero rigid-body modes.",
+  "flagged_by": "fea.boundary-consistency"
+}

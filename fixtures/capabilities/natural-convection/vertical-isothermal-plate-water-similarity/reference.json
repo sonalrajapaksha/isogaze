@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "average_nusselt_number",
+    "quantity": "outputs/average_nusselt_number/value",
     "unit": "1",
     "value": 19.315676,
     "relative_tolerance": 0.03,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "wall_temperature_gradient_nondim",
+    "quantity": "outputs/wall_temperature_gradient_nondim/value",
     "unit": "1",
     "value": 1.053806,
     "relative_tolerance": 0.02,

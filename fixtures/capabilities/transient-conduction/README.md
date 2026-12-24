@@ -30,3 +30,11 @@ Refine spatial element size $h$ and time step $\Delta t$ across three levels ($h
 | `semi-infinite-concrete-wall-step` | Thick wall | Concrete | SI (m, W, K, s) | $T(0.05\text{ m}, 1800\text{ s})$, surface flux |
 | `slab-convective-cooling-aluminum` | Planar slab | Al 6061 | mm, W, K, s | Centerline & surface $T(20\text{ s})$ |
 | `solid-cylinder-step-surface-titanium` | Circular rod | Ti-6Al-4V | US customary -> SI | Centerline $T(60\text{ s})$ |
+
+## Declared kind
+
+- **Equations:** `linear-transient-heat-conduction`
+- **Step type:** `heat-transfer-transient`
+- **Element family:** `DC3D20`
+- **Mesh study case:** `slab-step-surface-temperature-steel` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-zero-specific-heat`, `mistake-diffusivity-unit-mismatch`, `mistake-coarse-time-step-oscillation`

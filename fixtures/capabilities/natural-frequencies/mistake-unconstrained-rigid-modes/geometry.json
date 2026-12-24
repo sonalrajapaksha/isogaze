@@ -1,0 +1,10 @@
+{
+  "capability": "natural-frequencies",
+  "kind": {
+    "equations": "linear-elastodynamics-modal",
+    "step_type": "frequency",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-unconstrained-rigid-modes",
+  "description": "All displacement constraints removed on a clamped cantilever, producing six near-zero rigid-body modes."
+}
