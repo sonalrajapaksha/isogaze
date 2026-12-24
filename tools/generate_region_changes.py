@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 
 import argparse
-import os
 from pathlib import Path
 import random
 import shutil
 import subprocess
 import tempfile
 
-from generate_phase13_geometry import IMAGE, packages
+from generate_phase13_geometry import IMAGE, container_user, packages
 
 PARTS = Path(__file__).resolve().parent / "phase13_region_parts.py"
 FEWEST_FACES = 40
@@ -40,7 +39,7 @@ def main():
             [
                 "docker", "run", "--rm", "--pull=never", "--network=none", "--read-only",
                 "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=2g",
-                "--cpus=2", "--user", f"{os.getuid()}:{os.getgid()}",
+                "--cpus=2", "--user", container_user(),
                 "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=16m", "--env=HOME=/tmp",
                 "--volume", f"{packages()}:/engine:ro",
                 "--volume", f"{PARTS}:/parts.py:ro",

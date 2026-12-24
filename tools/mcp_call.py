@@ -16,7 +16,7 @@ class Session:
             [isogaze, "agent", "serve", "--project", project],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            text=True,
+            encoding="utf-8",
         )
         self.number = 0
         self.ask(
@@ -65,7 +65,10 @@ def main():
     parser.add_argument("project", type=Path)
     parser.add_argument("tool")
     parser.add_argument("arguments", help="JSON text, or - to read it from standard input")
-    parser.add_argument("--isogaze", default="target/debug/isogaze")
+    parser.add_argument(
+        "--isogaze",
+        default="target/debug/isogaze.exe" if sys.platform == "win32" else "target/debug/isogaze",
+    )
     parser.add_argument("--picture", type=Path, help="where to keep the picture of the answer")
     parser.add_argument("--record", type=Path, help="a file that gets one line for each call")
     args = parser.parse_args()
@@ -81,7 +84,7 @@ def main():
             args.picture.write_bytes(base64.b64decode(part["data"]))
     content = answer["structuredContent"]
     if args.record:
-        with args.record.open("a") as record:
+        with args.record.open("a", encoding="utf-8", newline="\n") as record:
             line = {"tool": args.tool, "arguments": arguments, "answer": content}
             record.write(json.dumps(line) + "\n")
     print(json.dumps(content.get("data", content), indent=1))

@@ -3,7 +3,7 @@ use isogaze_pipeline::{
     ContactKind, ContactModel, ContactSearch, Docker, FaceId, FaceOrigins, FluidRefusal,
     FluidRequest, GEOMETRY_GRANT, GeometryDocument, GeometryJob, GeometryLimits, MeshJob,
     MeshRequest, Pipeline, PipelineDocument, Region, RegionDocument, SolveError, SolveLimits,
-    StageStore, Surface, WallTime,
+    Solver, StageStore, Surface, WallTime,
 };
 use serde_json::json;
 use std::{
@@ -200,7 +200,7 @@ fn several_leaks_are_reported_at_once() {
         GEOMETRY_GRANT.limits(WallTime::DEFAULT),
         &token,
     ) {
-        Err(SolveError::Unsupported(reason)) => {
+        Err(SolveError::Unavailable(reason) | SolveError::Unsupported(reason)) => {
             isogaze_test_support::skip(format!("geometry service: {reason}"));
             return;
         }
@@ -297,8 +297,14 @@ fn project(directory: &Path, new_shape: &str, length_m: f64) -> Pipeline {
 
 #[test]
 fn loads_stay_on_their_faces_when_the_beam_grows() {
-    if docker().is_none() {
-        return;
+    let Some(docker) = docker() else { return };
+    match docker.discover(Solver::Calculix, &CancellationToken::default()) {
+        Ok(_) => {}
+        Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
+            isogaze_test_support::skip(format!("region beam solve: {error}"));
+            return;
+        }
+        Err(error) => panic!("{error}"),
     }
     let directory = tempfile::tempdir().unwrap();
     let store = StageStore::open(&directory.path().join("stages")).unwrap();

@@ -31,7 +31,7 @@ def main():
             shutil.copy(case / name, target / name)
             digest = hashlib.sha256((case / name).read_bytes()).hexdigest()
             lines.append(f"{digest}  {case.name}/{name}")
-    arguments.sums.write_text("\n".join(lines) + "\n")
+    arguments.sums.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"{len(cases) - len(hidden)} visible, {len(hidden)} held out")
 
 

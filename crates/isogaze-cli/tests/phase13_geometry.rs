@@ -1,15 +1,18 @@
-#![cfg(unix)]
-
+#[cfg(unix)]
 mod terminal;
 
+#[cfg(unix)]
 use serde_json::Value;
+#[cfg(unix)]
+use std::fs;
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::Command,
 };
 
+#[cfg(unix)]
 const EXIT_INVALID_INPUT: i32 = 2;
+#[cfg(unix)]
 const EXIT_UNSUPPORTED: i32 = 3;
 
 fn fixture(name: &str) -> PathBuf {
@@ -24,10 +27,12 @@ fn geometry(action: &str, step: &Path) -> Command {
     command
 }
 
+#[cfg(unix)]
 fn document(folder: &Path) -> Value {
     serde_json::from_slice(&fs::read(folder.join("geometry.json")).unwrap()).unwrap()
 }
 
+#[cfg(unix)]
 #[test]
 fn an_engineer_reviews_and_accepts_a_repair_at_the_terminal() {
     let folder = tempfile::tempdir().unwrap();
@@ -79,6 +84,7 @@ fn an_engineer_reviews_and_accepts_a_repair_at_the_terminal() {
     assert_eq!(made["faces"].as_array().unwrap().len(), 6);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_unit_is_stated_by_an_engineer_and_recorded() {
     let folder = tempfile::tempdir().unwrap();
