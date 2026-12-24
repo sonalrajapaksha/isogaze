@@ -916,6 +916,48 @@ fn a_claim_holds_on_a_real_solve_until_its_requirement_is_withdrawn() {
 }
 
 #[test]
+fn failed_refinement_keeps_the_completed_solve_and_its_stages() {
+    let _containers = CONTAINERS.lock().unwrap_or_else(|e| e.into_inner());
+    if !tools_available(Solver::Calculix) {
+        return;
+    }
+    let project = Project::new("cantilever", Template::LinearCantilever.document());
+    project.edit("project.json", |manifest| {
+        manifest["pipeline"]["accuracy"] =
+            json!({"relative_target":0.05,"max_cells":150000,"max_solves":2});
+    });
+    let wrapper = project.path("bin/docker");
+    let original = fs::read_to_string(&wrapper).unwrap();
+    let inject = format!(
+        "if test \"$5\" = start && test -s '{}'; then echo '*ERROR refinement stopped'; exit 1; fi\n",
+        project.stage("verify").join("report.json").display()
+    );
+    fs::write(
+        &wrapper,
+        original.replace("exec '", &format!("{inject}exec '")),
+    )
+    .unwrap();
+    let (output, starts) = project.attempt();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(starts.iter().filter(|s| s.as_str() == GMSH).count(), 2);
+    let first = &summary["accuracy"][0];
+    assert_eq!(first["reached"], false);
+    assert!(first["next_size_m"].is_null());
+    assert!(
+        first["reason"]
+            .as_str()
+            .unwrap()
+            .contains("refinement stopped")
+    );
+    assert_eq!(inspected(&project), ResultCurrency::Current);
+}
+
+#[test]
 fn requested_accuracy_solves_a_hole_and_a_reentrant_plate_on_successive_meshes() {
     if !tools_available(Solver::Calculix) {
         return;
