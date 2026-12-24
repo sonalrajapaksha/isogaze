@@ -2,7 +2,7 @@ use thiserror::Error;
 
 use crate::{
     Association, Dataset, Field,
-    flow::{CellLocator, CellSample, Point},
+    flow::{CellLocator, CellSample, FlowError, Point},
     vtk_series::TimeSeries,
 };
 
@@ -85,6 +85,8 @@ pub enum ChartError {
     Bins,
     #[error("line and point history sampling need a solid mesh")]
     Mesh,
+    #[error(transparent)]
+    Flow(FlowError),
     #[error("time history requires a loaded time series and a valid point or cell")]
     Time,
     #[error("the chart has no finite samples")]
@@ -93,6 +95,16 @@ pub enum ChartError {
     Log,
     #[error("chart calculation cancelled")]
     Cancelled,
+}
+
+impl From<FlowError> for ChartError {
+    fn from(error: FlowError) -> Self {
+        match error {
+            FlowError::NoSolidCells => Self::Mesh,
+            FlowError::Cancelled => Self::Cancelled,
+            error => Self::Flow(error),
+        }
+    }
 }
 
 pub fn field_unit(name: &str) -> Option<&'static str> {
@@ -241,8 +253,7 @@ pub fn build_chart(
             if !(2..=16_384).contains(&count) || !length.is_finite() || length == 0.0 {
                 return Err(ChartError::Line);
             }
-            let locator = CellLocator::build(mesh, &cancelled)
-                .ok_or_else(|| check().err().unwrap_or(ChartError::Mesh))?;
+            let locator = CellLocator::build(mesh, &cancelled)?;
             for index in 0..count {
                 if index.is_multiple_of(256) {
                     check()?;
@@ -276,9 +287,7 @@ pub fn build_chart(
             for frame in &time_series.frames {
                 check()?;
                 let sample = if cell.is_none() {
-                    CellLocator::build(&frame.dataset, &cancelled)
-                        .ok_or_else(|| check().err().unwrap_or(ChartError::Mesh))?
-                        .locate(point)
+                    CellLocator::build(&frame.dataset, &cancelled)?.locate(point)
                 } else {
                     None
                 };

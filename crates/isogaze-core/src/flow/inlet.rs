@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
 
-use crate::{Association, Dataset, Field, NumericBuffer, operators::solid_cells};
+use crate::{
+    Association, Dataset, Field, NumericBuffer,
+    operators::solid_cells,
+    shape::{self, Element},
+};
 
-use super::{FlowError, Point, add, scale, sub};
+use super::{FlowError, Point, add, curved, scale, sub};
 
 const PREFIX: &str = "flow_inlet:";
 
@@ -54,26 +58,31 @@ pub(super) fn labelled_seeds(
         })
     };
     let mut faces = BTreeMap::new();
-    for (cell, shape, corners) in solid_cells(&mesh.cells) {
+    let on_patch = |id: u64| field.values.value_f64(id as usize) == Some(1.0);
+    let mut record = |mut ids: Vec<u64>, seed: Option<Point>| {
+        ids.sort_unstable();
+        faces
+            .entry(ids)
+            .and_modify(|previous| *previous = None)
+            .or_insert(seed);
+    };
+    for (cell, element, nodes) in solid_cells(&mesh.cells) {
         if cell.is_multiple_of(256) && cancelled() {
             return Err(FlowError::Cancelled);
         }
-        for face in shape.faces {
-            if !face
-                .iter()
-                .all(|&local| field.values.value_f64(corners[local] as usize) == Some(1.0))
-            {
+        for face in element.faces {
+            let ids: Vec<_> = face.iter().map(|&local| nodes[local]).collect();
+            if !ids.iter().copied().all(on_patch) {
                 continue;
             }
-            let mut ids: Vec<_> = face.iter().map(|&local| corners[local]).collect();
-            let outside = centre(&ids);
-            let inside = centre(corners);
-            let seed = add(outside, scale(sub(inside, outside), 0.001));
-            ids.sort_unstable();
-            faces
-                .entry(ids)
-                .and_modify(|previous| *previous = None)
-                .or_insert(Some(seed));
+            let seed = if element.is_quadratic() {
+                curved_face_seed(mesh, element, nodes, &ids)
+            } else {
+                let outside = centre(&ids);
+                let inside = centre(nodes);
+                Some(add(outside, scale(sub(inside, outside), 0.001)))
+            };
+            record(ids, seed);
         }
     }
     let candidates: Vec<_> = faces.into_values().flatten().collect();
@@ -86,4 +95,33 @@ pub(super) fn labelled_seeds(
             .map(|i| candidates[(i * candidates.len() + candidates.len() / 2) / count])
             .collect(),
     ))
+}
+
+fn curved_face_seed(
+    mesh: &Dataset,
+    element: &'static Element,
+    ids: &[u64],
+    face_ids: &[u64],
+) -> Option<Point> {
+    let nodes = curved::coordinates(mesh, ids);
+    let nodes = &nodes[..ids.len()];
+    let centre = std::array::from_fn(|axis| {
+        (0..element.corners)
+            .map(|node| element.node_place(node)[axis])
+            .sum::<f64>()
+            / element.corners as f64
+    });
+    let inside = element.position(nodes, centre);
+    let face = shape::element(Element::face_type(face_ids.len()))?;
+    let coordinates = curved::coordinates(mesh, face_ids);
+    let middle = if face.corners == 3 {
+        [1.0 / 3.0, 1.0 / 3.0, 0.0]
+    } else {
+        [0.5, 0.5, 0.0]
+    };
+    let outside = face.position(&coordinates[..face_ids.len()], middle);
+    [0.001, 0.01, 0.1].into_iter().find_map(|step| {
+        let seed = add(outside, scale(sub(inside, outside), step));
+        element.locate(nodes, seed).map(|_| seed)
+    })
 }

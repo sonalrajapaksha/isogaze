@@ -101,3 +101,32 @@ These tests may behave differently on native amd64. Some of them run only in the
 | 10–11 | Protected cluster and in-situ runners, rank/driver/ABI matrix, replay and cross-domain validation | B13, end-to-end and release evidence |
 
 Use isolated trusted runners for reference GPUs, cluster devices, private datasets and signing. Keep expensive benchmarks, long-running fuzz, remote and signed package workflows gated by appropriate triggers/credentials. Assign each new test to a requirement and update the evidence link when merging. [GitHub Actions workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) · [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [Secure use](https://docs.github.com/en/actions/reference/security/secure-use).
+
+## Linux desktop and cross-platform pictures
+
+Run this check manually on the Mac with Docker and Rust 1.96. Build the Mac CLI from the same checkout first. Pass a posts-demo VTU file and a separate output directory. The script mounts the source tree and demo input read-only, copies the demo into the container, and builds the workspace and runs tests for core, render, CLI, agent, and desktop with two build jobs and no development debug information. Cargo artifacts and the registry are kept in named volumes during the check. Tests run without root privileges. The build volume also supplies their scratch directory under the read-only checkout. Mock solver tests use a private placeholder at the Docker socket path and never connect to a Docker daemon. The script removes those volumes by default.
+
+```sh
+../parity-handoff/heavy cargo build --locked -p isogaze
+python3 tools/linux_check.py \
+  --mac-cli target/debug/isogaze \
+  --demo "$HOME/isogaze-studies/posts-demo/flow-past-posts.vtu" \
+  --output /tmp/isogaze-linux-evidence
+```
+
+The CLI produces 960 × 540 processor pictures on the Mac and in Linux. The comparison allows a mean absolute RGB difference of 0.25 on a 0–255 scale and up to 0.2 percent of color components differing by more than eight levels. A separate CLI picture and the real desktop must use Mesa software Vulkan under Xvfb. The desktop opens the copied mesh, adds a slice, clip, and streamlines, saves through the keyboard shortcut, and reopens the project. The script keeps window pictures, test output, and the execution report. Use `--graphics-only` to repeat the visual checks after a desktop change.
+
+## Partitioning over SSH
+
+`tools/partition_ssh_check.py` runs an independent coordinator and three SSH workers in separate Linux containers on one physical computer. Use a Linux CLI built from this checkout and a second Linux CLI built from a disposable copy with the partition `VERSION` constant incremented. The check uses an internal Docker network and fresh identities which disappear with the containers. It compares the distributed run with runs using one and three local partitions, then exercises a stopped worker that is killed, a worker that is slow, an incompatible protocol version, a wrong host key, a disconnected network, and cancellation. Run it through the shared heavy wrapper. It removes its containers, network, and test image.
+
+```sh
+../parity-handoff/heavy python3 tools/partition_ssh_check.py \
+  --binary /tmp/linux-isogaze \
+  --alternate /tmp/linux-isogaze-incompatible \
+  --evidence /tmp/isogaze-ssh-evidence
+```
+
+## Windows software graphics
+
+The manually dispatched CI workflow checks Direct3D 12 software graphics on Windows. It requires the CLI rendering report and the desktop adapter report to identify the software path, and stores the exported picture, the actual desktop window capture, and logs in the `windows-graphics` artifact. The desktop capture is optional in a local `--smoke` run and is enabled by setting `ISOGAZE_SMOKE_PICTURE` to a PNG path. `ISOGAZE_SOFTWARE_GPU=1` asks the CLI and desktop to select a software graphics adapter, and `WGPU_BACKEND=dx12` limits the available backend to Direct3D 12. Local cross-compilation checks the Windows code without opening the desktop.

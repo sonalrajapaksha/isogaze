@@ -56,6 +56,7 @@ impl GpuRenderer {
                 self.queue.clone(),
                 Arc::clone(&self.pipelines),
                 Arc::clone(&self.is_lost),
+                self.software_backend,
             ),
         }
     }

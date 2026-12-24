@@ -554,6 +554,28 @@ impl ScopedProject {
         })
     }
 
+    fn check_record_destination(&self, dest: &Path) -> Result<(), ToolError> {
+        if is_within(dest, &StageStore::path_for(&self.path)) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "The project's stage store accepts results only from `isogaze run`",
+            ));
+        }
+        if is_within(dest, &ProposalStore::path_for(&self.path)) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "The project's proposal store accepts entries only from proposal_submit",
+            ));
+        }
+        if folded(dest).starts_with(&format!("{}.", folded(&self.path))) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "Names that extend the project file name are reserved for its own records",
+            ));
+        }
+        Ok(())
+    }
+
     fn destination(&self, path: &Path) -> Result<PathBuf, ToolError> {
         let path = self.directory.join(path);
         let name = path.file_name().ok_or_else(|| {
@@ -562,28 +584,12 @@ impl ScopedProject {
                 "Export needs a destination filename",
             )
         })?;
+        self.check_record_destination(&path)?;
         let parent = fs::canonicalize(path.parent().expect("absolute export path has a parent"))
             .map_err(ToolError::io)?;
         self.check_root(&parent, true)?;
         let dest = parent.join(name);
-        if is_within(&dest, &StageStore::path_for(&self.path)) {
-            return Err(ToolError::new(
-                ErrorCode::PermissionDenied,
-                "The project's stage store accepts results only from `isogaze run`",
-            ));
-        }
-        if is_within(&dest, &ProposalStore::path_for(&self.path)) {
-            return Err(ToolError::new(
-                ErrorCode::PermissionDenied,
-                "The project's proposal store accepts entries only from proposal_submit",
-            ));
-        }
-        if folded(&dest).starts_with(&format!("{}.", folded(&self.path))) {
-            return Err(ToolError::new(
-                ErrorCode::PermissionDenied,
-                "Names that extend the project file name are reserved for its own records",
-            ));
-        }
+        self.check_record_destination(&dest)?;
         for input in self.design_inputs()? {
             if names_a_version(&dest, &input) {
                 return Err(ToolError::new(

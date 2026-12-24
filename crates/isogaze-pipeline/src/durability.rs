@@ -815,9 +815,7 @@ fn recover_stage_store(
     recovered: &mut Vec<RecoveredStaging>,
 ) -> Result<(), SolveError> {
     let store = StageStore::open(store_path)?;
-    if store.has_abandoned_containers() {
-        recovered.extend(store.recover_containers(&Docker::local()?)?);
-    }
+    recovered.extend(store.recover_local_containers()?);
     Ok(())
 }
 

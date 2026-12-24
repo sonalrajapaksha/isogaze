@@ -694,6 +694,68 @@ def check_mesh(stat, binary, directory, shape, size, n, existing_only):
     stat.test(f"{tag} warp", warp_error)
 
 
+def quadratic_flow(stat, binary, root, sizes):
+    shapes = (vtk.vtkQuadraticTetra, vtk.vtkQuadraticHexahedron, vtk.vtkQuadraticWedge,
+              vtk.vtkQuadraticPyramid, vtk.vtkTriQuadraticHexahedron)
+    vtk_inverse_errors = {}
+    for factory, size, bend in itertools.product(shapes, sizes, (0., .4)):
+        cell = factory()
+        tag = f"{cell.GetCellType()}/{size:g}/bend={bend:g}"
+        local = np.asarray(cell.GetParametricCoords()).reshape(-1, 3)
+        physical = local.copy()
+        if cell.GetCellType() == vtk.VTK_QUADRATIC_PYRAMID:
+            physical[:, :2] = ((1 - local[:, 2:]) * local[:, :2] + .5 * local[:, 2:])
+        physical[:, 2] += bend * local[:, 2] ** 2
+        points = vtk.vtkPoints()
+        points.SetData(numpy_to_vtk(physical * size, deep=True))
+        grid = vtk.vtkUnstructuredGrid()
+        grid.SetPoints(points)
+        grid.InsertNextCell(cell.GetCellType(), len(local), tuple(range(len(local))))
+        array(grid.GetPointData(), "p", local[:, 2] ** 2)
+        array(grid.GetPointData(), "velocity", np.broadcast_to([size, 0., 0.], physical.shape))
+        z = .25
+        point = np.array([.22, .25, z + bend * z ** 2]) * size
+        source = root / f"quadratic-{cell.GetCellType()}-{size:g}-{bend:g}.vtu"
+        write_grid(grid, source)
+        project = source.with_suffix(".json")
+        filters = source.with_suffix(".filters")
+        filters.write_text(json.dumps({
+            "removed": [2, 3, 4, 5],
+            "nodes": [node(7, "streamlines", field="velocity", association="point",
+                           seeds={"point": point.tolist()},
+                           options={"direction": "forward", "max_time": .2, "max_step": .03})],
+        }))
+        command(binary, "save-project", source, "--out", project, "--filters", filters,
+                "--history-field", "p", "--probe", ",".join(map(str, point)))
+
+        reference = vtk_probe(grid, point)
+        if values(reference, "vtkValidPointMask")[0] != 1:
+            raise ValueError(f"VTK probe missed the curved cell {tag}")
+        inverse_error = error(values(reference, "p"), [z ** 2])
+        kind = cell.GetCellType()
+        vtk_inverse_errors[kind] = max(vtk_inverse_errors.get(kind, 0), inverse_error)
+
+        def probe_error():
+            summary = json.loads(command(binary, "execute", project))
+            found = {f["name"]: f["values"] for f in summary["outputs"]["probe"]["fields"]}
+            at = [.22, .25, z]
+            if kind == vtk.VTK_QUADRATIC_PYRAMID:
+                at[:2] = [(coordinate - .5 * z) / (1 - z) for coordinate in at[:2]]
+            weights = [0.] * len(local)
+            cell.InterpolateFunctions(at, weights)
+            vtk_at_exact_location = np.dot(weights, local[:, 2] ** 2)
+            return max(error(found["p"], [z ** 2]),
+                       error([vtk_at_exact_location], [z ** 2]),
+                       error(physical.T @ weights * size, point, size))
+
+        stat.test(f"{tag} quadratic probe at known location", probe_error)
+        stat.test(f"{tag} quadratic streamline", lambda: max(
+            point_line_error(node_grid(binary, project, 7), point, size),
+            point_line_error(vtk_stream(grid, point, size), point, size)), STREAM_TOL)
+    print("VTK ProbeFilter inverse location error in p (diagnostic, by VTK type): "
+          + ", ".join(f"{kind} {e:.6g}" for kind, e in vtk_inverse_errors.items()))
+
+
 def convergence(stat, binary, directory, divisions):
     center, radius = [.55, .56, .5], .30
     exact = 4/3 * math.pi * radius**3
@@ -882,6 +944,7 @@ def main():
             try:
                 compare_curved_cells.check_all(sys.modules[__name__], stat, binary, root,
                                                (1.,) if args.quick else SIZES)
+                quadratic_flow(stat, binary, root, (1.,) if args.quick else SIZES)
             except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as issue:
                 stat.failures += 1
                 print(f"curved cell suite FAIL {issue}")
