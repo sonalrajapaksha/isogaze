@@ -1,3 +1,4 @@
+mod b29;
 mod capability;
 mod case_convert;
 mod durability;
@@ -439,6 +440,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "accept-mesh" => pipeline::accept_mesh(rest),
         "solve" => solver_run::solve(rest),
         "mesh" => mesh(rest),
+        "b29" if !rest.is_empty() => b29::run(rest),
         "case" => case(rest),
         "material" => material::run(rest),
         "demo" if rest.is_empty() => demo(),
