@@ -7,7 +7,7 @@ Linear isotropic steady-state heat conduction in solids ($\nabla \cdot (k \nabla
 - **Physics:** Steady-state heat conduction with constant isotropic thermal conductivity per region and optional uniform volumetric heat generation $q'''$.
 - **Materials:** Isotropic solids within $k \in [0.2, 385]\text{ W/(m·K)}$ (insulation, alumina, titanium, steel, aluminum, copper).
 - **Temperatures:** $T \in [293, 600]\text{ K}$ (radiation omitted).
-- **Boundary conditions:** Uniform fixed temperature on a face, adiabatic faces, and linear convection ($h > 0$).
+- **Boundary conditions:** Uniform fixed temperature or uniform heat flux on a face, adiabatic faces, and linear convection ($h > 0$).
 
 ## Not covered by these cases
 
@@ -34,7 +34,7 @@ Refine characteristic element size $h$ across three levels ($h_0, h_0/2, h_0/4$)
 | Case | Shape | Material | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
 | `composite-wall-series` | Two-layer slab | Steel + insulation | SI (m, W, K) | Heat flux, interface $T$ |
-| `hollow-cylinder-radial` | Thick pipe | Copper | mm, W, K | Total heat rate, mid-radius $T$ |
+| `hollow-cylinder-radial` | Thick pipe | Copper | mm, W, K | Quarter-sector heat rate, mid-radius $T$ |
 | `slab-uniform-heat-generation` | Planar wall | Al 6061 | SI (m, W, K) | Max $T$, surface heat flux |
 | `hollow-sphere-convection` | Hollow sphere (`hollow_sphere`) | Alumina ceramic | SI (m, W, K) | Heat rate, outer $T$ |
 | `convective-fin-titanium` | Rectangular fin | Titanium | SI (m, W, K) | Tip $T$, base heat rate |
