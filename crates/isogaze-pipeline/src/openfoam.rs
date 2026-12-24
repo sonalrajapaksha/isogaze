@@ -52,7 +52,7 @@ else
 fi
 "#;
 
-fn dictionary(root: &Path, file: &str, class: &str, body: &str) -> Result<(), SolveError> {
+pub(crate) fn dictionary(root: &Path, file: &str, class: &str, body: &str) -> Result<(), SolveError> {
     let object = file.rsplit('/').next().unwrap();
     fs::write(
         root.join(file),
@@ -63,7 +63,7 @@ fn dictionary(root: &Path, file: &str, class: &str, body: &str) -> Result<(), So
     Ok(())
 }
 
-fn vector([x, y, z]: Vector) -> String {
+pub(crate) fn vector([x, y, z]: Vector) -> String {
     format!("({x:e} {y:e} {z:e})")
 }
 
@@ -353,7 +353,7 @@ fn polyhedral_dataset(
     ))
 }
 
-fn internal_field(text: &str) -> Option<Vec<f32>> {
+pub(crate) fn internal_field(text: &str) -> Option<Vec<f32>> {
     let (_, field) = text.split_once("internalField")?;
     let (list, _) = field
         .trim_start()
@@ -373,6 +373,27 @@ pub(crate) fn read(
     log: &str,
     generation: u64,
 ) -> Result<(SolvedDataset, Evidence, String), SolveError> {
+    let (dataset, patches, digest) = read_flow(setup, work, log, generation)?;
+    let pressure_drop_pa =
+        crate::boundary_flow::from_patches(&patches, &setup.inlet().name, &setup.outlet().name)
+            .map(|balance| balance.pressure_drop_pa)
+            .ok_or_else(|| SolveError::Failed("missing inlet or outlet pressure".into()))?;
+    Ok((
+        dataset,
+        Evidence::Pipe {
+            patches,
+            pressure_drop_pa,
+        },
+        digest,
+    ))
+}
+
+pub(crate) fn read_flow(
+    setup: &FlowSetup,
+    work: &Path,
+    log: &str,
+    generation: u64,
+) -> Result<(SolvedDataset, Vec<Patch>, String), SolveError> {
     let (dataset, digest) = match &setup.mesh {
         FlowMesh::External(mesh) if mesh.has_polyhedra() => {
             polyhedral_dataset(mesh, &work.join("cell_fields"), generation)?
@@ -420,18 +441,7 @@ pub(crate) fn read(
             mean_pressure_pa: pressure.map(|p| p * setup.density_kg_m3),
         });
     }
-    let pressure_drop_pa =
-        crate::boundary_flow::from_patches(&patches, &setup.inlet().name, &setup.outlet().name)
-            .map(|balance| balance.pressure_drop_pa)
-            .ok_or_else(|| SolveError::Failed("missing inlet or outlet pressure".into()))?;
-    Ok((
-        dataset,
-        Evidence::Pipe {
-            patches,
-            pressure_drop_pa,
-        },
-        digest,
-    ))
+    Ok((dataset, patches, digest))
 }
 
 fn header<'a>(text: &'a str, name: &str) -> Option<&'a str> {

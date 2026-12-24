@@ -14,6 +14,7 @@ mod faces;
 mod flow;
 mod flow_accuracy;
 mod general_evidence;
+mod general_flow;
 mod geometry;
 mod gmsh;
 mod interior_drop;
@@ -21,6 +22,7 @@ mod mesh;
 mod mesh_budget;
 mod mesh_export;
 mod mesh_quality;
+mod natural_convection;
 mod openfoam;
 mod pipeline;
 mod polymesh;
@@ -377,7 +379,7 @@ impl ProgressParser {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Patch {
     pub name: String,
     pub faces: u64,

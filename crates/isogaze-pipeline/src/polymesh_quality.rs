@@ -40,6 +40,13 @@ impl PolyMesh {
         centres_behind_boundary(&faces, &measure_cells(&faces))
     }
 
+    pub(crate) fn cell_centres(&self) -> Vec<Vector> {
+        measure_cells(&self.measured_faces())
+            .into_iter()
+            .map(|cell| cell.centre)
+            .collect()
+    }
+
     pub(crate) fn quality(&self) -> CfdMeshQuality {
         let faces = self.measured_faces();
         let cells = measure_cells(&faces);
