@@ -15,6 +15,13 @@ moment = 2 * width * step * sum(
     for i in range(4000) for y in [(i + .5) * step]
 )
 assert math.isclose(moment, 6453.333333, rel_tol=1e-7)
+case = json.loads(Path(__file__).with_name("case.json").read_text())
+coordinates = json.loads(Path(__file__).with_name("mesh.json").read_text())["block"]
+load = {item["region"]:item["displacement_m"][0] for item in case["steps"][0]["conditions"] if item["condition"] == "displacement"}
+for line in coordinates["lines"]:
+    if line["name"] in load:
+        end_offset = (line["at"][1] - .5) * height
+        assert math.isclose(load[line["name"]], -curvature * end_offset * coordinates["size_m"][0])
 
 reference = json.loads(Path(__file__).with_name("reference.json").read_text())[0]
 assert math.isclose(reference["value"], response, rel_tol=1e-9)
