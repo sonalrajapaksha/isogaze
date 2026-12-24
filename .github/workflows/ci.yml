@@ -101,6 +101,9 @@ jobs:
           if (-not (Select-String -Quiet -Path windows-graphics/desktop.log -Pattern 'wgpu_adapter=.*Dx12, Cpu')) {
             throw 'The desktop did not open with the DX12 software adapter'
           }
+          if (-not (Select-String -Quiet -Path windows-graphics/desktop.log -Pattern '^viewport_renderer=wgpu$')) {
+            throw 'The 3D viewport fell back from Direct3D 12'
+          }
           if (-not (Test-Path $env:ISOGAZE_SMOKE_PICTURE -PathType Leaf)) {
             throw 'The desktop did not capture its window'
           }

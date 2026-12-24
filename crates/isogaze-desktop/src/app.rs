@@ -2363,6 +2363,17 @@ impl DesktopApp {
         );
         println!("wgpu_adapter={}", self.wgpu_adapter_summary);
         println!(
+            "viewport_renderer={}",
+            if self.viewport_raster.gpu.is_some() {
+                "wgpu"
+            } else {
+                self.viewport_raster
+                    .software_reason
+                    .as_deref()
+                    .unwrap_or("processor")
+            }
+        );
+        println!(
             "startup_to_first_frame_ms={:.2}",
             self.first_frame_ms.unwrap_or(0.0)
         );

@@ -67,8 +67,9 @@ def artifacts(binary, cli, base):
         run(binary, "--smoke", stdout=stream, stderr=subprocess.STDOUT,
             env=env | {"ISOGAZE_SMOKE_PICTURE": str(out / "linux-desktop-smoke.png")}, timeout=90)
     report = window_log.read_text()
-    if not re.search(r"wgpu_adapter=.*(?:llvmpipe|lavapipe).*Vulkan, Cpu", report, re.I):
-        raise RuntimeError("desktop smoke did not use Mesa software Vulkan")
+    if (not re.search(r"wgpu_adapter=.*(?:llvmpipe|lavapipe).*Vulkan, Cpu", report, re.I)
+            or "viewport_renderer=wgpu" not in report.splitlines()):
+        raise RuntimeError("desktop smoke did not use Mesa software Vulkan for its 3D view")
     with log.open("w") as stream:
         app = subprocess.Popen(
             [str(binary), "--open", str(base), "--audit-events", "--size", "1280x800",
