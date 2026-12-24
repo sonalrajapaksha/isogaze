@@ -2,6 +2,7 @@ mod agent_journal;
 mod beam_accuracy;
 mod boundary_flow;
 mod calculix;
+mod capability;
 mod case;
 mod docker;
 pub mod durability;
@@ -22,6 +23,7 @@ mod pipeline;
 mod polymesh;
 mod polymesh_quality;
 mod prepared;
+mod product;
 mod project_evidence;
 mod proposal;
 mod quality;
@@ -40,6 +42,7 @@ mod verification;
 mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
+pub use capability::*;
 pub use case::*;
 pub use docker::{Docker, RecoveredStaging};
 pub use durability::{
@@ -64,6 +67,7 @@ pub use pipeline::{
     Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
 };
 pub use prepared::{CaseSummary, PreparedCase};
+pub use product::*;
 pub use project_evidence::ProjectEvidence;
 pub use proposal::{
     ApprovalConflict, ChangeRequest, ConflictInput, DecidedProposal, Decision, DesignDocument,

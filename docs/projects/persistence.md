@@ -22,6 +22,10 @@ If the source moved, the desktop asks for the new location and checks the finger
 
 While a dataset is open, the desktop checks its source file in the background. It also watches PVD frames, the selected VTM leaf, parallel VTK pieces, and the OpenFOAM case inputs described above. If a watched item moves or changes, the desktop warns and keeps the last loaded data on screen. Reopen the source to read the new data. Additional files opened internally by compatibility readers such as XDMF are checked through the decoded fingerprint when reopening a saved project.
 
+## Projects with a product model
+
+The first requirement, assumption or claim moves the manifest to schema 3 and keeps the old file as `project.json.schema-1.json` or `project.json.schema-2.json`. The source rules of schemas 1 and 2 still apply. If a workbench that opened the project earlier saves it, the entries on disk stay. [Product model](../pipeline/product-model.md)
+
 ## Dataset hash
 
 The SHA-256 of an open dataset belongs to the values that were read. Isogaze compares the size, times and identity of each file before and after it hashes and reads the dataset. For a `.pvd` collection this covers the collection and every frame. If a file changed, Isogaze reads again, three times at most, and then refuses with a message that names the dataset. A project run and an export report the hash of the dataset that they read.
@@ -73,6 +77,7 @@ A command that writes the manifest takes the project lock, then the stage store 
 | `.journal.jsonl` | The last 32 versions of the manifest, each with a digest of the entry before it |
 | `.prev.json` | The manifest before the last change. A run that follows an unfinished run keeps the version from before the unfinished one |
 | `.autosave.json` | Unsaved work |
+| `.schema-1.json`, `.schema-2.json` | The manifest before its first product model entry. A different one gets a new name |
 | `.damaged.json` | An unreadable manifest that `isogaze project recover` replaced. A different one gets a new name, such as `.damaged-2.json` |
 
 MCP tools refuse to write to these names.

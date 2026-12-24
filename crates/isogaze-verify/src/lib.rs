@@ -2,6 +2,7 @@ mod accuracy;
 mod boundary;
 
 mod bounds;
+mod capability;
 mod conservation;
 
 mod convergence;
@@ -22,6 +23,7 @@ pub use boundary::{
 };
 
 pub use bounds::{CfdBounds, FeaBounds, cfd_bounds, fea_bounds};
+pub use capability::*;
 pub use conservation::{
     ForceBalanceTolerance, MassBalanceTolerance, cfd_conservation, fea_conservation,
 };

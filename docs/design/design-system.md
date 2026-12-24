@@ -84,6 +84,8 @@ Use `icon_label_button` when an icon accompanies a label in toolbars, menus, or 
 
 - **Trust line (`paint_trust_line`):** Drawn beside the viewport legend as a quiet clickable bar showing the honest state of the displayed result:
   - `Checked, up to date` (`Icon::Check`, `pass`) — only when verification passed and `ResultCurrency::Current` holds with no stale edits.
+  - `Checked, experimental method` (`Icon::Warning`, `caution`) — when verification passed but the capability is below level 2 for this result.
+  - `Checked, up to date` also needs a capability at level 2 or more.
   - `Not checked` (`Icon::Info`, `secondary`) — when no verification report or pipeline exists.
   - `Out of date: <reason>` (`Icon::Warning`, `caution`) — when inputs changed or a prior completed run is shown.
   - `Check failed: <reason>` (`Icon::Error`, `fault`) — when a current verification check failed.

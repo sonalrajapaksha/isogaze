@@ -204,7 +204,10 @@ impl Solution {
                 )?)
             }
         };
-        let report = report(case, thresholds(case), inputs, self.identity.clone())?;
+        let report = VerificationReport {
+            capability: Some(case.capability_used_by(&self.provenance)),
+            ..report(case, thresholds(case), inputs, self.identity.clone())?
+        };
         match admitted.mesh_quality_override() {
             Some(accepted) => report.with_mesh_quality_override(accepted.clone()),
             None => Ok(report),

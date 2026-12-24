@@ -1,3 +1,4 @@
+mod capability;
 mod durability;
 mod file_formats;
 mod filters;
@@ -7,6 +8,7 @@ mod picture;
 mod picture_memory;
 mod pipeline;
 mod plugins;
+mod product;
 mod proposal;
 mod script;
 
@@ -65,7 +67,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [--node-vtu <id>] [options] | export <project.json> [--slice-csv <path> [--slice-node <id>]] [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --log-scale --background <light|gray|dark|white|black|transparent|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | capability list [--cases <folder>] | capability show <id> | capability check <id> [--cases <folder>] [--case <name>] [--record <evidence.json>] | product show <project.json> | product propose <project.json> <draft.json> | product confirm <project.json> <id> --engineer <name> | product withdraw <project.json> <id> --engineer <name> --reason <text> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [--node-vtu <id>] [options] | export <project.json> [--slice-csv <path> [--slice-node <id>]] [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --log-scale --background <light|gray|dark|white|black|transparent|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -437,6 +439,8 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "plugin-worker" => plugins::worker(rest),
         "script" if rest.is_empty() => script::run(),
         "formats" if rest.is_empty() => file_formats::list(),
+        "product" => product::run(rest),
+        "capability" if !rest.is_empty() => capability::run(rest),
         "convert" if rest.len() == 2 => file_formats::convert(&rest[0], &rest[1]),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
@@ -532,6 +536,7 @@ fn unless_stored(
 }
 
 fn require_verified(report: &isogaze_verify::VerificationReport) -> Result<(), CliError> {
+    capability::state_level(&isogaze_pipeline::ResultStanding::of_report(report));
     if report.verdict == isogaze_verify::Verdict::Fail {
         return Err(CliError {
             code: EXIT_VERIFICATION_FAILED,
@@ -550,6 +555,10 @@ fn case(args: &[String]) -> Result<(), CliError> {
                 .into_iter()
                 .find(|template| template.name() == name)
                 .ok_or_else(|| CliError::invalid(USAGE))?;
+            let offered = isogaze_pipeline::Capability::find(template.capability())
+                .map_err(CliError::from_case)?;
+            let standing = offered.standing(offered.evidence());
+            eprintln!("{}: {}", standing.level_text, standing.title);
             print!("{}", template.document());
             Ok(())
         }

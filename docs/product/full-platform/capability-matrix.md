@@ -22,9 +22,31 @@ This is the list of what "all fronts" means. Each row is a kind of work, not a m
 | Absent (level 0) | 89 |
 | **Total** | **107** |
 
-No row is at level 3, 4 or 5. The levels of today are a first judgement from the existing tests. Work package 12A audits them against the rules, and some may fall. The agreement of the viewer with VTK covers the operators and meshes in `tools/compare_with_vtk.py`. It does not cover ParaView as a whole.
+No row is at level 3, 4 or 5. Work package 12A checked the first levels against the rules on 24 December 2026. The [audit](#audit-of-the-first-levels) says what changed. The agreement of the viewer with VTK covers the operators and meshes in `tools/compare_with_vtk.py`. It does not cover ParaView as a whole.
 
 The matrix is the unit of planning. A row can be split when its parts need different evidence. A row can only be removed by a decision record.
+
+## Audit of the first levels
+
+Six rows were at level 2 by judgement. A row is now at level 2 only if the [registry](../../pipeline/capabilities.md) computes that level from stored cases. AUDIT_COUNT
+
+| Row | Before | Now | Reason |
+| --- | :---: | :---: | --- |
+| Linear static, one part | 2 | 2 | AUDIT_SOLID |
+| Solid elements, linear and quadratic | 2 | 1 | Only quadratic tetrahedra have stored cases, and only for the deflection of a beam. Linear elements have none, and neither has stress |
+| Laminar flow in ducts | 2 | AUDIT_FLOW |
+| STEP import, one part | 2 | 1 | Two parts are read in the tests. There are no reference cases with a tolerance and no seeded mistakes |
+| Slices, clips, contours, streamlines, probes, charts | 2 | 1 | The results agree with VTK on many meshes, but there are no stored cases in the registry and no seeded mistakes |
+| Verification report on every result | 2 | 1 | B16 tests every check with a clean case and a seeded defect. The registry has no cases for it |
+
+The last three rows work as before. The registry has no way yet to hold evidence for work without a solver, so their proof is not counted.
+
+What the two solver capabilities do not show:
+
+- The deflection of the beam is proven. The stress at the clamped edge is not, because it has no finite exact value there.
+- Brackets, holes, several loads and every other solid are at level 1. So are bends and ducts with a changing section.
+- Version 1 cases with wedge or linear brick meshes have no stored cases and are at level 1.
+- No held-out case has run yet. The coordinator of Phase 12 runs them at the end.
 
 ## Structures: analysis types
 
@@ -53,7 +75,7 @@ The matrix is the unit of planning. A row can be split when its parts need diffe
 | --- | --- | :---: | --- | --- | :---: |
 | Bonded and frictionless contact | Both | 0 | CalculiX | Code_Aster† | 14 |
 | Friction, large sliding, self contact | Both | 0 | CalculiX | Own engine | 14 |
-| Solid elements, linear and quadratic | Both | 2 | CalculiX | Code_Aster | 14 |
+| Solid elements, linear and quadratic | Both | 1 | CalculiX | Code_Aster | 14 |
 | Shells, beams, trusses and membranes | Both | `V` | CalculiX | Code_Aster† | 14 |
 | Layered composites and their failure | Both | 0 | CalculiX | Code_Aster† | 14 |
 | Elastic, orthotropic and temperature dependent | Both | 0 | CalculiX | Code_Aster† | 14 |
@@ -135,7 +157,7 @@ The matrix is the unit of planning. A row can be split when its parts need diffe
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
-| STEP import, one part | All | 2 | OpenCASCADE | Not needed | 13 |
+| STEP import, one part | All | 1 | OpenCASCADE | Not needed | 13 |
 | STEP assemblies with names, colours and tolerances | Ansys† | 0 | OpenCASCADE | CAD connector | 13 |
 | Repair and simplification | Ansys | 0 | OpenCASCADE | Mesh wrapping | 13 |
 | Parametric parts and direct editing | Ansys† | 0 | build123d | OpenCASCADE | 13 |
@@ -150,7 +172,7 @@ The matrix is the unit of planning. A row can be split when its parts need diffe
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
-| Slices, clips, contours, streamlines, probes, charts | ParaView | 2 | Isogaze | VTK, to compare | 16 |
+| Slices, clips, contours, streamlines, probes, charts | ParaView | 1 | Isogaze | VTK, to compare | 16 |
 | Tensor views, principal stress paths, linearised stress | All† | 0 | Isogaze | VTK, to compare | 16 |
 | Vortices, forces, turbulence and wall quantities | ParaView† | 1 | Isogaze | VTK, to compare | 16 |
 | Volume drawing and movies | ParaView | 1 | Isogaze | VTK, to compare | 16 |
@@ -185,7 +207,7 @@ The matrix is the unit of planning. A row can be split when its parts need diffe
 | CNC, 3D printing and sheet metal output | CAM systems† | 0 | Isogaze, open slicers | CAM connector | 20 |
 | Parts lists, versions and release | PLM systems† | 0 | Isogaze | PLM connector | 20 |
 | Reports with evidence | All | 1 | Isogaze | Not needed | 16 |
-| Verification report on every result | None by default† | 2 | Isogaze | Not needed | 12 |
+| Verification report on every result | None by default† | 1 | Isogaze | Not needed | 12 |
 | Agent with scopes, approvals and record | Partly | 1 | Isogaze | Not needed | 12 |
 
 ## Known weak points of the open engines

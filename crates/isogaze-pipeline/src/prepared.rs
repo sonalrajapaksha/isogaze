@@ -1,7 +1,8 @@
 use crate::{
-    Case, CaseDocument, CaseError, ExternalCase, Problem, SolveError, Solver, calculix,
-    docker::platform, flow::FlowSetup, mesh_budget::MeshBudget, openfoam, polymesh::PolyMesh,
-    publish_directory, solid::SolidSetup, tetmesh::TetMesh, verification::FLOW_MESH_LIMITS,
+    Case, CaseDocument, CaseError, ExternalCase, Problem, ResultStanding, SolveError, Solver,
+    calculix, docker::platform, flow::FlowSetup, mesh_budget::MeshBudget, openfoam,
+    polymesh::PolyMesh, publish_directory, solid::SolidSetup, tetmesh::TetMesh,
+    verification::FLOW_MESH_LIMITS,
 };
 use isogaze_core::graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation};
 use serde::Serialize;
@@ -27,6 +28,7 @@ pub struct CaseSummary {
     pub solver: Solver,
     pub solver_version: &'static str,
     pub mesh_sha256: Option<String>,
+    pub standing: ResultStanding,
 }
 
 impl PreparedCase {
@@ -139,6 +141,7 @@ impl PreparedCase {
             solver: self.solver(),
             solver_version: self.solver().version(),
             mesh_sha256: self.mesh_sha256.clone(),
+            standing: ResultStanding::of_use(Some(&self.capability_use())),
         }
     }
 

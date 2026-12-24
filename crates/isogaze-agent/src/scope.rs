@@ -272,6 +272,10 @@ impl ScopedProject {
                 self.source()?;
                 return Ok(None);
             }
+            ToolArgs::ProductPropose(_) => {
+                self.check_root(&self.path, true)?;
+                return Ok(None);
+            }
             ToolArgs::ProposalSubmit(_)
             | ToolArgs::ProposalStatus(ProposalStatusArgs { proposal_id: None }) => {
                 for input in self
@@ -283,7 +287,11 @@ impl ScopedProject {
                 }
                 return Ok(None);
             }
-            ToolArgs::ProposalStatus(_) | ToolArgs::Status(_) | ToolArgs::Cancel(_) => {
+            ToolArgs::Capabilities(_)
+            | ToolArgs::ProductRead(_)
+            | ToolArgs::ProposalStatus(_)
+            | ToolArgs::Status(_)
+            | ToolArgs::Cancel(_) => {
                 return Ok(None);
             }
         };

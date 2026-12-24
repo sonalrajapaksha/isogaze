@@ -260,6 +260,8 @@ pub struct DesktopApp {
     verification_panel: VerificationPanelState,
     comparison_panel: ComparisonPanelState,
     proposal_review: ProposalReviewState,
+    product_panel: crate::product_panel::ProductPanelState,
+    capability_panel: crate::capability_panel::CapabilityPanelState,
     active_review_project: Option<PathBuf>,
     latest_inspect_job_id: Option<u64>,
     latest_proposals_job_id: Option<u64>,
@@ -446,6 +448,8 @@ impl DesktopApp {
             verification_panel: VerificationPanelState::default(),
             comparison_panel: ComparisonPanelState::default(),
             proposal_review: ProposalReviewState::default(),
+            product_panel: Default::default(),
+            capability_panel: Default::default(),
             active_review_project: None,
             latest_inspect_job_id: None,
             latest_proposals_job_id: None,
@@ -619,6 +623,7 @@ impl DesktopApp {
         self.pipeline_status.set_loading(path.clone());
         self.verification_panel.set_loading(path.clone());
         self.proposal_review.set_loading(path.clone());
+        self.product_panel.set_project(path.clone());
         self.latest_inspect_job_id = None;
         self.latest_proposals_job_id = None;
         match self.jobs.submit_review_project(path.clone()) {
@@ -2495,6 +2500,8 @@ struct DesktopTabViewer<'a> {
     shown_project: Option<&'a Path>,
     comparison_panel: &'a mut ComparisonPanelState,
     proposal_review: &'a mut ProposalReviewState,
+    product_panel: &'a mut crate::product_panel::ProductPanelState,
+    capability_panel: &'a mut crate::capability_panel::CapabilityPanelState,
     source_path: Option<&'a PathBuf>,
     source_kind: Option<SourceKind>,
     opened_source: Option<&'a Arc<OpenedSource>>,
@@ -2595,6 +2602,8 @@ impl TabViewer for DesktopTabViewer<'_> {
                     self.actions.comparison_action = Some(act);
                 }
             }
+            DockPane::Requirements => self.product_panel.ui(ui, &ctx),
+            DockPane::Capabilities => self.capability_panel.ui(ui),
             DockPane::AgentReview => {
                 let act = self.proposal_review.ui(ui, &ctx);
                 if act != ProposalReviewAction::None {
@@ -2678,6 +2687,8 @@ impl eframe::App for DesktopApp {
                 shown_project: self.shown_run.as_ref().map(shown_run::ShownRun::project),
                 comparison_panel: &mut self.comparison_panel,
                 proposal_review: &mut self.proposal_review,
+                product_panel: &mut self.product_panel,
+                capability_panel: &mut self.capability_panel,
                 source_path: self.source_path.as_ref(),
                 source_kind: self.source_kind,
                 opened_source: self.opened_source.as_ref(),
@@ -4705,6 +4716,7 @@ mod tests {
             },
             plots: vec![],
             mesh_quality_override: None,
+            capability: None,
         };
         app.verification_panel.apply_report(
             proj.clone(),
@@ -4978,6 +4990,7 @@ mod tests {
             },
             plots: vec![],
             mesh_quality_override: None,
+            capability: None,
         }
     }
 

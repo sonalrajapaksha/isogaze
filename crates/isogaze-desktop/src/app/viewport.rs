@@ -477,6 +477,11 @@ pub(super) fn trust_state_for_verification(
     };
     match (&shown.currency, &shown.report) {
         (isogaze_pipeline::ResultCurrency::Current, Ok(report)) => match report.verdict {
+            isogaze_verify::Verdict::Pass
+                if isogaze_pipeline::ResultStanding::of_report(report).experimental =>
+            {
+                TrustState::CheckedExperimental
+            }
             isogaze_verify::Verdict::Pass => TrustState::CheckedCurrent,
             isogaze_verify::Verdict::Fail => TrustState::Failed("verification failed"),
             isogaze_verify::Verdict::Warn => TrustState::CheckedWithWarnings(""),
@@ -535,6 +540,7 @@ mod trust_tests {
             },
             plots: vec![],
             mesh_quality_override: None,
+            capability: None,
         }
     }
 
