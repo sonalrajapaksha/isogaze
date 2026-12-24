@@ -5,7 +5,7 @@ use crate::{
 use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
 use isogaze_pipeline::{
     ContactSearch, Docker, FaceId, FaceOrigins, FluidRequest, GeometryDocument, Region,
-    RegionDocument, SolveError, SolveLimits, read_origins,
+    RegionDocument, SolveError, SolveLimits, contact_states, read_origins, region_views,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -23,6 +23,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             &["--region", "--origins", "--engineer", "--reason", "--out"],
         )?),
         "contacts" => contacts(&Arguments::parse(args, &["--cad", "--reach"])?),
+        "show" => show(&Arguments::parse(args, &[])?),
+        "propose-contacts" => propose_contacts(&Arguments::parse(args, &["--reach"])?),
         "fluid" => fluid(&Arguments::parse(args, &["--cad", "--request", "--out"])?),
         _ => Err(CliError::invalid(USAGE)),
     }
@@ -168,12 +170,7 @@ fn assign(arguments: &Arguments) -> Result<(), CliError> {
 
 fn contacts(arguments: &Arguments) -> Result<(), CliError> {
     let [shape] = arguments.files()?;
-    let mut search = ContactSearch::default();
-    if let Some(reach) = arguments.option("--reach") {
-        search.reach_m = reach
-            .parse()
-            .map_err(|_| CliError::invalid("--reach needs a length in metres"))?;
-    }
+    let search = search(arguments)?;
     let report = docker()?
         .find_contacts(
             Path::new(arguments.required("--cad")?),
@@ -185,6 +182,47 @@ fn contacts(arguments: &Arguments) -> Result<(), CliError> {
         )
         .map_err(CliError::from_case)?;
     print(&report);
+    Ok(())
+}
+
+fn search(arguments: &Arguments) -> Result<ContactSearch, CliError> {
+    let mut search = ContactSearch::default();
+    if let Some(reach) = arguments.option("--reach") {
+        search.reach_m = reach
+            .parse()
+            .map_err(|_| CliError::invalid("--reach needs a length in metres"))?;
+    }
+    Ok(search)
+}
+
+fn show(arguments: &Arguments) -> Result<(), CliError> {
+    let [project] = arguments.files()?;
+    print(&json!({
+        "regions": region_views(project).map_err(CliError::from_case)?,
+        "contacts": contact_states(project).map_err(CliError::from_case)?,
+    }));
+    Ok(())
+}
+
+fn propose_contacts(arguments: &Arguments) -> Result<(), CliError> {
+    let [project] = arguments.files()?;
+    let project = project.canonicalize().map_err(runtime)?;
+    let proposed = docker()?
+        .propose_contacts(
+            &project,
+            search(arguments)?,
+            &[],
+            "command line",
+            SolveLimits::DEFAULT,
+            &CancellationToken::default(),
+        )
+        .map_err(CliError::from_case)?;
+    print(
+        &proposed
+            .iter()
+            .map(|update| &update.entry)
+            .collect::<Vec<_>>(),
+    );
     Ok(())
 }
 

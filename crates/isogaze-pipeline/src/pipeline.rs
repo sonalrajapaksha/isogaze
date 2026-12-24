@@ -9,6 +9,7 @@ use crate::{
     engine_store::StoredEngine,
     list,
     prepared::Setup,
+    product::require_solvable_contacts,
     publish_artifact,
     stage_store::{
         RUN_DIR_PREFIX, RUN_OWNER_FILE, RUN_OWNER_MARKER, StageName, StageRecord, StageSignature,
@@ -177,6 +178,17 @@ impl Pipeline {
 
     pub fn limits(&self) -> SolveLimits {
         self.limits
+    }
+
+    pub fn require_solvable_contacts(&self, project: &PreviewProject) -> Result<(), SolveError> {
+        let source = self.mesh_job()?;
+        let geometry = self
+            .mesh_request
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join(&source.request().geometry);
+        let shape = crate::DesignShape::read(&geometry)?;
+        require_solvable_contacts(project, &shape.sha256, &self.case)
     }
 
     pub(crate) fn case(&self) -> &CaseDocument {

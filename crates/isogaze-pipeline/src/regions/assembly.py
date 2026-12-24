@@ -15,6 +15,8 @@ FACING = 0.9
 RELATIVE_SIZE = 1e-4
 BOX_MARGIN = 0.05
 LEAK_MESH_DIVISIONS = 8
+MOST_LEAKS = 8
+MOST_SEARCHES = 40
 
 occ = gmsh.model.occ
 
@@ -237,7 +239,7 @@ def describe_face(tag):
     }
 
 
-def leak(outside, caps, middle, size):
+def leaks(outside, caps, middle, size):
     gmsh.model.removeEntities(
         [entity for entity in gmsh.model.getEntities(3) if entity[1] != outside]
     )
@@ -275,36 +277,62 @@ def leak(outside, caps, middle, size):
             other = max(sides, key=lambda side: math.dist(centre[side], middle))
             break
     if start is None:
-        return None
-    best = {start: math.inf}
-    came = {}
-    queue = [(-math.inf, start)]
+        return [], False
     adjacent = collections.defaultdict(list)
     for facet, sides in neighbours.items():
         if len(sides) == 2 and facet not in closed:
-            adjacent[sides[0]].append((sides[1], facet))
-            adjacent[sides[1]].append((sides[0], facet))
-    while queue:
-        reached, cell = heapq.heappop(queue)
-        if cell == other:
-            break
-        if -reached < best[cell]:
-            continue
-        for following, facet in adjacent[cell]:
-            open_width = min(-reached, width(facet))
-            if open_width > best.get(following, 0.0):
-                best[following] = open_width
-                came[following] = (cell, facet)
-                heapq.heappush(queue, (-open_width, following))
-    if other not in came:
-        return None
-    narrowest = None
-    cell = other
-    while cell != start:
-        cell, facet = came[cell]
-        if narrowest is None or width(facet) < width(narrowest):
-            narrowest = facet
-    return numpy.mean([place[node] for node in narrowest], axis=0), width(narrowest)
+            entry = (facet, width(facet), numpy.mean([place[node] for node in facet], axis=0))
+            adjacent[sides[0]].append((sides[1], *entry))
+            adjacent[sides[1]].append((sides[0], *entry))
+    sealed = set()
+
+    def narrowest():
+        best = {start: math.inf}
+        came = {}
+        queue = [(-math.inf, start)]
+        while queue:
+            reached, cell = heapq.heappop(queue)
+            if cell == other:
+                break
+            if -reached < best[cell]:
+                continue
+            for following, facet, across, middle_m in adjacent[cell]:
+                open_width = min(-reached, across)
+                if facet not in sealed and open_width > best.get(following, 0.0):
+                    best[following] = open_width
+                    came[following] = (cell, across, middle_m)
+                    heapq.heappush(queue, (-open_width, following))
+        if other not in came:
+            return None
+        passed = []
+        cell = other
+        while cell != start:
+            cell, across, middle_m = came[cell]
+            passed.append((across, middle_m))
+        return min(passed, key=lambda entry: entry[0])
+
+    found = []
+    for _ in range(MOST_SEARCHES):
+        passage = narrowest()
+        if passage is None:
+            return found, True
+        across, middle_m = passage
+        known = next(
+            (leak for leak in found if math.dist(leak["place_m"], middle_m) <= 2 * leak["reach_m"]),
+            None,
+        )
+        if known is None:
+            if len(found) == MOST_LEAKS:
+                return found, False
+            known = {"place_m": middle_m.tolist(), "width_m": across, "reach_m": 2 * across}
+            found.append(known)
+        else:
+            known["reach_m"] *= 2
+        for sides in adjacent.values():
+            for _, facet, _, centre_m in sides:
+                if math.dist(centre_m, known["place_m"]) <= known["reach_m"]:
+                    sealed.add(facet)
+    return found, False
 
 
 def fluid(job, bodies, faces, edges):
@@ -336,14 +364,14 @@ def fluid(job, bodies, faces, edges):
     open_names = [name for name, volumes in reached.items() if not volumes]
     if open_names:
         size = float(numpy.linalg.norm(high - low)) / LEAK_MESH_DIVISIONS
-        place = leak(
+        found, is_complete = leaks(
             outside[0], {name: cap_pieces[name] for name in open_names}, (low + high) / 2, size
         )
         return {
             "outcome": "leak",
             "openings": open_names,
-            "place_m": None if place is None else place[0].tolist(),
-            "width_m": None if place is None else place[1],
+            "leaks": [{"place_m": leak["place_m"], "width_m": leak["width_m"]} for leak in found],
+            "is_complete": is_complete,
         }
     volumes = {tag for tags in reached.values() for tag in tags}
     if len(volumes) != 1:

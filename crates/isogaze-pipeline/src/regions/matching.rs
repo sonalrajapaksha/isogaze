@@ -49,7 +49,7 @@ fn neighbours(faces: &[Face]) -> Vec<Vec<usize>> {
         .collect()
 }
 
-fn same_size(a: f64, b: f64) -> bool {
+pub(super) fn same_size(a: f64, b: f64) -> bool {
     (a - b).abs() <= RELATIVE_SIZE * a.abs().max(b.abs())
 }
 

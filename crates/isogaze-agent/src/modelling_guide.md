@@ -7,6 +7,7 @@ A part is build123d source. Lengths are in millimetres and angles in degrees. Is
 - A feature has a name and a source, for example `part += Pos(0, 0, 5) * Box(width, 20, 3)`. A feature with the name of an existing one replaces it. A new one goes to the end. A feature named `sketch` with an empty source marks the place of the sketch.
 - A parameter has a unit, a range and a value. `values` changes values alone.
 - `regions` names faces for you, for example `"top": "part.faces().sort_by(Axis.Z)[-1]"`.
+- After each build Isogaze follows every region from the last shape that was built. If the expression of a region now gives other faces, the iteration stops, names the region and says where its old faces are. If the new faces are right, give the same region again in `regions`. That choice is recorded with your reason. Otherwise correct the expression or the shape.
 - `remove` takes features, parameters or regions away by name.
 - `undo` goes back to an earlier iteration. You can give other changes with it, and they start from there.
 

@@ -1,9 +1,15 @@
+mod contacts;
 mod judge;
+mod region_change;
 mod store;
 #[cfg(test)]
 mod tests;
 
+pub use contacts::{
+    AssemblyContact, ContactChoice, ContactView, contact_views, require_solvable_contacts,
+};
 pub use judge::{ClaimEvidence, ClaimState};
+pub use region_change::RegionChange;
 pub use store::{ProductStore, ProductUpdate};
 
 use crate::engineer_override::alters_display;
@@ -106,6 +112,8 @@ pub enum ProductContent {
     Requirement(Requirement),
     Assumption(Assumption),
     Claim(Box<Claim>),
+    Contact(Box<AssemblyContact>),
+    Regions(RegionChange),
 }
 
 impl ProductContent {
@@ -114,6 +122,8 @@ impl ProductContent {
             Self::Requirement(_) => "requirement",
             Self::Assumption(_) => "assumption",
             Self::Claim(_) => "claim",
+            Self::Contact(_) => "contact",
+            Self::Regions(_) => "regions",
         }
     }
 }

@@ -159,6 +159,25 @@ pub enum View {
 record!(ProductProposeArgs {
     draft: isogaze_pipeline::ProductDraft
 });
+record!(RegionReadArgs {
+    #[serde(default)]
+    first_face: usize
+});
+record!(RegionProposeArgs {
+    regions: std::collections::BTreeMap<String, Vec<isogaze_pipeline::FaceId>>,
+    reason: String,
+});
+record!(ContactProposeArgs {
+    search: Option<isogaze_pipeline::ContactSearch>,
+    #[serde(default)]
+    choices: Vec<isogaze_pipeline::ContactChoice>,
+    wall_time_s: Option<u64>,
+});
+record!(FluidArgs {
+    request: isogaze_pipeline::FluidRequest,
+    destination: PathBuf,
+    wall_time_s: Option<u64>,
+});
 record!(ProposalStatusArgs {
     proposal_id: Option<isogaze_pipeline::ProposalId>
 });
@@ -351,6 +370,11 @@ tools! {
     PartRead: PartReadArgs, "part_read", Bounded, None, PartResult;
     PartFinish: PartFinishArgs, "part_finish", Bounded, ChangesDesign, isogaze_pipeline::Proposal;
     ProductPropose: ProductProposeArgs, "product_propose", Bounded, WritesOutputs, isogaze_pipeline::ProductEntry;
+    RegionRead: RegionReadArgs, "region_read", Bounded, None, RegionReadResult;
+    RegionPropose: RegionProposeArgs, "region_propose", Bounded, WritesOutputs, isogaze_pipeline::ProductEntry;
+    ContactRead: ProjectArgs, "contact_read", Bounded, None, ContactReadResult;
+    ContactPropose: ContactProposeArgs, "contact_propose", Long, StartsProcess, JobHandle;
+    Fluid: FluidArgs, "fluid_extract", Long, StartsProcess, JobHandle;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;
 }
@@ -360,6 +384,8 @@ mod operations;
 mod pipeline;
 mod product;
 mod proposals;
+mod regions;
+pub use regions::{ContactProposeResult, ContactReadResult, FaceSummary, RegionReadResult};
 mod service;
 mod verification;
 

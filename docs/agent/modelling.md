@@ -34,6 +34,10 @@ The new project lets the agent use the part tools, propose requirements and read
 
 `part_edit` takes a `reason` and any of these changes: `part`, `source`, `parameters`, `values`, `features`, `remove`, `regions`, `sketch` and `undo`. A change with a wrong name, a missing feature or a value outside its range is refused and uses no iteration. They apply in the order undo or part, remove, source, parameters, values, features, regions, sketch.
 
+Isogaze also follows each named region from the last shape that was built, or from the iteration that `undo` names. [How a region is found](../pipeline/regions.md#how-a-region-is-found) The result has a `region_state` for each region: `kept`, `split`, `new` or `assigned`. If the expression of a region gives other faces than the ones that Isogaze follows, or if these are lost, the iteration stops before the mesh and names each region with the reason. To accept the new faces, give the region again in `regions` of the next change. The result then lists it in `regions_assigned` with the old faces, the new faces and the reason of the change. The first iteration has no shape to compare with.
+
+Loads and supports stay at the places of the load case. If a shape has no face there, the error also says what became of the old face, for example how far it moved.
+
 The result of an iteration holds the size, the volume, the mass, the shortest edge, the regions and the features. For a part with a sketch the answer also says in how many directions its points can still move, and which constraints repeat others. For a solved shape it adds each requirement with value, limit and margin, the requirement with the smallest margin, and `worst`. `worst` says where the highest stress is, which features meet there, and what lowers it. This text comes from fixed rules on the shape and the stress. It is a hint and not a proof.
 
 A negative margin means that the requirement is not met. `meets_requirements` is true only when every margin is at least 0, every check of the result passed, and the highest stress is not on a sharp corner.

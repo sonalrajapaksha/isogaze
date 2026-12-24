@@ -1492,6 +1492,7 @@ dependencies = [
  "isogaze-core",
  "isogaze-pipeline",
  "isogaze-render",
+ "isogaze-test-support",
  "isogaze-verify",
  "rmcp",
  "schemars",
