@@ -32,13 +32,17 @@ Refine spatial element size $h$ and time step $\Delta t$ across three levels ($h
 
 | Case | Model | Comparison |
 | --- | --- | --- |
-| `cold-faces-step` | Steel wall with fixed cold faces | Temperature history |
-| `asymmetric-fixed-faces` | Unequal fixed face temperatures | Temperature history |
-| `slab-with-two-films` | Wall with two convective boundaries | Temperature history |
-| `adiabatic-source-ramp` | Insulated steel block with ramped heat generation | Temperature rise |
 | `lumped-capacitance-copper-cube` | Small copper cube with convective cooling | Temperatures at 300 and 900 s |
 | `slab-convective-cooling-aluminum` | Aluminum wall with convective cooling | Center and surface temperatures |
 | `solid-cylinder-step-surface-titanium` | Titanium rod with fixed outer surface temperature | Centerline temperature |
+
+## Builder cases
+
+The known reference cases above were written by the examiner. These builder cases add coverage.
+
+- `adiabatic-source-ramp`. A time-varying internal heat source.
+- `cold-faces-step`. An independent time-step refinement study with fixed mesh.
+- `slab-with-two-films`. Equal film coefficients with different ambient temperatures on opposing faces.
 
 ## Declared kind
 

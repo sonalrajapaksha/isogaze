@@ -3,7 +3,7 @@
     "quantity": "outputs/primary/value",
     "unit": "Pa",
     "value": -4904270.6200185325,
-    "relative_tolerance": 0.04,
+    "relative_tolerance": 0.03,
     "source": "Analytic solution in this case's README",
     "set": "known"
   }

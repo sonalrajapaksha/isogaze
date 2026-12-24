@@ -38,6 +38,14 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$).
 | `thick-walled-cylinder-radial-temp` | Hollow cylinder | Ti-6Al-4V | SI (m, Pa, K) | Inner & outer hoop stress |
 | `clamped-plate-through-thickness-gradient` | Clamped flat plate | Copper | US customary -> SI | Surface stress, bending moment/width |
 
+## Builder cases
+
+The known reference cases above were written by the examiner. These builder cases add coverage.
+
+- `three-axis-thermal-restraints`. Uniform heating restrained in all three axes.
+- `uni-axially-held-cooling`. Tensile stress from restrained cooling.
+- `radial-quarter-thermal-stress`. Interior stress sampled at 45° in a thermally loaded quarter cylinder.
+
 ## Declared kind
 
 - **Equations:** `one-way-linear-thermoelasticity`
