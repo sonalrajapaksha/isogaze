@@ -153,11 +153,39 @@ pub struct B29Metrics {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct B29StageTimes {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operations: Vec<B29MeshOperation>,
     pub read_ms: Option<u64>,
     pub apply_ms: Option<u64>,
     pub plan_ms: Option<u64>,
     pub mesh_ms: Option<u64>,
     pub retry_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct B29MeshOperation {
+    pub stage: String,
+    pub elapsed_ms: u64,
+    pub cells: u64,
+    pub retry: bool,
+}
+
+impl B29StageTimes {
+    fn capture(&mut self, log: &str, retry: bool) {
+        for line in log.lines() {
+            let words = line.split_whitespace().collect::<Vec<_>>();
+            if let ["isogaze_mesh_stage", stage, ms, count] = words.as_slice()
+                && let (Ok(elapsed_ms), Ok(cells)) = (ms.parse(), count.parse())
+            {
+                self.operations.push(B29MeshOperation {
+                    stage: (*stage).into(),
+                    elapsed_ms,
+                    cells,
+                    retry,
+                });
+            }
+        }
+    }
 }
 
 fn timed<T>(slot: &mut Option<u64>, run: impl FnOnce() -> T) -> T {
@@ -676,9 +704,19 @@ impl Docker {
                 .fold(0.0, f64::max)
                 / 8.;
             cause = B29FailureCause::CellBudgetExceeded;
-            let first_target = initial_cell_target(&limits);
+            let mut first_target = initial_cell_target(&limits);
             let plan = timed(&mut stages.plan_ms, || {
-                document.plan_size(target, &[], first_target)
+                let initial = document.plan_size(target, &[], first_target)?;
+                let limited = initial.bodies.iter().any(|body| {
+                    body.curved_faces
+                        .iter()
+                        .any(|face| face.size_m > face.target_m)
+                });
+                if limited && initial.bodies.len() == 1 {
+                    first_target = first_target.saturating_mul(4).min(90_000).min(CELL_BUDGET);
+                    return document.plan_size(target, &[], first_target);
+                }
+                Ok(initial)
             })?;
             for sizing in &plan.bodies {
                 let relaxed = sizing
@@ -738,7 +776,8 @@ impl Docker {
                     let mut request = document.tetra_request(name, &plan)?;
                     request.boundaries.clear();
                     request.region_sizes_m.clear();
-                    let small_body = source_volume_m3 < 100. * sizing.target_m.powi(3);
+                    let small_body = sizing.size_m > sizing.target_m
+                        && source_volume_m3 < 100. * sizing.target_m.powi(3);
                     let bulk = if small_body {
                         sizing.target_m
                     } else {
@@ -761,7 +800,7 @@ impl Docker {
                         simplifications.push(B29Simplification {
                             kind: "SurfaceSizing".into(),
                             description: format!(
-                                "{}: small solid uses bulk {bulk} m and a curved surface floor of {floor} m",
+                                "{}: solid uses bulk {bulk} m and a curved surface floor of {floor} m",
                                 sizing.body.0
                             ),
                             count: copies as usize,
@@ -777,6 +816,7 @@ impl Docker {
                     let mut result = timed(&mut stages.mesh_ms, || {
                         self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)
                     })?;
+                    stages.capture(&result.log, false);
                     peak_memory_bytes =
                         peak_memory_bytes.max(result.provenance.container_peak_bytes);
                     compute_wall_ms = Some(
@@ -827,6 +867,7 @@ impl Docker {
                             cancellation,
                         )
                     })?;
+                    stages.capture(&result.log, true);
                     peak_memory_bytes =
                         peak_memory_bytes.max(result.provenance.container_peak_bytes);
                     compute_wall_ms = Some(

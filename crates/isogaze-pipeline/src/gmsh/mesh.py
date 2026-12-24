@@ -360,15 +360,31 @@ def mesh_accepted(job):
     return bool(np.max(longest * area / (np.sqrt(6) * determinant)) <= limits[1])
 
 
+def record_mesh_stage(label, started):
+    elapsed = round((time.monotonic() - started) * 1000)
+    count = sum(len(gmsh.model.mesh.getElementsByType(kind)[0]) for kind in (4, 11))
+    print(f"isogaze_mesh_stage {label} {elapsed} {count}", flush=True)
+
+
 def mesh_with(surface_algorithm, volumes, job):
     gmsh.option.setNumber("Mesh.MeshSizeFactor", 1)
     gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
     gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)
-    quality = job.get("solid_quality")
-    if quality and len(volumes) == 1 and gmsh.model.occ.getMass(3, volumes[0]) > 1000 * job["maximum_size_m"] ** 3:
-        gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
-        gmsh.option.setNumber("Mesh.Algorithm3D", 10)
-    mesh_solids(volumes, job.get("refinement_centre_m"))
+    retry = job.get("refinement_centre_m")
+    heavy = job.get("solid_quality") and len(volumes) == 1 and gmsh.model.occ.getMass(3, volumes[0]) > 10_000 * job["maximum_size_m"] ** 3
+    gmsh.option.setNumber("Mesh.Algorithm3D", 10 if heavy else 1)
+    try:
+        started = time.monotonic()
+        mesh_solids(volumes, retry)
+        record_mesh_stage("generate", started)
+    except Exception:
+        if not heavy:
+            raise
+        gmsh.model.mesh.clear()
+        gmsh.option.setNumber("Mesh.Algorithm3D", 1)
+        started = time.monotonic()
+        mesh_solids(volumes, retry)
+        record_mesh_stage("generate", started)
     cells, _ = gmsh.model.mesh.getElementsByType(4)
     limit = job.get("cell_limit")
     if limit is not None and len(cells) > limit:
@@ -377,34 +393,57 @@ def mesh_with(surface_algorithm, volumes, job):
         factor = 1.15 * (len(cells) / limit) ** (1 / 3)
         gmsh.model.mesh.clear()
         gmsh.option.setNumber("Mesh.MeshSizeFactor", factor)
+        started = time.monotonic()
         mesh_solids(volumes, None)
+        record_mesh_stage("resize", started)
         cells, _ = gmsh.model.mesh.getElementsByType(4)
         if len(cells) > limit:
             stop(INVALID_REQUEST, f"{len(cells)} tetrahedra exceed the allowance of {limit}")
-    if quality:
-        gmsh.model.mesh.optimize("", niter=3)
-        limits = (quality[0] * np.sqrt(2), ANY_SKEW)
-        moved = improve_cells(gmsh.model, limits)
-        print(f"isogaze_relocated {moved}", flush=True)
-    elif not job.get("size_floor_m") or min(gmsh.model.mesh.getElementQualities(cells, "minSICN"), default=0) < 0.25:
+    if not job.get("size_floor_m") or min(gmsh.model.mesh.getElementQualities(cells, "minSICN"), default=0) < 0.25:
+        started = time.monotonic()
         gmsh.model.mesh.optimize("Netgen")
+        record_mesh_stage("netgen", started)
+    started = time.monotonic()
     gmsh.model.mesh.setOrder(job["element_order"])
-    if quality or job["element_order"] == 1 or mesh_accepted(job):
+    record_mesh_stage("elevate", started)
+    if job["element_order"] == 1 or mesh_accepted(job):
         return
     gmsh.model.mesh.setOrder(1)
-    gmsh.model.mesh.optimize("Netgen")
-    moved = improve_cells(gmsh.model, SOLVER_LIMITS)
+    quality = job.get("solid_quality")
+    limits = (quality[0] * np.sqrt(2), ANY_SKEW) if quality else SOLVER_LIMITS
+    started = time.monotonic()
+    moved = improve_cells(gmsh.model, limits)
+    record_mesh_stage("linear_move", started)
     print(f"isogaze_relocated {moved}", flush=True)
+    started = time.monotonic()
     gmsh.model.mesh.setOrder(2)
-    if not mesh_accepted(job) and len(gmsh.model.mesh.getElementsByType(11)[0]) <= MOST_ELASTIC_CELLS:
-        gmsh.model.mesh.optimize("HighOrderElastic")
+    record_mesh_stage("reelevate", started)
+    if not mesh_accepted(job):
+        if len(gmsh.model.mesh.getElementsByType(11)[0]) <= MOST_ELASTIC_CELLS:
+            started = time.monotonic()
+            gmsh.model.mesh.optimize("HighOrderElastic")
+            record_mesh_stage("elastic", started)
 
 
 def accept_with_straight_edges(job):
     quality = job.get("solid_quality")
     if not quality or job["element_order"] == 1 or mesh_accepted(job):
         return None
-    return straighten_edges(gmsh.model, quality[0])
+    started = time.monotonic()
+    settled = settle_curved_cells(gmsh.model, (quality[0], ANY_SKEW), deadline=time.monotonic() + 0.5)
+    record_mesh_stage("cad_projection", started)
+    print(f"isogaze_settled {settled}", flush=True)
+    if mesh_accepted(job):
+        return None
+    started = time.monotonic()
+    straight = straighten_edges(gmsh.model, quality[0])
+    record_mesh_stage("edge_repair", started)
+    if not mesh_accepted(job):
+        started = time.monotonic()
+        repaired = settle_curved_cells(gmsh.model, (quality[0], ANY_SKEW), deadline=time.monotonic() + 0.5)
+        record_mesh_stage("local_repair", started)
+        print(f"isogaze_settled {repaired}", flush=True)
+    return straight
 
 
 def main():
