@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "inner_cylinder_torque",
+    "unit": "N*m",
+    "value": 0.00271434,
+    "relative_tolerance": 0.015,
+    "source": "Exact laminar circular Couette solution",
+    "set": "known"
+  },
+  {
+    "quantity": "mid_gap_tangential_velocity",
+    "unit": "m/s",
+    "value": 0.088,
+    "relative_tolerance": 0.015,
+    "source": "Exact laminar circular Couette solution",
+    "set": "known"
+  }
+]

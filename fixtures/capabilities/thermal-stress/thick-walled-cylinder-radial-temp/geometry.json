@@ -1,0 +1,31 @@
+{
+  "capability": "thermal-stress",
+  "shape": "hollow_cylinder",
+  "units": {
+    "length": "m",
+    "stress": "Pa",
+    "temperature": "K"
+  },
+  "dimensions": {
+    "inner_radius_m": 0.02,
+    "outer_radius_m": 0.05
+  },
+  "material": {
+    "name": "Ti-6Al-4V",
+    "young_modulus_pa": 113800000000.0,
+    "poisson_ratio": 0.342,
+    "alpha_1_k": 8.6e-06
+  },
+  "thermal_load": {
+    "inner_minus_outer_delta_t_k": 100.0,
+    "profile": "steady_radial_logarithmic"
+  },
+  "mesh_study": {
+    "radial_divisions": [
+      6,
+      12,
+      24
+    ],
+    "expected_order": 2
+  }
+}
