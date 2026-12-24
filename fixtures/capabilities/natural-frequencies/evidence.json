@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:28:25Z",
+      "recorded_at": "2026-12-24T09:04:19Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -50,7 +50,7 @@
             "covered": "between"
           },
           "scaled_jacobian": {
-            "value": 0.7071067811865476,
+            "value": 0.7983161958327258,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -81,7 +81,7 @@
             "measure": {
               "kind": "natural_frequency"
             },
-            "measured": 1077.523847
+            "measured": 1077.523846
           },
           {
             "reference": {
@@ -95,7 +95,7 @@
             "measure": {
               "kind": "natural_frequency"
             },
-            "measured": 3232.173492
+            "measured": 3232.173446
           },
           {
             "reference": {
@@ -109,7 +109,7 @@
             "measure": {
               "kind": "natural_frequency"
             },
-            "measured": 5385.632312
+            "measured": 5385.632101
           }
         ]
       }
@@ -123,7 +123,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:28:35Z",
+      "recorded_at": "2026-12-24T09:04:35Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -221,7 +221,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:28:37Z",
+      "recorded_at": "2026-12-24T09:04:39Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -260,7 +260,7 @@
             "covered": "between"
           },
           "scaled_jacobian": {
-            "value": 0.7071067811865476,
+            "value": 0.7983161958327258,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -291,7 +291,7 @@
             "measure": {
               "kind": "natural_frequency"
             },
-            "measured": 4741.400085
+            "measured": 4741.400002
           },
           {
             "reference": {
@@ -305,7 +305,7 @@
             "measure": {
               "kind": "natural_frequency"
             },
-            "measured": 9477.735658
+            "measured": 9477.734977
           }
         ]
       }
@@ -319,7 +319,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:28:45Z",
+      "recorded_at": "2026-12-24T09:04:51Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -358,7 +358,7 @@
             "covered": "between"
           },
           "scaled_jacobian": {
-            "value": 0.7071067811865476,
+            "value": 0.7983161958327258,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -389,7 +389,7 @@
             "measure": {
               "kind": "natural_frequency"
             },
-            "measured": 2896.781842
+            "measured": 2896.787365
           },
           {
             "reference": {
@@ -403,7 +403,7 @@
             "measure": {
               "kind": "natural_frequency"
             },
-            "measured": 5793.579545
+            "measured": 5793.590886
           }
         ]
       }
@@ -417,7 +417,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:29:02Z",
+      "recorded_at": "2026-12-24T09:05:00Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -489,7 +489,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:29:07Z",
+      "recorded_at": "2026-12-24T09:05:02Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Isotropic material supplied with Poisson ratio 0.55, above the limit of 0.5.",
@@ -507,7 +507,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:29:07Z",
+      "recorded_at": "2026-12-24T09:05:02Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -579,7 +579,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:29:11Z",
+      "recorded_at": "2026-12-24T09:05:04Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "All supports removed on a clamped cantilever, which leaves six free motions that the case does not declare.",
@@ -597,7 +597,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:29:11Z",
+      "recorded_at": "2026-12-24T09:05:04Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -636,7 +636,7 @@
             "covered": "between"
           },
           "scaled_jacobian": {
-            "value": 0.7071067811865476,
+            "value": 0.7983161958327258,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -669,7 +669,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:29:25Z",
+      "recorded_at": "2026-12-24T09:05:15Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -791,7 +791,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:29:56Z",
+      "recorded_at": "2026-12-24T09:05:37Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

@@ -62,3 +62,22 @@ The examiner repeated the same case once at 2026-12-24T09:06:40Z on build `24477
 | Repeat after solver change | -0.1273474166666666 | -0.12708212500000005 | -0.12703692708333322 | -0.026944846874999977 | 2.55325 |
 
 The three vertical means and both fine-grid displacements agree exactly at reported precision. Successive differences decrease by a factor of 5.87, above the registered minimum of 2^1.5. Both fine-grid comparisons pass the original 2% bounds.
+
+## Earlier trials without registration
+
+Before the registered study, the builder of the nonlinear step tried strips under a tip force and compared the results with an expected order of 4. The trials ran on 2026-12-24 with the solver directly, not with the registry check, and none of them counts as evidence. The examiner did not see these numbers before the registered study was designed. The numbers are the mean vertical displacement of the tip.
+
+| Trial | Strip | Elements along the strip | Residual tolerance | Observed order |
+| --- | --- | --- | --- | --- |
+| Original | 3 mm thick, load factor 3, Poisson ratio 0.33 | 10, 20, 40 | 10⁻⁴ | 1.43 |
+| A | Same | 4, 8, 16 | 10⁻⁴ | 2.46 |
+| B | 6.6 mm thick, load factor 1.5 | 4, 8, 16 | 10⁻⁴ | 0.22 |
+| C | 6.6 mm thick, load factor 3 | 4, 8, 16 | 10⁻⁴ | 2.83 |
+| N, coarse | 3 mm thick, load factor 3, Poisson ratio 0 | 5, 10, 20 | 10⁻⁵ | 2.55 |
+| N, fine | Same as N | 10, 20, 40 | 10⁻⁵ | 3.70 |
+| P, coarse | 3 mm thick, long sides held, Poisson ratio 0.33 | 5, 10, 20 | 10⁻⁵ | 2.63 |
+| P, fine | Same as P | 10, 20, 40 | 10⁻⁵ | 3.27 |
+
+Seven of the eight trials missed order 4 by more than the tolerance of 0.5. Only the fine meshes of N came close enough. Their last two results differ by 3 × 10⁻⁶ m and the solver prints steps of 10⁻⁶ m, so rounding alone allows an order between 3.25 and 4.32. That trial proves nothing.
+
+An earlier version held the whole root face in all directions and reached an order of about 0.9. With the default residual tolerance of the solver, the result with 20 elements moved by 1.6 × 10⁻⁴ m, which is more than the difference between the meshes. This is why nonlinear steps now ask for a tolerance of 10⁻⁴. The order of 4 in the specification above is therefore not shown for these strips. The registered study shows an order of about 2.5 against its target of 2.

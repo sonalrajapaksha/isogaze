@@ -1,0 +1,154 @@
+{
+  "exact_pressure_loss_pa": 0.14227076884677797,
+  "relative_tolerance": 0.05,
+  "meshes": [
+    {
+      "maximum_size_m": 0.0025,
+      "mesh_sha256": "d93d9d057bdd32a0c51ec392762ee763f0285f52319328dcc3644c87ea0b2d14",
+      "tetrahedra": 2945,
+      "nodes": 779,
+      "openfoam": {
+        "engine_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741",
+        "pressure_loss_pa": 0.1371684229,
+        "relative_error": 0.03586362812358924,
+        "check": "pass",
+        "solver_ms": 6713,
+        "failures": []
+      },
+      "elmer": {
+        "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+        "pressure_loss_pa": 0.1325815862822856,
+        "relative_error": 0.06810381811408754,
+        "check": "fail",
+        "solver_ms": 1825,
+        "inlet_edge_nodes": 32,
+        "maximum_inlet_edge_speed_m_s": 0.0,
+        "max_outlet_transverse_speed_m_s": 0.0,
+        "failures": [
+          "analysis.expected-values"
+        ]
+      },
+      "absolute_difference_pa": 0.0045868366177143904,
+      "sum_of_absolute_errors_pa": 0.01479152851127033,
+      "elmer_unconstrained_transverse_outlet": {
+        "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+        "pressure_loss_pa": 0.12583241563495132,
+        "relative_error": 0.11554273126569202,
+        "check": "fail",
+        "solver_ms": 1157,
+        "inlet_edge_nodes": 32,
+        "maximum_inlet_edge_speed_m_s": 0.0,
+        "max_outlet_transverse_speed_m_s": 0.00031376606097381995,
+        "failures": [
+          "analysis.expected-values"
+        ]
+      }
+    },
+    {
+      "maximum_size_m": 0.0016666666666666668,
+      "mesh_sha256": "edc71f418391a5306712d33d2311b6c7e3edcd7272ad37d519e1f44c42d4f583",
+      "tetrahedra": 8395,
+      "nodes": 2011,
+      "openfoam": {
+        "engine_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741",
+        "pressure_loss_pa": 0.1389677472,
+        "relative_error": 0.023216446171983877,
+        "check": "pass",
+        "solver_ms": 16466,
+        "failures": []
+      },
+      "elmer": {
+        "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+        "pressure_loss_pa": 0.13511165069910483,
+        "relative_error": 0.05032037294592351,
+        "check": "fail",
+        "solver_ms": 3145,
+        "inlet_edge_nodes": 48,
+        "maximum_inlet_edge_speed_m_s": 0.0,
+        "max_outlet_transverse_speed_m_s": 0.0,
+        "failures": [
+          "analysis.expected-values"
+        ]
+      },
+      "absolute_difference_pa": 0.003856096500895162,
+      "sum_of_absolute_errors_pa": 0.010462139794451125,
+      "elmer_unconstrained_transverse_outlet": {
+        "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+        "pressure_loss_pa": 0.12773072842364291,
+        "relative_error": 0.1021997740013222,
+        "check": "fail",
+        "solver_ms": 2277,
+        "inlet_edge_nodes": 48,
+        "maximum_inlet_edge_speed_m_s": 0.0,
+        "max_outlet_transverse_speed_m_s": 0.00031753419296415064,
+        "failures": [
+          "analysis.expected-values"
+        ]
+      }
+    },
+    {
+      "maximum_size_m": 0.00125,
+      "mesh_sha256": "0db6aedf9ea3e11741c1fdc4318bc408c527880fe738068ecc2ee93855890e9b",
+      "tetrahedra": 18365,
+      "nodes": 4089,
+      "openfoam": {
+        "engine_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741",
+        "pressure_loss_pa": 0.1402244078,
+        "relative_error": 0.014383566373931992,
+        "check": "pass",
+        "solver_ms": 21536,
+        "failures": []
+      },
+      "elmer": {
+        "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+        "pressure_loss_pa": 0.13680538643162873,
+        "relative_error": 0.03841535727578248,
+        "check": "pass",
+        "solver_ms": 4801,
+        "inlet_edge_nodes": 64,
+        "maximum_inlet_edge_speed_m_s": 0.0,
+        "max_outlet_transverse_speed_m_s": 0.0,
+        "failures": []
+      },
+      "absolute_difference_pa": 0.0034190213683712722,
+      "sum_of_absolute_errors_pa": 0.007511743461927206
+    },
+    {
+      "maximum_size_m": 0.0011111111111111111,
+      "mesh_sha256": "0306591c1176c313f0f8fc41f305c21c342ddbd19753028561f3bb27d3fdd5d3",
+      "tetrahedra": 25502,
+      "nodes": 5560,
+      "openfoam": {
+        "engine_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741",
+        "pressure_loss_pa": 0.1405483847,
+        "relative_error": 0.012106381098094272,
+        "check": "pass",
+        "solver_ms": 28326,
+        "failures": []
+      },
+      "elmer": {
+        "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+        "pressure_loss_pa": 0.13733949073970816,
+        "relative_error": 0.0346612178105305,
+        "check": "pass",
+        "solver_ms": 10905,
+        "inlet_edge_nodes": 72,
+        "maximum_inlet_edge_speed_m_s": 0.0,
+        "max_outlet_transverse_speed_m_s": 0.0,
+        "failures": []
+      },
+      "absolute_difference_pa": 0.0032088939602918365,
+      "sum_of_absolute_errors_pa": 0.006653662253847781
+    }
+  ],
+  "superseded_uniform_inlet": {
+    "comparison_commit": "ac1de7b70e2c7bd7c13ddd9198a90ccc6e31d160",
+    "mesh_sha256": "e31822654d13aa0a6cc6238fc6543bc26b6a97167904fd0e0998b189035f3f5a",
+    "openfoam_loss_pa": 0.48933528409999993,
+    "elmer_loss_pa": 0.5724709696038011,
+    "relative_difference": 0.1698951377616408,
+    "inlet_perimeter_nodes": 12,
+    "inlet_perimeter_speed_m_s": 0.001,
+    "independent_pressure_reference": null
+  }
+}

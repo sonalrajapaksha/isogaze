@@ -65,4 +65,11 @@ The stably stratified cavity passed with a Nusselt number of 0.999756. The maxim
 
 The [natural convection ledger](../../fixtures/capabilities/natural-convection/evidence.json) covers the four air cavities and the stable conduction limit. The [duct ledger](../../fixtures/capabilities/laminar-flow-general/evidence.json) covers five rectangular sections. The registry found all three seeded errors in each suite. Both suites reached Level 2 in the documented ranges. The translating wall and symmetric cross also passed their direct checks.
 
-The same velocity check also passed the previously authored 3:1 duct and three-port tee. These cases supplied additional runs outside the five-case duct series. The tetrahedral [duct migration](../../fixtures/phase12/engine-comparison/project-duct/README.md) checks volume conservation on two engines. Its pressure difference needs a separate mesh study.
+The same velocity check also passed the previously authored 3:1 duct and three-port tee. These cases supplied additional runs outside the five-case duct series. The [square duct migration](../../fixtures/phase12/engine-comparison/project-duct/README.md) checks the pressure loss on two engines with the same tetrahedra at each resolution.
+
+
+## Independent measurements
+
+The five Level 2 duct cases each compare a solved inlet-to-outlet pressure loss with the integrated rectangular Poiseuille series. Each sets the inlet speed and one outlet pressure. The inlet pressure is free. The errors for width-to-height ratios 1, 1.5, 2, 2.5 and 4 were 2.915%, 2.197%, 0.533%, 1.803% and 1.753%, respectively, at a 3% limit.
+
+The registry excludes flux at a prescribed velocity inlet and the total flux at the sole pressure outlet of a closed incompressible duct from reference and refinement credit. A split between two pressure outlets remains a prediction. Pressure differences between two prescribed pressures and regional temperatures or heat flows imposed at the measured boundary are also excluded. The solver retains the original boundary, continuity and expected-value checks.

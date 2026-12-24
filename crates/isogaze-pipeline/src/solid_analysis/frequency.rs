@@ -1,4 +1,4 @@
-use super::{SolidModel, deck, modes, results};
+use super::{SolidModel, deck, element_weights::element_weights, modes, results};
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
     CaseError, GeneralCase, MeshQuality, Solution, SolveError,
@@ -82,16 +82,6 @@ pub(crate) fn mass_check(
     let captured: Vector = std::array::from_fn(|axis| {
         effective_mass_kg.iter().map(|mass| mass[axis]).sum::<f64>() / moving_mass_kg[axis]
     });
-    let masses = model.element_masses();
-    let held = model.held_axes(step);
-    let beside_supports_kg = model
-        .mesh
-        .elements
-        .iter()
-        .zip(&masses)
-        .filter(|(element, _)| element.iter().any(|node| held.contains_key(node)))
-        .map(|(_, mass)| mass)
-        .sum();
     let densities: Vec<_> = model
         .bodies
         .iter()
@@ -100,13 +90,39 @@ pub(crate) fn mass_check(
     Ok(effective_mass(
         ModalMass {
             solver_kg: moving_mass_kg,
-            mesh_kg: masses.iter().sum(),
-            beside_supports_kg,
+            expected_kg: free_mass_kg(model, step),
+            mesh_kg: model.element_masses().iter().sum(),
             captured_fraction: captured,
         },
         &densities,
         &LIMITS,
     )?)
+}
+
+fn free_mass_kg(model: &SolidModel, step: &Step) -> Vector {
+    let held = model.held_axes(step);
+    let cells: Vec<_> = model.mesh.elements.iter().collect();
+    let mut total = [0.; 3];
+    for body in &model.bodies {
+        let density = body.material.density_kg_m3.unwrap_or(f64::NAN);
+        for &element in &body.elements {
+            let nodes = cells[element];
+            let points: Vec<_> = nodes.iter().map(|&node| model.mesh.points[node]).collect();
+            for (axis, mass) in total.iter_mut().enumerate() {
+                let free: Vec<_> = nodes
+                    .iter()
+                    .map(|node| held.get(node).is_none_or(|axes| !axes[axis]))
+                    .collect();
+                let moving: f64 = element_weights(&points, Some(&free))
+                    .into_iter()
+                    .zip(&free)
+                    .filter_map(|(weight, &is_free)| is_free.then_some(weight))
+                    .sum();
+                *mass += density * moving;
+            }
+        }
+    }
+    total
 }
 
 impl Connector for Frequency {
@@ -225,5 +241,81 @@ impl Connector for Frequency {
 
     fn mesh_failures(&self) -> Vec<MeshFailure> {
         self.model.mesh_failures()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CaseDocument, built_mesh::BuiltMesh};
+    use serde_json::json;
+
+    fn beam(divisions: [u32; 2], conditions: serde_json::Value) -> SolidModel {
+        let mesh: BuiltMesh = serde_json::from_value(json!({"version": 1, "block": {
+            "origin_m": [0.0, 0.0, 0.0], "size_m": [1.0, 0.12, 0.12], "divisions": divisions,
+            "layers": [{"name": "body", "divisions": 2}], "element": "hexahedron20",
+            "faces": {"x_min": "root"},
+            "lines": [
+                {"name": "mid_height", "along": "y", "at": [0.0, 0.5]},
+                {"name": "mid_width", "along": "z", "at": [0.0, 0.5]}
+            ]
+        }}))
+        .unwrap();
+        let case = json!({
+            "version": 3, "intent": "Compare the moving mass.",
+            "materials": [{"name": "steel", "density_kg_m3": 7850.0,
+                "elastic": {"young_modulus_pa": 2e11, "poisson_ratio": 0.3}}],
+            "bodies": [{"name": "beam", "regions": ["body"], "material": "steel"}],
+            "steps": [{"name": "modes", "analysis": "frequency", "modes": 6,
+                "conditions": conditions}],
+            "outputs": [{"name": "first", "quantity": "natural_frequency", "mode": 1,
+                "relative_accuracy": 0.02}]
+        });
+        let CaseDocument::General(case) = CaseDocument::parse(case.to_string().as_bytes()).unwrap()
+        else {
+            panic!("a version 3 case is a general case");
+        };
+        SolidModel::new(&case, mesh.solid(String::new()).unwrap())
+    }
+
+    fn on_lines() -> serde_json::Value {
+        json!([
+            {"region": "root", "condition": "fixed", "axes": ["x"]},
+            {"region": "mid_height", "condition": "fixed", "axes": ["z"]},
+            {"region": "mid_width", "condition": "fixed", "axes": ["y"]}
+        ])
+    }
+
+    #[test]
+    fn the_free_mass_is_the_one_that_calculix_prints() {
+        let clamped = json!([{"region": "root", "condition": "fixed", "axes": ["x", "y", "z"]}]);
+        for (divisions, conditions, printed_kg) in [
+            ([12, 2], on_lines(), [110.9467, 114.7844, 114.7844]),
+            ([12, 2], clamped, [110.9467, 110.9467, 110.9467]),
+            ([3, 2], on_lines(), [104.6667, 120.0178, 120.0178]),
+        ] {
+            let model = beam(divisions, conditions);
+            let found = free_mass_kg(&model, &model.case.steps()[0]);
+            for (found, printed) in found.into_iter().zip(printed_kg) {
+                assert!((found - printed).abs() < 1e-3, "{found} {printed}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_beam_on_lines_passes_and_a_wrong_density_in_the_solver_does_not() {
+        let model = beam([3, 2], on_lines());
+        let verdict = |factor: f64| {
+            let printed = [104.6667, 120.0178, 120.0178].map(|mass| mass * factor);
+            mass_check(&model, &model.case.steps()[0], &[printed], printed)
+                .unwrap()
+                .outcome
+                .verdict
+        };
+        use isogaze_verify::Verdict::{Fail, Pass};
+        assert_eq!(verdict(1.), Pass);
+        for factor in [0.9, 1.1, 1e-3, 1e3] {
+            assert_eq!(verdict(factor), Fail, "{factor}");
+        }
     }
 }

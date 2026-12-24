@@ -1,6 +1,7 @@
 mod buckling;
 mod conditions;
 pub(crate) mod deck;
+mod element_weights;
 mod frequency;
 mod harmonic;
 mod model;

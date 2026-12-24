@@ -5,19 +5,14 @@
       "version": "2412",
       "image": "stored:sha256:cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741",
       "engine_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741",
-      "mesh_sha256": "e31822654d13aa0a6cc6238fc6543bc26b6a97167904fd0e0998b189035f3f5a",
-      "solver_wall_ms": 3347
+      "mesh_sha256": "0306591c1176c313f0f8fc41f305c21c342ddbd19753028561f3bb27d3fdd5d3",
+      "solver_wall_ms": 28326
     },
     "outputs": {
       "pressure-loss": {
         "unit": "Pa",
-        "value": 0.48933528409999993,
-        "relative_accuracy": 0.01
-      },
-      "volume-flow": {
-        "unit": "m³/s",
-        "value": 4.000000002e-07,
-        "relative_accuracy": 0.005
+        "value": 0.1405483847,
+        "relative_accuracy": 0.05
       }
     },
     "stages": [
@@ -29,22 +24,22 @@
       {
         "reused": false,
         "stage": "mesh",
-        "wall_ms": 1336
+        "wall_ms": 10116
       },
       {
         "reused": false,
         "stage": "case",
-        "wall_ms": 32
+        "wall_ms": 834
       },
       {
         "reused": false,
         "stage": "solve",
-        "wall_ms": 19190
+        "wall_ms": 45920
       },
       {
         "reused": false,
         "stage": "verify",
-        "wall_ms": 37
+        "wall_ms": 613
       }
     ],
     "checks": [
@@ -60,22 +55,22 @@
           {
             "quantity": "minimum_volume",
             "unit": "m³",
-            "value": 1.1548145473835755e-08
+            "value": 5.483434130133325e-11
           },
           {
             "quantity": "maximum_non_orthogonality",
             "unit": "deg",
-            "value": 46.67010459782877
+            "value": 43.91446405099904
           },
           {
             "quantity": "maximum_skewness",
             "unit": "1",
-            "value": 1.6081875807294603
+            "value": 1.9305156154135281
           },
           {
             "quantity": "maximum_aspect_ratio",
             "unit": "1",
-            "value": 6.424533027981796
+            "value": 5.872304501437858
           }
         ]
       },
@@ -86,12 +81,12 @@
           {
             "quantity": "relative_flux_imbalance",
             "unit": "1",
-            "value": 5.000001076928654e-10
+            "value": 0.0
           },
           {
             "quantity": "relative_inflow_error",
             "unit": "1",
-            "value": 2.220446049250313e-16
+            "value": 6.8833827526759706e-15
           }
         ]
       },
@@ -102,32 +97,32 @@
           {
             "quantity": "p",
             "unit": "1",
-            "value": 7.583538714e-11
+            "value": 6.615158522e-11
           },
           {
             "quantity": "Ux",
             "unit": "1",
-            "value": 1.574038697e-16
+            "value": 2.656788339e-15
           },
           {
             "quantity": "Uy",
             "unit": "1",
-            "value": 9.364828183e-17
+            "value": 1.290557393e-12
           },
           {
             "quantity": "Uz",
             "unit": "1",
-            "value": 8.424269717e-17
+            "value": 1.147738017e-12
           },
           {
             "quantity": "problem_velocity_scale",
             "unit": "m/s",
-            "value": 0.0009999999999999998
+            "value": 0.002095355347585638
           },
           {
             "quantity": "Ux_peak_over_scale",
             "unit": "1",
-            "value": 2.2690292320000003
+            "value": 0.9999614382420952
           },
           {
             "quantity": "Ux_change_over_scale",
@@ -137,22 +132,22 @@
           {
             "quantity": "Uy_peak_over_scale",
             "unit": "1",
-            "value": 0.3495381129000001
+            "value": 0.010848802312310862
           },
           {
             "quantity": "Uy_change_over_scale",
             "unit": "1",
-            "value": 0.0
+            "value": 4.772461732646417e-13
           },
           {
             "quantity": "Uz_peak_over_scale",
             "unit": "1",
-            "value": 0.3608470887000001
+            "value": 0.015846079500671892
           },
           {
             "quantity": "Uz_change_over_scale",
             "unit": "1",
-            "value": 0.0
+            "value": 4.772461732646417e-13
           }
         ]
       },
@@ -161,24 +156,19 @@
         "verdict": "pass",
         "evidence": [
           {
-            "quantity": "volume-flow",
-            "unit": "m³/s",
-            "value": 4.000000002e-07
-          },
-          {
-            "quantity": "volume-flow.expected",
-            "unit": "m³/s",
-            "value": 4e-07
-          },
-          {
-            "quantity": "volume-flow.relative_error",
-            "unit": "1",
-            "value": 5.000000413701855e-10
-          },
-          {
             "quantity": "pressure-loss",
             "unit": "Pa",
-            "value": 0.48933528409999993
+            "value": 0.1405483847
+          },
+          {
+            "quantity": "pressure-loss.expected",
+            "unit": "Pa",
+            "value": 0.14227076884677797
+          },
+          {
+            "quantity": "pressure-loss.relative_error",
+            "unit": "1",
+            "value": 0.012106381098094254
           }
         ]
       },
@@ -206,19 +196,14 @@
       "version": "9.0",
       "image": "stored:sha256:d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
       "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
-      "mesh_sha256": "e31822654d13aa0a6cc6238fc6543bc26b6a97167904fd0e0998b189035f3f5a",
-      "solver_wall_ms": 290
+      "mesh_sha256": "0306591c1176c313f0f8fc41f305c21c342ddbd19753028561f3bb27d3fdd5d3",
+      "solver_wall_ms": 10905
     },
     "outputs": {
       "pressure-loss": {
         "unit": "Pa",
-        "value": 0.5724709696038011,
-        "relative_accuracy": 0.01
-      },
-      "volume-flow": {
-        "unit": "m³/s",
-        "value": 3.999999978207882e-07,
-        "relative_accuracy": 0.005
+        "value": 0.13733949073970816,
+        "relative_accuracy": 0.05
       }
     },
     "stages": [
@@ -240,12 +225,12 @@
       {
         "reused": false,
         "stage": "solve",
-        "wall_ms": 1909
+        "wall_ms": 15004
       },
       {
         "reused": false,
         "stage": "verify",
-        "wall_ms": 33
+        "wall_ms": 1366
       }
     ],
     "checks": [
@@ -261,22 +246,22 @@
           {
             "quantity": "minimum_volume",
             "unit": "m³",
-            "value": 1.1548145473835755e-08
+            "value": 5.483434130133325e-11
           },
           {
             "quantity": "maximum_non_orthogonality",
             "unit": "deg",
-            "value": 46.67010459782877
+            "value": 43.91446405099904
           },
           {
             "quantity": "maximum_skewness",
             "unit": "1",
-            "value": 1.6081875807294603
+            "value": 1.9305156154135281
           },
           {
             "quantity": "maximum_aspect_ratio",
             "unit": "1",
-            "value": 6.424533027981796
+            "value": 5.872304501437858
           }
         ]
       },
@@ -287,12 +272,12 @@
           {
             "quantity": "relative_flux_imbalance",
             "unit": "1",
-            "value": 5.44802962525816e-09
+            "value": 6.715023095947963e-10
           },
           {
             "quantity": "relative_inflow_error",
             "unit": "1",
-            "value": 4.440892098500626e-16
+            "value": 9.4045549126065e-11
           }
         ]
       },
@@ -303,7 +288,7 @@
           {
             "quantity": "elmer_nonlinear_relative_change",
             "unit": "1",
-            "value": 9.56249654352996e-12
+            "value": 2.021701295707267e-13
           }
         ]
       },
@@ -312,24 +297,19 @@
         "verdict": "pass",
         "evidence": [
           {
-            "quantity": "volume-flow",
-            "unit": "m³/s",
-            "value": 3.999999978207882e-07
-          },
-          {
-            "quantity": "volume-flow.expected",
-            "unit": "m³/s",
-            "value": 4e-07
-          },
-          {
-            "quantity": "volume-flow.relative_error",
-            "unit": "1",
-            "value": 5.448029471999405e-09
-          },
-          {
             "quantity": "pressure-loss",
             "unit": "Pa",
-            "value": 0.5724709696038011
+            "value": 0.13733949073970816
+          },
+          {
+            "quantity": "pressure-loss.expected",
+            "unit": "Pa",
+            "value": 0.14227076884677797
+          },
+          {
+            "quantity": "pressure-loss.relative_error",
+            "unit": "1",
+            "value": 0.034661217810530554
           }
         ]
       },
