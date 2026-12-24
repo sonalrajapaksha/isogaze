@@ -429,6 +429,14 @@ impl Connector for GeneralFlow {
             finite_volume_mesh(Some(self.quality()), &FLOW_MESH_LIMITS)?,
             mass_balance(imbalance, inflow_error, wrong_direction)?,
             convergence,
+            crate::flow_range::resolution_check(
+                self.conditions(),
+                evidence
+                    .outputs
+                    .values()
+                    .map(|output| output.relative_accuracy)
+                    .fold(1., f64::min),
+            )?,
             expected_values(&outputs)?,
         ])
     }
@@ -504,16 +512,21 @@ impl Connector for GeneralFlow {
         let b = bounds.span((axis + 2) % 3);
         let diameter = 2. * a * b / (a + b);
         let speed = self.declared_inflow / (a * b);
-        range(
-            "straight rectangular duct with a developed inlet and stationary walls",
-            [
-                (
-                    "reynolds_number",
-                    speed * diameter / self.setup.kinematic_viscosity_m2_s,
-                ),
-                ("aspect_ratio", a.max(b) / a.min(b)),
-                ("length_to_hydraulic_diameter", bounds.span(axis) / diameter),
-            ],
+        crate::flow_range::resolved(
+            range(
+                "straight rectangular duct with a developed inlet and stationary walls",
+                [
+                    (
+                        "reynolds_number",
+                        speed * diameter / self.setup.kinematic_viscosity_m2_s,
+                    ),
+                    ("aspect_ratio", a.max(b) / a.min(b)),
+                    ("length_to_hydraulic_diameter", bounds.span(axis) / diameter),
+                ],
+            ),
+            bounds
+                .wall_cells(mesh, (axis + 1) % 3)
+                .min(bounds.wall_cells(mesh, (axis + 2) % 3)),
         )
     }
 

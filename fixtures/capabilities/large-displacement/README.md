@@ -40,7 +40,6 @@ The [preregistered mesh study](cantilever-opposing-dead-loads/README.md) refines
 | `cantilever-elastica-titanium-alpha4` | Slender strip | Titanium | mm-MPa-N | Tip $u_x$, $u_y$ ($\alpha=4$) |
 | `cantilever-elastica-brass-inclined30` | Slender strip | Brass | SI (m, Pa, N) | Tip $u_x$, $u_y$ ($30^\circ$ load, $\alpha=2.5$) |
 | `cantilever-inclined-tip-force` | Slender strip | Copper | US customary -> SI | Tip $u_x$, $u_y$ ($45^\circ$ load, $\alpha=2$) |
-
 | `cantilever-opposing-dead-loads` | Steel strip | Steel | SI (m, Pa, N) | Mean tip displacement with opposing uniform and end loads |
 
 ## Declared kind
@@ -50,3 +49,16 @@ The [preregistered mesh study](cantilever-opposing-dead-loads/README.md) refines
 - **Element family:** `C3D20R`
 - **Mesh study case:** `cantilever-opposing-dead-loads` (`mesh-study.json`)
 - **Seeded mistake folders:** `mistake-nlgeom-disabled`, `mistake-excessive-single-step`, `mistake-follower-load-mismatch`
+
+## Opposing loads trial record
+
+The registry worker ran the entire folder at 2026-12-24T08:40:51Z before learning of the reservation. That is the single registered trial. Commit `bf2f5f44` fixed the inputs and commit `59d4b4c2` recorded them with no intervening change to the case. The first run used the previous solver defaults. The registration assumed a nonlinear residual target of 10⁻⁴, which became explicit only with the subsequent moment balance change.
+
+The examiner repeated the same case once at 2026-12-24T09:06:40Z on build `24477987` with the 10⁻⁴ residual setting and moment checks. Both records have case digest `c82d7202a1a2abb866805b040f90565f0004a69c673ba246f8ed7d2b02dcea8f`. The registry retains the first record.
+
+| Run | Mean vertical tip displacement at 80 mm, m | 40 mm, m | 20 mm, m | Fine horizontal displacement, m | Observed order |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First trial | -0.1273474166666666 | -0.12708212500000005 | -0.12703692708333322 | -0.026944846874999977 | 2.55325 |
+| Repeat after solver change | -0.1273474166666666 | -0.12708212500000005 | -0.12703692708333322 | -0.026944846874999977 | 2.55325 |
+
+The three vertical means and both fine-grid displacements agree exactly at reported precision. Successive differences decrease by a factor of 5.87, above the registered minimum of 2^1.5. Both fine-grid comparisons pass the original 2% bounds.

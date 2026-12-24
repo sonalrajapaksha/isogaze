@@ -1,0 +1,4 @@
+{
+  "mistake": "A uniform 24 by 24 grid under-resolves the heated cavity at Rayleigh number 100000.",
+  "flagged_by": "flow.mesh-resolution"
+}
