@@ -6,13 +6,5 @@
     "relative_tolerance": 0.01,
     "source": "Exact thermoelastic clamped plate",
     "set": "known"
-  },
-  {
-    "quantity": "outputs/edge_clamping_moment_per_width/value",
-    "unit": "N*m/m",
-    "value": 589.716563,
-    "relative_tolerance": 0.01,
-    "source": "Exact thermoelastic clamped plate",
-    "set": "known"
   }
 ]

@@ -399,6 +399,14 @@ pub enum Quantity {
     },
     HeatFlow {
         region: RegionName,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direction: Option<HeatFlowDirection>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        symmetry_copies: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        per_area: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time_s: Option<f64>,
     },
     VolumeFlow {
         region: RegionName,
@@ -412,6 +420,13 @@ pub enum Quantity {
         length_m: f64,
         temperature_difference_k: f64,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeatFlowDirection {
+    Inward,
+    Outward,
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -429,8 +444,34 @@ impl Quantity {
             Self::Stress { .. } | Self::PressureDrop { .. } => "Pa",
             Self::ReactionForce { .. } => "N",
             Self::Temperature { .. } => "K",
+            Self::HeatFlow {
+                per_area: Some(true),
+                ..
+            } => "W/m^2",
             Self::HeatFlow { .. } => "W",
             Self::VolumeFlow { .. } => "m³/s",
+        }
+    }
+
+    pub(crate) fn heat_flow_value(&self, inward_power: f64, area: f64) -> f64 {
+        let Self::HeatFlow {
+            direction,
+            symmetry_copies,
+            per_area,
+            ..
+        } = self
+        else {
+            unreachable!("heat flow scaling applies to heat flow outputs");
+        };
+        let signed = if *direction == Some(HeatFlowDirection::Outward) {
+            -inward_power
+        } else {
+            inward_power
+        };
+        if *per_area == Some(true) {
+            signed / area
+        } else {
+            signed * f64::from(symmetry_copies.unwrap_or(1))
         }
     }
 }

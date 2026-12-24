@@ -73,6 +73,13 @@
           ]
         },
         {
+          "region": "x1",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
           "region": "y0",
           "condition": "fixed",
           "axes": [
@@ -80,14 +87,14 @@
           ]
         },
         {
-          "region": "bot",
+          "region": "y1",
           "condition": "fixed",
           "axes": [
-            "z"
+            "y"
           ]
         },
         {
-          "region": "top",
+          "region": "bot",
           "condition": "fixed",
           "axes": [
             "z"

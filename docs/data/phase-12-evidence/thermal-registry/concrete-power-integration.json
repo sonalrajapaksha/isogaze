@@ -1,0 +1,15 @@
+{
+  "case": "semi-infinite-concrete-wall-step",
+  "engine": "CalculiX 2.23",
+  "samples": 60,
+  "first_time_s": 30,
+  "last_time_s": 1800,
+  "tolerance_relative": 0.02,
+  "stored_energy_change_j": 16961.984416666673,
+  "right_endpoint_heat_input_j": 16497.0008406,
+  "trapezoidal_heat_input_j": 16819.4764326,
+  "right_endpoint_residual_fraction": 0.02741327692824572,
+  "trapezoidal_residual_fraction": 0.0084016103638585,
+  "last_surface_flux_w_m2": 2247.01248,
+  "last_surface_flux_reference_w_m2": 2238.505073
+}

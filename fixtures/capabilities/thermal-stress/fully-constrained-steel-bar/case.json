@@ -81,6 +81,22 @@
         "relative_tolerance": 0.005,
         "source": "Exact 3D linear thermoelasticity"
       }
+    },
+    {
+      "name": "lateral_displacement",
+      "quantity": "displacement",
+      "component": "y",
+      "point_m": [
+        0.25,
+        0.04,
+        0.02
+      ],
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 4.992e-05,
+        "relative_tolerance": 0.005,
+        "source": "Exact 3D linear thermoelasticity"
+      }
     }
   ]
 }
