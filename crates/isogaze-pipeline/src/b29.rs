@@ -95,6 +95,16 @@ pub enum B29FailureCause {
 }
 
 impl B29FailureCause {
+    fn classify_error(self, error: &SolveError) -> Self {
+        match error {
+            SolveError::WallTimeExceeded { .. } => Self::WallTimeExceeded,
+            SolveError::Budget(detail) if detail.contains("memory") => Self::MemoryBudgetExceeded,
+            SolveError::Unavailable(_) => Self::ContainerError,
+            SolveError::Interrupted { cause, .. } => self.classify_error(cause),
+            _ => self,
+        }
+    }
+
     pub const fn owner(self) -> B29FailureOwner {
         match self {
             Self::InvalidStepHeader | Self::FileTooLarge => B29FailureOwner::Corpus,
@@ -835,16 +845,19 @@ impl Docker {
                     simplifications.extend(straight_edges(&result, copies));
                     Ok::<_, SolveError>(metrics)
                 })();
-                let (metrics, error) = match attempt {
+                let (metrics, failure) = match attempt {
                     Ok(mut m) => {
                         m.solid_count = 1;
                         m.surface_count = solid.uses[0].faces.len();
                         remaining -= copies * m.tet_count as u64;
-                        let error = evaluate_metrics(&m, limits).3.map(|(_, detail)| detail);
-                        (Some(m), error)
+                        let failure = evaluate_metrics(&m, limits).3;
+                        (Some(m), failure)
                     }
                     Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
-                    Err(error) => (None, Some(error.to_string())),
+                    Err(error) => (
+                        None,
+                        Some((cause.classify_error(&error), error.to_string())),
+                    ),
                 };
                 solid_results.push(SolidResult {
                     bodies,
@@ -853,7 +866,8 @@ impl Docker {
                     size_m: sizing.size_m,
                     estimated_cells: sizing.estimated_cells,
                     metrics,
-                    error,
+                    failure_cause: failure.as_ref().map(|(category, _)| *category),
+                    error: failure.map(|(_, detail)| detail),
                 });
             }
             if covered.len() != document.bodies.len() {
@@ -867,15 +881,15 @@ impl Docker {
             Ok(metrics) => metrics,
             Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
             Err(error) => {
-                let category = match error {
-                    _ if started.elapsed() >= deadline => B29FailureCause::WallTimeExceeded,
-                    SolveError::WallTimeExceeded { .. } => B29FailureCause::WallTimeExceeded,
-                    SolveError::Budget(_) if error.to_string().contains("memory") => {
-                        B29FailureCause::MemoryBudgetExceeded
-                    }
-                    SolveError::Unavailable(_) => B29FailureCause::ContainerError,
-                    _ => cause,
-                };
+                let (category, detail) =
+                    solids::first_failure(&solid_results).unwrap_or_else(|| {
+                        let category = if started.elapsed() >= deadline {
+                            B29FailureCause::WallTimeExceeded
+                        } else {
+                            cause.classify_error(&error)
+                        };
+                        (category, error.to_string())
+                    });
                 let mut failed = failed_file(
                     relative,
                     digest,
@@ -884,7 +898,7 @@ impl Docker {
                     compute_wall_ms,
                     peak_memory_bytes,
                     category,
-                    error.to_string(),
+                    detail,
                 );
                 failed.stages = stages;
                 failed.solid_results = solid_results;
@@ -899,14 +913,7 @@ impl Docker {
         };
         let (mesh_limits_met, volume_within_deviation, area_within_deviation, failure) =
             evaluate_metrics(&metrics, limits);
-        let failure = failure.or_else(|| {
-            solid_results.iter().find_map(|part| {
-                let metrics = part.metrics.as_ref()?;
-                evaluate_metrics(metrics, limits)
-                    .3
-                    .map(|(cause, detail)| (cause, format!("{}: {detail}", part.bodies.join(", "))))
-            })
-        });
+        let failure = solids::first_failure(&solid_results).or(failure);
         let (passed, failure_cause, failure_owner, failure_reason) = match failure {
             None => (true, None, None, None),
             Some((cause, reason)) => (false, Some(cause), Some(cause.owner()), Some(reason)),
