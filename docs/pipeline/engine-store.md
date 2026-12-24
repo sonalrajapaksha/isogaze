@@ -33,8 +33,34 @@ These recipes are untested. Use an MSYS2 MinGW-w64 shell with the corresponding 
 
 ## Offline rebuild evidence
 
+The [verified build manifest](../../engines/verified-builds.json) records executable and receipt digests.
+
 On macOS Arm64, the CalculiX build ran with networking denied by `sandbox-exec`. It read the cached archives and produced receipt `92c97ce942e44cf96f985e44c6713c241c57757e9e32a9ea1990da7e946fc11b` and executable SHA-256 `4e41da72051714f07995c8258fa74afe1907a62df636bdb202891f4f747c64ab`. The 425 displacement rows in upstream `beam8p` had a maximum scaled error of 2.54 × 10⁻⁷ against the upstream reference. All ten eigenvalue rows in `beam8f` matched the reference at its printed precision.
 
 On Linux Arm64, the build completed in a network-disabled container based on `dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436`. Receipt `59111c7f0b7a40519f506c76c90320ad6202783bbdc51f83ea2ad22dc2fafc20` verified against executable SHA-256 `6741e00ddb5bfbc58f561b496c7db1a42be65340d504721e608a6584f99a2758`. Both upstream beam jobs finished and wrote their result files. This earlier recipe checked completion before the numeric comparison was added.
 
 These are single-engine rebuild results. B28 also requires an independent engine rebuild and a project route change.
+
+## Select a local build
+
+Set the project pipeline entry's `engine_sha256` to the verified receipt digest. A different digest invalidates the solve stage. A missing or changed installed build is refused. Remove the digest to use the pinned Docker route. For a standalone case, pass `--engine-sha256 <installed-digest>` to `isogaze solve`.
+
+Native execution uses the existing filesystem and process supervisor with a one-core solver grant. The verified program and its runtime files are copied into private read-only runtime staging. Case input is generated into private staging. The supervisor monitors wall time, memory, output size and cancellation. Native checkpoint and resume are unavailable.
+
+On case-insensitive macOS filesystems, set `TMPDIR` to a case-sensitive build volume before rebuilding OpenFOAM. The source includes headers whose names differ from system headers only by case.
+
+Use `rebuild <release> --container <image@sha256:digest>` to run a Linux build through a pinned local toolchain with networking disabled. An optional OpenFOAM bootstrap rebuilds the selected executables against the pinned OpenCFD image's prebuilt release libraries. Set `ISOGAZE_OPENFOAM_ABI_BASE=/usr/lib/openfoam/openfoam2412` and use the image from the solver ADR. The bootstrap keeps the release library dependency closure with the rebuilt programs and records the base image. It is a source rebuild of the selected programs, with the base providing the libraries.
+
+## Project reroute evidence
+
+On macOS Arm64, `isogaze solve fixtures/phase06/cantilever.json --engine-sha256 92c97ce942e44cf96f985e44c6713c241c57757e9e32a9ea1990da7e946fc11b` passed through the native supervisor. The structured case reported a tip displacement of −0.000740593 m.
+
+A version 2 cantilever project then passed with the same stored engine and again after removing `engine_sha256` to select the pinned CalculiX Docker image. Both routes reported 0.000742379916666666 m for the project tip displacement magnitude. This migration changed the execution route for CalculiX. The cross-engine Elmer comparison has its own fixture.
+
+The macOS OpenFOAM build passed source extraction and reached compilation of the core OpenFOAM library on a case-sensitive scratch volume. The full selected tool bundle has no macOS receipt yet.
+
+On Linux Arm64, the network-disabled OpenFOAM bootstrap built the selected programs from the cached 2412 release archive using the pinned base image's release libraries. Receipt `cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741` verified. The rebuilt `blockMesh`, `checkMesh` and `simpleFoam` completed the Phase 06 pipe case in the isolated container. The pressure drop was 0.323424 Pa versus 0.320000 Pa, a 1.07% relative difference against the fixed 8% tolerance. The inlet and outlet flows balanced at the printed precision. This bootstrap evidence covers recompiling the programs with cached release libraries. The full library rebuild remains open.
+
+The serial Linux Arm64 Elmer build succeeded in the network-disabled toolchain container. Receipt `ee241e8ca39cf09c01b01eeaa36ca5e5dc29d68e56b35438ca595ad3062cfee8` includes the heat and result-output modules and solver version smoke result. The [standalone conduction comparison](../../fixtures/phase12/engine-comparison/README.md) gave 350 K at all four midplane nodes for Elmer and CalculiX. Isogaze project routing for Elmer remains open.
+
+CalculiX analyses that generate separate heat and mechanics decks require the pinned Docker route.

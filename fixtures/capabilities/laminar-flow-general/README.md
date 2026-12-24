@@ -5,8 +5,16 @@ Steady incompressible Newtonian laminar flow with general boundary conditions (v
 ## Declared valid range
 
 - **Physics:** Steady incompressible Newtonian Navier-Stokes equations, constant $\rho$ and $\mu$, no turbulence model, isothermal.
-- **Reynolds number:** $\text{Re} \le 1000$ (strictly laminar regime).
-- **Boundary conditions:** Fixed velocity inlet, fixed pressure inlet/outlet, no-slip stationary wall, moving/rotating wall, multi-outlet manifolds.
+- **Reynolds number:** $\text{Re} \in [30, 500]$ (strictly laminar regime).
+- **Fluids:** Newtonian liquids and gases within $\rho \in [1.0, 1200]\text{ kg/m}^3$.
+- **Boundary conditions:** Uniform velocity inlet, zero-gauge pressure outlet, no-slip stationary wall, and slip symmetry wall.
+
+## Not covered by these cases
+
+- **Shapes:** Concentric annuli, curved bends, sudden expansions/contractions, and external bodies in open flow.
+- **Loads & physics:** Moving walls (Couette-Poiseuille), rotating walls (Taylor-Couette), multi-outlet manifolds (pending `engines` additions), swirl, compressibility, turbulence, and non-Newtonian rheology.
+- **Materials:** Non-Newtonian fluids and fluids outside $\rho \in [1.0, 1200]\text{ kg/m}^3$.
+- **Ranges:** Transitional or turbulent flow ($\text{Re} > 500$) and creeping micro-flows ($\text{Re} \ll 1$).
 
 ## Mesh study specification
 
@@ -24,16 +32,16 @@ Refine mesh across three structured levels ($h_0, h_0/2, h_0/4$).
 
 | Case | Shape | Fluid | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
-| `couette-poiseuille-channel-oil` | Planar channel (moving top wall) | Hydraulic oil | SI (m, Pa, s) | Flow rate/width, bottom wall shear |
-| `concentric-annulus-water` | Concentric circular annulus | Water | mm, Pa, s | Volume flow rate, peak velocity |
-| `taylor-couette-rotating-cylinders-glycerin` | Rotating concentric cylinders | Glycerin-water | SI (m, Pa, s) | Inner cylinder torque, mid-gap speed |
-| `rectangular-duct-air-aspect2` | 2:1 rectangular duct | Air | SI (m, Pa, s) | Volume flow rate, $f\text{Re}$ |
-| `two-branch-parallel-pipes-manifold` | 2-branch parallel pipe manifold | Light oil | US customary -> SI | Branch flow rates, pressure drop |
+| `planar-poiseuille-channel-oil` | Planar channel (slip sides) | Hydraulic oil | SI (m, Pa, s) | Pressure drop, volume flow rate |
+| `circular-pipe-water` | Circular pipe (`pipe_wedge`) | Water | SI (m, Pa, s) | Pressure drop, volume flow rate |
+| `circular-pipe-glycerin` | Circular pipe (`pipe_wedge`) | Glycerin-water | SI (m, Pa, s) | Pressure drop, volume flow rate |
+| `rectangular-duct-air-aspect2` | 2:1 rectangular duct (`polyMesh`) | Air | SI (m, Pa, s) | Pressure drop, volume flow rate |
+| `circular-pipe-light-oil` | Circular pipe (`pipe_wedge`) | Light oil | US customary -> SI | Pressure drop, volume flow rate |
 
 ## Declared kind
 
 - **Equations:** `steady-incompressible-laminar-navier-stokes`
 - **Step type:** `steady-laminar-flow`
 - **Element family:** `fv-hexahedra-2nd-order`
-- **Mesh study case:** `concentric-annulus-water` (`mesh-study.json`)
+- **Mesh study case:** `circular-pipe-water` (`mesh-study.json`)
 - **Seeded mistake folders:** `mistake-turbulent-reynolds-laminar-model`, `mistake-viscosity-dynamic-vs-kinematic`, `mistake-mass-imbalance-outlet`

@@ -1,0 +1,88 @@
+{
+  "version": 3,
+  "intent": "Measure the outlet split of a connected four-port cross.",
+  "materials": [
+    {
+      "name": "model-fluid",
+      "density_kg_m3": 1,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1e-09
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "domain",
+      "regions": [
+        "fluid"
+      ],
+      "material": "model-fluid"
+    }
+  ],
+  "steps": [
+    {
+      "name": "run",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "north",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.005,
+          "profile": "uniform"
+        },
+        {
+          "region": "south",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.005,
+          "profile": "uniform"
+        },
+        {
+          "region": "east",
+          "condition": "pressure_outlet",
+          "gauge_pressure_pa": 0
+        },
+        {
+          "region": "west",
+          "condition": "pressure_outlet",
+          "gauge_pressure_pa": 0
+        },
+        {
+          "region": "walls",
+          "condition": "no_slip_wall"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "east",
+      "quantity": "volume_flow",
+      "region": "east",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 5e-07,
+        "relative_tolerance": 0.005,
+        "source": "Conservation and reflection symmetry of the four-port cross."
+      }
+    },
+    {
+      "name": "west",
+      "quantity": "volume_flow",
+      "region": "west",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 5e-07,
+        "relative_tolerance": 0.005,
+        "source": "Conservation and reflection symmetry of the four-port cross."
+      }
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 1000,
+      "non_orthogonal_correctors": 1,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}

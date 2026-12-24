@@ -1,0 +1,78 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: density off by 1000x shifts transient cooling time scale.",
+  "materials": [
+    {
+      "name": "steel_bad",
+      "density_kg_m3": 7.85,
+      "thermal": {
+        "conductivity_w_m_k": 50.0,
+        "specific_heat_j_kg_k": 490.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "slab",
+      "regions": [
+        "body"
+      ],
+      "material": "steel_bad",
+      "initial_temperature_k": 400.0
+    }
+  ],
+  "steps": [
+    {
+      "name": "cool",
+      "analysis": "transient_heat",
+      "duration_s": 100.0,
+      "time_step_s": 2.0,
+      "conditions": [
+        {
+          "region": "left",
+          "condition": "temperature",
+          "temperature_k": 300.0
+        },
+        {
+          "region": "right",
+          "condition": "temperature",
+          "temperature_k": 300.0
+        },
+        {
+          "region": "ymin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "ymax",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmax",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "centerline_temperature_at_100s",
+      "quantity": "temperature",
+      "point_m": [
+        0.05,
+        0.0,
+        0.0
+      ],
+      "time_s": 100.0,
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 335.2967,
+        "relative_tolerance": 0.005,
+        "source": "Exact 1D Fourier slab"
+      }
+    }
+  ]
+}

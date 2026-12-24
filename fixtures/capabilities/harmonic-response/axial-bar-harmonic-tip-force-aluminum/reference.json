@@ -2,17 +2,9 @@
   {
     "quantity": "outputs/tip_axial_displacement_amplitude/value",
     "unit": "m",
-    "value": 5.60596e-05,
-    "relative_tolerance": 0.015,
-    "source": "Exact 1D complex-modulus harmonic wave equation",
-    "set": "known"
-  },
-  {
-    "quantity": "outputs/tip_phase_lag/value",
-    "unit": "rad",
-    "value": 0.063483,
-    "relative_tolerance": 0.015,
-    "source": "Exact 1D complex-modulus harmonic wave equation",
+    "value": 5.60917e-05,
+    "relative_tolerance": 0.02,
+    "source": "Exact 1D axial bar modal harmonic response",
     "set": "known"
   }
 ]

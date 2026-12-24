@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/mean_nusselt_number/value",
+    "unit": "1",
+    "set": "known",
+    "value": 8.8,
+    "relative_tolerance": 0.02,
+    "source": "de Vahl Davis (1983), Table I, Ra=1e6."
+  }
+]

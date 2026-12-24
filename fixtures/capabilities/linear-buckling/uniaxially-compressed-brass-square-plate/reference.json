@@ -1,18 +1,10 @@
 [
   {
-    "quantity": "outputs/critical_edge_load_per_width/value",
-    "unit": "N/m",
-    "value": 204593.789409,
+    "quantity": "outputs/buckling_factor_mode_1/value",
+    "unit": "1",
+    "value": 10.229689,
     "relative_tolerance": 0.02,
-    "source": "Exact Bryan/Timoshenko simply supported square plate",
-    "set": "known"
-  },
-  {
-    "quantity": "outputs/critical_total_compressive_load/value",
-    "unit": "N",
-    "value": 102296.894704,
-    "relative_tolerance": 0.02,
-    "source": "Exact Bryan/Timoshenko simply supported square plate",
+    "source": "Exact Bryan simply supported square brass plate (P0=10 kN)",
     "set": "known"
   }
 ]

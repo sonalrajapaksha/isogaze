@@ -1,0 +1,88 @@
+{
+  "version": 3,
+  "intent": "Find peak centerline temperature and face heat flow in an aluminum slab with uniform volumetric heat generation.",
+  "materials": [
+    {
+      "name": "al6061",
+      "thermal": {
+        "conductivity_w_m_k": 167.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "slab",
+      "regions": [
+        "body"
+      ],
+      "material": "al6061"
+    }
+  ],
+  "steps": [
+    {
+      "name": "conduction",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "body": "slab",
+          "condition": "heat_source",
+          "heat_source_w_m3": 500000.0
+        },
+        {
+          "region": "left",
+          "condition": "temperature",
+          "temperature_k": 320.0
+        },
+        {
+          "region": "right",
+          "condition": "temperature",
+          "temperature_k": 320.0
+        },
+        {
+          "region": "ymin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "ymax",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmax",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "max_centerline_temperature",
+      "quantity": "temperature",
+      "point_m": [
+        0.04,
+        0.02,
+        0.02
+      ],
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 322.39521,
+        "relative_tolerance": 0.005,
+        "source": "Exact 1D Poisson conduction"
+      }
+    },
+    {
+      "name": "face_heat_flow",
+      "quantity": "heat_flow",
+      "region": "right",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 32.0,
+        "relative_tolerance": 0.005,
+        "source": "Exact global energy balance"
+      }
+    }
+  ]
+}

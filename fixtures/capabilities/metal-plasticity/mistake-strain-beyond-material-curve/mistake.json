@@ -1,4 +1,4 @@
 {
-  "mistake": "Applied load drives equivalent plastic strain past the last measured data point on the hardening curve.",
-  "flagged_by": "fea.physical-bounds"
+  "mistake": "Excessive applied displacement drives plastic strain past the declared material curve range and expected strain.",
+  "flagged_by": "analysis.expected-values"
 }

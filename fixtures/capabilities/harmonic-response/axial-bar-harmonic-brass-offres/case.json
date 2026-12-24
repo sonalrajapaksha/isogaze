@@ -1,0 +1,115 @@
+{
+  "version": 3,
+  "intent": "Find axial harmonic tip displacement amplitude of a fixed-free Cartridge brass bar at 500.0 Hz.",
+  "materials": [
+    {
+      "name": "mat",
+      "density_kg_m3": 8530.0,
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0.34
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 10,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "ymax",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "zmax",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "harm",
+      "after": "modes",
+      "analysis": "harmonic",
+      "from_hz": 250.0,
+      "to_hz": 750.0,
+      "points": 21,
+      "damping_ratio": 0.04,
+      "damping_source": "Specified viscous modal damping ratio",
+      "conditions": [
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            400.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_axial_displacement_amplitude",
+      "step": "harm",
+      "quantity": "response_amplitude",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "frequency_hz": 500.0,
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 8.7349e-06,
+        "relative_tolerance": 0.02,
+        "source": "Exact 1D axial bar modal harmonic response"
+      }
+    }
+  ]
+}

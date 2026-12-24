@@ -1,0 +1,63 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: negative thermal conductivity must be refused.",
+  "materials": [
+    {
+      "name": "bad",
+      "thermal": {
+        "conductivity_w_m_k": -10.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "slab",
+      "regions": [
+        "body"
+      ],
+      "material": "bad"
+    }
+  ],
+  "steps": [
+    {
+      "name": "conduction",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "left",
+          "condition": "temperature",
+          "temperature_k": 400.0
+        },
+        {
+          "region": "right",
+          "condition": "temperature",
+          "temperature_k": 300.0
+        },
+        {
+          "region": "ymin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "ymax",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmax",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "q",
+      "quantity": "heat_flow",
+      "region": "left",
+      "relative_accuracy": 0.01
+    }
+  ]
+}

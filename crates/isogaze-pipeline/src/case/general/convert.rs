@@ -492,22 +492,12 @@ impl GeneralCase {
                     ConditionKind::NoSlipWall => FlowCondition::NoSlipWall,
                     other => {
                         return Err(CaseError::UnsupportedAnalysis(format!(
-                            "the condition {} in a duct flow",
+                            "the condition {} in steady laminar flow",
                             other.name()
                         )));
                     }
                 },
             });
-        }
-        let openings = |wanted: fn(&FlowCondition) -> bool| {
-            boundaries.iter().filter(|b| wanted(&b.condition)).count()
-        };
-        if openings(|c| matches!(c, FlowCondition::VelocityInlet { .. })) != 1
-            || openings(|c| matches!(c, FlowCondition::PressureOutlet { .. })) != 1
-        {
-            return Err(CaseError::UnsupportedAnalysis(
-                "a flow with several inlets or outlets".into(),
-            ));
         }
         let settings = self.engine.open_foam.unwrap_or(OpenFoamSettings {
             iterations: 1000,

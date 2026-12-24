@@ -1,0 +1,18 @@
+{
+  "capability": "transient-conduction",
+  "shape": "slab",
+  "dimensions": {
+    "thickness_m": 0.0508
+  },
+  "material": {
+    "name": "Ti-6Al-4V",
+    "conductivity_w_mk": 6.7,
+    "density_kg_m3": 4430.0,
+    "specific_heat_j_kgk": 526.0
+  },
+  "kind": {
+    "equations": "linear-transient-heat-conduction",
+    "step_type": "heat-transfer-transient",
+    "element_family": "DC3D20"
+  }
+}

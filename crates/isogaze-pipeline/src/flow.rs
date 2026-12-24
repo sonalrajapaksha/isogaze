@@ -127,7 +127,7 @@ fn faceting_area(rim_edges: &[f64], radius: f64) -> f64 {
         .sum()
 }
 
-struct Opening {
+pub(crate) struct Opening {
     area: f64,
     outward: Vector,
     centre: Vector,
@@ -136,7 +136,7 @@ struct Opening {
 }
 
 impl Opening {
-    fn measure(mesh: &PolyMesh, region: &crate::RegionName) -> Result<Self, CaseError> {
+    pub(crate) fn measure(mesh: &PolyMesh, region: &crate::RegionName) -> Result<Self, CaseError> {
         let patch = mesh.patch(region).ok_or_else(|| CaseError::UnknownRegion {
             region: region.to_string(),
         })?;
@@ -173,7 +173,7 @@ impl Opening {
         })
     }
 
-    fn developed_profile(
+    pub(crate) fn developed_profile(
         &self,
         region: &crate::RegionName,
         mean_velocity: f64,
