@@ -314,11 +314,14 @@ def mesh_with(surface_algorithm, volumes, job):
             stop(INVALID_REQUEST, f"{len(cells)} tetrahedra exceed the allowance of {limit}")
     if not job.get("size_floor_m") or min(gmsh.model.mesh.getElementQualities(cells, "minSICN"), default=0) < 0.25:
         gmsh.model.mesh.optimize("Netgen")
-    if job["element_order"] == 2:
-        moved = improve_cells(gmsh.model)
-        print(f"isogaze_relocated {moved}", flush=True)
     gmsh.model.mesh.setOrder(job["element_order"])
-    if job["element_order"] == 2 and not mesh_accepted(job):
+    if job["element_order"] == 1 or mesh_accepted(job):
+        return
+    gmsh.model.mesh.setOrder(1)
+    moved = improve_cells(gmsh.model)
+    print(f"isogaze_relocated {moved}", flush=True)
+    gmsh.model.mesh.setOrder(2)
+    if not mesh_accepted(job):
         if len(gmsh.model.mesh.getElementsByType(11)[0]) <= MOST_ELASTIC_CELLS:
             gmsh.model.mesh.optimize("HighOrderElastic")
 
