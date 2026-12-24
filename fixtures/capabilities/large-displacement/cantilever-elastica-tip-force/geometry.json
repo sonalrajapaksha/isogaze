@@ -1,0 +1,35 @@
+{
+  "capability": "large-displacement",
+  "shape": "slender_strip",
+  "units": {
+    "length": "m",
+    "stress": "Pa",
+    "force": "N",
+    "angle": "rad"
+  },
+  "dimensions": {
+    "length_m": 0.5,
+    "width_m": 0.015,
+    "height_m": 0.003
+  },
+  "material": {
+    "name": "Aluminum 6061-T6",
+    "young_modulus_pa": 68900000000.0,
+    "poisson_ratio": 0.33
+  },
+  "loads": [
+    {
+      "region": "x_max",
+      "type": "vertical_dead_tip_force_n",
+      "value": 27.9045
+    }
+  ],
+  "mesh_study": {
+    "axial_divisions": [
+      20,
+      40,
+      80
+    ],
+    "expected_order": 2
+  }
+}

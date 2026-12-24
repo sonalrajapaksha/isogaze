@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "tip_horizontal_displacement",
+    "unit": "m",
+    "value": -0.122175,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler elastica inclined 45 deg dead tip load (alpha=2)",
+    "set": "known"
+  },
+  {
+    "quantity": "tip_vertical_displacement",
+    "unit": "m",
+    "value": 0.296204,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler elastica inclined 45 deg dead tip load (alpha=2)",
+    "set": "known"
+  }
+]

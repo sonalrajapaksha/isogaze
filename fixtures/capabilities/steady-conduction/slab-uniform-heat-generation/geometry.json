@@ -1,0 +1,42 @@
+{
+  "capability": "steady-conduction",
+  "shape": "slab",
+  "units": {
+    "length": "m",
+    "conductivity": "W/(m*K)",
+    "temperature": "K",
+    "volumetric_heat": "W/m^3",
+    "heat_flux": "W/m^2"
+  },
+  "dimensions": {
+    "thickness_m": 0.08
+  },
+  "material": {
+    "name": "Aluminum 6061",
+    "conductivity_w_mk": 167.0
+  },
+  "loads": [
+    {
+      "type": "volumetric_heat_generation",
+      "value_w_m3": 500000.0
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "region": "x_min",
+      "temperature_k": 320.0
+    },
+    {
+      "region": "x_max",
+      "temperature_k": 320.0
+    }
+  ],
+  "mesh_study": {
+    "through_thickness_divisions": [
+      8,
+      16,
+      32
+    ],
+    "expected_order": 2
+  }
+}

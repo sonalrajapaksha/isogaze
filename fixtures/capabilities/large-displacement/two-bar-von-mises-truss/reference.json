@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "apex_vertical_displacement",
+    "unit": "mm",
+    "value": 5.796365,
+    "relative_tolerance": 0.02,
+    "source": "Exact nonlinear two-bar von Mises truss equilibrium",
+    "set": "known"
+  },
+  {
+    "quantity": "snap_through_limit_load",
+    "unit": "N",
+    "value": 4191.959095,
+    "relative_tolerance": 0.02,
+    "source": "Exact nonlinear two-bar von Mises truss equilibrium",
+    "set": "known"
+  }
+]
