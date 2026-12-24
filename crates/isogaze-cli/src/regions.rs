@@ -28,13 +28,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     }
 }
 
-struct Arguments<'a> {
+pub(crate) struct Arguments<'a> {
     files: Vec<&'a Path>,
     options: Vec<(&'a str, &'a str)>,
 }
 
 impl<'a> Arguments<'a> {
-    fn parse(args: &'a [String], known: &[&str]) -> Result<Self, CliError> {
+    pub(crate) fn parse(args: &'a [String], known: &[&str]) -> Result<Self, CliError> {
         let mut parsed = Self {
             files: Vec::new(),
             options: Vec::new(),
@@ -52,21 +52,21 @@ impl<'a> Arguments<'a> {
         Ok(parsed)
     }
 
-    fn files<const COUNT: usize>(&self) -> Result<[&'a Path; COUNT], CliError> {
+    pub(crate) fn files<const COUNT: usize>(&self) -> Result<[&'a Path; COUNT], CliError> {
         self.files
             .as_slice()
             .try_into()
             .map_err(|_| CliError::invalid(USAGE))
     }
 
-    fn option(&self, name: &str) -> Option<&'a str> {
+    pub(crate) fn option(&self, name: &str) -> Option<&'a str> {
         self.options
             .iter()
             .find(|(option, _)| *option == name)
             .map(|(_, value)| *value)
     }
 
-    fn required(&self, name: &str) -> Result<&'a str, CliError> {
+    pub(crate) fn required(&self, name: &str) -> Result<&'a str, CliError> {
         self.option(name).ok_or_else(|| CliError::invalid(USAGE))
     }
 
@@ -82,11 +82,11 @@ fn geometry(path: &Path) -> Result<GeometryDocument, CliError> {
     GeometryDocument::read(path).map_err(CliError::from_case)
 }
 
-fn print(value: &impl Serialize) {
+pub(crate) fn print(value: &impl Serialize) {
     println!("{:#}", json!(value));
 }
 
-fn write_new(path: &str, value: &impl Serialize) -> Result<(), CliError> {
+pub(crate) fn write_new(path: impl AsRef<Path>, value: &impl Serialize) -> Result<(), CliError> {
     let mut file = fs::File::create_new(path).map_err(runtime)?;
     file.write_all(format!("{:#}\n", json!(value)).as_bytes())
         .and_then(|()| file.sync_all())
@@ -207,6 +207,6 @@ fn fluid(arguments: &Arguments) -> Result<(), CliError> {
     Ok(())
 }
 
-fn docker() -> Result<Docker, CliError> {
+pub(crate) fn docker() -> Result<Docker, CliError> {
     Docker::local().map_err(|error: SolveError| CliError::from_case(error))
 }

@@ -5,7 +5,7 @@ from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.Quantity import Quantity_Color
 from OCP.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
-from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.TColStd import TColStd_SequenceOfAsciiString
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name, TDataStd_Real
@@ -104,7 +104,7 @@ def length_unit(reader):
     }
     if len(names) != 1:
         refuse(
-            "the file does not name a length unit"
+            "the file does not name a length unit. State the unit, or save the file again with one"
             if not names
             else f"the file mixes the length units {', '.join(sorted(names))}"
         )
@@ -117,7 +117,7 @@ def without_time(path):
     path.write_bytes(re.sub(rb"'\d{4}-\d\d-\d\dT[^']*'", b"'1970-01-01T00:00:00'", text, count=1))
 
 
-def read(path, name, digest, form="step"):
+def read(path, name, digest, form="step", stated=False):
     text = path.read_bytes().decode("latin-1")
     Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")
     document = new_document()
@@ -135,6 +135,7 @@ def read(path, name, digest, form="step"):
             "name": name,
             "sha256": digest,
             "shape_sha256": digest,
+            "unit_stated": stated,
             "format": form,
             "unit": unit,
             "metres_per_unit": metres,
@@ -329,6 +330,34 @@ def reread(path):
     if reader.ReadFile(str(path)) != IFSelect_RetDone or not reader.TransferRoots():
         refuse("OpenCASCADE could not read the changed shape again")
     return [reader.Shape(index) for index in range(1, reader.NbShapes() + 1)]
+
+
+def write_solids(model, folder):
+    known, files = {}, []
+    for body in model.bodies:
+        if not body.solid:
+            continue
+        own = body.shape.Located(TopLoc_Location())
+        if hash(own) not in known:
+            known[hash(own)] = len(files)
+            writer = STEPControl_Writer()
+            path = folder / f"{len(files)}.step"
+            if (
+                writer.Transfer(own, STEPControl_AsIs) != IFSelect_RetDone
+                or writer.Write(str(path)) != IFSelect_RetDone
+            ):
+                refuse(f"OpenCASCADE could not write {body.id}")
+            without_time(path)
+            files.append([])
+        names = {hash(face): name for name, face in body.faces.items()}
+        files[known[hash(own)]].append(
+            {
+                "body": body.id,
+                "placement": placement(body.shape.Location()),
+                "faces": [names[hash(face)] for face in faces_of(body.shape)],
+            }
+        )
+    return files
 
 
 def write(model, path):

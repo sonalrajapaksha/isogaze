@@ -205,6 +205,7 @@ pub(super) fn mesh_request(
         volumes,
         sweep: None,
         edges_per_turn: Some(edges_per_turn),
+        region_sizes_m: BTreeMap::new(),
         joins_bodies: document.bodies.len() > 1,
     })
 }

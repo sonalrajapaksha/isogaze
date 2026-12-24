@@ -20,7 +20,10 @@ from build123d import (
     Locations,
     Mode,
     Plane,
+    Polygon,
+    Pos,
     Rectangle,
+    Rot,
     Shell,
     Solid,
     export_step,
@@ -121,6 +124,23 @@ def assembly():
     return Compound(children=[plate.part, bolt.part])
 
 
+def without_unit(text):
+    text, contexts = re.subn(
+        r"=\s*\(\s*GEOMETRIC_REPRESENTATION_CONTEXT\(3\).*?;",
+        "= GEOMETRIC_REPRESENTATION_CONTEXT ('string1', 'string2', 3);",
+        text,
+        flags=re.S,
+    )
+    text, units = re.subn(
+        r"#\d+ = (?:\( (?:LENGTH_UNIT|NAMED_UNIT)|UNCERTAINTY_MEASURE_WITH_UNIT).*?;\n",
+        "",
+        text,
+        flags=re.S,
+    )
+    assert contexts and units
+    return text
+
+
 def polygon(*corners):
     outline = BRepBuilderAPI_MakePolygon()
     for corner in corners:
@@ -172,10 +192,18 @@ def faults():
     faces = block()
     faces[1] = polygon((0, 0, z), (x, 0, z), (x, y - strip, z), (0, y - strip, z))
     faces.append(polygon((0, y - strip, z), (x, y - strip, z), (x, y, z), (0, y, z)))
-    save("faults/sliver", closed(faces), "Sliver")
+    one_sliver = closed(faces)
+    settle(save("faults/no_unit", one_sliver, "No unit"), without_unit)
+    save("faults/sliver", one_sliver, "Sliver")
     faces[1] = polygon((0, strip / 2, z), (x, strip / 2, z), (x, y - strip, z), (0, y - strip, z))
     faces.append(polygon((0, 0, z), (x, 0, z), (x, strip / 2, z), (0, strip / 2, z)))
-    save("faults/two_slivers", closed(faces), "Two slivers")
+    two_slivers = closed(faces)
+    save("faults/two_slivers", two_slivers, "Two slivers")
+    apart = [
+        two_slivers,
+        Pos(100, 0, 0) * one_sliver,
+        Pos(200, 0, 0) * Rot(0, 0, 90) * one_sliver,
+    ]
     short = 0.02
     faces = block()
     faces[1] = polygon((0, 0, z), (short, 0, z), (x, 0, z), (x, y, z), (0, y, z))
@@ -188,6 +216,7 @@ def faults():
     ]
     save("faults/self_intersection", loose(walls), "Bow tie")
     save("faults/twice", Compound(children=[Box(20, 20, 20), Box(20, 20, 20)]), "Twice")
+    save("faults/mixed", Compound(children=apart), "Mixed")
     with BuildPart() as built:
         Box(100, 60, 20)
         Hole(0.4)
@@ -197,6 +226,18 @@ def faults():
         with Locations((-30, 0, 0)):
             Box(12, 40, 19.8, mode=Mode.SUBTRACT)
     save("faults/features", built.part, "Small features")
+    corner = [(0, 0), (6, 0), (6, 2), (2, 2), (2, 8), (0, 8)]
+    with BuildPart() as plate:
+        Box(80, 50, 10)
+        with BuildSketch(Plane.XY.offset(5)):
+            with Locations((-20, 0)):
+                Polygon(*corner)
+        extrude(amount=-0.5, mode=Mode.SUBTRACT)
+        with BuildSketch(Plane.XY.offset(5)):
+            with Locations((20, 0)):
+                Polygon(*corner)
+        extrude(amount=0.5)
+    save("faults/details", plate.part, "Engraved and raised")
 
 
 def written(name, writer, document, change=lambda text: text):

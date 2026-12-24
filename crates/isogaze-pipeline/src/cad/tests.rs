@@ -301,6 +301,213 @@ fn a_change_that_makes_another_one_without_a_decision_is_refused() {
 }
 
 #[test]
+fn engraved_and_raised_details_are_listed_measured_and_removed() {
+    let Some(docker) = service() else { return };
+    let step = fixture("faults/details.step");
+    let limits = GeometryLimits {
+        small_detail_m: Some(0.011),
+        ..GeometryLimits::default()
+    };
+    let reviewed = run(&docker, &GeometryJob::read(&step, limits).unwrap())
+        .unwrap()
+        .document;
+    let kinds = reviewed.changes.iter().map(|change| change.kind);
+    assert_eq!(
+        kinds.collect::<Vec<_>>(),
+        [ChangeKind::RemoveDetail, ChangeKind::RemoveDetail]
+    );
+    assert!(
+        reviewed
+            .changes
+            .iter()
+            .all(|change| change.faces.len() == 7)
+    );
+    let job = GeometryJob::apply(&step, &reviewed, &accept_all(&reviewed), limits).unwrap();
+    let repaired = run(&docker, &job).unwrap().document;
+    let detail = (6. * 2. + 2. * 6.) * 0.5e-9;
+    let mut moved = repaired
+        .changes
+        .iter()
+        .map(|change| {
+            let effect = change.effect.as_ref().unwrap();
+            effect.volume_after_m3.unwrap() - effect.volume_before_m3.unwrap()
+        })
+        .collect::<Vec<_>>();
+    moved.sort_by(f64::total_cmp);
+    assert!((moved[0] + detail).abs() < 1e-15 && (moved[1] - detail).abs() < 1e-15);
+    assert!(near(
+        repaired.bodies[0].volume_m3.unwrap(),
+        0.08 * 0.05 * 0.01
+    ));
+    assert_eq!(repaired.faces.len(), 6);
+}
+
+#[test]
+fn an_impossible_change_is_skipped_and_the_others_are_made() {
+    let Some(docker) = service() else { return };
+    let step = fixture("faults/mixed.step");
+    let limits = GeometryLimits::default();
+    let reviewed = run(&docker, &GeometryJob::read(&step, limits).unwrap())
+        .unwrap()
+        .document;
+    assert_eq!(reviewed.changes.len(), 4);
+    let decisions = reviewed
+        .changes
+        .iter()
+        .enumerate()
+        .map(|(index, change)| {
+            let state = if index == 1 {
+                ChangeState::Refused
+            } else {
+                ChangeState::Accepted
+            };
+            (change.id.clone(), state)
+        })
+        .collect();
+    let job = GeometryJob::apply(&step, &reviewed, &decisions, limits)
+        .unwrap()
+        .skipping_impossible_changes()
+        .with_solids();
+    let repaired = run(&docker, &job).unwrap();
+    let states = repaired
+        .document
+        .changes
+        .iter()
+        .map(|change| change.state)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        states,
+        [
+            ChangeState::Skipped,
+            ChangeState::Refused,
+            ChangeState::Accepted,
+            ChangeState::Accepted
+        ]
+    );
+    let skipped = &repaired.document.changes[0];
+    assert!(skipped.effect.is_none());
+    assert!(
+        skipped
+            .skipped
+            .as_ref()
+            .unwrap()
+            .contains("nobody accepted"),
+        "{:?}",
+        skipped.skipped
+    );
+    let faces = |body: &Body| {
+        repaired
+            .document
+            .faces
+            .iter()
+            .filter(|face| face.body == body.id)
+            .count()
+    };
+    assert_eq!(
+        repaired
+            .document
+            .bodies
+            .iter()
+            .map(faces)
+            .collect::<Vec<_>>(),
+        [8, 6, 6]
+    );
+    for body in &repaired.document.bodies {
+        assert!(near(body.volume_m3.unwrap(), 0.04 * 0.03 * 0.02));
+    }
+    let bodies = repaired
+        .solids
+        .iter()
+        .flat_map(|solid| &solid.uses)
+        .map(|used| used.body.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(bodies.len(), 3);
+}
+
+#[test]
+fn equal_solids_share_one_file_and_keep_their_places() {
+    let Some(docker) = service() else { return };
+    let step = fixture("faults/mixed.step");
+    let job = GeometryJob::read(&step, GeometryLimits::default())
+        .unwrap()
+        .with_solids();
+    let result = run(&docker, &job).unwrap();
+    let document = &result.document;
+    let [single, pair] = &result.solids[..] else {
+        panic!("{:?}", result.solids.len())
+    };
+    assert_eq!((single.uses.len(), pair.uses.len()), (1, 2));
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("solid.step");
+    fs::write(&path, &pair.step).unwrap();
+    let own = run(
+        &docker,
+        &GeometryJob::read(&path, GeometryLimits::default()).unwrap(),
+    )
+    .unwrap()
+    .document;
+    for used in &pair.uses {
+        assert_eq!(used.faces.len(), own.faces.len());
+        for (name, face) in used.faces.iter().zip(&own.faces) {
+            let placed = document.face(name).unwrap();
+            assert!(near(placed.area_m2, face.area_m2));
+            let place = &used.placement;
+            for axis in 0..3 {
+                let moved = place.translation_m[axis]
+                    + (0..3)
+                        .map(|column| place.rotation[axis][column] * face.centre_m[column])
+                        .sum::<f64>();
+                assert!((moved - placed.centre_m[axis]).abs() < 1e-9);
+            }
+        }
+    }
+    let [_, _, first, second] = &document.findings[..] else {
+        panic!("{:?}", document.findings)
+    };
+    assert_eq!(first.kind, second.kind);
+    assert!(second.message.contains(&second.faces[0].0), "{second:?}");
+    let found = document.face(&second.faces[0]).unwrap();
+    let at = second.at_m.unwrap();
+    assert!((0..3).all(|axis| (found.centre_m[axis] - at[axis]).abs() < 1e-9));
+}
+
+#[test]
+fn a_file_without_a_unit_needs_a_stated_one() {
+    let Some(docker) = service() else { return };
+    let step = fixture("faults/no_unit.step");
+    let limits = GeometryLimits::default();
+    let error = run(&docker, &GeometryJob::read(&step, limits).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("State the unit"), "{error}");
+    let read = run(
+        &docker,
+        &GeometryJob::read(&step, limits)
+            .unwrap()
+            .with_stated_unit(LengthUnit::Inch)
+            .unwrap(),
+    )
+    .unwrap();
+    let source = &read.document.source;
+    assert_eq!((source.unit, source.unit_stated), (LengthUnit::Inch, true));
+    assert_eq!(source.sha256, sha256_file(&step).unwrap());
+    assert_eq!(source.shape_sha256, sha256_bytes(&read.shape));
+    let inches = 40. * 30. * 20. * 0.0254_f64.powi(3);
+    assert!(near(read.document.bodies[0].volume_m3.unwrap(), inches));
+
+    let job =
+        GeometryJob::apply(&step, &read.document, &accept_all(&read.document), limits).unwrap();
+    let repaired = run(&docker, &job).unwrap().document;
+    assert!(repaired.source.unit_stated);
+    assert!(near(repaired.bodies[0].volume_m3.unwrap(), inches));
+
+    let named = GeometryJob::read(&fixture("faults/sliver.step"), limits)
+        .unwrap()
+        .with_stated_unit(LengthUnit::Metre)
+        .unwrap();
+    let error = run(&docker, &named).unwrap_err();
+    assert!(error.to_string().contains("names its own"), "{error}");
+}
+
+#[test]
 fn missing_and_changed_packages_are_refused() {
     let folder = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     let missing = GeometryPackages::open_in(Some(folder.path().to_owned())).unwrap_err();
