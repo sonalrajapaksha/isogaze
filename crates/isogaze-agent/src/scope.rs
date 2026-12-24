@@ -338,7 +338,7 @@ impl ScopedProject {
                 self.source()?;
                 return Ok(None);
             }
-            ToolArgs::ProductPropose(_) => {
+            ToolArgs::PartEdit(_) | ToolArgs::ProductPropose(_) => {
                 self.check_root(&self.path, true)?;
                 return Ok(None);
             }
