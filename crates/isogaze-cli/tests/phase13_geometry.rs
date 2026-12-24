@@ -13,7 +13,7 @@ use std::{
 #[cfg(unix)]
 const EXIT_INVALID_INPUT: i32 = 2;
 #[cfg(unix)]
-const EXIT_UNSUPPORTED: i32 = 3;
+const EXIT_RUNTIME_IO: i32 = 5;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -25,6 +25,17 @@ fn geometry(action: &str, step: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_isogaze"));
     command.args(["geometry", action]).arg(step);
     command
+}
+
+#[cfg(unix)]
+fn skipped_without_the_service(output: &std::process::Output) -> bool {
+    let message = String::from_utf8_lossy(&output.stderr);
+    let missing = output.status.code() == Some(EXIT_RUNTIME_IO)
+        && message.contains("external tool unavailable");
+    if missing {
+        isogaze_test_support::skip(&message);
+    }
+    missing
 }
 
 #[cfg(unix)]
@@ -43,8 +54,7 @@ fn an_engineer_reviews_and_accepts_a_repair_at_the_terminal() {
         .arg(&reviewed)
         .output()
         .unwrap();
-    if read.status.code() == Some(EXIT_UNSUPPORTED) {
-        isogaze_test_support::skip(String::from_utf8_lossy(&read.stderr));
+    if skipped_without_the_service(&read) {
         return;
     }
     assert!(
@@ -100,8 +110,7 @@ fn a_unit_is_stated_by_an_engineer_and_recorded() {
     let unattended = stated(&out).output().unwrap();
     assert_eq!(unattended.status.code(), Some(EXIT_INVALID_INPUT));
     let silent = geometry("read", &step).output().unwrap();
-    if silent.status.code() == Some(EXIT_UNSUPPORTED) {
-        isogaze_test_support::skip(String::from_utf8_lossy(&silent.stderr));
+    if skipped_without_the_service(&silent) {
         return;
     }
     let message = String::from_utf8_lossy(&silent.stderr);
