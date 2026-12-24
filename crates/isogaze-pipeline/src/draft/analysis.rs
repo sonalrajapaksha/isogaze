@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::Path,
     time::Instant,
 };
@@ -71,6 +70,7 @@ pub struct Analysed {
     pub mesh_size_mm: f64,
     pub cells: usize,
     pub mesh_check: Option<MeshCheck>,
+    pub(super) files: [(&'static str, String); 3],
     pub failed_checks: Vec<String>,
 }
 
@@ -244,7 +244,7 @@ impl Analysis<'_> {
     ) -> Result<Analysed, SolveError> {
         let started = Instant::now();
         let mut solved = self.solve(size_mm, self.limits)?;
-        let Some(target) = accuracy else {
+        let Some(target) = accuracy.filter(|_| solved.failed_checks.is_empty()) else {
             return Ok(solved);
         };
         let document = &self.built.geometry.document;
@@ -258,12 +258,13 @@ impl Analysis<'_> {
                 Some(document),
             )?;
             let stress = solved.worst.von_mises_pa;
-            solved.mesh_check = Some(MeshCheck {
+            let check = MeshCheck {
                 reached: decision.reached,
                 displacement_change: decision.relative_error,
                 stress_change: previous.map(|previous: f64| (stress - previous).abs() / stress),
                 reason: decision.reason,
-            });
+            };
+            solved.mesh_check = Some(check.clone());
             let Some(next) = decision.next_size_m else {
                 return Ok(solved);
             };
@@ -272,7 +273,24 @@ impl Analysis<'_> {
                 wall_time: self.limits.wall_time.saturating_sub(started.elapsed()),
                 ..self.limits
             };
-            solved = self.solve(Some(next * 1e3), limits)?;
+            match self.solve(Some(next * 1e3), limits) {
+                Ok(finer) if finer.failed_checks.is_empty() => solved = finer,
+                Err(error) if self.token.is_cancelled() => return Err(error),
+                unusable => {
+                    let why = match unusable {
+                        Ok(finer) => finer.failed_checks.join("; "),
+                        Err(error) => error.to_string(),
+                    };
+                    solved.mesh_check = Some(MeshCheck {
+                        reason: format!(
+                            "The solve with a mesh size of {:.2} mm did not work, so this result is from the coarser mesh: {why}",
+                            next * 1e3
+                        ),
+                        ..check
+                    });
+                    return Ok(solved);
+                }
+            }
         }
     }
 
@@ -291,8 +309,7 @@ impl Analysis<'_> {
         let document = &built.geometry.document;
         let request = mesh_request(document, faces, &case, size_mm)?;
         let mesh_size_mm = request.maximum_size_m * 1e3;
-        fs::write(directory.join("mesh.json"), json!(request).to_string())?;
-        fs::write(directory.join("case.json"), setup.case.to_string())?;
+        let solved_request = json!(request).to_string();
         let mut job = MeshJob::new(request, directory)?;
         let mut retries = 0;
         let mesh = loop {
@@ -322,21 +339,25 @@ impl Analysis<'_> {
             .verify(&admitted)?;
         let solid = SolidMesh::read(&path, token)?;
         let stress = node_stress(&result.solution.dataset)?;
-        fs::write(
-            directory.join("stress.json"),
-            skin(&result.solution.dataset, &stress).to_string(),
-        )?;
         let worst = find_worst(&stress, &solid, built, setup, &case)?;
         let evidence = json!(result.solution.evidence);
         let mass = mass_kg(document, &case)?;
         let judged = judge(requirements, mass, Some((&evidence, worst.von_mises_pa)))?;
-        let failed_checks = result
+        let failed_checks: Vec<String> = result
             .verification_report
             .checks
             .iter()
             .filter(|check| check.outcome.verdict == Verdict::Fail)
             .map(|check| check.outcome.reason.clone())
             .collect();
+        let files = [
+            ("mesh.json", solved_request),
+            ("case.json", setup.case.to_string()),
+            (
+                "stress.json",
+                skin(&result.solution.dataset, &stress).to_string(),
+            ),
+        ];
         Ok(Analysed {
             cells: result.solution.dataset.cells.types.len(),
             result,
@@ -345,6 +366,7 @@ impl Analysis<'_> {
             evidence,
             mesh_size_mm,
             mesh_check: None,
+            files,
             failed_checks,
         })
     }

@@ -512,6 +512,9 @@ fn make(
         token,
     }
     .run(change.mesh_size_mm, change.accuracy)?;
+    for (name, text) in &solved.files {
+        fs::write(work.join(name), text)?;
+    }
     fs::write(
         work.join("evidence.json"),
         json!({
