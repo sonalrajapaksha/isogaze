@@ -121,7 +121,7 @@ impl Budget {
     pub(crate) fn try_reserve_observed(
         &self,
         amount: Resources,
-    ) -> Result<Lease, ReservationFailure> {
+    ) -> Result<Lease, Box<ReservationFailure>> {
         let mut account = self.account.lock().unwrap();
         let headroom = self
             .refresh
@@ -133,24 +133,24 @@ impl Budget {
             || amount.shared > account.limit.shared
         {
             account.refusals = account.refusals.saturating_add(1);
-            return Err(ReservationFailure {
+            return Err(Box::new(ReservationFailure {
                 error: ResourceError::TooLarge,
                 limit: account.limit,
                 used: account.used,
                 headroom,
-            });
+            }));
         }
         if amount.memory > account.limit.memory - account.used.memory
             || amount.disk > account.limit.disk - account.used.disk
             || amount.shared > account.limit.shared - account.used.shared
         {
             account.refusals = account.refusals.saturating_add(1);
-            return Err(ReservationFailure {
+            return Err(Box::new(ReservationFailure {
                 error: ResourceError::Busy,
                 limit: account.limit,
                 used: account.used,
                 headroom,
-            });
+            }));
         }
         account.used.memory += amount.memory;
         account.used.disk += amount.disk;
