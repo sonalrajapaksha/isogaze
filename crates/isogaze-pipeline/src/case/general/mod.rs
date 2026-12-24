@@ -284,6 +284,10 @@ pub enum ConditionKind {
         #[serde(serialize_with = "super::document::axis_names")]
         axes: [bool; 3],
     },
+    UniformDisplacement {
+        #[serde(serialize_with = "super::document::axis_names")]
+        axes: [bool; 3],
+    },
     Displacement {
         displacement_m: [Option<f64>; 3],
     },

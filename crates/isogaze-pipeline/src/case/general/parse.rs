@@ -421,6 +421,7 @@ fn increments(value: Value) -> Result<Increments, CaseError> {
 #[derive(Clone, Copy)]
 enum ConditionName {
     Fixed,
+    UniformDisplacement,
     Displacement,
     SurfaceForce,
     Moment,
@@ -504,6 +505,7 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
     Ok(
         match fields.required("condition")?.choice(&[
             ("fixed", ConditionName::Fixed),
+            ("uniform_displacement", ConditionName::UniformDisplacement),
             ("displacement", ConditionName::Displacement),
             ("surface_force", ConditionName::SurfaceForce),
             ("moment", ConditionName::Moment),
@@ -523,6 +525,9 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
             ("rotating_wall", ConditionName::RotatingWall),
         ])? {
             ConditionName::Fixed => ConditionKind::Fixed {
+                axes: axes(fields.required("axes")?)?,
+            },
+            ConditionName::UniformDisplacement => ConditionKind::UniformDisplacement {
                 axes: axes(fields.required("axes")?)?,
             },
             ConditionName::Displacement => ConditionKind::Displacement {

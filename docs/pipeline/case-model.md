@@ -74,7 +74,7 @@ A condition acts on a boundary `region`, or on a `body` for `uniform_temperature
 | --- | --- |
 | `static` | `fixed`, `displacement` (a number or `null` for each axis), `surface_force` (total force), `moment`, `pressure`, `uniform_temperature`, `free` |
 | `frequency` | `fixed`, `free`. `rigid_body_modes` says how many are expected, normally none |
-| `buckling` | `fixed`, `surface_force`, `moment`, `pressure`, `free` |
+| `buckling` | `fixed`, `uniform_displacement`, `surface_force`, `moment`, `pressure`, `free` |
 | `harmonic` | `surface_force`, `moment`, `pressure`, `free`. The supports come from the frequency step |
 | `steady_heat`, `transient_heat` | `temperature`, `heat_flux` (into the body), `convection`, `heat_source`, `adiabatic`. In a transient step, `history` multiplies the value over time |
 | `steady_flow` | `velocity_inlet`, `pressure_outlet`, `no_slip_wall`, `slip_wall`, `moving_wall`, `rotating_wall` |
@@ -83,6 +83,8 @@ A condition acts on a boundary `region`, or on a `body` for `uniform_temperature
 `moment` with `vector_n_m` acts about the centroid of the face. It becomes a traction that grows linearly with the distance from the centroid, so its net force is zero and the face can still deform. For bending this is the exact stress distribution of beam theory, and for torsion it is exact on a round face.
 
 Steady flow accepts `{"region":"wall","moving_wall":{"velocity_m_s":[0.1,0,0]}}` or `{"region":"wall","rotating_wall":{"origin_m":[0,0,0],"axis":[0,0,1],"rad_s":2}}`. Wall motion must be tangent to each face. A closed volume can be driven by wall motion. With openings, give each inlet and outlet its own condition.
+
+Buckling steps refuse applied moments. To model a clamp that slides along the load axis, fix its transverse axes and give the same region `{"condition":"uniform_displacement","axes":["z"]}` for the free axis. The selected axes have equal displacement across all nodes of the region. One region can use this condition, and its tied degrees of freedom must be free of fixed conditions. The fixed supports must already restrain rigid-body motion.
 
 ## Outputs
 
