@@ -395,7 +395,8 @@ impl Pipeline {
             },
             |staged| {
                 let solution = in_run_directory(store, |directory| {
-                    docker()?.solve_input(
+                    Docker::solve_input(
+                        docker,
                         signature,
                         admitted,
                         |input| {

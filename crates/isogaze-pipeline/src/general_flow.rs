@@ -337,9 +337,7 @@ impl Connector for GeneralFlow {
             self.declared_inflow
         };
         let imbalance = fluxes.iter().sum::<f64>().abs() / flow_scale;
-        let mut wall_leak = 0_f64;
-        let mut wrong_direction = false;
-        let mut incoming = 0.;
+        let mut balance = PatchBalance::default();
         for (patch, flow) in patches.iter().zip(fluxes) {
             let Some(expected) = self
                 .setup
@@ -352,23 +350,14 @@ impl Connector for GeneralFlow {
                     patch.name
                 )));
             };
-            wrong_direction |= match expected.role {
-                PatchRole::Inlet { .. } => {
-                    incoming -= flow;
-                    flow >= 0.
-                }
-                PatchRole::Outlet { .. } => flow <= 0.,
-                PatchRole::Wall | PatchRole::SlipWall | PatchRole::Wedge => flow != 0.,
-                PatchRole::MovingWall(_) => {
-                    wall_leak = wall_leak.max(flow.abs() / flow_scale);
-                    false
-                }
-            };
+            balance.record(&expected.role, flow, flow_scale);
         }
         let inflow_error = if closed {
-            wall_leak
+            balance.wall_leak
         } else {
-            (incoming / self.declared_inflow - 1.).abs().max(wall_leak)
+            (balance.incoming / self.declared_inflow - 1.)
+                .abs()
+                .max(balance.wall_leak)
         };
         let velocity_scale = self
             .setup
@@ -413,7 +402,7 @@ impl Connector for GeneralFlow {
                 "The solver did not finish the flow solve.",
             )?,
             finite_volume_mesh(Some(self.quality()), &FLOW_MESH_LIMITS)?,
-            mass_balance(imbalance, inflow_error, wrong_direction)?,
+            mass_balance(imbalance, inflow_error, balance.wrong_direction)?,
             convergence,
             crate::flow_settling::check(output_history, self.case.outputs())?,
             crate::flow_range::resolution_check(
@@ -559,5 +548,42 @@ impl GeneralFlow {
             },
             sources,
         })
+    }
+}
+
+#[derive(Default)]
+struct PatchBalance {
+    incoming: f64,
+    wall_leak: f64,
+    wrong_direction: bool,
+}
+
+impl PatchBalance {
+    fn record(&mut self, role: &PatchRole, flow: f64, flow_scale: f64) {
+        self.wrong_direction |= match role {
+            PatchRole::Inlet { .. } => {
+                self.incoming -= flow;
+                flow >= 0.
+            }
+            PatchRole::Outlet { .. } => flow <= 0.,
+            PatchRole::Wall | PatchRole::SlipWall | PatchRole::Wedge | PatchRole::MovingWall(_) => {
+                self.wall_leak = self.wall_leak.max(flow.abs() / flow_scale);
+                false
+            }
+        };
+    }
+}
+
+#[test]
+fn a_roundoff_flux_is_not_a_reversed_opening_but_real_wall_leaks_fail() {
+    use isogaze_verify::Verdict;
+    for role in [PatchRole::Wall, PatchRole::SlipWall, PatchRole::Wedge] {
+        let mut balance = PatchBalance::default();
+        balance.record(&role, 1e-18, 1e-6);
+        let result = mass_balance(0., balance.wall_leak, balance.wrong_direction).unwrap();
+        assert_eq!(result.outcome.verdict, Verdict::Pass);
+        balance.record(&role, 2. * MASS_IMBALANCE_LIMIT * 1e-6, 1e-6);
+        let leak = mass_balance(0., balance.wall_leak, balance.wrong_direction).unwrap();
+        assert_eq!(leak.outcome.verdict, Verdict::Fail);
     }
 }

@@ -195,7 +195,7 @@ impl Docker {
 
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn solve_input(
-        &self,
+        docker: impl FnOnce() -> Result<Self, SolveError>,
         signature: u64,
         case: &AdmittedCase,
         write_input: impl FnOnce(&Path) -> Result<String, SolveError>,
@@ -205,8 +205,16 @@ impl Docker {
         engine: Option<&StoredEngine>,
         report: impl FnMut(Progress) + Send,
     ) -> Result<Solution, SolveError> {
+        let client;
+        let route = match engine {
+            Some(engine) => SolveRoute::Native(engine),
+            None => {
+                client = docker()?;
+                SolveRoute::Docker(&client)
+            }
+        };
         Self::solve_input_on_route(
-            engine.map_or(SolveRoute::Docker(self), SolveRoute::Native),
+            route,
             signature,
             case,
             write_input,
