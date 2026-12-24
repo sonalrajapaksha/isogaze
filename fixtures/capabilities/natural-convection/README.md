@@ -4,10 +4,17 @@ Steady laminar buoyancy-driven natural convection under the Boussinesq approxima
 
 ## Declared valid range
 
-- **Physics:** Steady incompressible laminar Navier-Stokes coupled with energy equation, Boussinesq buoyancy $\mathbf{f}_b = -\rho_0 \beta (T - T_0) \mathbf{g}$ with $\beta \Delta T \le 0.1$.
-- **Rayleigh number:** $\text{Ra} \in [10^2, 10^6]$ (steady laminar regime).
-- **Prandtl number:** $\text{Pr} \in [0.7, 10.0]$.
-- **Geometry:** Vertical slots, differentially heated square cavities, and isothermal vertical plates.
+- **Physics:** Steady incompressible laminar Navier-Stokes coupled with energy equation, Boussinesq buoyancy $\mathbf{f}_b = -\rho_0 \beta (T - T_0) \mathbf{g}$ with $\beta \Delta T \le 0.05$.
+- **Rayleigh number:** $\text{Ra} \in [10^3, 10^5]$ (steady laminar regime).
+- **Prandtl number:** $\text{Pr} \in [0.71, 7.0]$ (air and water, $\rho \in [1.2, 998]\text{ kg/m}^3$).
+- **Geometry:** Closed tall vertical slots ($H/W = 20$) and differentially heated square cavities with isothermal and adiabatic walls.
+
+## Not covered by these cases
+
+- **Shapes:** External open vertical/horizontal plates, concentric annuli, tilted enclosures, and 3D plumes (open far-field boundaries are explicitly out of scope).
+- **Loads & physics:** Unsteady/oscillatory natural convection, turbulent natural convection, surface radiation, conjugate solid-fluid walls, and non-Boussinesq variable-density compressible flow.
+- **Materials:** Liquid metals ($\text{Pr} \ll 0.7$) and high-Prandtl oils ($\text{Pr} > 7.0$).
+- **Ranges:** High Rayleigh numbers ($\text{Ra} > 10^5$) and large density variations ($\beta \Delta T > 0.05$).
 
 ## Mesh study specification
 

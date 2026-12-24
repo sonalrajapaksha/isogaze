@@ -1,4 +1,4 @@
 {
-  "mistake": "Stress-free reference temperature set to 0 K instead of 293.15 K, adding spurious 293 K thermal strain.",
-  "flagged_by": "fea.reference-comparison"
+  "mistake": "Stress-free reference temperature set to 0 K instead of 293.15 K, adding spurious thermal strain and stress.",
+  "flagged_by": "analysis.expected-values"
 }

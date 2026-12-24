@@ -21,3 +21,29 @@ The first 40 × 40 cavity runs gave Nusselt numbers 1.118680 and 2.257024 at Ray
 The convergence check now exempts a transverse component only when the mesh has exactly one layer between two adiabatic slip planes, gravity is tangent to those planes, and the measured ratio of transverse to peak velocity is at most 64 times double-precision machine epsilon. The active equations still use the 10⁻⁵ residual limit, and the reference Nusselt tolerance is 2%.
 
 Both cavity cases passed after applying that check. The Nusselt values and heat imbalances were reproduced. The relative heat imbalances were 1.80 × 10⁻⁴ at Rayleigh number 1,000 and 3.49 × 10⁻⁵ at Rayleigh number 10,000. The verified runs used the 40 × 40 one-layer hexahedral meshes.
+
+## General laminar flow results
+
+All five version 3 references passed using the pinned Docker route and their `blockMeshDict` files. The three rectangular ducts gave pressure drops of 0.662995 Pa, 0.411361 Pa and 0.357897 Pa for width-to-height ratios of one, two and three. Each tee outlet gave 2.5 × 10⁻⁷ m³/s. The large-Reynolds-number inlet was refused, the viscosity-unit mistake failed the pressure reference, and the missing-pressure-outlet case was refused before launch.
+
+For the aspect-ratio-two duct, the analytic pressure drop is 0.41979751594341896 Pa. Change the cell count in the same block dictionary and hold the case and boundary conditions fixed. The coarse and intermediate runs exceeded the 3% reference tolerance. The errors approached the reference with the expected second-order trend.
+
+| Cells | Pressure drop (Pa) | Absolute error (Pa) | Order from previous mesh |
+| --- | --- | --- | --- |
+| 12 × 12 × 6 | 0.38963291160 | 0.03016460434 | |
+| 18 × 18 × 9 | 0.40533034352 | 0.01446717242 | 1.81 |
+| 24 × 24 × 12 | 0.41136112736 | 0.00843638858 | 1.87 |
+
+The 36 × 36 × 18 run reached the 30-second limit. These results are for the structured meshes.
+
+## Cavity resolution results
+
+For the side-heated cavity at Rayleigh number 1,000, use the same block dictionary and change both in-plane cell counts. All three runs passed. Orders use the difference from the published Nusselt number 1.118.
+
+| In-plane cells | Nusselt number | Absolute error | Order from previous mesh |
+| --- | --- | --- | --- |
+| 10 × 10 | 1.130380469 | 0.012380469 | |
+| 20 × 20 | 1.121374570 | 0.003374570 | 1.88 |
+| 40 × 40 | 1.118679544 | 0.000679544 | 2.31 |
+
+The 80 × 80 resolution run reached the 30-second limit. The excessive temperature range, zero gravity and missing wall heat condition cases were all refused.

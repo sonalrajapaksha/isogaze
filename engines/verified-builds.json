@@ -46,5 +46,19 @@
     "tests": {
       "phase06-pipe": "Mesh check passed, relative pressure error 0.010700721562499904, flux imbalance zero at printed precision"
     }
+  },
+  {
+    "name": "elmer-9.0",
+    "version": "9.0",
+    "platform": "linux-aarch64",
+    "receipt_sha256": "ee241e8ca39cf09c01b01eeaa36ca5e5dc29d68e56b35438ca595ad3062cfee8",
+    "program_sha256": {
+      "ElmerSolver": "88312f780aabaf7be898f84e437c073d5a04402c55d0be39beb92ab2c1b2fe8d"
+    },
+    "build_container": "dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436",
+    "tests": {
+      "version": "Serial ElmerSolver 9.0 launched",
+      "steady-conduction-slab": "All four midplane nodes were 350 K for Elmer and CalculiX. Absolute tolerance 0.001 K."
+    }
   }
 ]

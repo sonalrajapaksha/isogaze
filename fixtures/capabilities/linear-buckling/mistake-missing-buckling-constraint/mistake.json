@@ -1,4 +1,4 @@
 {
-  "mistake": "Lateral support omitted at pinned column end, creating a rigid-body mechanism.",
-  "flagged_by": "fea.boundary-consistency"
+  "mistake": "Lateral support omitted at column end creates a mechanism and collapses the buckling load factor.",
+  "flagged_by": "analysis.expected-values"
 }

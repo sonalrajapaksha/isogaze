@@ -1,4 +1,4 @@
 {
-  "mistake": "Thermal conductivity entered in W/(m*K) on a millimeter mesh without unit conversion.",
-  "flagged_by": "fea.reference-comparison"
+  "mistake": "Thermal conductivity entered with a 1000x unit mismatch, shifting heat flux far from expected.",
+  "flagged_by": "analysis.expected-values"
 }

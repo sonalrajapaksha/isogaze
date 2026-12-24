@@ -60,3 +60,7 @@ A version 2 cantilever project then passed with the same stored engine and again
 The macOS OpenFOAM build passed source extraction and reached compilation of the core OpenFOAM library on a case-sensitive scratch volume. The full selected tool bundle has no macOS receipt yet.
 
 On Linux Arm64, the network-disabled OpenFOAM bootstrap built the selected programs from the cached 2412 release archive using the pinned base image's release libraries. Receipt `cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741` verified. The rebuilt `blockMesh`, `checkMesh` and `simpleFoam` completed the Phase 06 pipe case in the isolated container. The pressure drop was 0.323424 Pa versus 0.320000 Pa, a 1.07% relative difference against the fixed 8% tolerance. The inlet and outlet flows balanced at the printed precision. This bootstrap evidence covers recompiling the programs with cached release libraries. The full library rebuild remains open.
+
+The serial Linux Arm64 Elmer build succeeded in the network-disabled toolchain container. Receipt `ee241e8ca39cf09c01b01eeaa36ca5e5dc29d68e56b35438ca595ad3062cfee8` includes the heat and result-output modules and solver version smoke result. The [standalone conduction comparison](../../fixtures/phase12/engine-comparison/README.md) gave 350 K at all four midplane nodes for Elmer and CalculiX. Isogaze project routing for Elmer remains open.
+
+CalculiX analyses that generate separate heat and mechanics decks require the pinned Docker route.

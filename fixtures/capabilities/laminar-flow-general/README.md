@@ -5,8 +5,16 @@ Steady incompressible Newtonian laminar flow with general boundary conditions (v
 ## Declared valid range
 
 - **Physics:** Steady incompressible Newtonian Navier-Stokes equations, constant $\rho$ and $\mu$, no turbulence model, isothermal.
-- **Reynolds number:** $\text{Re} \le 1000$ (strictly laminar regime).
-- **Boundary conditions:** Fixed velocity inlet, fixed pressure inlet/outlet, no-slip stationary wall, moving/rotating wall, multi-outlet manifolds.
+- **Reynolds number:** $\text{Re} \in [30, 500]$ (strictly laminar regime).
+- **Fluids:** Newtonian liquids and gases within $\rho \in [1.0, 1200]\text{ kg/m}^3$.
+- **Boundary conditions:** Uniform velocity inlet, zero-gauge pressure outlet, no-slip stationary wall, and slip symmetry wall.
+
+## Not covered by these cases
+
+- **Shapes:** Concentric annuli, curved bends, sudden expansions/contractions, and external bodies in open flow.
+- **Loads & physics:** Moving walls (Couette-Poiseuille), rotating walls (Taylor-Couette), multi-outlet manifolds (pending `engines` additions), swirl, compressibility, turbulence, and non-Newtonian rheology.
+- **Materials:** Non-Newtonian fluids and fluids outside $\rho \in [1.0, 1200]\text{ kg/m}^3$.
+- **Ranges:** Transitional or turbulent flow ($\text{Re} > 500$) and creeping micro-flows ($\text{Re} \ll 1$).
 
 ## Mesh study specification
 
