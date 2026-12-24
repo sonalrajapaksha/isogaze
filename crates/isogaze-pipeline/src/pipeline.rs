@@ -238,6 +238,10 @@ impl Pipeline {
                         directory,
                         SolveLimits {
                             wall_time: self.limits.wall_time,
+                            memory_bytes: self
+                                .limits
+                                .memory_bytes
+                                .max(SolveLimits::DEFAULT.memory_bytes),
                             ..SolveLimits::DEFAULT
                         },
                         token,

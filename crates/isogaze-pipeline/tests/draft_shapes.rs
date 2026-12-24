@@ -125,6 +125,26 @@ fn mates_place_a_part_and_refuse_a_contradiction() {
 }
 
 #[test]
+fn blades_that_split_a_round_boss_keep_its_faces() {
+    let source = "def rod(radius, start, end):
+    return Pos((start + end) / 2, 0, 0) * Rot(0, 90, 0) * Cylinder(radius, end - start)
+part = rod(16, 0, 18) + rod(40, 12, 18)
+for angle in range(0, 360, 60):
+    part += Rot(angle, 0, 0) * Pos(7, 0, 24) * Box(14, 6, 24)
+part -= rod(8, -1, 19)
+if all(face.radius for face in part.faces().filter_by(GeomType.CYLINDER)):
+    raise ValueError('every round face has a radius, so this shape tests nothing')";
+    let part = Part {
+        source: source.into(),
+        ..Part::default()
+    };
+    let Some(built) = build(&part) else {
+        return;
+    };
+    assert_eq!(built.unwrap().geometry.document.bodies.len(), 1);
+}
+
+#[test]
 fn a_parameter_cannot_hide_a_name_of_the_language() {
     let mut part = Part {
         source: "part = Box(10, 10, 10)".into(),

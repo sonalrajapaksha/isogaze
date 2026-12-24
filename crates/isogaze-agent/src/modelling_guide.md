@@ -26,6 +26,8 @@ A mate moves the part that is named first. `face_to_face` turns that part until 
 
 The part may use `build123d`, `math`, `numpy` and a few standard modules. It cannot open files, use the network or start programs.
 
+Some round faces have no `radius` in build123d. Write `(face.radius or 0)` when you search for a hole by its radius.
+
 The load case is locked at the start. Every load and support has a place: a centre, a direction and, for a hole, a radius. Each shape must have exactly one matching face at each place. You cannot move them.
 
 A solve of 15,000 cells needs about 500 MiB. Holes and roundings take most cells. `edges_per_turn` sets the cells around a full circle, 16 unless you give another number. Use 10 to 12 when the memory is short, and 24 for an exact rounding.
@@ -37,6 +39,6 @@ Work in this order.
 3. Change the shape, not only a number. Use a rib, a fillet, more height, a shorter lever, a hole where the stress is low. Give the reason.
 4. When a sharp corner is the worst place, its stress is not reliable. Add a fillet first. Round every edge around the joint in one `fillet`, so that the rounding closes on itself. A fillet that ends on an open side runs out in a point with an angle near zero, and no mesh fits there. Use a chamfer in such a place.
 5. Compare the mass. Take material away where the stress is low, and solve again.
-6. Before you finish, solve the chosen shape again with `accuracy`, for example 0.05. Isogaze then halves the mesh size until the largest displacement changes by less than 5%. Read `mesh.check`. If the stress still changes a lot, do not trust it yet. Begin with a larger `mesh_size_mm`, because each halving gives eight times the cells.
+6. Before you finish, solve the chosen shape again with `accuracy`, for example 0.05. Isogaze then makes the mesh size a quarter smaller until the largest displacement changes by less than 5%. Each step gives about 2.4 times the cells, so begin with a larger `mesh_size_mm`. Read `mesh.check`. If the finer solve runs out of memory, solve once more with another `mesh_size_mm` or `edges_per_turn` that fits, and compare yourself. The displacement can agree while the stress beside an inner edge rises above its limit. A shape that fails on the finer mesh fails.
 
 `part_finish` makes one proposal for the engineer. It needs an iteration that meets every requirement. Nothing changes the real design until the engineer approves it.
