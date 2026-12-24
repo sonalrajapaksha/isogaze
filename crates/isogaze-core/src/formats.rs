@@ -4,6 +4,7 @@ mod legacy;
 mod mesh;
 mod parallel;
 mod streamed;
+mod surface_file;
 mod writer;
 mod xml;
 mod xml_payload;
@@ -18,6 +19,7 @@ use crate::{CellBlock, DataError, Dataset, Field};
 
 pub use frd::{FrdFrame, read_frd_file_admitted};
 pub use streamed::{ReadProgress, read_vtk_file_admitted};
+pub use surface_file::read_surface_file_admitted;
 pub use writer::{write_dataset, write_vtu};
 pub(crate) use xml_payload::width as value_width;
 
@@ -295,6 +297,19 @@ pub fn read_mesh(path: &Path, format: Format, generation: u64) -> Result<Dataset
             .next()
             .map(|frame| frame.dataset.as_ref().clone())
             .ok_or(FormatError::Malformed("FRD has no geometry"));
+    }
+    if matches!(format, Format::Stl | Format::Ply) {
+        let budgets = crate::admission::ProductBudgets::detect(&std::env::temp_dir())?;
+        if let Some((dataset, _)) = read_surface_file_admitted(
+            path,
+            format,
+            generation,
+            &budgets,
+            &Default::default(),
+            &mut |_| {},
+        )? {
+            return Ok(dataset);
+        }
     }
     read_mesh_bytes(&read_bounded(path, INPUT_LIMIT)?, format, generation)
 }
