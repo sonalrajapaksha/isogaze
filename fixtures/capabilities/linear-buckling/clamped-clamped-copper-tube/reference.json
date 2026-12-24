@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "critical_buckling_load_mode_1",
+    "quantity": "outputs/critical_buckling_load_mode_1/value",
     "unit": "N",
     "value": 53977.068784,
     "relative_tolerance": 0.02,

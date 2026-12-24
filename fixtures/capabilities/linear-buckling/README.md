@@ -31,3 +31,11 @@ Refine characteristic element size $h$ across three levels ($h_0, h_0/2, h_0/4$)
 | `clamped-pinned-titanium-column` | Rectangular column | Ti-6Al-4V | SI (m, Pa, N) | Critical load mode 1 |
 | `uniaxially-compressed-brass-square-plate` | Square thin plate | Cartridge brass | SI (m, Pa, N) | Critical edge load per width & total load |
 | `clamped-clamped-copper-tube` | Hollow circular tube | Copper C11000 | US customary -> SI | Critical load mode 1 |
+
+## Declared kind
+
+- **Equations:** `linear-eigenvalue-buckling`
+- **Step type:** `buckle`
+- **Element family:** `C3D20`
+- **Mesh study case:** `pinned-pinned-steel-column` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-tensile-load-sign`, `mistake-coarse-single-element-locking`, `mistake-missing-buckling-constraint`

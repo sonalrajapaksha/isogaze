@@ -1,0 +1,4 @@
+{
+  "mistake": "Geometric nonlinearity disabled on elastica cantilever, predicting zero axial shortening and wrong tip deflection.",
+  "flagged_by": "fea.reference-comparison"
+}

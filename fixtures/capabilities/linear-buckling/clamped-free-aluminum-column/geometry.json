@@ -39,5 +39,10 @@
       80
     ],
     "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-eigenvalue-buckling",
+    "step_type": "buckle",
+    "element_family": "C3D20"
   }
 }

@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "first_yield_internal_pressure",
+    "quantity": "outputs/first_yield_internal_pressure/value",
     "unit": "Pa",
     "value": 81666666.6667,
     "relative_tolerance": 0.02,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "pressure_at_midwall_plastic_front",
+    "quantity": "outputs/pressure_at_midwall_plastic_front/value",
     "unit": "Pa",
     "value": 167488563.6036,
     "relative_tolerance": 0.02,
@@ -16,7 +16,7 @@
     "set": "known"
   },
   {
-    "quantity": "plastic_collapse_internal_pressure",
+    "quantity": "outputs/plastic_collapse_internal_pressure/value",
     "unit": "Pa",
     "value": 194081210.5568,
     "relative_tolerance": 0.02,

@@ -1,0 +1,4 @@
+{
+  "mistake": "Applied load drives equivalent plastic strain past the last measured data point on the hardening curve.",
+  "flagged_by": "fea.physical-bounds"
+}

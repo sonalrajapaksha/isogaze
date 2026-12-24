@@ -1,0 +1,10 @@
+{
+  "capability": "natural-convection",
+  "kind": {
+    "equations": "steady-laminar-boussinesq-natural-convection",
+    "step_type": "steady-buoyant-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  },
+  "seeded_mistake": "mistake-zero-gravity-buoyancy",
+  "description": "Gravity vector set to zero in Ra = 1e4 cavity, suppressing buoyancy and yielding Nu = 1."
+}

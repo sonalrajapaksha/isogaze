@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "peak_vertical_velocity",
+    "quantity": "outputs/peak_vertical_velocity/value",
     "unit": "m/s",
     "value": 0.00130795,
     "relative_tolerance": 0.02,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "hot_wall_shear_stress",
+    "quantity": "outputs/hot_wall_shear_stress/value",
     "unit": "Pa",
     "value": 0.00214483,
     "relative_tolerance": 0.02,

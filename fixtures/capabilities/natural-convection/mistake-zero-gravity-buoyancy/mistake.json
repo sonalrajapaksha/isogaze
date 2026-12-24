@@ -1,0 +1,4 @@
+{
+  "mistake": "Gravity vector set to zero in Ra = 1e4 cavity, suppressing buoyancy and yielding Nu = 1.",
+  "flagged_by": "cfd.reference-comparison"
+}

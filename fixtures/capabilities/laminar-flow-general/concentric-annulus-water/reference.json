@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "volume_flow_rate",
+    "quantity": "outputs/volume_flow_rate/value",
     "unit": "m^3/s",
     "value": 6.256521e-05,
     "relative_tolerance": 0.015,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "peak_axial_velocity",
+    "quantity": "outputs/peak_axial_velocity/value",
     "unit": "m/s",
     "value": 0.057406,
     "relative_tolerance": 0.015,

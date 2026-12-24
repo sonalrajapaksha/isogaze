@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "first_yield_internal_pressure",
+    "quantity": "outputs/first_yield_internal_pressure/value",
     "unit": "MPa",
     "value": 119.367853,
     "relative_tolerance": 0.02,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "plastic_collapse_internal_pressure",
+    "quantity": "outputs/plastic_collapse_internal_pressure/value",
     "unit": "MPa",
     "value": 220.904169,
     "relative_tolerance": 0.02,

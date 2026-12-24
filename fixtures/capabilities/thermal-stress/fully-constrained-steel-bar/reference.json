@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "axial_stress",
+    "quantity": "outputs/axial_stress/value",
     "unit": "Pa",
     "value": -201600000.0,
     "relative_tolerance": 0.005,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "lateral_strain",
+    "quantity": "outputs/lateral_strain/value",
     "unit": "1",
     "value": 0.001248,
     "relative_tolerance": 0.005,
