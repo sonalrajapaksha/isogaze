@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-set -eo pipefail
+set -o pipefail
+set -e
 sources=$1
 output=$2
 jobs=${ISOGAZE_BUILD_JOBS:-2}
 export LC_ALL=C
-tar -xf "$sources/OpenFOAM-v2412.tgz"
+tar --no-same-owner -xf "$sources/OpenFOAM-v2412.tgz"
 cd OpenFOAM-v2412
 case $(uname -s) in
     Darwin) compiler=Clang ;;
     Linux) compiler=Gcc ;;
     *) printf '%s\n' 'OpenFOAM requires a Linux or macOS compiler for this recipe'; exit 2 ;;
 esac
+set +e
 source etc/bashrc "WM_COMPILER=$compiler" WM_MPLIB=dummy 'WM_COMPILE_CONTROL=~openmp'
+set -e
+test "$WM_PROJECT_VERSION" = v2412
 export WM_NCOMPPROCS=$jobs
 wmake -build-info
 (cd wmake/src && make)
@@ -45,4 +49,5 @@ for path in source.rglob("*"):
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, destination)
 PY
+cp -RL etc "$output/etc"
 cp COPYING "$output/licenses/OpenFOAM-GPL.txt"

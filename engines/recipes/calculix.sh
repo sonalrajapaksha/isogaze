@@ -15,10 +15,10 @@ case $(uname -s) in
     *) exit 2 ;;
 esac
 mkdir -p "$output/bin" "$output/licenses" SPOOLES.2.2
-tar -xf "$sources/ccx_2.23.src.tar.bz2"
-tar -xf "$sources/ccx_2.23.test.tar.bz2"
-tar -xf "$sources/arpack-ng-3.9.1.tar.gz"
-tar -xf "$sources/spooles.2.2.tgz" -C SPOOLES.2.2
+tar --no-same-owner -xf "$sources/ccx_2.23.src.tar.bz2"
+tar --no-same-owner -xf "$sources/ccx_2.23.test.tar.bz2"
+tar --no-same-owner -xf "$sources/arpack-ng-3.9.1.tar.gz"
+tar --no-same-owner -xf "$sources/spooles.2.2.tgz" -C SPOOLES.2.2
 python3 - "$cc" <<'PY'
 from pathlib import Path
 import re
@@ -28,7 +28,7 @@ p.write_text(re.sub(r"^  CC = .+$", "  CC = " + sys.argv[1], p.read_text(), flag
 p = Path('SPOOLES.2.2/Tree/src/makeGlobalLib')
 p.write_text(p.read_text().replace('drawTree.c', 'draw.c'))
 p = Path("CalculiX/ccx_2.23/src/readnewmesh.c")
-p.write_text(p.read_text().replace("return NULL;", "return;"))
+p.write_text(p.read_text().replace("return NULL;", "return;", 1))
 p = Path('CalculiX/ccx_2.23/src/Makefile')
 p.write_text(p.read_text().replace('./date.pl; ', '').replace('-fopenmp', '-static-libgfortran -static-libgcc').replace(' $(LIBS)\n', '\n', 1))
 PY
@@ -46,6 +46,23 @@ cp CalculiX/ccx_2.23/src/ccx_2.23 "$output/bin/ccx"
 cp CalculiX/ccx_2.23/src/gpl-2.0.txt "$output/licenses/CalculiX-GPL-2.0.txt"
 cp arpack-ng-3.9.1/COPYING "$output/licenses/ARPACK-COPYING"
 cp "$sources/spooles.2.2.html" "$output/licenses/SPOOLES-notice.html"
+if [[ $(uname -s) = Darwin ]]; then
+    mkdir -p "$output/lib"
+    quadmath=$("$fc" -print-file-name=libquadmath.dylib)
+    install_name=$(otool -D "$quadmath" | tail -1)
+    cp -L "$quadmath" "$output/lib/libquadmath.0.dylib"
+    install_name_tool -change "$install_name" '@loader_path/../lib/libquadmath.0.dylib' "$output/bin/ccx"
+    codesign --force --sign - "$output/bin/ccx"
+    runtime_notices=$(python3 - "$quadmath" <<'PYTHON'
+from pathlib import Path
+import sys
+print(next(parent for parent in Path(sys.argv[1]).resolve().parents if (parent / "COPYING.RUNTIME").is_file()))
+PYTHON
+    )
+    for file in COPYING COPYING.LIB COPYING.RUNTIME; do
+        cp "$runtime_notices/$file" "$output/licenses/GCC-$file"
+    done
+fi
 cd CalculiX/ccx_2.23/test
 for case in beam8p beam8f; do
     OMP_NUM_THREADS=1 "$output/bin/ccx" -i "$case" > "$output/$case.log"
