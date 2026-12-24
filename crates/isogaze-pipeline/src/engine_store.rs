@@ -59,6 +59,7 @@ pub(crate) struct StoredEngine {
     pub(crate) digest: EngineDigest,
     pub(crate) platform: String,
     pub(crate) solver: Solver,
+    pub(crate) containerized: bool,
     entry: PathBuf,
     files: BTreeMap<String, String>,
 }
@@ -87,10 +88,12 @@ impl StoredEngine {
                 ));
             }
         };
-        let platform = if installed == Solver::Elmer {
+        let containerized = installed == Solver::Elmer
+            || (installed == Solver::OpenFoam && receipt.build_container.is_some());
+        let platform = if containerized {
             if receipt.build_container.as_deref() != Some(installed.image()) {
                 return Err(SolveError::Unsupported(
-                    "the Elmer receipt needs the pinned runtime image".into(),
+                    "the stored engine needs the pinned runtime image".into(),
                 ));
             }
             format!("linux-{}", env::consts::ARCH)
@@ -118,6 +121,7 @@ impl StoredEngine {
             solver: installed,
             entry,
             files: receipt.files,
+            containerized,
         })
     }
 
