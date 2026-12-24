@@ -86,7 +86,7 @@ Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the long
 
 A fillet that ends on an open side of the part runs out in a point with an angle near zero. Cells there break the angle limit at every mesh size. Round the whole loop around a joint instead, or use a chamfer.
 
-Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze halves the mesh size until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. The proposal repeats both changes, or says that the mesh was not checked.
+Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze makes the mesh size a quarter smaller until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. The proposal repeats both changes, or says that the mesh was not checked.
 
 ## The draft folder
 

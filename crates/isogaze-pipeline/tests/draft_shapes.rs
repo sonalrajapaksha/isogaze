@@ -126,8 +126,16 @@ fn mates_place_a_part_and_refuse_a_contradiction() {
 
 #[test]
 fn blades_that_split_a_round_boss_keep_its_faces() {
+    let source = "def rod(radius, start, end):
+    return Pos((start + end) / 2, 0, 0) * Rot(0, 90, 0) * Cylinder(radius, end - start)
+part = rod(16, 0, 18) + rod(40, 12, 18)
+for angle in range(0, 360, 60):
+    part += Rot(angle, 0, 0) * Pos(7, 0, 24) * Box(14, 6, 24)
+part -= rod(8, -1, 19)
+if all(face.radius for face in part.faces().filter_by(GeomType.CYLINDER)):
+    raise ValueError('every round face has a radius, so this shape tests nothing')";
     let part = Part {
-        source: "part = Cylinder(16, 18) + Pos(0, 0, 6) * Cylinder(40, 6)\nfor angle in range(0, 360, 60):\n    part += Rot(0, 0, angle) * Pos(24, 0, -2) * Box(24, 6, 14)\npart -= Cylinder(8, 20)".into(),
+        source: source.into(),
         ..Part::default()
     };
     let Some(built) = build(&part) else {
