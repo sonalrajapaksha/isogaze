@@ -744,6 +744,54 @@ fn a_shape_that_failed_to_load_can_be_tried_again() {
 }
 
 #[test]
+fn trying_a_design_again_reads_a_shape_that_changed_meanwhile() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = project_of(folder.path(), "longer-cantilever");
+    let ctx = egui::Context::default();
+    ctx.set_global_style(Theme::Light.style(&FontSet::default()));
+    ctx.enable_accesskit();
+    let mut studio = StudioState {
+        tab: StudioTab::Design,
+        ..StudioState::default()
+    };
+    settle(&mut studio.design, &project);
+    let old = studio.design.shape_key().unwrap();
+    let show = |studio: &mut StudioState, events| {
+        frame(&ctx, events, |ui| {
+            studio.ui(ui, ViewportBackground::Automatic, Some(&project));
+        })
+        .platform_output
+        .accesskit_update
+        .unwrap()
+    };
+    let failed = || Err("Docker is not running".to_string());
+    studio.shapes.ready.insert(old.clone(), failed());
+    show(&mut studio, Vec::new());
+    let update = show(&mut studio, Vec::new());
+    for (from, to) in [("geometry.json", "geometry.json"), ("step", "shape.step")] {
+        let changed = shape_fixture(&format!("housing.{from}"));
+        std::fs::copy(changed, project.with_file_name(to)).unwrap();
+    }
+    let (target_node, _) = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Try again"))
+        .expect("a button to try again");
+    let click = egui::accesskit::ActionRequest {
+        action: egui::accesskit::Action::Click,
+        target_tree: egui::accesskit::TreeId::ROOT,
+        target_node: *target_node,
+        data: None,
+    };
+    show(
+        &mut studio,
+        vec![egui::Event::AccessKitActionRequest(click)],
+    );
+    settle(&mut studio.design, &project);
+    assert_ne!(studio.design.shape_key().unwrap(), old);
+}
+
+#[test]
 fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
     fn wait<T>(task: Task<T>) -> Result<T, String> {
         loop {

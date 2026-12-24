@@ -66,15 +66,17 @@ def pieces_of(original, bounds, reported, shapes, boxes, tolerance):
         return same
     if not reported or not shapes.keys() >= set(reported):
         return []
+    slack = max(tolerance, RELATIVE_FACE_AREA * math.dist(bounds[:3], bounds[3:]))
     within = all(
-        boxes[tag][axis] >= bounds[axis] - tolerance
-        and boxes[tag][axis + 3] <= bounds[axis + 3] + tolerance
+        boxes[tag][axis] >= bounds[axis] - slack
+        and boxes[tag][axis + 3] <= bounds[axis + 3] + slack
         for tag in reported
         for axis in range(3)
     )
     area = sum(shapes[tag][0] for tag in reported)
     centre = [sum(shapes[tag][0] * shapes[tag][1][axis] for tag in reported) / area for axis in range(3)]
-    return reported if within and same_shape(original, (area, centre), tolerance) else []
+    same_area = abs(area - original[0]) <= RELATIVE_FACE_AREA * original[0]
+    return reported if within and same_area and math.dist(centre, original[1]) <= slack else []
 
 
 def join_bodies(requested, tolerance):
@@ -116,7 +118,7 @@ def faces_at(region, entities, tolerance, joined):
                 stop(INVALID_REQUEST, f"region {region['name']} fits multiple original faces")
             found.extend(free)
             continue
-        if joined:
+        if originals:
             stop(
                 INVALID_REQUEST,
                 f"a face of region {region['name']} cannot be found again after the bodies are joined",
@@ -445,6 +447,10 @@ def mesh_with(surface_algorithm, volumes, job):
     gmsh.model.mesh.setOrder(1)
     quality = job.get("solid_quality")
     limits = (quality[0] * np.sqrt(2), ANY_SKEW) if quality else SOLVER_LIMITS
+    if not quality:
+        started = time.monotonic()
+        gmsh.model.mesh.optimize("Netgen")
+        record_mesh_stage("netgen", started)
     started = time.monotonic()
     moved = improve_cells(gmsh.model, limits)
     record_mesh_stage("linear_move", started)

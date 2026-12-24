@@ -407,3 +407,41 @@ fn cancelled_solves_charge_the_draft_after_reopening() {
     assert!(reopened.solve_ms() > 0);
     assert!(reopened.iterations.is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_crash_during_a_solve_costs_at_most_the_time_of_that_solve() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let project = project(folder.path());
+    let mut draft = start(&project, setup()).unwrap();
+    let seen = outside.path().canonicalize().unwrap().join("seen");
+    let docker = outside.path().join("docker");
+    let script = format!(
+        "#!/bin/sh\n[ -e '{0}' ] || cp -R '{1}' '{0}'\nexit 1\n",
+        seen.display(),
+        project.parent().unwrap().display()
+    );
+    fs::write(&docker, script).unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
+    let change = Change {
+        reason: "Try a block".into(),
+        source: Some("part = Box(10, 10, 10)".into()),
+        solve: true,
+        ..Change::default()
+    };
+    let limits = SolveLimits {
+        wall_time: std::time::Duration::from_secs(60),
+        ..SolveLimits::DEFAULT
+    };
+    let socket = outside.path().join("socket");
+    fs::write(&socket, "").unwrap();
+    let docker = Docker::new(docker, socket);
+    draft
+        .edit(&change, &docker, limits, &CancellationToken::default())
+        .err()
+        .unwrap();
+    let crashed = Draft::open(&seen.join("project.json"), "rules").unwrap();
+    assert_eq!(crashed.solve_ms(), 60_000);
+}

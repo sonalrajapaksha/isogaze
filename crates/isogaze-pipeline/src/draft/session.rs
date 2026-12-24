@@ -438,7 +438,8 @@ impl Draft {
         let base = Base::of(&self.directory, &self.iterations, change.undo)?;
         let used = self.solve_ms();
         if change.solve {
-            self.record.charged_ms = Some(start.budget.solve_ms);
+            let reserved = u64::try_from(limits.wall_time.as_millis()).unwrap_or(u64::MAX);
+            self.record.charged_ms = Some(used.saturating_add(reserved));
             self.save()?;
         }
         let clock = Instant::now();

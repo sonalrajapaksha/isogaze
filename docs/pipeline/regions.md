@@ -48,6 +48,7 @@ The kind of surface, the direction, and whether it is a hole or a shaft must alw
 - A hole that was removed, with an equal hole added elsewhere, looks like a hole that moved. Isogaze keeps it. Use feature history to tell the two apart.
 - A symmetric part that was turned into its own place looks unchanged. A symmetric part that was moved and turned looks as if it was only moved. Isogaze takes the smaller motion.
 - A hole that changed its radius and its place is refused without feature history.
+- A hole pattern that turned while the rest of the part stayed is refused, also with feature history. The engineer or the agent then names the faces again.
 - A part that was turned and also changed is refused, except for the faces that the rules above still find.
 
 ## In the pipeline

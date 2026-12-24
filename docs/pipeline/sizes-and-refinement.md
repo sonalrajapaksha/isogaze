@@ -137,6 +137,14 @@ The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent
 
 A STEP case still needs the caller to construct, stage and run the job and check the returned mesh. There is no automatic command-line loop that edits a STEP file. The general solver accepts neither shell nor beam decks through this path. Curved wall skeletons, multi-section beams, branched sweeps and arbitrary hole filling remain unsupported. Changing the sizing of a small curved patch can grow neighbouring elements beyond the one-layer planning estimate. A cell ceiling must therefore be checked again before publishing each trial. A preflight estimate cannot replace the runtime memory and wall-time supervisor.
 
+### Known faults of the B29 path
+
+The review of the last mesher changes found three faults that only the B29 runner reaches. They stay in place, because a correction changes the measured program and needs a new campaign.
+
+- After it coarsens a curved face of a single solid, the plan raises its target to as many as 90,000 cells without the memory and time bound of the first plan. With large limits it can also lower the target.
+- Two repair steps stop after 0.5 s on the clock. A busy computer can repair fewer cells and give another verdict for the same file.
+- These two steps score a cell more leniently than the acceptance check, by a factor of √2. They can leave a cell that the check then refuses.
+
 ### Local mesh trials on public parts
 
 The solid connector visits up to 32 low inverse-condition tetrahedra and considers only interior vertices. A candidate must improve the minimum signed corner score across every incident tetrahedron. The pass skips meshes over 150,000 cells and stars larger than 128 tetrahedra. Every surface vertex stays fixed. The quadratic mesh still passes through the original post-generation checks. On a local retry the mesher regenerates the selected solid with the frontal algorithm after Delaunay meshing and keeps the other solid interiors.

@@ -490,6 +490,11 @@ fn a_face_under_another_body_keeps_its_free_part_when_bodies_are_joined() {
         let found = measure(&result.mesh, name);
         assert!((found - exact).abs() < 1e-9, "{name}: {found}");
     }
+    let ring = meshed(15., 16.).unwrap();
+    for (name, exact) in [("load", 15.), ("foot", 16.), ("rest", 21.)] {
+        let found = measure(&ring.mesh, name);
+        assert!((found - exact).abs() < 1e-9, "{name}: {found}");
+    }
     let covered = meshed(1., 16.).unwrap_err().to_string();
     assert!(covered.contains("region load is covered"), "{covered}");
     fs::write(
@@ -499,6 +504,40 @@ fn a_face_under_another_body_keeps_its_free_part_when_bodies_are_joined() {
     .unwrap();
     let covered = meshed(1., 2.).unwrap_err().to_string();
     assert!(covered.contains("region load is covered"), "{covered}");
+}
+
+#[test]
+fn a_round_face_that_another_body_partly_covers_keeps_its_free_part() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("lug.geo"),
+        r#"SetFactory("OpenCASCADE"); Cylinder(1) = {0,0,0,0,0,3,1}; Cylinder(2) = {0,0,1.5,2,0,0,0.6};
+           BooleanDifference(3) = { Volume{2}; Delete; }{ Volume{1}; };"#,
+    )
+    .unwrap();
+    let side = 6. * std::f64::consts::PI;
+    let mut request = request(
+        "lug.geo",
+        &format!(
+            r#"{{"name":"load","select":{{"by":"faces","faces":[{{"area_m2":{side},"centre_m":[0,0,1.5]}}]}}}},
+               {{"name":"rest","select":{{"by":"remaining"}}}}"#
+        ),
+    );
+    request.joins_bodies = true;
+    request.volumes =
+        serde_json::from_str(r#"[{"name":"both","select":{"by":"remaining"}}]"#).unwrap();
+    let result = run(&docker, &MeshJob::new(request, root.path()).unwrap()).unwrap();
+    let steps = 20_000;
+    let covered: f64 = (0..steps)
+        .map(|step| 0.6 * (2. * (f64::from(step) + 0.5) / f64::from(steps) - 1.))
+        .map(|y| 2. * ((0.36 - y * y) / (1. - y * y)).sqrt() * 1.2 / f64::from(steps))
+        .sum();
+    let free = side - covered;
+    let found = measure(&result.mesh, "load");
+    assert!((found - free).abs() < 0.05 * free, "{found} of {free}");
 }
 
 #[test]

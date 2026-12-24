@@ -257,6 +257,7 @@ impl StudioState {
             ui.horizontal(|ui| {
                 help(ui, "A shape could not be shown.");
                 if button(ui, "Try again", ControlKind::Secondary, true) {
+                    self.design.look_again();
                     self.shapes
                         .ready
                         .retain(|path, shape| shape.is_ok() || !wanted.contains(path));
