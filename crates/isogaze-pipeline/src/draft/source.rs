@@ -200,11 +200,15 @@ impl Composed {
             return message.into();
         };
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let Some((line, (first, name))) = rest[..digits].parse::<usize>().ok().and_then(|line| {
-            let block = self.blocks.iter().rev().find(|(first, _)| *first <= line)?;
-            Some((line, block))
-        }) else {
+        let Ok(line) = rest[..digits].parse::<usize>() else {
             return message.into();
+        };
+        let Some((first, name)) = self.blocks.iter().rev().find(|(first, _)| *first <= line) else {
+            let said = rest[digits..].trim_start_matches(": ");
+            return format!(
+                "{before}{}",
+                said.strip_prefix("ValueError: ").unwrap_or(said)
+            );
         };
         format!(
             "{before}line {} of {name}{}",
@@ -265,6 +269,10 @@ mod tests {
         assert_eq!(
             composed.explain(&format!("NameError in line {line}: radus is not defined")),
             "NameError in line 2 of feature hole: radus is not defined"
+        );
+        assert_eq!(
+            composed.explain("refused: line 1: ValueError: lid and base overlap"),
+            "refused: lid and base overlap"
         );
         assert_eq!(composed.values["width"], 4.);
         part.parameters.get_mut("width").unwrap().value = 10.;

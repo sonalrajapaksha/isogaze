@@ -104,6 +104,7 @@ impl Change {
                 "The part is empty. Give it a source, a feature or a sketch.".into(),
             ));
         }
+        part.compose()?;
         Ok(part)
     }
 }

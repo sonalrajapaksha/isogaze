@@ -3,11 +3,26 @@
 A part is build123d source. Lengths are in millimetres and angles in degrees. Isogaze joins the pieces in this order: `source`, then each feature. Every piece sees and changes one variable named `part`. Each parameter is a variable with its name.
 
 - `source` holds helpers and the first shape. It may stay empty.
+- Names of features and parameters have letters, digits and underscores, for example `bolt_holes`. A shape that cannot be built or solved also uses one iteration.
 - A feature has a name and a source, for example `part += Pos(0, 0, 5) * Box(width, 20, 3)`. A feature with the name of an existing one replaces it. A new one goes to the end. A feature named `sketch` with an empty source marks the place of the sketch.
 - A parameter has a unit, a range and a value. `values` changes values alone.
 - `regions` names faces for you, for example `"top": "part.faces().sort_by(Axis.Z)[-1]"`.
 - `remove` takes features, parameters or regions away by name.
 - `undo` goes back to an earlier iteration. You can give other changes with it, and they start from there.
+
+For several parts, build an assembly. The name of each part is the region of its body in the load case.
+
+```python
+assembly = Assembly()
+assembly.add("base", base)
+assembly.add("lid", lid)
+assembly.face_to_face("lid", lid_bottom, "base", base_top, gap=0)
+assembly.coaxial("lid", lid_hole, "base", base_hole)
+assembly.fixed("board", "base")
+part = assembly.compound()
+```
+
+A mate moves the part that is named first. `face_to_face` turns that part until the two flat faces look at each other. If they look the same way, the part ends up reversed. Then choose its opposite face and a negative `gap`. `fixed` leaves the part where you drew it. Take faces from the shapes as you added them. Parts that touch are solved as one piece.
 
 The part may use `build123d`, `math`, `numpy` and a few standard modules. It cannot open files, use the network or start programs.
 
