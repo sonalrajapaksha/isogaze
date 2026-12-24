@@ -5,7 +5,7 @@ output=$2
 jobs=${ISOGAZE_BUILD_JOBS:-2}
 cmake=${CMAKE:-cmake}
 export LC_ALL=C
-tar -xf "$sources/elmer-9.0.tgz"
+tar --no-same-owner -xf "$sources/elmer-9.0.tgz"
 "$cmake" -S elmerfem-release-9.0 -B build -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$PWD/runtime" -DCMAKE_Fortran_FLAGS=-fallow-argument-mismatch \
     -DWITH_MPI=OFF -DWITH_OpenMP=OFF -DWITH_ELMERGUI=OFF -DWITH_UMFPACK=OFF \
