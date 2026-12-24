@@ -94,6 +94,7 @@ pub struct Marks {
     pub change_faces: BTreeSet<FaceId>,
     pub change_edges: BTreeSet<EdgeId>,
     pub change_state: Option<ChangeState>,
+    pub fades: bool,
 }
 
 impl Marks {
@@ -130,6 +131,7 @@ struct Drawn {
     hidden: BTreeSet<isogaze_pipeline::PartId>,
     dark: bool,
     background: Color32,
+    inside: Option<String>,
 }
 
 #[derive(Default)]
@@ -143,6 +145,8 @@ pub struct Shown<'a> {
     pub marks: Marks,
     pub notice: Option<&'a str>,
     pub background: ViewportBackground,
+    pub inside: Option<&'a CadModel>,
+    pub places: &'a [([f64; 3], String)],
 }
 
 pub enum ViewAction {
@@ -206,6 +210,18 @@ impl CadView {
                 Stroke::new(2., palette.accent),
                 StrokeKind::Inside,
             );
+        }
+        let side = f64::from(rect.width().min(rect.height()));
+        for (place, note) in shown.places {
+            let [x, y, _] = self.camera.project(*place, side);
+            let at = rect.center() + vec2(x as f32, -y as f32);
+            painter.circle_stroke(at, 9., Stroke::new(3., palette.caution));
+            painter.line_segment(
+                [at + vec2(7., -7.), at + vec2(24., -24.)],
+                Stroke::new(2., palette.caution),
+            );
+            let corner = at + vec2(24., -24. - Metrics::CONTROL);
+            paint_note(&painter, corner, note, palette, palette.caution, ui);
         }
         let is_empty = |faces: &[isogaze_pipeline::FaceView]| {
             faces.iter().all(|face| face.triangles.is_empty())
@@ -370,13 +386,14 @@ impl CadView {
             hidden: shown.model.hidden.clone(),
             dark,
             background: Color32::from_rgb(red, green, blue),
+            inside: shown.inside.map(|inside| inside.key.clone()),
         };
         if self
             .drawn
             .as_ref()
             .is_none_or(|(drawn, ..)| *drawn != wanted)
         {
-            let raster = paint(shown.model, &wanted, palette);
+            let raster = paint(shown.model, shown.inside, &wanted, palette);
             let image = raster.image();
             let texture = match self.drawn.take() {
                 Some((_, _, mut texture)) => {
@@ -423,7 +440,7 @@ fn item(model: &CadModel, item: u32) -> Option<Picked> {
     }
 }
 
-fn paint(model: &CadModel, drawn: &Drawn, palette: Palette) -> Raster {
+fn paint(model: &CadModel, inside: Option<&CadModel>, drawn: &Drawn, palette: Palette) -> Raster {
     let mut raster = Raster::new(drawn.size, drawn.background);
     let toward = drawn.camera.axes();
     let light = unit(std::array::from_fn(|axis| {
@@ -440,6 +457,13 @@ fn paint(model: &CadModel, drawn: &Drawn, palette: Palette) -> Raster {
         _ => palette.caution,
     };
     let mut next = NOTHING;
+    let mut washed = Vec::new();
+    for face in inside.iter().flat_map(|inside| &inside.view.faces) {
+        for triangle in &face.triangles {
+            let corners = triangle.map(|at| face.points_m[at as usize]);
+            washed.push((corners, palette.accent, 0.3));
+        }
+    }
     for shown in &model.view.faces {
         next += 1;
         let Some(face) = model.face(&shown.face) else {
@@ -461,6 +485,7 @@ fn paint(model: &CadModel, drawn: &Drawn, palette: Palette) -> Raster {
         } else {
             own
         };
+        let is_faded = drawn.marks.fades && !drawn.marks.region.contains(&face.id);
         for triangle in &shown.triangles {
             let corners = triangle.map(|at| shown.points_m[at as usize]);
             let normal = unit(cross(
@@ -468,6 +493,10 @@ fn paint(model: &CadModel, drawn: &Drawn, palette: Palette) -> Raster {
                 subtract(corners[2], corners[0]),
             ));
             let shade = 0.45 + 0.55 * dot(normal, light).abs();
+            if is_faded {
+                washed.push((corners, scaled(colour, shade as f32), 0.12));
+                continue;
+            }
             raster.triangle(
                 corners.map(|point| screen(&drawn.camera, point, drawn.size)),
                 next,
@@ -493,7 +522,10 @@ fn paint(model: &CadModel, drawn: &Drawn, palette: Palette) -> Raster {
         } else if drawn.marks.change_edges.contains(&edge.id) {
             (change, 4)
         } else {
-            (line, 1)
+            (
+                line.lerp_to_gamma(drawn.background, if drawn.marks.fades { 0.5 } else { 0. }),
+                1,
+            )
         };
         for pair in shown.points_m.windows(2) {
             raster.line(
@@ -504,6 +536,13 @@ fn paint(model: &CadModel, drawn: &Drawn, palette: Palette) -> Raster {
                 width,
             );
         }
+    }
+    for (corners, colour, share) in washed {
+        raster.wash(
+            corners.map(|point| screen(&drawn.camera, point, drawn.size)),
+            colour,
+            share,
+        );
     }
     raster
 }

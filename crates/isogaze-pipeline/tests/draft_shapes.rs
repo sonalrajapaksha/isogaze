@@ -86,6 +86,42 @@ fn a_sketch_extrudes_revolves_and_cuts() {
     }
 }
 
+#[test]
+fn a_sketch_needs_a_region_with_exactly_one_flat_face() {
+    let source = "part = Box(40, 40, 10) + Pos(10, 0, 10) * Box(10, 10, 10) - Cylinder(2, 40)";
+    for (region, found) in [
+        ("part.faces().filter_by(Axis.Z)", "has 3 faces"),
+        ("part.faces().filter_by(Axis.Z)[:0]", "has 0 faces"),
+        (
+            "part.faces().filter_by(GeomType.CYLINDER)[0]",
+            "is not flat",
+        ),
+    ] {
+        let part = Part {
+            source: source.into(),
+            sketch: Some(
+                serde_json::from_value(plate_with_hole(
+                    json!({"region": "pads"}),
+                    json!({"cut_mm": 3.0}),
+                ))
+                .unwrap(),
+            ),
+            regions: [("pads".to_owned(), region.to_owned())].into(),
+            ..Part::default()
+        };
+        let Some(built) = build(&part) else { return };
+        let error = match built {
+            Ok(_) => panic!("{region} was accepted"),
+            Err(error) => error.to_string(),
+        };
+        println!("{error}");
+        assert!(
+            error.contains("region pads") && error.contains(found),
+            "{error}"
+        );
+    }
+}
+
 fn assembly(mates: &str) -> Part {
     Part {
         source: "base = Box(40, 40, 6) - Pos(10, 0, 0) * Cylinder(3, 6)\npin = Rot(0, 90, 0) * Cylinder(3, 20)\nassembly = Assembly()\nassembly.add('base', base)\nassembly.add('pin', pin, 'red')".into(),

@@ -44,9 +44,15 @@ pub struct ProductPanelState {
     engineer: String,
     reason: String,
     reviewed: Option<String>,
+    wanted: Option<String>,
 }
 
 impl ProductPanelState {
+    pub fn show(&mut self, project: PathBuf, entry: String) {
+        self.set_project(project);
+        self.wanted = Some(entry);
+    }
+
     pub fn set_project(&mut self, project: PathBuf) {
         if self.project.as_ref() != Some(&project) {
             self.message = None;
@@ -88,6 +94,12 @@ impl ProductPanelState {
                     return;
                 }
                 self.loaded = Some(answer.loaded);
+                if let Some(Ok(loaded)) = &self.loaded
+                    && let Some(wanted) = self.wanted.take()
+                    && let Some(at) = loaded.entries.iter().position(|entry| entry.id == wanted)
+                {
+                    self.selected = at;
+                }
                 if let Some(decision) = answer.decision {
                     self.message = Some(match decision {
                         Ok(done) => (done, false),

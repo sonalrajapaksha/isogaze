@@ -32,6 +32,38 @@ When the shape changes, the studio finds the regions again. If one is lost or am
 
 The regions of a draft belong to its part. See [Change a draft by hand](#change-a-draft-by-hand).
 
+## Work on the design of the project
+
+**Design** shows the shape that the open project uses, with its regions, its contacts and its fluid volume. The functions behind it are described in [Regions, contacts and fluid volumes](../pipeline/regions.md#for-the-desktop).
+
+### Regions
+
+Each region of the project has one state. Select a region to see its faces.
+
+| State | Meaning |
+| --- | --- |
+| Kept | The same faces as before |
+| Moved | The same faces, but at least one centre moved by more than 1 µm |
+| Kept, now on more faces | The faces were split |
+| Needs you | More than one answer is possible. The card shows the reason, and selecting it shows the candidates |
+| Lost | No face fits. The card shows the reason |
+
+For each region that needs you or is lost, pick the faces and select **Assign picked faces**. When all of them are assigned, enter a reason and select **Propose assignment**. The assignment counts only after an engineer confirms it. **Review and decide** opens the entry in **Review**, **Requirements**.
+
+In a draft, **Properties** lists the regions that stopped the shown iteration, with their reason and candidates. **Assign picked faces** makes a preview, which you add to the draft as any other change. It compares with the last iteration that was built without an error.
+
+### Contacts
+
+**Find contacts** looks for parts that touch, nearly touch or overlap. Each pair shows its kind, gap, area and state. An area with "about" is not exact. Select a pair to see its faces while the rest fades. The studio cannot accept or refuse a contact. **Review and decide** opens it in **Review**, **Requirements**, where an engineer confirms or withdraws it.
+
+### Fluid volume
+
+1. Pick the flat face around an opening, or all edges of its rim.
+2. Select **Inlet** or **Outlet**, enter a name and select **Add opening**. At least one of each is necessary.
+3. Select **Extract**.
+
+A closed volume is shown inside the faded part and saved in a new folder `fluid-<number>` beside the project. When the space is not closed, no volume is saved. The view points at each leak and gives the width that it has at least. Close the leak in the design, or name it as an opening.
+
 ## Decide on repairs
 
 **Repairs** lists each proposed change by kind. Select a change to highlight its faces and edges. Accept or refuse one change, or all changes of one kind.

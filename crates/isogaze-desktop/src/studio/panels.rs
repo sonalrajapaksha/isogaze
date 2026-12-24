@@ -137,7 +137,7 @@ pub fn properties(
                 .part_of(one)
                 .filter(|_| !matches!(one, Picked::Part(_)))
             {
-                fact(ui, "Part", part_name(&part.name));
+                fact(ui, "Part", &part_name(&part.name));
             }
             measures(ui, model, one);
             for finding in model.findings_of(one) {
@@ -393,7 +393,7 @@ pub fn regions(
     )
 }
 
-fn region_row(
+pub fn region_row(
     ui: &mut egui::Ui,
     palette: Palette,
     name: &str,

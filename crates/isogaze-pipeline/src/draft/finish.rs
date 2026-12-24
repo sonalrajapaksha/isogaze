@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     DesignDocument, EngineDigest, FaceOrigins, GeometryFormat, MeshRequest, Proposal,
-    ProposalStore, SolveError, Submitter, proposal::Replacement,
+    ProposalStore, SolveError, Submitter, engineer_override::alters_display, proposal::Replacement,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -290,10 +290,14 @@ fn documents(files: &Path, part: Part, setup: &Setup) -> Result<Vec<Replacement>
 }
 
 fn summary(request: &str, result: &Value, requirements: &[NamedRequirement]) -> String {
-    let mut text = format!(
-        "Request: {}\n",
-        request.chars().take(600).collect::<String>()
-    );
+    let request: String = request
+        .replace("\r\n", "\n")
+        .replace('\t', " ")
+        .chars()
+        .filter(|letter| *letter == '\n' || !alters_display(*letter))
+        .take(600)
+        .collect();
+    let mut text = format!("Request: {request}\n");
     let _ = writeln!(
         text,
         "Mass: {:.4} kg.",
@@ -341,4 +345,21 @@ fn summary(request: &str, result: &Value, requirements: &[NamedRequirement]) -> 
         text.push_str(why);
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_with_tabs_and_windows_lines_fits_into_a_rationale() {
+        let text = summary("Hold\t50 kg\r\non four \u{202e}bolts", &json!({}), &[]);
+        assert!(
+            !text
+                .chars()
+                .any(|letter| letter != '\n' && alters_display(letter)),
+            "{text:?}"
+        );
+        assert!(text.contains("Hold 50 kg") && text.contains("on four"));
+    }
 }

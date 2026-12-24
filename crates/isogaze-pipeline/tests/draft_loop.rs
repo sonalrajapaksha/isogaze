@@ -5,11 +5,12 @@ use isogaze_pipeline::{
     draft::{Change, Draft, DraftBudget, Outcome, Setup, create_project},
 };
 use serde_json::{Value, json};
-use std::{fs, num::NonZeroU64, path::Path};
+use std::{fs, num::NonZeroU64, path::Path, time::Duration};
 
 fn limits() -> SolveLimits {
     SolveLimits {
         memory_bytes: NonZeroU64::new(1 << 30).unwrap(),
+        wall_time: Duration::from_secs(600),
         ..SolveLimits::DEFAULT
     }
 }

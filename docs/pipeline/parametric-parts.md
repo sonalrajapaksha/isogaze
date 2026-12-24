@@ -84,13 +84,15 @@ A requirement must have the unit of the measured value. Isogaze does not convert
 
 The stress beside a rigid support grows without limit when the mesh gets finer, so its value has no meaning. That is why `support_zone_mm` leaves this part out. It is fixed with the load case. The engineer must check the bolts and the material beside them in another way. No capability covers this quantity, so it cannot back a [claim](product-model.md).
 
-The same is true for a sharp inner corner. When the highest stress lies on one, or within a third of the mesh size of one, the shape does not meet the requirements, whatever the number is. Isogaze looks only at the highest stress. A lower stress at another sharp corner is not reported.
+The same is true for a sharp inner corner. When the highest stress lies on one, or within a third of the mesh size of one, the shape does not meet the requirements, whatever the number is. The corner can be a line, an arc or a free-form edge. Isogaze looks only at the highest stress. A lower stress at another sharp corner is not reported.
 
-Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the longest diagonal or twice the mean wall thickness of the thinnest part, whichever is smaller. A large part with thin walls gets a larger size, so that the mesh stays near 30,000 cells. A full circle gets 16 cells, or as many as `edges_per_turn` says, from 8 to 64. If the mesh has distorted cells, Isogaze tries up to three times again, each time with three quarters of the size, as long as the last mesh had fewer than 30,000 cells. If it stays distorted, the shape is not solved, and the error names the place and the feature of the worst cell.
+Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the longest diagonal or twice the mean wall thickness of the thinnest part, whichever is smaller. A large part with thin walls gets a larger size, so that the mesh stays near 30,000 cells. A full circle gets 16 cells, or as many as `edges_per_turn` says, from 8 to 64. If the mesh has distorted cells, Isogaze tries up to four other sizes between 0.75 and 1.05 times the first one, as long as the last mesh had fewer than 30,000 cells. If it stays distorted, the shape is not solved, and the error names the place and the feature of the worst cell.
 
 A fillet that ends on an open side of the part runs out in a point with an angle near zero. Cells there break the angle limit at every mesh size. Round the whole loop around a joint instead, or use a chamfer.
 
-Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze makes the mesh size a quarter smaller until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. If the solves do not reach the accuracy, for example because the memory is too small, the shape cannot become a proposal, and `not_ready` gives the reason. The proposal repeats both changes, or says that no accuracy was asked for.
+A solve without `accuracy` uses 0.05. A smaller number asks for closer agreement, and a larger one is refused. Isogaze keeps the mesh size and makes the cells smaller [where the results are decided](sizes-and-refinement.md#refined-places), until the largest displacement and every judged result, stress included, change by no more than this fraction between two distinct meshes. It compares at most three meshes and may first solve one more to adapt the mesh, so one `part_edit` with `solve: true` can cost up to four solves. It also stops when the memory leaves no room for a finer mesh. `mesh.check` holds the changes and the reason for the stop. If the results do not settle, the shape cannot become a proposal, and `not_ready` gives the reason. The proposal repeats the changes.
+
+An engineer can [waive this check](../agent/modelling.md#engineer-decision) for a project. A solve without `accuracy` then uses one mesh, and the proposal names the engineer, the date and the reason. An agent cannot do this.
 
 ## The draft folder
 
@@ -106,7 +108,7 @@ Without `accuracy`, a solve uses one mesh and says nothing about its error. With
 
 Isogaze builds each iteration in a hidden folder and renames it when it is complete. The record `N.json` comes last. After a crash, the draft continues from the last record, and the next change removes the unfinished folder. Reading a draft changes nothing in its folder. A draft with a link in it is refused. The time of a run that crashed is not counted.
 
-A draft has 32 iterations and 1,800 s of solve time. A shape that cannot be built or solved also uses one iteration, and its error stays in the record.
+A draft has 32 iterations and 1,800 s of solve time. The build, the meshes and the solves of one change share the time that is left. When it is used up, a change without a solve still works. A shape that cannot be built or solved also uses one iteration, and its error stays in the record.
 
 ## The design file
 
@@ -114,7 +116,7 @@ An empty project has `design/shape.part`, `design/mesh.json` and `design/case.js
 
 A `.part` file holds the part, the interfaces, the named faces, the feature history, the checksum of the joined source, the versions of the geometry packages and the STEP text. The mesher reads the STEP text. `isogaze run` works with it as with a STEP file. A new part project grants it 1 GiB of memory for the mesh and the solve. Change `solve_resources` in the project file for larger parts. See [solve resources](solve-resources.md).
 
-Finishing a draft makes one [proposal](../agent/proposals.md). It lists the changed parameters and features one by one. When the engineer approves it, Isogaze replaces the geometry, the mesh request and, in a project without a load case, the load case in one step.
+Finishing a draft makes one [proposal](../agent/proposals.md). It lists each changed parameter with its range, feature, named region, interface and sketch, and a changed `support_zone_mm`. A tab in the request becomes a space there, and other control and text direction characters are left out. When the engineer approves it, Isogaze replaces the geometry, the mesh request and, in a project without a load case, the load case in one step.
 
 ## Limits
 

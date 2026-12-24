@@ -166,7 +166,7 @@ impl TreeState {
                         _ => None,
                     };
                     let name = match row {
-                        Row::Part(part) => part_name(&part.name).to_owned(),
+                        Row::Part(part) => part_name(&part.name),
                         Row::Group(_, name, count) => format!("{name} ({count})"),
                         Row::Face(face) => model.face_title(face),
                         Row::Edge(edge) => model.edge_title(edge),

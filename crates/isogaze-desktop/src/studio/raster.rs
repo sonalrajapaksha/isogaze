@@ -27,14 +27,25 @@ impl Raster {
     }
 
     pub fn triangle(&mut self, corners: [[f32; 3]; 3], item: u32, colour: Color32) {
+        self.cover(corners, |raster, at, depth| {
+            if depth > raster.depth[at] {
+                raster.depth[at] = depth;
+                raster.items[at] = item;
+                raster.pixels[at] = colour;
+            }
+        });
+    }
+
+    fn cover(&mut self, corners: [[f32; 3]; 3], mut put: impl FnMut(&mut Self, usize, f32)) {
         let [a, b, c] = corners;
         let twice_area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
         if !twice_area.is_finite() || twice_area.abs() < 1e-9 {
             return;
         }
+        let size = self.size;
         let low = |axis: usize| a[axis].min(b[axis]).min(c[axis]).floor().max(0.) as usize;
         let high = |axis: usize| {
-            (a[axis].max(b[axis]).max(c[axis]).ceil().max(0.) as usize).min(self.size[axis])
+            (a[axis].max(b[axis]).max(c[axis]).ceil().max(0.) as usize).min(size[axis])
         };
         for y in low(1)..high(1) {
             for x in low(0)..high(0) {
@@ -47,13 +58,17 @@ impl Raster {
                 }
                 let depth = u * a[2] + v * b[2] + w * c[2];
                 let at = y * self.size[0] + x;
-                if depth > self.depth[at] {
-                    self.depth[at] = depth;
-                    self.items[at] = item;
-                    self.pixels[at] = colour;
-                }
+                put(self, at, depth);
             }
         }
+    }
+
+    pub fn wash(&mut self, corners: [[f32; 3]; 3], colour: Color32, share: f32) {
+        self.cover(corners, |raster, at, depth| {
+            if depth > raster.depth[at] {
+                raster.pixels[at] = raster.pixels[at].lerp_to_gamma(colour, share);
+            }
+        });
     }
 
     pub fn line(&mut self, from: [f32; 3], to: [f32; 3], item: u32, colour: Color32, width: i32) {
