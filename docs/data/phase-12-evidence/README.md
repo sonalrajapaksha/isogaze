@@ -18,7 +18,9 @@ The release Phase 04 probes ran ten trials each with two additional CPU burners,
 | [Worker tree cleanup](b09_tree_cleanup.csv) | 303.525 ms | 6,160,384 bytes |
 | [Precancelled sparse read](cancel.csv) | 0.003 ms | 6,160,384 bytes |
 
-The dormant read numbers measure a token that was already cancelled. The desktop timing harness initially failed to locate the unbundled probe window. A bundled probe with updated coordinates captured an active read, but the harness failed to separate the prior and active states used for timing. No desktop acknowledgement latency was measured in these attempts. [Desktop timing attempts](b09-native-ack-attempts.json)
+The dormant read numbers measure a token that was already cancelled. The earlier desktop pixel-based attempts did not yield timing samples. [Desktop timing attempts](b09-native-ack-attempts.json)
+
+The desktop app-clock probe used the real multiblock browser in a debug macOS window, a 314,573,190-byte ASCII leaf, and two additional CPU burners. It timestamped the frame that received pointer release and the transition to the cancelling state. Over ten active reads, acknowledgement measured 1.737 ms median and 5.186 ms p95. The app observed the job stop in 16.364 ms median and 96.773 ms p95. Every trial retained the prior revision. These timings start inside the app and cover its cancellation handling. [App-clock samples](b09-app-clock.csv) · [Probe source](../../../crates/isogaze-desktop/examples/phase12_cancel_acknowledgement.rs)
 
 The active-reader probe cancelled a 192 MiB file after at least one quarter of the read, preserved the prior result and closed its file in all ten trials. Its request-to-return p95 was 1.132 ms, and peak RSS was 60,178,432 bytes. [Active read cancellation](read_cancel_active.csv)
 
@@ -62,3 +64,5 @@ The transient spatial fit used successive differences at one time step size, sin
 | Consolidated builder run | 1/1 and 3/3 | 3/3 and 3/3 | 3/3 and 3/3 |
 
 The initial examiner run flagged excessive mesh aspect ratios in the composite wall and radial cylinder, refinement affected by time error in the transient steel slab, mismatched heat-flow and displacement signs, and independent quantities absent from their case outputs. It also identified a connector defect in the reported heat rate on prescribed-temperature nodes that receive a distributed source or film load. The independent reference files and tolerances were preserved for this run. [Steady examiner evidence](thermal-registry/examiner-steady-conduction.json) · [Transient examiner evidence](thermal-registry/examiner-transient-conduction.json) · [Stress examiner evidence](thermal-registry/examiner-thermal-stress.json)
+
+Targeted CLI reruns passed the titanium fin, heated slab, hollow sphere, and concrete wall. The corrected rates were 9.62828 W for the fin, 31.99998 W outward from the heated slab face, and 314.14969 W outward for the equivalent whole sphere. The concrete wall's final mean inward flux was 2,247.01248 W/m². On its original saved samples, trapezoidal integration reduced the residual relative to stored energy from 2.74% to 0.84%. [Corrected heat rates](thermal-registry/corrected-heat-rates.json) · [Concrete integration comparison](thermal-registry/concrete-power-integration.json)

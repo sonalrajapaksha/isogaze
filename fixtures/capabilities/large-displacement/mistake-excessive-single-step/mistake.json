@@ -1,4 +1,4 @@
 {
-  "mistake": "Full nonlinear load applied in one increment (limit=1) on strongly nonlinear elastica fails nonlinear convergence.",
-  "flagged_by": "analysis.solver-finished"
+  "mistake": "The full load of a strongly nonlinear step is applied in one increment.",
+  "flagged_by": "refusal"
 }

@@ -9,13 +9,13 @@ use super::{
 use crate::{
     CaseError, GeneralCase, MeshQuality, Solution, SolveError,
     connector::{Connector, ConnectorResult},
-    general::{Analysis, ConditionKind, Place, Quantity, Target},
+    general::{Analysis, Place, Quantity, Target},
     general_evidence::{AnalysisEvidence, GeneralEvidence},
     geometry::{Vector, add, norm, subtract},
     solid_mesh::SolidMesh,
     verification::ResultSources,
 };
-use balance::{BodyIntegrals, load_factor, surface_power};
+use balance::BodyIntegrals;
 use isogaze_core::{
     Field,
     formats::{FrdFrame, read_frd_frames},
@@ -117,13 +117,16 @@ impl Connector for Thermal {
         };
         let transient = duration_s.is_some();
         let includes_heat = !matches!(step.analysis, Analysis::Static { .. });
-        let balances = if includes_heat && (!transient || frames.len() > 1) {
+        let integrals = includes_heat.then(|| BodyIntegrals::new(model));
+        let balances = if let Some(integrals) = &integrals
+            && (!transient || frames.len() > 1)
+        {
             let samples = if transient {
                 frames.as_slice()
             } else {
                 std::slice::from_ref(final_frame)
             };
-            Some(BodyIntegrals::new(model).measure(model, step, samples, transient)?)
+            Some(integrals.measure(model, step, samples, transient)?)
         } else {
             None
         };
@@ -170,29 +173,20 @@ impl Connector for Thermal {
         };
         let outputs = model.outputs(|output| match &output.quantity {
             Quantity::Temperature { place, time_s } => {
-                let field = match *time_s {
-                    None => temperature,
-                    Some(time) => {
-                        let found = frames.iter().find(|frame| (frame.time - time).abs() <= 1e-5 * time.max(1.))
-                            .ok_or_else(|| CaseError::UnsupportedAnalysis(format!("temperature at {time} s requires a saved frame")))?;
-                        frame_field(found, &["NDTEMP","TEMP"]).map_err(|error| CaseError::UnsupportedAnalysis(error.to_string()))?
-                    }
-                };
+                let frame = observed_frame(&frames, final_frame, *time_s)?;
+                let field = frame_field(frame, &["NDTEMP", "TEMP"])
+                    .map_err(|error| CaseError::UnsupportedAnalysis(error.to_string()))?;
                 model.at(place, |node| field.values.value_f64(node).unwrap_or(f64::NAN))
             }
-            Quantity::HeatFlow { region } => {
+            Quantity::HeatFlow { region, time_s, .. } => {
                 let condition = step.conditions.iter().find(|condition| {
                     matches!(&condition.target, Target::Region(name) if name == region)
                 }).ok_or_else(|| CaseError::UnsupportedAnalysis(format!("heat flow needs a thermal condition on {region}")))?;
-                if matches!(condition.kind, ConditionKind::Temperature { .. }) {
-                    let affected = &model.mesh.surface(region)?.measure.nodes;
-                    let flux = frame_field(final_frame, &["RFL", "RFLUX"])
-                        .map_err(|error| CaseError::UnsupportedAnalysis(error.to_string()))?;
-                    Ok(affected.iter().map(|&node| flux.values.value_f64(node).unwrap_or(f64::NAN)).sum())
-                } else {
-                    surface_power(model, condition, temperature, load_factor(&condition.history, final_frame.time))
-                        .map_err(|error| CaseError::UnsupportedAnalysis(error.to_string()))
-                }
+                let frame = observed_frame(&frames, final_frame, *time_s)?;
+                let power = integrals.as_ref().expect("heat-flow output needs a conduction solution")
+                    .boundary_power(model, step, condition, frame)
+                    .map_err(|error| CaseError::UnsupportedAnalysis(error.to_string()))?;
+                Ok(output.quantity.heat_flow_value(power, model.mesh.surface(region)?.measure.area))
             }
             Quantity::Displacement { place, component } => {
                 let (displacement, ..) = state.as_ref().unwrap();
@@ -293,6 +287,24 @@ impl Connector for Thermal {
     }
     fn mesh_failures(&self) -> Vec<MeshFailure> {
         self.model.mesh_failures()
+    }
+}
+
+fn observed_frame<'a>(
+    frames: &'a [FrdFrame],
+    last: &'a FrdFrame,
+    time_s: Option<f64>,
+) -> Result<&'a FrdFrame, CaseError> {
+    match time_s {
+        None => Ok(last),
+        Some(time) => frames
+            .iter()
+            .find(|frame| (frame.time - time).abs() <= 1e-5 * time.max(1.))
+            .ok_or_else(|| {
+                CaseError::UnsupportedAnalysis(format!(
+                    "thermal output at {time} s requires a saved frame"
+                ))
+            }),
     }
 }
 
