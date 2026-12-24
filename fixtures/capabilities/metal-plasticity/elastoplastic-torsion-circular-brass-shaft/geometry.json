@@ -1,18 +1,29 @@
 {
   "capability": "metal-plasticity",
-  "set": "known",
-  "shape": "rectangular_prism",
+  "shape": "circular_cylinder",
+  "units": {
+    "length": "m",
+    "stress": "Pa",
+    "torque": "N*m"
+  },
   "dimensions": {
-    "length_m": 0.2,
-    "width_m": 0.02,
-    "height_m": 0.02
+    "radius_m": 0.025,
+    "length_m": 0.5
   },
   "material": {
     "name": "Cartridge brass",
     "young_modulus_pa": 110000000000.0,
     "poisson_ratio": 0.34,
     "yield_stress_pa": 200000000.0,
-    "isotropic_hardening_pa": 1200000000.0
+    "isotropic_hardening_pa": 0.0
+  },
+  "mesh_study": {
+    "radial_divisions": [
+      6,
+      12,
+      24
+    ],
+    "expected_order": 2
   },
   "kind": {
     "equations": "small-strain-j2-elastoplasticity",
