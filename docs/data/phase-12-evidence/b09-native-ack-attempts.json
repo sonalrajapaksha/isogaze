@@ -25,6 +25,13 @@
         "could not observe an active read state"
       ],
       "status": 3
+    },
+    {
+      "launch": "bundled with status verification",
+      "result": [
+        "expected status Selected block ready, observed: 160000 leives1160 Lop.Itvel9roupsl"
+      ],
+      "status": 6
     }
   ],
   "acknowledgements_measured": 0

@@ -452,6 +452,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_frequency_printed_with_six_digits_is_recognized() {
+        assert!(is_printed_as(0.030937332, 0.0309373));
+        assert!(!is_printed_as(0.030937332, 0.0309383));
+    }
+
+    #[test]
     fn the_amplitude_of_a_circular_motion_is_its_radius() {
         let of = |real, imaginary| amplitude(real, imaginary, VectorComponent::Magnitude);
         assert!((of([1., 0., 0.], [0., 1., 0.]) - 1.).abs() < 1e-12);

@@ -4,7 +4,7 @@ Steady-state frequency-response (harmonic) analysis of damped linear elastic str
 
 ## Declared valid range
 
-- **Physics:** Modal-superposition steady-state harmonic response of linear elastic solids under a sinusoidal force on a face or a shaking support, small displacements.
+- **Physics:** Modal-superposition steady-state harmonic response of linear elastic solids under sinusoidal face forces and harmonic base acceleration, small displacements.
 - **Materials:** Isotropic linear elastic metals within $E \in [68.9, 210]\text{ GPa}$, $\nu \in [0.30, 0.34]$, $\rho \in [2700, 8530]\text{ kg/m}^3$.
 - **Damping:** Uniform modal damping ratio $\zeta \in [0.02, 0.05]$.
 - **Frequency range:** $11\text{ Hz}$ to $1.65\text{ kHz}$ across off-resonant and resonant sweeps.
@@ -37,9 +37,8 @@ No check finds a frequency in rad/s that was entered in Hz, or a loss factor tha
 | `axial-bar-harmonic-steel-resonant` | Fixed-free bar | Structural steel ($\zeta=0.05$) | SI (m, Pa, N, Hz) | Resonant tip amplitude |
 | `axial-bar-harmonic-tip-force-aluminum` | Fixed-free bar | Al 6061-T6 ($\zeta=0.02$) | SI (m, Pa, N, Hz) | Tip amplitude at $800\text{ Hz}$ |
 | `cantilever-steel-beam-harmonic-subres` | Cantilever beam | Steel ($\zeta=0.02$) | mm-MPa-N-Hz | Sub-resonant tip amplitude at $0.8 f_1$ |
-| `cantilever-titanium-beam-harmonic-resonant` | Cantilever beam | Ti-6Al-4V ($\zeta=0.03$) | SI (m, Pa, N, Hz) | Resonant tip amplitude |
+| `cantilever-titanium-beam-base-excitation` | Cantilever beam (`base_acceleration`) | Ti-6Al-4V ($\zeta=0.03$) | SI (m, Pa, Hz) | Resonant relative tip amplitude |
 | `axial-bar-harmonic-brass-offres` | Fixed-free bar | Cartridge brass ($\zeta=0.04$) | SI (m, Pa, N, Hz) | Off-resonant tip amplitude at $500\text{ Hz}$ |
-| `axial-bar-base-acceleration-steel` | Fixed-free bar | Steel ($\zeta=0.03$) | SI (m, Pa, N, Hz) | Tip amplitude relative to the shaking support at $700\text{ Hz}$ |
 
 ## Declared kind
 

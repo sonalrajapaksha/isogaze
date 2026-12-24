@@ -1,10 +1,10 @@
 [
   {
-    "quantity": "outputs/inner_wall_plastic_strain/value",
-    "unit": "1",
-    "value": 0.003751282,
-    "relative_tolerance": 0.05,
-    "source": "Exact plastic strain in a hollow sphere with a plastic front at the middle of the wall",
+    "quantity": "outputs/outer_surface_von_mises_stress/value",
+    "unit": "Pa",
+    "value": 59062500.0,
+    "relative_tolerance": 0.03,
+    "source": "Spherical Lam\u00e9 stress outside the plastic front",
     "set": "known"
   }
 ]

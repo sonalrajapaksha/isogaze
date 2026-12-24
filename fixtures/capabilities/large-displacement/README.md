@@ -4,16 +4,16 @@ Geometrically nonlinear static elasticity (large displacements and finite rotati
 
 ## Declared valid range
 
-- **Physics:** Static equilibrium in the deformed configuration (`NLGEOM`), finite rotations up to $\sim 1.6\text{ rad}$, small engineering strains ($< 1\%$), isotropic linear elastic constitutive law.
+- **Physics:** Static equilibrium in the deformed configuration (`NLGEOM`), finite rotations up to $\pi/2\text{ rad}$, small engineering strains ($< 1\%$), isotropic linear elastic constitutive law.
 - **Materials:** Isotropic linear elastic metals within $E \in [68.9, 200]\text{ GPa}$, $\nu \in [0.30, 0.34]$.
-- **Geometry:** Slender cantilever strips ($L/h \ge 100$) under dead tip forces (vertical and inclined) or an end moment that bends.
+- **Geometry:** Slender cantilever strips ($L/h \ge 100$) under pure end bending moments and dead tip forces (vertical and inclined).
 
 ## Not covered by these cases
 
 - **Shapes:** 1D truss bars, cables/membranes, thin shells, and arch/snap-through structures (truss and cable elements are explicitly out of scope).
-- **Loads & physics:** Twisting end moments, follower pressures/forces, contact, and snap-through/arc-length instability.
+- **Loads & physics:** Follower pressures/forces, contact, and snap-through/arc-length instability.
 - **Materials:** Hyperelastic rubbers, finite-strain plasticity, and materials outside $E \in [68.9, 200]\text{ GPa}$.
-- **Ranges:** Large strains ($> 1\%$) and rotations exceeding $1.6\text{ rad}$.
+- **Ranges:** Large strains ($> 1\%$) and rotations exceeding $\pi/2\text{ rad}$ in the known set.
 
 ## Mesh study specification
 
@@ -33,12 +33,11 @@ Quadratic elements with 10, 20 and 40 elements along the strip, two across the w
 
 | Case | Shape | Material | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
-| `cantilever-elastica-steel-alpha1p5` | Slender strip | Steel | SI (m, Pa, N) | Tip $u_x$, $u_y$ ($\alpha=1.5$) |
+| `cantilever-elastica-tip-moment` | Slender strip | Steel | SI (m, Pa, N·m) | Tip $u_x$, $u_y$ (quarter-circle `moment`) |
 | `cantilever-elastica-tip-force` | Slender beam | Al 6061-T6 | SI (m, Pa, N) | Tip $u_x$, $u_y$ ($\alpha=3$) |
 | `cantilever-elastica-titanium-alpha4` | Slender strip | Titanium | mm-MPa-N | Tip $u_x$, $u_y$ ($\alpha=4$) |
 | `cantilever-elastica-brass-inclined30` | Slender strip | Brass | SI (m, Pa, N) | Tip $u_x$, $u_y$ ($30^\circ$ load, $\alpha=2.5$) |
 | `cantilever-inclined-tip-force` | Slender strip | Copper | US customary -> SI | Tip $u_x$, $u_y$ ($45^\circ$ load, $\alpha=2$) |
-| `cantilever-end-moment-quarter-circle` | Slender strip | Al 6061-T6 | SI (m, Pa, N) | Tip $u_x$, $u_z$ of a quarter circle |
 
 ## Declared kind
 

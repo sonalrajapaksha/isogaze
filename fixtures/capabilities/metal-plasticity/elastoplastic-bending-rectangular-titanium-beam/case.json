@@ -1,0 +1,85 @@
+{
+  "version": 3,
+  "intent": "Verify elastoplastic pure bending of a rectangular Ti-6Al-4V beam at half-depth yield moment.",
+  "materials": [
+    {
+      "name": "ti6al4v",
+      "elastic": {
+        "young_modulus_pa": 113800000000.0,
+        "poisson_ratio": 0.342
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 880000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 880000000.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "ti6al4v"
+    }
+  ],
+  "steps": [
+    {
+      "name": "bend",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.05,
+        "smallest": 0.001,
+        "largest": 0.1,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "moment",
+          "vector_n_m": [
+            0.0,
+            -6453.333333,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "outer_fiber_plastic_strain",
+      "quantity": "plastic_strain",
+      "expected": {
+        "value": 0.00773286467486819,
+        "relative_tolerance": 0.03,
+        "source": "Elastic-perfectly-plastic beam at half-depth yield"
+      },
+      "relative_accuracy": 0.03,
+      "point_m": [
+        0.1,
+        0.01,
+        0.04
+      ]
+    }
+  ]
+}

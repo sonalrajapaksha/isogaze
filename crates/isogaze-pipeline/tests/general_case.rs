@@ -355,14 +355,14 @@ fn deck_of(case: &str) -> String {
 
 #[test]
 fn a_shaking_base_pushes_the_whole_body_the_other_way() {
-    let deck = deck_of("harmonic-response/axial-bar-base-acceleration-steel");
-    let push = "SECTION0,GRAV,5.0000000000e1,-1.0000000000e0,-0.0000000000e0,-0.0000000000e0";
+    let deck = deck_of("harmonic-response/cantilever-titanium-beam-base-excitation");
+    let push = "SECTION0,GRAV,1.0000000000e1,-0.0000000000e0,-0.0000000000e0,-1.0000000000e0";
     assert!(deck.contains(push), "{deck}");
 }
 
 #[test]
 fn a_single_row_of_elements_is_refused_in_a_nonlinear_step() {
-    let folder = capability_case("large-displacement/cantilever-elastica-steel-alpha1p5");
+    let folder = capability_case("large-displacement/cantilever-elastica-titanium-alpha4");
     let mut mesh: Value =
         serde_json::from_slice(&fs::read(folder.join("mesh.json")).unwrap()).unwrap();
     mesh["block"]["divisions"] = json!([20, 1]);
