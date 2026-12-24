@@ -8,7 +8,7 @@ use isogaze_pipeline::{
     WallTime,
 };
 
-use super::model::{CadModel, OpenError};
+use super::model::{CadModel, DOCUMENT_FILE, OpenError};
 
 pub struct Task<T> {
     pub what: String,
@@ -71,15 +71,13 @@ impl Task<CadModel> {
     }
 
     pub fn apply(model: &CadModel) -> Self {
-        let path = model.path.clone();
-        let document = model.document.clone();
-        let decisions = model.all_decisions();
+        let path = model.reviewed_path.clone();
+        let job = model.repair_job();
         let regions = model.current_regions();
         Self::start(format!("Repairing {}", path.display()), move |token| {
-            let result =
-                GeometryJob::apply(&path, &document, &decisions, GeometryLimits::default())
-                    .and_then(|job| run(&job.skipping_impossible_changes(), token))
-                    .map_err(|error| refused(&path, error))?;
+            let result = job
+                .and_then(|job| run(&job.skipping_impossible_changes(), token))
+                .map_err(|error| refused(&path, error))?;
             let mut model = CadModel::repaired(path, result)?;
             if let Some(regions) = regions {
                 model.take_regions(regions);
@@ -125,7 +123,7 @@ impl Task<usize> {
         };
         Self::start("Adding to the draft".into(), move |token| {
             let mut draft = Draft::start(&project, &id, &request, None, Default::default())?;
-            if draft.iterations.len().checked_sub(1) != base {
+            if !can_follow(&draft, base) {
                 return Err(SolveError::Draft(
                     "The draft changed. Preview your change again on the latest iteration.".into(),
                 ));
@@ -135,6 +133,16 @@ impl Task<usize> {
                 .map(|outcome| outcome.index)
         })
     }
+}
+
+pub fn can_follow(draft: &Draft, base: Option<usize>) -> bool {
+    let next = base.map_or(0, |base| base + 1);
+    let has_failed = |at: usize| {
+        draft.iterations[at].result.get("error").is_some()
+            && !draft.files(at).join(DOCUMENT_FILE).is_file()
+    };
+    let last = draft.iterations.len();
+    next == last || base.is_some() && next < last && (next..last).all(has_failed)
 }
 
 pub fn is_step(path: &Path) -> bool {

@@ -21,6 +21,19 @@ mod solids;
 use solids::SolidResult;
 
 const CELL_BUDGET: u64 = 500_000;
+
+fn initial_cell_target(limits: &B29Limits) -> u64 {
+    const IMPORT_RESERVE_BYTES: u64 = 64 * 1024 * 1024;
+    const BYTES_PER_QUADRATIC_CELL: u64 = 20 * 1024;
+    const CELLS_PER_SECOND: u64 = 800;
+    let memory_cells = limits
+        .memory_limit_bytes
+        .saturating_sub(IMPORT_RESERVE_BYTES)
+        / BYTES_PER_QUADRATIC_CELL;
+    let time_cells = limits.wall_time_limit_secs.saturating_mul(CELLS_PER_SECOND);
+    memory_cells.min(time_cells).clamp(1, CELL_BUDGET)
+}
+
 const MAX_STEP_BYTES: u64 = 16 * 1024 * 1024;
 pub const DEFAULT_B29_WALL_TIME_SECS: u64 = 30;
 pub const DEFAULT_B29_VOLUME_DEVIATION: f64 = 0.02;
@@ -82,6 +95,16 @@ pub enum B29FailureCause {
 }
 
 impl B29FailureCause {
+    fn classify_error(self, error: &SolveError) -> Self {
+        match error {
+            SolveError::WallTimeExceeded { .. } => Self::WallTimeExceeded,
+            SolveError::Budget(detail) if detail.contains("memory") => Self::MemoryBudgetExceeded,
+            SolveError::Unavailable(_) => Self::ContainerError,
+            SolveError::Interrupted { cause, .. } => self.classify_error(cause),
+            _ => self,
+        }
+    }
+
     pub const fn owner(self) -> B29FailureOwner {
         match self {
             Self::InvalidStepHeader | Self::FileTooLarge => B29FailureOwner::Corpus,
@@ -653,9 +676,29 @@ impl Docker {
                 .fold(0.0, f64::max)
                 / 8.;
             cause = B29FailureCause::CellBudgetExceeded;
+            let first_target = initial_cell_target(&limits);
             let plan = timed(&mut stages.plan_ms, || {
-                document.plan_size(target, &[], CELL_BUDGET.min(90_000))
+                document.plan_size(target, &[], first_target)
             })?;
+            for sizing in &plan.bodies {
+                let relaxed = sizing
+                    .curved_faces
+                    .iter()
+                    .filter(|face| face.size_m > face.target_m)
+                    .count();
+                if sizing.size_m > sizing.target_m || relaxed > 0 {
+                    simplifications.push(B29Simplification {
+                        kind: "MeshSizing".into(),
+                        description: format!(
+                            "{}: bulk {} to {} m, {} curved faces coarsened for a first target of {first_target} cells",
+                            sizing.body.0, sizing.target_m, sizing.size_m, relaxed
+                        ),
+                        count: 1,
+                        volume_delta_m3: 0.,
+                        area_delta_m2: 0.,
+                    });
+                }
+            }
             cause = B29FailureCause::MeshGenerationError;
             let mut remaining = CELL_BUDGET;
             let mut covered = std::collections::BTreeSet::new();
@@ -695,22 +738,42 @@ impl Docker {
                     let mut request = document.tetra_request(name, &plan)?;
                     request.boundaries.clear();
                     request.region_sizes_m.clear();
-                    request.maximum_size_m = sizing.size_m;
+                    let small_body = source_volume_m3 < 100. * sizing.target_m.powi(3);
+                    let bulk = if small_body {
+                        sizing.target_m
+                    } else {
+                        sizing.size_m
+                    };
+                    request.maximum_size_m = bulk;
                     let smallest = sizing
                         .curved_faces
                         .iter()
                         .map(|face| face.size_m)
-                        .fold(sizing.size_m, f64::min);
-                    request.edges_per_turn = (smallest < sizing.size_m).then_some(24);
+                        .fold(bulk, f64::min);
+                    request.edges_per_turn = (smallest < bulk || small_body).then_some(24);
                     request.volumes = vec![crate::VolumeSelection {
                         name: "solids".into(),
                         select: crate::VolumeSelector::Remaining {},
                     }];
                     let mut job = MeshJob::new(request, &staging.input())?;
-                    job.size_floor_m = Some(smallest);
+                    let floor = if small_body { smallest / 4. } else { smallest };
+                    if floor < smallest || bulk < sizing.size_m {
+                        simplifications.push(B29Simplification {
+                            kind: "SurfaceSizing".into(),
+                            description: format!(
+                                "{}: small solid uses bulk {bulk} m and a curved surface floor of {floor} m",
+                                sizing.body.0
+                            ),
+                            count: copies as usize,
+                            volume_delta_m3: 0.,
+                            area_delta_m2: 0.,
+                        });
+                    }
+                    job.size_floor_m = Some(floor);
                     job.cell_limit = Some(allowance);
                     job.solid_quality =
                         Some([limits.minimum_scaled_jacobian, limits.maximum_aspect_ratio]);
+                    let first_started = Instant::now();
                     let mut result = timed(&mut stages.mesh_ms, || {
                         self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)
                     })?;
@@ -731,6 +794,12 @@ impl Docker {
                     if evaluate_metrics(&initial, limits).0 || result.worst_tetrahedron().is_none()
                     {
                         budget()?;
+                        simplifications.extend(straight_edges(&result, copies));
+                        return Ok(initial);
+                    }
+                    if budget()?.wall_time < first_started.elapsed() {
+                        refinement_blocked =
+                            Some("Less time remains than the first mesh used".into());
                         simplifications.extend(straight_edges(&result, copies));
                         return Ok(initial);
                     }
@@ -776,16 +845,19 @@ impl Docker {
                     simplifications.extend(straight_edges(&result, copies));
                     Ok::<_, SolveError>(metrics)
                 })();
-                let (metrics, error) = match attempt {
+                let (metrics, failure) = match attempt {
                     Ok(mut m) => {
                         m.solid_count = 1;
                         m.surface_count = solid.uses[0].faces.len();
                         remaining -= copies * m.tet_count as u64;
-                        let error = evaluate_metrics(&m, limits).3.map(|(_, detail)| detail);
-                        (Some(m), error)
+                        let failure = evaluate_metrics(&m, limits).3;
+                        (Some(m), failure)
                     }
                     Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
-                    Err(error) => (None, Some(error.to_string())),
+                    Err(error) => (
+                        None,
+                        Some((cause.classify_error(&error), error.to_string())),
+                    ),
                 };
                 solid_results.push(SolidResult {
                     bodies,
@@ -794,7 +866,8 @@ impl Docker {
                     size_m: sizing.size_m,
                     estimated_cells: sizing.estimated_cells,
                     metrics,
-                    error,
+                    failure_cause: failure.as_ref().map(|(category, _)| *category),
+                    error: failure.map(|(_, detail)| detail),
                 });
             }
             if covered.len() != document.bodies.len() {
@@ -808,15 +881,15 @@ impl Docker {
             Ok(metrics) => metrics,
             Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
             Err(error) => {
-                let category = match error {
-                    _ if started.elapsed() >= deadline => B29FailureCause::WallTimeExceeded,
-                    SolveError::WallTimeExceeded { .. } => B29FailureCause::WallTimeExceeded,
-                    SolveError::Budget(_) if error.to_string().contains("memory") => {
-                        B29FailureCause::MemoryBudgetExceeded
-                    }
-                    SolveError::Unavailable(_) => B29FailureCause::ContainerError,
-                    _ => cause,
-                };
+                let (category, detail) =
+                    solids::first_failure(&solid_results).unwrap_or_else(|| {
+                        let category = if started.elapsed() >= deadline {
+                            B29FailureCause::WallTimeExceeded
+                        } else {
+                            cause.classify_error(&error)
+                        };
+                        (category, error.to_string())
+                    });
                 let mut failed = failed_file(
                     relative,
                     digest,
@@ -825,7 +898,7 @@ impl Docker {
                     compute_wall_ms,
                     peak_memory_bytes,
                     category,
-                    error.to_string(),
+                    detail,
                 );
                 failed.stages = stages;
                 failed.solid_results = solid_results;
@@ -840,14 +913,7 @@ impl Docker {
         };
         let (mesh_limits_met, volume_within_deviation, area_within_deviation, failure) =
             evaluate_metrics(&metrics, limits);
-        let failure = failure.or_else(|| {
-            solid_results.iter().find_map(|part| {
-                let metrics = part.metrics.as_ref()?;
-                evaluate_metrics(metrics, limits)
-                    .3
-                    .map(|(cause, detail)| (cause, format!("{}: {detail}", part.bodies.join(", "))))
-            })
-        });
+        let failure = solids::first_failure(&solid_results).or(failure);
         let (passed, failure_cause, failure_owner, failure_reason) = match failure {
             None => (true, None, None, None),
             Some((cause, reason)) => (false, Some(cause), Some(cause.owner()), Some(reason)),
@@ -885,7 +951,7 @@ fn straight_edges(result: &crate::MeshResult, copies: u64) -> Option<B29Simplifi
     Some(B29Simplification {
         kind: "StraightEdges".into(),
         description: format!(
-            "Curved cell edges made straight, largest move {} m. Volume and area are measured on corner nodes and do not include it",
+            "Curved cell edges moved towards their chord, largest move {} m. Volume and area are measured on corner nodes and do not include it",
             straight.largest_move_m
         ),
         count: straight.edges as usize * copies as usize,
@@ -1006,6 +1072,16 @@ fn failed_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_plan_respects_both_resources() {
+        let mut limits = B29Limits::default();
+        assert_eq!(initial_cell_target(&limits), 22_937);
+        limits.wall_time_limit_secs = 10;
+        assert_eq!(initial_cell_target(&limits), 8_000);
+        limits.memory_limit_bytes = 128 * 1024 * 1024;
+        assert_eq!(initial_cell_target(&limits), 3_276);
+    }
 
     fn sample_metrics() -> B29Metrics {
         B29Metrics {

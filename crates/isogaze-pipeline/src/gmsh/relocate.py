@@ -194,12 +194,19 @@ def straighten_edges(model, limit):
     cells = np.searchsorted(tags, model.mesh.getElementsByType(11)[1].reshape(-1, 10))
     corners = scaled_jacobian(points[cells[:, :4]]) * np.sqrt(2)
     before = points.copy()
-    for _ in range(SWEEPS):
-        poor = cells[(corners >= limit) & (corners * curvature_ratio(points[cells]) < limit)]
+    eligible = cells[corners >= limit]
+    scores = corners[corners >= limit]
+    poor = eligible[scores * curvature_ratio(points[eligible]) < limit]
+    for fraction in (0.25, 0.5, 0.75, 1.0):
         if not len(poor):
             break
         for index, ends in enumerate(TETRAHEDRON_EDGES):
-            points[poor[:, 4 + index]] = points[poor[:, list(ends)]].mean(axis=1)
+            nodes = poor[:, 4 + index]
+            midpoint = points[poor[:, list(ends)]].mean(axis=1)
+            points[nodes] = before[nodes] + fraction * (midpoint - before[nodes])
+        affected = np.isin(eligible[:, 4:], poor[:, 4:]).any(axis=1)
+        adjacent = eligible[affected]
+        poor = adjacent[scores[affected] * curvature_ratio(points[adjacent]) < limit]
     moves = np.linalg.norm(points - before, axis=1)
     moved = np.flatnonzero(moves > 1e-9 * np.ptp(points, axis=0).max())
     for node in moved:

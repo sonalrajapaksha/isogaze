@@ -3,7 +3,9 @@ use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use isogaze_pipeline::draft::{DraftBudget, Iteration, Parameter, Part, create_project, record};
+use isogaze_pipeline::draft::{
+    Draft, DraftBudget, Iteration, Parameter, Part, create_project, record,
+};
 use isogaze_pipeline::sketch::{Operation, Plane};
 use isogaze_pipeline::{
     ChangeId, ChangeKind, ChangeState, Docker, EdgeId, FaceId, GEOMETRY_GRANT, GeometryDocument,
@@ -16,11 +18,12 @@ use super::direct::{self, DirectEdit, hole};
 use super::drafts::{self, Progress, Verdict, differences, outcome};
 use super::model::{CadModel, DOCUMENT_FILE, OpenError, Picked, VIEW_FILE, number};
 use super::panels::between;
-use super::service::Task;
+use super::service::{Task, can_follow};
 use super::sketch::{Item, SketchEditor, Tool};
 use super::viewport::{CadView, Marks, Shown, ViewAction};
 use super::{StudioState, StudioTab, shape_before};
 use crate::design::{FontSet, Theme, ViewportBackground};
+use isogaze_core::project::sha256_bytes;
 
 const SIZE: [f64; 3] = [0.04, 0.02, 0.01];
 
@@ -619,6 +622,120 @@ fn a_face_is_moved_and_a_hole_changed_by_a_feature_that_finds_them_by_their_meas
     );
     let error = build(&gone).unwrap_err().to_string();
     assert!(error.contains("not there any more"), "{error}");
+}
+
+#[test]
+fn a_second_repair_can_be_applied_after_the_first_was_saved() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("block.step");
+    let source = b"ISO-10303-21; the original";
+    std::fs::write(&path, source).unwrap();
+    let (mut document, mut view) = block_json();
+    document["source"]["sha256"] = json!(sha256_bytes(source));
+    view["source_sha256"] = json!(sha256_bytes(source));
+    let mut model = CadModel::new(
+        path,
+        GeometryDocument::parse(document.to_string().as_bytes()).unwrap(),
+        GeometryView::parse(view.to_string().as_bytes()).unwrap(),
+    )
+    .unwrap();
+    model.repaired = Some(b"ISO-10303-21; the repaired shape".to_vec());
+    let saved = model.save_repaired().unwrap();
+    assert_eq!(model.path, saved);
+    model.decide(&change("change-2"), ChangeState::Accepted);
+    model.repair_job().unwrap();
+}
+
+#[test]
+fn an_edit_may_follow_a_shape_when_only_failed_iterations_came_after_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().canonicalize().unwrap().join("project.json");
+    create_project(&project, "Plate", &json!({})).unwrap();
+    let id = drafts::create(&project, "A plate").unwrap();
+    let directory = Draft::directory(&project, &id).unwrap();
+    let add = |at: usize, result: Value, has_shape: bool| {
+        let iteration = Iteration {
+            part: part(10.),
+            reason: "Try it".into(),
+            result,
+            solve_ms: 0,
+        };
+        record(&directory, iteration, 9, 9).unwrap();
+        if has_shape {
+            let files = directory.join(at.to_string());
+            std::fs::create_dir_all(&files).unwrap();
+            std::fs::write(files.join(DOCUMENT_FILE), "{}").unwrap();
+        }
+    };
+    let follows = |base| {
+        let draft = Draft::start(&project, &id, "A plate", None, Default::default()).unwrap();
+        can_follow(&draft, base)
+    };
+    add(0, json!({}), true);
+    assert!(follows(Some(0)));
+    assert!(!follows(None));
+    add(1, json!({"error": "no solid"}), false);
+    assert!(follows(Some(0)));
+    assert!(follows(Some(1)));
+    add(2, json!({"error": "the mesh is too distorted"}), true);
+    assert!(!follows(Some(0)));
+    assert!(follows(Some(2)));
+    assert!(!follows(Some(3)));
+}
+
+#[test]
+fn a_shape_that_failed_to_load_can_be_tried_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project.json");
+    let id = drafts::create(&project, "A block").unwrap();
+    let directory = drafts::folder(&project).join(id);
+    let iteration = Iteration {
+        part: part(10.),
+        reason: "Try it".into(),
+        result: json!({}),
+        solve_ms: 0,
+    };
+    record(&directory, iteration, 9, 9).unwrap();
+    let files = directory.join("0");
+    std::fs::create_dir_all(&files).unwrap();
+    let path = files.join(DOCUMENT_FILE);
+    std::fs::write(&path, "damaged").unwrap();
+    let ctx = egui::Context::default();
+    ctx.set_global_style(Theme::Light.style(&FontSet::default()));
+    ctx.enable_accesskit();
+    let mut studio = StudioState::default();
+    let mut show = |events, is_done: &dyn Fn(&StudioState) -> bool| {
+        let mut events = Some(events);
+        for _ in 0..4000 {
+            let output = frame(&ctx, events.take().unwrap_or_default(), |ui| {
+                studio.ui(ui, ViewportBackground::Automatic, Some(&project));
+            });
+            if is_done(&studio) {
+                return output.platform_output.accesskit_update.unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the shape did not finish loading");
+    };
+    let failed = |studio: &StudioState| studio.shapes.ready.get(&path).is_some_and(Result::is_err);
+    show(Vec::new(), &failed);
+    let update = show(Vec::new(), &failed);
+    let (target_node, _) = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Try again"))
+        .expect("a button to try again");
+    saved_block(&files, |_| {});
+    let click = egui::accesskit::ActionRequest {
+        action: egui::accesskit::Action::Click,
+        target_tree: egui::accesskit::TreeId::ROOT,
+        target_node: *target_node,
+        data: None,
+    };
+    show(
+        vec![egui::Event::AccessKitActionRequest(click)],
+        &|studio| studio.shapes.ready.get(&path).is_some_and(Result::is_ok),
+    );
 }
 
 #[test]

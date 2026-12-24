@@ -210,7 +210,7 @@ impl StudioState {
             .then_some(self.agent.iteration)
             .flatten()
             .and_then(|at| self.agent.shape(at));
-        for path in [
+        let wanted: Vec<_> = [
             drafted.clone(),
             self.preview
                 .as_ref()
@@ -222,7 +222,21 @@ impl StudioState {
         ]
         .into_iter()
         .flatten()
-        {
+        .collect();
+        let has_failed = wanted
+            .iter()
+            .any(|path| matches!(self.shapes.ready.get(path), Some(Err(_))));
+        if has_failed {
+            ui.horizontal(|ui| {
+                help(ui, "A shape could not be shown.");
+                if button(ui, "Try again", ControlKind::Secondary, true) {
+                    self.shapes
+                        .ready
+                        .retain(|path, shape| shape.is_ok() || !wanted.contains(path));
+                }
+            });
+        }
+        for path in wanted {
             if !self.shapes.ready.contains_key(&path) && !self.shapes.loading.contains_key(&path) {
                 let task = match self.agent.design() {
                     Some(part) if path.file_name().is_some_and(|name| name == "design") => {

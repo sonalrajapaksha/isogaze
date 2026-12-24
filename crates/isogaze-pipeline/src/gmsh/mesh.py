@@ -227,17 +227,35 @@ def rebuild_as_sweep(job, boundary_regions, volume_regions, tolerance):
 def mesh_solids(volumes, retry):
     try:
         gmsh.model.mesh.generate(3)
-    except Exception:
-        faces = [tag for dim, tag in gmsh.model.mesh.getLastEntityError() if dim == 2]
-        if not faces:
-            raise
-        gmsh.model.mesh.clear()
-        for face in faces:
-            gmsh.model.mesh.setAlgorithm(2, face, MESH_ADAPT)
-        gmsh.model.mesh.generate(3)
+    except Exception as error:
+        if "impossible to mesh periodic surface" in str(error).lower():
+            gmsh.model.mesh.clear()
+            gmsh.option.setNumber("Mesh.IgnorePeriodicity", 1)
+            gmsh.option.setNumber("Mesh.MinimumCurvePoints", 4)
+            gmsh.option.setNumber("Mesh.MinimumCirclePoints", 24)
+            gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
+            gmsh.model.mesh.generate(3)
+        else:
+            faces = [tag for dim, tag in gmsh.model.mesh.getLastEntityError() if dim == 2]
+            if not faces:
+                raise
+            gmsh.model.mesh.clear()
+            for face in faces:
+                gmsh.model.mesh.setAlgorithm(2, face, MESH_ADAPT)
+            gmsh.model.mesh.generate(3)
+    recover_empty_volumes(volumes, retry)
+
+
+def recover_empty_volumes(volumes, retry):
     missing = [(3, tag) for tag in volumes if not len(gmsh.model.mesh.getElementTypes(3, tag))]
     if retry:
-        selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
+        selected = [(3, tag) for tag in volumes]
+        if len(selected) > 1:
+            selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
+            if len(selected) != 1:
+                element = gmsh.model.mesh.getElementByCoordinates(*retry, dim=3)[0]
+                dim, owner = gmsh.model.mesh.getElement(element)[2:]
+                selected = [(dim, owner)] if dim == 3 and owner in volumes else []
         if len(selected) != 1:
             stop(INVALID_REQUEST, "the failed cell must belong to exactly one solid")
         if selected[0] not in missing:
@@ -311,6 +329,10 @@ def mesh_with(surface_algorithm, volumes, job):
     gmsh.option.setNumber("Mesh.MeshSizeFactor", 1)
     gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
     gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)
+    quality = job.get("solid_quality")
+    if quality and len(volumes) == 1 and gmsh.model.occ.getMass(3, volumes[0]) > 1000 * job["maximum_size_m"] ** 3:
+        gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
+        gmsh.option.setNumber("Mesh.Algorithm3D", 10)
     mesh_solids(volumes, job.get("refinement_centre_m"))
     cells, _ = gmsh.model.mesh.getElementsByType(4)
     limit = job.get("cell_limit")
@@ -324,22 +346,23 @@ def mesh_with(surface_algorithm, volumes, job):
         cells, _ = gmsh.model.mesh.getElementsByType(4)
         if len(cells) > limit:
             stop(INVALID_REQUEST, f"{len(cells)} tetrahedra exceed the allowance of {limit}")
-    if not job.get("size_floor_m") or min(gmsh.model.mesh.getElementQualities(cells, "minSICN"), default=0) < 0.25:
+    if quality:
+        gmsh.model.mesh.optimize("", niter=3)
+        limits = (quality[0] * np.sqrt(2), ANY_SKEW)
+        moved = improve_cells(gmsh.model, limits)
+        print(f"isogaze_relocated {moved}", flush=True)
+    elif not job.get("size_floor_m") or min(gmsh.model.mesh.getElementQualities(cells, "minSICN"), default=0) < 0.25:
         gmsh.model.mesh.optimize("Netgen")
     gmsh.model.mesh.setOrder(job["element_order"])
-    if job["element_order"] == 1 or mesh_accepted(job):
+    if quality or job["element_order"] == 1 or mesh_accepted(job):
         return
     gmsh.model.mesh.setOrder(1)
-    quality = job.get("solid_quality")
-    if not quality:
-        gmsh.model.mesh.optimize("Netgen")
-    limits = (quality[0] * np.sqrt(2), ANY_SKEW) if quality else SOLVER_LIMITS
-    moved = improve_cells(gmsh.model, limits)
+    gmsh.model.mesh.optimize("Netgen")
+    moved = improve_cells(gmsh.model, SOLVER_LIMITS)
     print(f"isogaze_relocated {moved}", flush=True)
     gmsh.model.mesh.setOrder(2)
-    if not mesh_accepted(job):
-        if len(gmsh.model.mesh.getElementsByType(11)[0]) <= MOST_ELASTIC_CELLS:
-            gmsh.model.mesh.optimize("HighOrderElastic")
+    if not mesh_accepted(job) and len(gmsh.model.mesh.getElementsByType(11)[0]) <= MOST_ELASTIC_CELLS:
+        gmsh.model.mesh.optimize("HighOrderElastic")
 
 
 def accept_with_straight_edges(job):
