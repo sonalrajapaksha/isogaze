@@ -1,4 +1,5 @@
 mod agent_journal;
+mod b29;
 mod beam_accuracy;
 mod boundary_flow;
 mod built_mesh;
@@ -71,6 +72,13 @@ mod verification;
 mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
+pub use b29::{
+    B29FailureCause, B29FailureGroup, B29FailureOwner, B29FileResult, B29Limits, B29Metrics,
+    B29Options, B29Report, B29Simplification, B29Summary, DEFAULT_B29_AREA_DEVIATION,
+    DEFAULT_B29_MAX_ASPECT_RATIO, DEFAULT_B29_MIN_SCALED_JACOBIAN, DEFAULT_B29_TARGET_PASS_RATE,
+    DEFAULT_B29_VOLUME_DEVIATION, DEFAULT_B29_WALL_TIME_SECS, build_report, discover_step_files,
+    evaluate_metrics,
+};
 pub use built_mesh::{
     Annulus, Block, BlockFace, BlockLine, BuiltMesh, CylinderSector, HexahedronOrder, HollowSphere,
     Layer, LineAxis, PipeWedge, SectorFace, SphereFace,
