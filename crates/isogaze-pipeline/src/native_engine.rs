@@ -330,7 +330,7 @@ impl<R: FnMut(Progress) + Send> NativeRun<'_, R> {
                         .env("WM_PROJECT_VERSION", "v2412")
                         .env("FOAM_ETC", runtime.join("etc"))
                         .args(args);
-                    constrain_process(cmd, limits);
+                    constrain_process(cmd, limits)?;
                     Ok(())
                 },
                 |cmd| {
@@ -444,9 +444,54 @@ fn env_search_path(runtime: &Path) -> Result<std::ffi::OsString, SolveError> {
     .map_err(|error| SolveError::Unsupported(format!("native library path: {error}")))
 }
 
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn user_task_ceiling(root: &Path, uid: libc::uid_t) -> io::Result<libc::rlim_t> {
+    let mut ceiling = 64;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .as_encoded_bytes()
+            .iter()
+            .all(u8::is_ascii_digit)
+        {
+            continue;
+        }
+        let bytes = match fs::read(entry.path().join("status")) {
+            Ok(bytes) => bytes,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let status = String::from_utf8_lossy(&bytes);
+        let first = |key: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(key)?.split_ascii_whitespace().next())
+        };
+        if first("Uid:").and_then(|id| id.parse().ok()) == Some(uid) {
+            let count = first("Threads:")
+                .and_then(|n| n.parse::<libc::rlim_t>().ok())
+                .ok_or_else(|| io::Error::other("missing task count for the solver user"))?;
+            ceiling += count;
+        }
+    }
+    Ok(ceiling)
+}
+
 #[cfg(unix)]
-fn constrain_process(command: &mut Command, limits: SolveLimits) {
+fn constrain_process(command: &mut Command, limits: SolveLimits) -> io::Result<()> {
     use std::os::unix::process::CommandExt;
+    #[cfg(target_os = "linux")]
+    let ceiling = user_task_ceiling(Path::new("/proc"), unsafe { libc::getuid() })?;
+    #[cfg(not(target_os = "linux"))]
+    let ceiling = 64;
     unsafe {
         command.pre_exec(move || {
             let file_size = libc::rlimit {
@@ -456,10 +501,12 @@ fn constrain_process(command: &mut Command, limits: SolveLimits) {
             if libc::setrlimit(libc::RLIMIT_FSIZE, &file_size) != 0 {
                 return Err(io::Error::last_os_error());
             }
-            let processes = libc::rlimit {
-                rlim_cur: 64,
-                rlim_max: 64,
-            };
+            let mut processes = std::mem::zeroed();
+            if libc::getrlimit(libc::RLIMIT_NPROC, &mut processes) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            processes.rlim_cur = processes.rlim_cur.min(ceiling);
+            processes.rlim_max = processes.rlim_cur;
             if libc::setrlimit(libc::RLIMIT_NPROC, &processes) != 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -492,7 +539,26 @@ fn constrain_process(command: &mut Command, limits: SolveLimits) {
             Ok(())
         });
     }
+    Ok(())
 }
 
 #[cfg(not(unix))]
-fn constrain_process(_command: &mut Command, _limits: SolveLimits) {}
+fn constrain_process(_command: &mut Command, _limits: SolveLimits) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(all(unix, test))]
+#[test]
+fn linux_process_quota_counts_existing_threads_of_the_real_user() {
+    let root = tempfile::tempdir().unwrap();
+    for (pid, uid, threads) in [("1", 501, 65), ("2", 501, 5), ("3", 101, 48)] {
+        let dir = root.path().join(pid);
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("status"),
+            format!("Uid:\t{uid} 501 501 501\nThreads:\t{threads}\n"),
+        )
+        .unwrap();
+    }
+    assert_eq!(user_task_ceiling(root.path(), 501).unwrap(), 134);
+}
