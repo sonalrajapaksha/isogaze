@@ -11,11 +11,55 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:01Z",
+      "recorded_at": "2026-12-24T08:32:29Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 12.500000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 250.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 7.142857142857142,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.857142857142857,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.56,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -29,6 +73,9 @@
               "source": "Exact 1D series thermal resistance network",
               "set": "known"
             },
+            "measure": {
+              "kind": "heat_flow"
+            },
             "measured": 99.00981000000002
           },
           {
@@ -39,6 +86,10 @@
               "relative_tolerance": 0.005,
               "source": "Exact 1D series thermal resistance network",
               "set": "known"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
             },
             "measured": 399.01
           }
@@ -54,11 +105,55 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:04Z",
+      "recorded_at": "2026-12-24T08:32:31Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "convection and surface temperature",
+          "shape": "block",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.125000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0036529680365296807,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 30.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.3199999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -72,6 +167,10 @@
               "source": "Exact 1D convective fin with adiabatic tip",
               "set": "known"
             },
+            "measure": {
+              "kind": "temperature",
+              "place": "mean"
+            },
             "measured": 313.87575
           },
           {
@@ -82,6 +181,9 @@
               "relative_tolerance": 0.02,
               "source": "Exact 1D convective fin with adiabatic tip",
               "set": "known"
+            },
+            "measure": {
+              "kind": "heat_flow"
             },
             "measured": 9.62828082
           }
@@ -97,11 +199,55 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:06Z",
+      "recorded_at": "2026-12-24T08:32:33Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "sector of a hollow cylinder",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 13.333333333333423,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 6.666666666666665,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 3.333333333333333,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9987954562051721,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.1999999999999993,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -115,6 +261,9 @@
               "source": "Exact cylindrical steady conduction (90 deg sector)",
               "set": "known"
             },
+            "measure": {
+              "kind": "heat_flow"
+            },
             "measured": 10560.076180000011
           },
           {
@@ -126,11 +275,18 @@
               "source": "Exact cylindrical steady conduction",
               "set": "known"
             },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
+            },
             "measured": 324.291
           }
         ],
         "mesh_study": {
           "quantity": "outputs/sector_heat_rate/value",
+          "measure": {
+            "kind": "heat_flow"
+          },
           "against": "reference",
           "reference": 10560.082119,
           "expected_order": 2.0,
@@ -161,11 +317,55 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:17Z",
+      "recorded_at": "2026-12-24T08:32:50Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "convection and surface temperature",
+          "shape": "eighth of a hollow sphere",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.9323983286969098,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.5000000000000004,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 3.999999999999998,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 3.999999999999998,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.8624905470858857,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0461067452136597,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -179,6 +379,9 @@
               "source": "Exact spherical steady conduction with Robin BC",
               "set": "known"
             },
+            "measure": {
+              "kind": "heat_flow"
+            },
             "measured": 314.1496915173846
           },
           {
@@ -189,6 +392,10 @@
               "relative_tolerance": 0.01,
               "source": "Exact spherical steady conduction with Robin BC",
               "set": "known"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "mean"
             },
             "measured": 400.00266665408145
           }
@@ -204,7 +411,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:19Z",
+      "recorded_at": "2026-12-24T08:32:55Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "All boundaries specified as insulated Neumann with nonzero internal heat generation (no steady solution).",
@@ -222,11 +429,55 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:19Z",
+      "recorded_at": "2026-12-24T08:32:55Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "heat source and surface temperature",
+          "shape": "block",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9999999999999996,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "mistake",
@@ -245,7 +496,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:20Z",
+      "recorded_at": "2026-12-24T08:32:58Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The thermal material has no conductivity, so the steady heat equation is undefined.",
@@ -263,7 +514,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:20Z",
+      "recorded_at": "2026-12-24T08:32:58Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Thermal conductivity supplied as k = -10 W/(m*K).",
@@ -281,7 +532,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:20Z",
+      "recorded_at": "2026-12-24T08:32:58Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The steady solve has no temperature or convection boundary to fix its absolute temperature.",
@@ -299,11 +550,55 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:20Z",
+      "recorded_at": "2026-12-24T08:32:58Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "heat flux and surface temperature",
+          "shape": "block",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 3.9999999999999964,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "mistake",
@@ -322,11 +617,55 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:21Z",
+      "recorded_at": "2026-12-24T08:33:01Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "heat source and surface temperature",
+          "shape": "block",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -340,6 +679,10 @@
               "source": "Exact 1D Poisson conduction with uniform generation",
               "set": "known"
             },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
+            },
             "measured": 322.395
           },
           {
@@ -350,6 +693,9 @@
               "relative_tolerance": 0.005,
               "source": "Exact global energy balance",
               "set": "known"
+            },
+            "measure": {
+              "kind": "heat_flow"
             },
             "measured": 31.999983333333336
           }
@@ -365,11 +711,55 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:41:22Z",
+      "recorded_at": "2026-12-24T08:33:05Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "heat flux and surface temperature",
+          "shape": "block",
+          "steps": "steady heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 3.9999999999999964,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -382,6 +772,10 @@
               "relative_tolerance": 0.005,
               "source": "Analytic solution in this case's README",
               "set": "known"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "mean"
             },
             "measured": 329.99999999999994
           }

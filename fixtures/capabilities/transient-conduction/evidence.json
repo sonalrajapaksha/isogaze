@@ -11,11 +11,65 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:00:19Z",
+      "recorded_at": "2026-12-24T08:22:47Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "heat source that changes in time",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.19498245157935784,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.0016248537631613153,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -28,6 +82,10 @@
               "relative_tolerance": 0.01,
               "source": "Analytic solution in this case's README",
               "set": "known"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
             },
             "measured": 380.983
           }
@@ -43,11 +101,65 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:00:33Z",
+      "recorded_at": "2026-12-24T08:23:21Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.19498245157935784,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.0016248537631613153,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -61,11 +173,19 @@
               "source": "Analytic solution in this case's README",
               "set": "known"
             },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
+            },
             "measured": 362.539
           }
         ],
         "mesh_study": {
           "quantity": "outputs/primary/value",
+          "measure": {
+            "kind": "temperature",
+            "place": "point"
+          },
           "against": "differences",
           "reference": 362.51246879116474,
           "expected_order": 2.0,
@@ -84,6 +204,31 @@
               "measured": 362.539
             }
           ]
+        },
+        "time_study": {
+          "quantity": "outputs/primary/value",
+          "measure": {
+            "kind": "temperature",
+            "place": "point"
+          },
+          "against": "reference",
+          "reference": 362.51246879116474,
+          "expected_order": 1.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 1.0,
+              "measured": 362.608
+            },
+            {
+              "size": 0.5,
+              "measured": 362.563
+            },
+            {
+              "size": 0.25,
+              "measured": 362.539
+            }
+          ]
         }
       }
     },
@@ -96,7 +241,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:02Z",
+      "recorded_at": "2026-12-24T08:24:38Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Missing initial_temperature_k on transient heat body must be refused.",
@@ -114,11 +259,65 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:02Z",
+      "recorded_at": "2026-12-24T08:24:38Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.2000000000000006,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 812.4268815806577,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 16.248537631613154,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
       },
       "outcome": {
         "kind": "mistake",
@@ -137,7 +336,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:05Z",
+      "recorded_at": "2026-12-24T08:24:42Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The material has no mass density, leaving its heat capacity undefined.",
@@ -155,11 +354,65 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:05Z",
+      "recorded_at": "2026-12-24T08:24:42Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.19498245157935784,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.0016248537631613153,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
       },
       "outcome": {
         "kind": "mistake",
@@ -178,7 +431,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:18Z",
+      "recorded_at": "2026-12-24T08:25:05Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Specific heat cp set to 0 J/(kg*K) in transient heat conduction case.",
@@ -196,7 +449,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:18Z",
+      "recorded_at": "2026-12-24T08:25:05Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "A zero time step prevents the transient solver from advancing physical time.",
@@ -214,11 +467,65 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:18Z",
+      "recorded_at": "2026-12-24T08:25:05Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.000000000000007,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.49802371541501966,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.008300395256916993,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -232,6 +539,10 @@
               "source": "Exact semi-infinite erf similarity solution",
               "set": "known"
             },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
+            },
             "measured": 321.467
           },
           {
@@ -242,6 +553,9 @@
               "relative_tolerance": 0.015,
               "source": "Exact semi-infinite erf similarity solution",
               "set": "known"
+            },
+            "measure": {
+              "kind": "heat_flux"
             },
             "measured": 2249.8175111111264
           }
@@ -257,11 +571,65 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:27Z",
+      "recorded_at": "2026-12-24T08:25:32Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "convection",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.000000000000016,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.47904191616766467,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.8628885582010581,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.021572213955026454,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -275,6 +643,10 @@
               "source": "Exact 1D Sturm-Liouville slab with Robin BC",
               "set": "known"
             },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
+            },
             "measured": 412.461
           },
           {
@@ -285,6 +657,10 @@
               "relative_tolerance": 0.01,
               "source": "Exact 1D Sturm-Liouville slab with Robin BC",
               "set": "known"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "mean"
             },
             "measured": 390.1120000000001
           }
@@ -300,11 +676,65 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:31Z",
+      "recorded_at": "2026-12-24T08:25:44Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 9.600000000000035,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.8124268815806577,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.016248537631613155,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -318,11 +748,19 @@
               "source": "Exact 1D Fourier series for planar slab step BC",
               "set": "known"
             },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
+            },
             "measured": 335.872
           }
         ],
         "mesh_study": {
           "quantity": "outputs/centerline_temperature_at_100s/value",
+          "measure": {
+            "kind": "temperature",
+            "place": "point"
+          },
           "against": "differences",
           "reference": 335.296716,
           "expected_order": 2.0,
@@ -353,11 +791,65 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:01:48Z",
+      "recorded_at": "2026-12-24T08:26:39Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "convection",
+          "shape": "block",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.19498245157935784,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.0016248537631613153,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -370,6 +862,10 @@
               "relative_tolerance": 0.01,
               "source": "Analytic solution in this case's README",
               "set": "known"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
             },
             "measured": 378.858
           }
@@ -385,11 +881,65 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:04Z",
+      "recorded_at": "2026-12-24T08:27:20Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "solid cylinder",
+          "steps": "transient heat",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.331095356495454,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 0.4312971530096388,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.54,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.54,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.7071067811865476,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 0.007188285883493979,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -402,6 +952,10 @@
               "relative_tolerance": 0.01,
               "source": "Exact cylindrical Bessel series for step surface temperature",
               "set": "known"
+            },
+            "measure": {
+              "kind": "temperature",
+              "place": "point"
             },
             "measured": 369.467
           }

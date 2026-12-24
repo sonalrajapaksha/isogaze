@@ -11,11 +11,70 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:30Z",
+      "recorded_at": "2026-12-24T08:33:08Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded",
+          "loads": "uniform temperature",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 50.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.2818181818181817,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.0009500000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.4,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -28,6 +87,10 @@
               "relative_tolerance": 0.025,
               "source": "Exact Timoshenko (1925) bimetallic strip theory",
               "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
             },
             "measured": 0.003398469583333334
           }
@@ -43,11 +106,70 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:32Z",
+      "recorded_at": "2026-12-24T08:33:09Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "steady heat, then static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 11.999999999999998,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 23.999999999999996,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 23.999999999999996,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.000495,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.16666666666666669,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -60,6 +182,10 @@
               "relative_tolerance": 0.01,
               "source": "Exact thermoelastic clamped plate",
               "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
             },
             "measured": -87748000.0
           }
@@ -75,11 +201,70 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:33Z",
+      "recorded_at": "2026-12-24T08:33:11Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "uniform temperature",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.6666666666666672,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.6666666666666667,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.0028320000000000003,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.399999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -92,6 +277,10 @@
               "relative_tolerance": 0.005,
               "source": "Exact stress-free uniform thermal expansion",
               "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
             },
             "measured": 0.0002832000000000005
           }
@@ -107,11 +296,70 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:35Z",
+      "recorded_at": "2026-12-24T08:33:13Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "uniform temperature",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.125,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.00096,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.64,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -125,6 +373,10 @@
               "source": "Exact 3D linear thermoelasticity",
               "set": "known"
             },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
             "measured": -201592000.0
           },
           {
@@ -135,6 +387,10 @@
               "relative_tolerance": 0.005,
               "source": "Exact 3D linear thermoelasticity",
               "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "point"
             },
             "measured": 0.00004992
           }
@@ -150,7 +406,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:37Z",
+      "recorded_at": "2026-12-24T08:33:15Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Missing expansion property on thermal-stress material must be refused.",
@@ -168,7 +424,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:37Z",
+      "recorded_at": "2026-12-24T08:33:15Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Every support was removed and the body has unconstrained rigid motion.",
@@ -186,7 +442,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:37Z",
+      "recorded_at": "2026-12-24T08:33:15Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Thermal expansion coefficient entered in ppm/K (23.6 K^-1) instead of K^-1, outside valid physical range and refused.",
@@ -204,7 +460,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:37Z",
+      "recorded_at": "2026-12-24T08:33:15Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "A point probe was placed on the constrained face instead of at an interior stress location.",
@@ -222,11 +478,70 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:37Z",
+      "recorded_at": "2026-12-24T08:33:15Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "steady heat, then static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.00216,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 3.9999999999999964,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "mistake",
@@ -245,7 +560,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:41Z",
+      "recorded_at": "2026-12-24T08:33:18Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Stress-free reference temperature set to -5 K (below absolute zero), refused before solving.",
@@ -263,11 +578,70 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:41Z",
+      "recorded_at": "2026-12-24T08:33:18Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "sector of a hollow cylinder",
+          "steps": "steady heat, then static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 19.102002443174637,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 3.3333333333333326,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.666666666666666,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9994645874763654,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.00096,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.2000000000000004,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -281,11 +655,19 @@
               "source": "Analytic solution in this case's README",
               "set": "known"
             },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
             "measured": -4837000.0
           }
         ],
         "mesh_study": {
           "quantity": "outputs/primary/value",
+          "measure": {
+            "kind": "stress",
+            "place": "point"
+          },
           "against": "reference",
           "reference": -4904270.6200185325,
           "expected_order": 2.0,
@@ -316,11 +698,70 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:51Z",
+      "recorded_at": "2026-12-24T08:33:30Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "steady heat, then static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.00096,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 3.9999999999999964,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -333,6 +774,10 @@
               "relative_tolerance": 0.005,
               "source": "Analytic solution in this case's README",
               "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
             },
             "measured": -503980000.0
           }
@@ -348,11 +793,70 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T07:45:54Z",
+      "recorded_at": "2026-12-24T08:33:32Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "steady heat, then static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.00024,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 3.9999999999999964,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -365,6 +869,10 @@
               "relative_tolerance": 0.005,
               "source": "Analytic solution in this case's README",
               "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
             },
             "measured": 50398000.0
           }

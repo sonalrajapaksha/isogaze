@@ -11,7 +11,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:01:23Z",
+      "recorded_at": "2026-12-24T08:22:09Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
@@ -51,11 +51,17 @@
               "source": "de Vahl Davis (1983) IJNMF 3:249-264 Table I, Ra=1e3",
               "set": "known"
             },
+            "measure": {
+              "kind": "nusselt_number"
+            },
             "measured": 1.1186795442722517
           }
         ],
         "mesh_study": {
           "quantity": "outputs/mean_nusselt_number/value",
+          "measure": {
+            "kind": "nusselt_number"
+          },
           "against": "reference",
           "reference": 1.118,
           "expected_order": 2.0,
@@ -86,7 +92,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T07:56:47Z",
+      "recorded_at": "2026-12-24T08:22:39Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
@@ -126,11 +132,17 @@
               "source": "de Vahl Davis (1983) IJNMF 3:249-264 Table I, Ra=1e4",
               "set": "known"
             },
+            "measure": {
+              "kind": "nusselt_number"
+            },
             "measured": 2.2529693350800035
           }
         ],
         "mesh_study": {
           "quantity": "outputs/mean_nusselt_number/value",
+          "measure": {
+            "kind": "nusselt_number"
+          },
           "against": "reference",
           "reference": 2.243,
           "expected_order": 2.0,
@@ -161,7 +173,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T07:57:13Z",
+      "recorded_at": "2026-12-24T08:23:13Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
@@ -201,6 +213,9 @@
               "source": "de Vahl Davis (1983), Table I, Ra=1e5.",
               "set": "known"
             },
+            "measure": {
+              "kind": "nusselt_number"
+            },
             "measured": 4.521775048693832
           }
         ]
@@ -215,7 +230,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T07:59:54Z",
+      "recorded_at": "2026-12-24T08:26:05Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
@@ -255,6 +270,9 @@
               "source": "de Vahl Davis (1983), Table I, Ra=1e6.",
               "set": "known"
             },
+            "measure": {
+              "kind": "nusselt_number"
+            },
             "measured": 8.83884979335224
           }
         ]
@@ -269,13 +287,31 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:02:14Z",
+      "recorded_at": "2026-12-24T08:29:54Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Missing thermal condition on a natural_convection wall must be refused.",
         "flagged_by": "refusal",
         "found": true,
         "detail": "invalid case: step convection cannot run: each region needs a wall condition and a heat condition, such as no_slip_wall and adiabatic"
+      }
+    },
+    {
+      "name": "mistake-excessive-density-change",
+      "set": "known",
+      "case_sha256": "a3dc96a6fc85256fee437fd277dd62a53a6fd3b3ce66ad0cc1510b7ee10e1de3",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:29:54Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Exceed the supported Boussinesq density variation.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: Boussinesq thermal expansion over the temperature range is 0.5, outside the supported range at most 0.1"
       }
     },
     {
@@ -287,7 +323,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:02:14Z",
+      "recorded_at": "2026-12-24T08:30:01Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
@@ -324,6 +360,24 @@
       }
     },
     {
+      "name": "mistake-missing-gravity-vector",
+      "set": "known",
+      "case_sha256": "9b9836e38b342c6adadbdf5618059b316ab54659048b365a8a745b7bc0fe49e1",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:30:04Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Set the gravity vector to zero.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: steps[0].gravity_m_s2 must be three numbers with at least one nonzero"
+      }
+    },
+    {
       "name": "mistake-zero-gravity-buoyancy",
       "set": "known",
       "case_sha256": "9450f33889162da0f8b9d8b307434b0eefa4b03956157afb3360414d7c16084c",
@@ -332,7 +386,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:02:14Z",
+      "recorded_at": "2026-12-24T08:30:05Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Zero gravity vector in natural_convection must be refused.",
@@ -350,7 +404,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:02:00Z",
+      "recorded_at": "2026-12-24T08:30:05Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
@@ -390,8 +444,133 @@
               "source": "One-dimensional exact Fourier conduction in a stably stratified closed cavity.",
               "set": "known"
             },
+            "measure": {
+              "kind": "nusselt_number"
+            },
             "measured": 0.9997558593749991
           }
+        ]
+      }
+    },
+    {
+      "name": "tall-vertical-slot-air-conduction-regime",
+      "set": "known",
+      "case_sha256": "150a8a66a1327b8cf5c9cf91eb9db1fb36ed9c1d5a8b1d63e2509d70ec87726a",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:30:21Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 953.0647189349115,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 1.0,
+              "relative_tolerance": 0.015,
+              "source": "Exact Batchelor (1954) tall vertical slot conduction regime",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "nusselt_number"
+            },
+            "measured": 1.0211044311523432
+          }
+        ],
+        "failures": [
+          "analysis.expected-values: mean_nusselt_number is 1.021104e0 1 and 1.000000e0 was expected within 1.5%"
+        ]
+      }
+    },
+    {
+      "name": "tall-vertical-slot-water-pr7",
+      "set": "known",
+      "case_sha256": "80349e8af0141f8bac901df0faccf51eea94c3f6948e8146ff42e7d6ae6f3b54",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:30:28Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 7.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 7221.395629203802,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/mean_nusselt_number/value",
+              "unit": "1",
+              "value": 1.0,
+              "relative_tolerance": 0.02,
+              "source": "Exact Batchelor tall vertical slot conduction regime",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "nusselt_number"
+            },
+            "measured": 2.2375564575195326
+          }
+        ],
+        "failures": [
+          "analysis.convection-heat-balance: The heat flows across the cavity walls do not balance.",
+          "analysis.convection-convergence: The run is incomplete, velocity samples are missing, or a final convergence measure exceeds its limit.",
+          "analysis.expected-values: mean_nusselt_number is 2.237556e0 1 and 1.000000e0 was expected within 2%"
         ]
       }
     }
