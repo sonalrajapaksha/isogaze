@@ -22,12 +22,7 @@ pub(crate) struct ConnectorResult {
 pub(crate) trait Connector: Debug + Send + Sync {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError>;
 
-    fn read(
-        &self,
-        work: &Path,
-        log: &str,
-        generation: u64,
-    ) -> Result<ConnectorResult, SolveError>;
+    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError>;
 
     fn checks(
         &self,

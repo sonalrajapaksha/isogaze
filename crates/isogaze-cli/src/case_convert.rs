@@ -45,7 +45,8 @@ fn write_new(path: &Path, value: &impl Serialize) -> Result<(), CliError> {
         code: EXIT_RUNTIME_IO,
         message: format!("{}: {error}", path.display()),
     };
-    let mut text = serde_json::to_string_pretty(value).map_err(|error| failed(error.to_string()))?;
+    let mut text =
+        serde_json::to_string_pretty(value).map_err(|error| failed(error.to_string()))?;
     text.push('\n');
     OpenOptions::new()
         .write(true)

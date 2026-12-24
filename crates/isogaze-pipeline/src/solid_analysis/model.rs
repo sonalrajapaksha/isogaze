@@ -81,17 +81,16 @@ impl SolidModel {
 
     pub(crate) fn held(&self, step: &Step) -> Vec<Support> {
         let mut held = self.supports(step);
-        held.extend(
-            self.on_surfaces(step)
-                .filter_map(|(surface, condition)| match condition.kind {
-                    ConditionKind::Displacement { displacement_m } => Some(Support {
-                        name: surface.name.to_string(),
-                        nodes: surface.measure.nodes.iter().copied().collect(),
-                        axes: displacement_m.map(|value| value.is_some()),
-                    }),
-                    _ => None,
+        held.extend(self.on_surfaces(step).filter_map(
+            |(surface, condition)| match condition.kind {
+                ConditionKind::Displacement { displacement_m } => Some(Support {
+                    name: surface.name.to_string(),
+                    nodes: surface.measure.nodes.iter().copied().collect(),
+                    axes: displacement_m.map(|value| value.is_some()),
                 }),
-        );
+                _ => None,
+            },
+        ));
         held
     }
 

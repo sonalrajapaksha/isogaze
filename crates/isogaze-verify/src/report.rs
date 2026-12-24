@@ -207,9 +207,7 @@ impl VerificationRequest {
             ],
             _ => return Err(ReportError::KindMismatch),
         };
-        let mut limitations = vec![
-            SCOPE_OF_CHECKS.into(),
-        ];
+        let mut limitations = vec![SCOPE_OF_CHECKS.into()];
         let plots = match inputs {
             VerificationInputs::SimpleFoamLaminarDuct(data) => {
                 limitations

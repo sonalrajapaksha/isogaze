@@ -137,8 +137,7 @@ impl BuiltMesh {
             .map_or_else(|| "mesh".into(), |name| name.to_string_lossy().into_owned());
         let mesh: Self =
             serde_json::from_slice(&bytes).map_err(|error| invalid(&label, error.to_string()))?;
-        mesh.validate()
-            .map_err(|detail| invalid(&label, detail))?;
+        mesh.validate().map_err(|detail| invalid(&label, detail))?;
         Ok((mesh, sha256_bytes(&bytes)))
     }
 
@@ -239,7 +238,12 @@ impl BuiltMesh {
                     (axis, high, name.as_str())
                 })
                 .collect();
-            return Some(lattice(block.divisions, &block.layers, block.element, faces));
+            return Some(lattice(
+                block.divisions,
+                &block.layers,
+                block.element,
+                faces,
+            ));
         }
         self.cylinder_sector.as_ref().map(|sector| {
             let faces = sector

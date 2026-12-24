@@ -148,12 +148,7 @@ mod tests {
             at(-quarter, 1.),
         ];
         if nodes == 8 {
-            points.extend([
-                at(0., 0.),
-                at(quarter, 0.5),
-                at(0., 1.),
-                at(-quarter, 0.5),
-            ]);
+            points.extend([at(0., 0.), at(quarter, 0.5), at(0., 1.), at(-quarter, 0.5)]);
         }
         (points, (0..nodes).collect())
     }

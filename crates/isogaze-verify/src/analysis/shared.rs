@@ -37,7 +37,11 @@ pub fn finite_element_mesh(
         limits,
         quality.map_or(Vec::new(), |quality| {
             vec![
-                measurement("minimum_scaled_jacobian", "1", quality.minimum_scaled_jacobian),
+                measurement(
+                    "minimum_scaled_jacobian",
+                    "1",
+                    quality.minimum_scaled_jacobian,
+                ),
                 measurement("maximum_aspect_ratio", "1", quality.maximum_aspect_ratio),
                 measurement("maximum_distortion", "1", quality.maximum_distortion),
             ]

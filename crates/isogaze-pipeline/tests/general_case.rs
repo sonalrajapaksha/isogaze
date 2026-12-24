@@ -1,8 +1,6 @@
 mod support;
 
-use isogaze_pipeline::{
-    CaseDocument, CaseError, GeneralCase, PreparedCase, SolveError, Template,
-};
+use isogaze_pipeline::{CaseDocument, CaseError, GeneralCase, PreparedCase, SolveError, Template};
 use isogaze_verify::Capability;
 use serde_json::{Value, json};
 use std::{

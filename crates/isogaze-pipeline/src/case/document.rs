@@ -1,8 +1,8 @@
+use super::GeneralCase;
 use super::{
     CaseError,
     reader::{Fields, Value},
 };
-use super::GeneralCase;
 use crate::{Case, SolveError, Solver, geometry::norm};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt, fs::File, io::Read, path::Path};
@@ -136,9 +136,7 @@ impl CaseDocument {
                     output.remove("expected");
                     output.remove("relative_accuracy");
                 }
-                settings
-                    .as_object_mut()
-                    .map(|case| case.remove("intent"))
+                settings.as_object_mut().map(|case| case.remove("intent"))
             }
         };
         Ok(settings)
@@ -292,7 +290,10 @@ pub enum SolidCondition {
 
 pub(super) const AXES: [(&str, usize); 3] = [("x", 0), ("y", 1), ("z", 2)];
 
-pub(super) fn axis_names<S: serde::Serializer>(axes: &[bool; 3], serializer: S) -> Result<S::Ok, S::Error> {
+pub(super) fn axis_names<S: serde::Serializer>(
+    axes: &[bool; 3],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(
         AXES.iter()
             .filter(|(_, axis)| axes[*axis])
