@@ -131,7 +131,7 @@ The check `frequency.effective-mass` compares the moving mass of the solver with
 
 ## Balance of a static step
 
-The report adds up the loads and the reactions of every static step. `statics.force-balance` compares their forces, and `statics.moment-balance` their moments about the middle of the supports. The moments may differ by 1 %. A step whose forces are close to zero, such as a release, is measured against the largest force of all steps. `nonlinear.force-balance` and `nonlinear.moment-balance` do the same at the end of each nonlinear step, on the deformed shape for large displacement. Only the moment shows when a solver stops too early in a slender part, because the forces can balance there while the part is still far from equilibrium. A step that couples temperature with stress has no moment balance yet.
+The report adds up the loads and the reactions of every static step. `statics.force-balance` compares their forces, and `statics.moment-balance` their moments about the middle of the supports. The moments may differ by 1 %. A step whose forces are close to zero, such as a release, is measured against the largest force of all steps. `nonlinear.force-balance` and `nonlinear.moment-balance` do the same at the end of each nonlinear step, on the deformed shape for large displacement. Only the moment shows when a solver stops too early in a slender part, because the forces can balance there while the part is still far from equilibrium. A step that couples temperature with stress has no moment balance. A body that expands freely has no forces at all, so the check would only compare rounding errors.
 
 ## Large displacement and plasticity
 
