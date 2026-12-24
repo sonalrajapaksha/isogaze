@@ -1,5 +1,6 @@
 import math
 from collections import defaultdict
+from pathlib import Path
 
 from OCP.BOPAlgo import BOPAlgo_ArgumentAnalyzer, BOPAlgo_SelfIntersect
 from OCP.BRep import BRep_Builder, BRep_Tool
@@ -32,8 +33,11 @@ from measure import (
     volume,
 )
 from model import METRES, edges_of, explore, faces_of
+import step
 from outcome import refuse
 
+WORK = Path("/work")
+WRITTEN_DIFFERENCE = 1e-6
 FULL_TURN = 2 * math.pi - 1e-3
 LARGEST_LIKELY = 10_000.0
 SMALLEST_LIKELY = 1.0
@@ -498,6 +502,18 @@ def apply(model, proposed, decisions, allowed):
     return proposed
 
 
+def check_written(model, path):
+    written = step.reread(path)
+    for name, measure, bodies in (
+        ("volume", volume, [body for body in model.bodies if body.solid]),
+        ("area", area, model.bodies),
+    ):
+        expected = sum(measure(body.shape)[0] for body in bodies)
+        found = measure(written)[0] if bodies else 0.0
+        if abs(found - expected) > WRITTEN_DIFFERENCE * expected:
+            refuse(f"the changed STEP file has another {name} than the shape. Nothing was changed")
+
+
 def measures(body):
     return (volume(body.shape)[0] if body.solid else None, area(body.shape)[0])
 
@@ -580,10 +596,21 @@ def sew(shape, tolerance):
         tool.Add(face)
     tool.Perform()
 
-    def follow(old):
-        return [tool.ModifiedSubShape(old)] if tool.IsModifiedSubShape(old) else [old]
+    sewn = as_solid(tool.SewedShape())
+    settled = step.as_written(sewn, WORK)
+    solids = list(explore(settled, TopAbs_SOLID))
+    settled = solids[0] if len(solids) == 1 else settled
+    pairs = {}
+    for list_of in (faces_of, edges_of):
+        first, last = list_of(sewn), list_of(settled)
+        if len(first) == len(last):
+            pairs.update((hash(old), new) for old, new in zip(first, last))
 
-    return as_solid(tool.SewedShape()), follow
+    def follow(old):
+        new = tool.ModifiedSubShape(old) if tool.IsModifiedSubShape(old) else old
+        return [pairs[hash(new)]] if hash(new) in pairs else []
+
+    return settled, follow
 
 
 def drop(body, names):

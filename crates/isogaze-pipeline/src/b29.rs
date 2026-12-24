@@ -1,7 +1,10 @@
 use crate::{
-    DISK_BYTES, Docker, GMSH_IMAGE, GMSH_VERSION, MEMORY_BYTES, SolveError, SolveLimits, WallTime,
-    docker::{ContainerJob, Staging, native_platform},
+    ChangeKind, ChangeState, Docker, GMSH_IMAGE, GeometryDocument, GeometryJob, GeometryLimits,
+    MEMORY_BYTES, MeshJob, MeshQuality, MeshResult, SolveError, SolveLimits, WallTime,
+    docker::Staging,
+    geometry::{cross, norm, subtract},
     gmsh::read_bounded,
+    mesh::tetrahedron_volume,
 };
 use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
 use serde::{Deserialize, Serialize};
@@ -13,16 +16,9 @@ use std::{
     time::Instant,
 };
 
-const REPORT_VERSION: u32 = 1;
+const REPORT_VERSION: u32 = 2;
+const CELL_BUDGET: u64 = 500_000;
 const MAX_STEP_BYTES: u64 = 16 * 1024 * 1024;
-const REPORTED_GMSH_VERSION: &str = "4.15.2-git";
-const REPORTED_OCC_VERSION: &str = "7.9.3";
-const CHECKER: &str = include_str!("b29/check.py");
-const SCRIPT: &str = r#"
-TIMEFORMAT="isogaze_compute_seconds %R"
-time python3 -I /input/check.py
-"#;
-
 pub const DEFAULT_B29_WALL_TIME_SECS: u64 = 30;
 pub const DEFAULT_B29_VOLUME_DEVIATION: f64 = 0.02;
 pub const DEFAULT_B29_AREA_DEVIATION: f64 = 0.05;
@@ -72,6 +68,7 @@ pub enum B29FailureCause {
     StepImportError,
     NoSolidVolume,
     InvalidGeometryMeasure,
+    CellBudgetExceeded,
     MeshGenerationError,
     MeshQualityLimit,
     VolumeDeviationExceeded,
@@ -88,23 +85,14 @@ impl B29FailureCause {
             Self::StepImportError | Self::NoSolidVolume | Self::InvalidGeometryMeasure => {
                 B29FailureOwner::Service
             }
-            Self::MeshGenerationError
+            Self::CellBudgetExceeded
+            | Self::MeshGenerationError
             | Self::MeshQualityLimit
             | Self::VolumeDeviationExceeded
             | Self::AreaDeviationExceeded
             | Self::WallTimeExceeded
             | Self::MemoryBudgetExceeded
             | Self::ContainerError => B29FailureOwner::Mesher,
-        }
-    }
-
-    fn from_worker_tag(tag: &str) -> Self {
-        match tag {
-            "step_import_error" => Self::StepImportError,
-            "no_solid_volume" => Self::NoSolidVolume,
-            "invalid_geometry_measure" => Self::InvalidGeometryMeasure,
-            "mesh_generation_error" => Self::MeshGenerationError,
-            _ => Self::ContainerError,
         }
     }
 }
@@ -147,6 +135,14 @@ pub struct B29FileResult {
     pub volume_within_deviation: bool,
     pub area_within_deviation: bool,
     pub simplifications: Vec<B29Simplification>,
+    #[serde(default)]
+    pub refinement_attempted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refinement_blocked: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_metrics: Option<B29Metrics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_repair: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<B29Metrics>,
     pub wall_ms: u64,
@@ -195,30 +191,6 @@ pub struct B29Options {
     pub offset: usize,
     pub limit: Option<usize>,
     pub only: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct WorkerOutput {
-    ok: bool,
-    cause: Option<String>,
-    reason: Option<String>,
-    solid_count: Option<usize>,
-    surface_count: Option<usize>,
-    node_count: Option<usize>,
-    tet_count: Option<usize>,
-    surface_tri_count: Option<usize>,
-    inverted_elements: Option<usize>,
-    source_volume_m3: Option<f64>,
-    mesh_volume_m3: Option<f64>,
-    volume_relative_deviation: Option<f64>,
-    source_area_m2: Option<f64>,
-    mesh_area_m2: Option<f64>,
-    area_relative_deviation: Option<f64>,
-    minimum_tet_volume_m3: Option<f64>,
-    minimum_scaled_jacobian: Option<f64>,
-    maximum_aspect_ratio: Option<f64>,
-    #[serde(default)]
-    simplifications: Vec<B29Simplification>,
 }
 
 pub fn discover_step_files(folder: &Path) -> Result<Vec<PathBuf>, SolveError> {
@@ -441,169 +413,204 @@ impl Docker {
             ));
         }
 
-        let staging = Staging::new(staging_root, "isogaze-b29-")?;
-        fs::write(staging.input().join("geometry.step"), &bytes)?;
-        fs::write(staging.input().join("check.py"), CHECKER)?;
-        let job_json = serde_json::json!({
-            "gmsh_version": REPORTED_GMSH_VERSION,
-            "occ_version": REPORTED_OCC_VERSION,
-        });
-        fs::write(
-            staging.input().join("job.json"),
-            serde_json::to_vec(&job_json).map_err(|error| SolveError::Failed(error.to_string()))?,
-        )?;
-
-        let wall_time = WallTime::from_seconds(limits.wall_time_limit_secs)?;
-        let mut solve_limits: SolveLimits = wall_time.into();
-        if let Some(memory) = NonZeroU64::new(limits.memory_limit_bytes) {
-            solve_limits.memory_bytes = memory;
-        }
-        if let Some(disk) = NonZeroU64::new(DISK_BYTES) {
-            solve_limits.disk_bytes = disk;
-        }
-
-        let run = match self.run_container(
-            &ContainerJob {
-                image: GMSH_IMAGE,
-                version: GMSH_VERSION,
-                platform: native_platform(),
-                script: SCRIPT,
-                staging: &staging,
-                runtime: None,
-                packages: None,
-                started,
-                limits: solve_limits,
-            },
-            cancellation,
-            |_| Option::<()>::None,
-            |_| {},
-        ) {
-            Ok(run) => run,
-            Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
-            Err(SolveError::WallTimeExceeded { seconds }) => {
-                return Ok(failed_file(
-                    relative,
-                    digest,
-                    file_bytes,
-                    started.elapsed().as_millis() as u64,
-                    None,
-                    None,
-                    B29FailureCause::WallTimeExceeded,
-                    format!("exceeded wall-time limit of {seconds} s"),
-                ));
-            }
-            Err(SolveError::Budget(reason)) => {
-                return Ok(failed_file(
-                    relative,
-                    digest,
-                    file_bytes,
-                    started.elapsed().as_millis() as u64,
-                    None,
-                    None,
-                    B29FailureCause::MemoryBudgetExceeded,
-                    reason,
-                ));
-            }
-            Err(error) => {
-                return Ok(failed_file(
-                    relative,
-                    digest,
-                    file_bytes,
-                    started.elapsed().as_millis() as u64,
-                    None,
-                    None,
-                    B29FailureCause::ContainerError,
-                    error.to_string(),
-                ));
-            }
+        let mut remaining = SolveLimits::from(WallTime::from_seconds(limits.wall_time_limit_secs)?);
+        remaining.memory_bytes = NonZeroU64::new(limits.memory_limit_bytes)
+            .ok_or_else(|| SolveError::Budget("B29 needs a positive memory limit".into()))?;
+        let deadline = remaining.wall_time;
+        let budget = || {
+            let wall_time = deadline
+                .checked_sub(started.elapsed())
+                .filter(|time| !time.is_zero())
+                .ok_or(SolveError::WallTimeExceeded {
+                    seconds: deadline.as_secs_f64(),
+                })?;
+            Ok::<_, SolveError>(SolveLimits {
+                wall_time,
+                ..remaining
+            })
         };
-
+        let mut cause = B29FailureCause::StepImportError;
+        let mut simplifications = Vec::new();
+        let mut peak_memory_bytes = None;
+        let mut refinement_attempted = false;
+        let mut refinement_blocked = None;
+        let mut initial_metrics = None;
+        let mut refused_repair = None;
+        let mut compute_wall_ms = None;
+        let attempt = (|| {
+            let geometry_limits = GeometryLimits {
+                small_edge_m: Some(1e-6),
+                sliver_width_m: Some(1e-6),
+                gap_m: Some(1e-6),
+                ..GeometryLimits::default()
+            };
+            let mut read = self.geometry(
+                &GeometryJob::read(path, geometry_limits)?,
+                staging_root,
+                budget()?,
+                cancellation,
+            )?;
+            if read.document.source.sha256 != digest {
+                return Err(SolveError::Geometry("STEP changed during import".into()));
+            }
+            let source_volume_m3 = read
+                .document
+                .bodies
+                .iter()
+                .filter_map(|body| body.volume_m3)
+                .sum::<f64>();
+            let source_area_m2 = read
+                .document
+                .bodies
+                .iter()
+                .map(|body| body.area_m2)
+                .sum::<f64>();
+            if source_volume_m3 <= 0. || source_area_m2 <= 0. {
+                cause = B29FailureCause::NoSolidVolume;
+                return Err(SolveError::Geometry("No measurable closed volume".into()));
+            }
+            let decisions = read
+                .document
+                .changes
+                .iter()
+                .map(|change| {
+                    let state = match change.kind {
+                        ChangeKind::CloseGap
+                        | ChangeKind::RemoveDuplicateFace
+                        | ChangeKind::RemoveSmallEdge
+                        | ChangeKind::RemoveSliverFace => ChangeState::Accepted,
+                        _ => ChangeState::Refused,
+                    };
+                    (change.id.clone(), state)
+                })
+                .collect::<BTreeMap<_, _>>();
+            if decisions
+                .values()
+                .any(|state| *state == ChangeState::Accepted)
+            {
+                let apply = GeometryJob::apply(path, &read.document, &decisions, geometry_limits)?;
+                match self.geometry(&apply, staging_root, budget()?, cancellation) {
+                    Ok(repaired) => read = repaired,
+                    Err(SolveError::Geometry(reason))
+                        if read
+                            .document
+                            .bodies
+                            .iter()
+                            .all(|body| body.kind == crate::BodyKind::Solid) =>
+                    {
+                        refused_repair = Some(reason);
+                    }
+                    Err(error) => return Err(error),
+                }
+                for change in &read.document.changes {
+                    if change.state == ChangeState::Accepted {
+                        let effect = change.effect.ok_or_else(|| {
+                            SolveError::Geometry("Missing repair measurements".into())
+                        })?;
+                        simplifications.push(B29Simplification {
+                            kind: format!("{:?}", change.kind),
+                            description: format!(
+                                "{}: {} ({} m)",
+                                change.id, change.reason, change.size_m
+                            ),
+                            count: 1,
+                            volume_delta_m3: effect.volume_after_m3.unwrap_or_default()
+                                - effect.volume_before_m3.unwrap_or_default(),
+                            area_delta_m2: effect.area_after_m2 - effect.area_before_m2,
+                        });
+                    }
+                }
+            }
+            let document = &read.document;
+            let target = document
+                .bodies
+                .iter()
+                .map(|body| norm(subtract(body.bounds.maximum_m, body.bounds.minimum_m)))
+                .fold(0.0, f64::max)
+                / 8.;
+            cause = B29FailureCause::CellBudgetExceeded;
+            let plan = document.plan_size(target, &[], CELL_BUDGET)?;
+            cause = B29FailureCause::MeshGenerationError;
+            let staging = Staging::new(staging_root, "isogaze-b29-")?;
+            let name = PathBuf::from("geometry.step");
+            fs::write(staging.input().join(&name), &read.shape)?;
+            if sha256_bytes(&read.shape) != document.source.shape_sha256 {
+                return Err(SolveError::Geometry(
+                    "Geometry output digest mismatch".into(),
+                ));
+            }
+            let mut request = document.tetra_request(name, &plan)?;
+            request.boundaries.clear();
+            let job = MeshJob::new(request, &staging.input())?;
+            let mut result =
+                self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)?;
+            peak_memory_bytes = result.provenance.container_peak_bytes;
+            compute_wall_ms = Some(result.provenance.mesher_wall_ms);
+            plan.check_result(document, &result, CELL_BUDGET)?;
+            let initial = measure_mesh(document, &result, source_volume_m3, source_area_m2)?;
+            if evaluate_metrics(&initial, limits).0 || result.worst_tetrahedron().is_none() {
+                budget()?;
+                return Ok(initial);
+            }
+            let refined = match job.refine_worst(&result, CELL_BUDGET) {
+                Ok(job) => job,
+                Err(SolveError::InvalidMesh(reason)) => {
+                    refinement_blocked = Some(reason);
+                    budget()?;
+                    return Ok(initial);
+                }
+                Err(error) => return Err(error),
+            };
+            refinement_attempted = true;
+            initial_metrics = Some(initial);
+            drop(result);
+            result = self.mesh(
+                &refined.stage()?,
+                &refined,
+                staging_root,
+                budget()?,
+                cancellation,
+            )?;
+            peak_memory_bytes = peak_memory_bytes.max(result.provenance.container_peak_bytes);
+            compute_wall_ms =
+                Some(compute_wall_ms.unwrap_or_default() + result.provenance.mesher_wall_ms);
+            plan.check_result(document, &result, CELL_BUDGET)?;
+            let metrics = measure_mesh(document, &result, source_volume_m3, source_area_m2)?;
+            budget()?;
+            Ok::<_, SolveError>(metrics)
+        })();
         let wall_ms = started.elapsed().as_millis() as u64;
-        let compute_wall_ms = run.compute_wall_ms().ok().map(|ms| ms as u64);
-        let peak_memory_bytes = run.container_peak_bytes.or(run.docker_client_peak_bytes);
-
-        if run.exit_code == 137 {
-            return Ok(failed_file(
-                relative,
-                digest,
-                file_bytes,
-                wall_ms,
-                compute_wall_ms,
-                peak_memory_bytes,
-                B29FailureCause::MemoryBudgetExceeded,
-                "container was killed (exit 137, likely out of memory)".into(),
-            ));
-        }
-
-        let result_path = staging.work().join("result.json");
-        if !result_path.is_file() {
-            return Ok(failed_file(
-                relative,
-                digest,
-                file_bytes,
-                wall_ms,
-                compute_wall_ms,
-                peak_memory_bytes,
-                B29FailureCause::ContainerError,
-                format!("worker exited {} without writing result.json", run.exit_code),
-            ));
-        }
-
-        let raw = fs::read(&result_path)?;
-        let output: WorkerOutput = match serde_json::from_slice(&raw) {
-            Ok(parsed) => parsed,
+        let metrics = match attempt {
+            Ok(metrics) => metrics,
+            Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
             Err(error) => {
-                return Ok(failed_file(
+                let category = match error {
+                    _ if started.elapsed() >= deadline => B29FailureCause::WallTimeExceeded,
+                    SolveError::WallTimeExceeded { .. } => B29FailureCause::WallTimeExceeded,
+                    SolveError::Budget(_) if error.to_string().contains("memory") => {
+                        B29FailureCause::MemoryBudgetExceeded
+                    }
+                    SolveError::Unavailable(_) => B29FailureCause::ContainerError,
+                    _ => cause,
+                };
+                let mut failed = failed_file(
                     relative,
                     digest,
                     file_bytes,
                     wall_ms,
                     compute_wall_ms,
                     peak_memory_bytes,
-                    B29FailureCause::ContainerError,
-                    format!("invalid result.json: {error}"),
-                ));
+                    category,
+                    error.to_string(),
+                );
+                failed.simplifications = simplifications;
+                failed.refinement_attempted = refinement_attempted;
+                failed.initial_metrics = initial_metrics;
+                failed.refinement_blocked = refinement_blocked;
+                failed.refused_repair = refused_repair;
+                return Ok(failed);
             }
         };
-
-        if !output.ok {
-            let cause = output
-                .cause
-                .as_deref()
-                .map_or(B29FailureCause::ContainerError, B29FailureCause::from_worker_tag);
-            let reason = output
-                .reason
-                .unwrap_or_else(|| "checker reported failure".into());
-            return Ok(failed_file(
-                relative,
-                digest,
-                file_bytes,
-                wall_ms,
-                compute_wall_ms,
-                peak_memory_bytes,
-                cause,
-                reason,
-            ));
-        }
-
-        let metrics = B29Metrics {
-            solid_count: output.solid_count.unwrap_or(0),
-            surface_count: output.surface_count.unwrap_or(0),
-            node_count: output.node_count.unwrap_or(0),
-            tet_count: output.tet_count.unwrap_or(0),
-            surface_tri_count: output.surface_tri_count.unwrap_or(0),
-            inverted_elements: output.inverted_elements.unwrap_or(0),
-            source_volume_m3: output.source_volume_m3.unwrap_or(0.0),
-            mesh_volume_m3: output.mesh_volume_m3.unwrap_or(0.0),
-            volume_relative_deviation: output.volume_relative_deviation.unwrap_or(f64::INFINITY),
-            source_area_m2: output.source_area_m2.unwrap_or(0.0),
-            mesh_area_m2: output.mesh_area_m2.unwrap_or(0.0),
-            area_relative_deviation: output.area_relative_deviation.unwrap_or(f64::INFINITY),
-            minimum_tet_volume_m3: output.minimum_tet_volume_m3,
-            minimum_scaled_jacobian: output.minimum_scaled_jacobian,
-            maximum_aspect_ratio: output.maximum_aspect_ratio,
-        };
-
         let (mesh_limits_met, volume_within_deviation, area_within_deviation, failure) =
             evaluate_metrics(&metrics, limits);
         let (passed, failure_cause, failure_owner, failure_reason) = match failure {
@@ -619,7 +626,11 @@ impl Docker {
             mesh_limits_met,
             volume_within_deviation,
             area_within_deviation,
-            simplifications: output.simplifications,
+            simplifications,
+            refinement_attempted,
+            initial_metrics,
+            refinement_blocked,
+            refused_repair,
             metrics: Some(metrics),
             wall_ms,
             compute_wall_ms,
@@ -629,6 +640,78 @@ impl Docker {
             failure_reason,
         })
     }
+}
+
+fn measure_mesh(
+    document: &GeometryDocument,
+    result: &MeshResult,
+    source_volume_m3: f64,
+    source_area_m2: f64,
+) -> Result<B29Metrics, SolveError> {
+    let mesh = &result.mesh;
+    let MeshQuality::Calculix(quality) = result.quality else {
+        return Err(SolveError::InvalidMesh(
+            "Expected a structural tetrahedral mesh".into(),
+        ));
+    };
+    let mut mesh_volume_m3 = 0.;
+    let mut minimum_volume = f64::INFINITY;
+    let mut inverted_elements = 0;
+    let mut minimum_scaled_jacobian = 1_f64;
+    let mut maximum_aspect_ratio = 1_f64;
+    for cell in mesh.cells() {
+        let [a, b, c, d] = [0, 1, 2, 3].map(|index| mesh.points()[cell[index] as usize]);
+        let volume = tetrahedron_volume([a, b, c, d]);
+        minimum_volume = minimum_volume.min(volume);
+        mesh_volume_m3 += volume.abs();
+        inverted_elements += usize::from(volume <= 0.);
+        let [ab, ac, ad, bc, bd, cd] =
+            [(a, b), (a, c), (a, d), (b, c), (b, d), (c, d)].map(|(p, q)| norm(subtract(p, q)));
+        let longest = [ab, ac, ad, bc, bd, cd].into_iter().fold(0., f64::max);
+        let surface = [(a, b, c), (a, b, d), (a, c, d), (b, c, d)]
+            .into_iter()
+            .map(|(p, q, r)| norm(cross(subtract(q, p), subtract(r, p))) / 2.)
+            .sum::<f64>();
+        let corner = [ab * ac * ad, ab * bc * bd, ac * bc * cd, ad * bd * cd]
+            .into_iter()
+            .fold(0., f64::max);
+        if volume <= 0. || corner <= 0. {
+            minimum_scaled_jacobian = -1.;
+            maximum_aspect_ratio = f64::MAX;
+        } else {
+            minimum_scaled_jacobian = minimum_scaled_jacobian.min(6. * volume / corner);
+            maximum_aspect_ratio =
+                maximum_aspect_ratio.max(longest * surface * 6_f64.sqrt() / (36. * volume));
+        }
+    }
+    let faces = mesh
+        .boundaries()
+        .iter()
+        .flat_map(|boundary| boundary.faces.iter())
+        .chain(mesh.unassigned_faces());
+    let mut mesh_area_m2 = 0.;
+    let mut surface_tri_count = 0;
+    for face in faces {
+        mesh_area_m2 += mesh.face_area(*face);
+        surface_tri_count += 1;
+    }
+    Ok(B29Metrics {
+        solid_count: document.bodies.len(),
+        surface_count: document.faces.len(),
+        node_count: mesh.points().len(),
+        tet_count: mesh.cells().len(),
+        surface_tri_count,
+        inverted_elements,
+        source_volume_m3,
+        mesh_volume_m3,
+        volume_relative_deviation: (mesh_volume_m3 - source_volume_m3).abs() / source_volume_m3,
+        source_area_m2,
+        mesh_area_m2,
+        area_relative_deviation: (mesh_area_m2 - source_area_m2).abs() / source_area_m2,
+        minimum_tet_volume_m3: Some(minimum_volume),
+        minimum_scaled_jacobian: Some(minimum_scaled_jacobian.min(quality.minimum_scaled_jacobian)),
+        maximum_aspect_ratio: Some(maximum_aspect_ratio.max(quality.maximum_aspect_ratio)),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -651,6 +734,10 @@ fn failed_file(
         volume_within_deviation: false,
         area_within_deviation: false,
         simplifications: Vec::new(),
+        refinement_attempted: false,
+        initial_metrics: None,
+        refinement_blocked: None,
+        refused_repair: None,
         metrics: None,
         wall_ms,
         compute_wall_ms,
