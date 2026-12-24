@@ -449,6 +449,54 @@ mod tests {
             peak.singular_corner(&doc, 1e-8),
             Some(EdgeId("inside".into()))
         );
+        let mut bent = doc.clone();
+        let inner = 0.098;
+        let outer = 0.1;
+        let make_skin = |radius: f64, hollow| Surface::Cylinder {
+            axis: [0., 0., 1.],
+            origin_m: [0.; 3],
+            radius_m: radius,
+            hollow,
+        };
+        bent.faces[0].surface = make_skin(outer, false);
+        bent.faces[1].surface = make_skin(inner, true);
+        for (i, radius) in [outer, inner].into_iter().enumerate() {
+            bent.faces[i].area_m2 = radius * std::f64::consts::FRAC_PI_2 * 0.1;
+        }
+        let view = GeometryView {
+            version: 1,
+            source_sha256: bent.source.shape_sha256.clone(),
+            deviation_m: 1e-5,
+            faces: vec![FaceView {
+                face: bent.faces[0].id.clone(),
+                points_m: vec![
+                    [outer, 0., 0.],
+                    [0., outer, 0.],
+                    [0., outer, 0.1],
+                    [outer, 0., 0.1],
+                ],
+                triangles: vec![[0, 1, 2], [0, 2, 3]],
+            }],
+            edges: vec![],
+        };
+        let skins = [[bent.faces[0].id.clone(), bent.faces[1].id.clone()]];
+        let midsurface = bent.mid_surface(&view, &skins, 2).unwrap();
+        assert!(midsurface.require_solver().is_err());
+        let ReducedMesh::Sheet {
+            points_m,
+            thickness_m,
+            ..
+        } = midsurface
+        else {
+            panic!()
+        };
+        assert!((thickness_m - 0.002).abs() < 1e-12);
+        assert!(
+            points_m
+                .iter()
+                .all(|point| (point[0].hypot(point[1]) - 0.099).abs() < 1e-12)
+        );
+        assert!(bent.mid_surface(&view, &skins, 1).is_err());
         let mut curved = doc.clone();
         curved.faces[0].surface = Surface::Cylinder {
             axis: [0., 0., 1.],

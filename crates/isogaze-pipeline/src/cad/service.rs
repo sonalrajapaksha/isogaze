@@ -115,6 +115,7 @@ pub struct GeometryResult {
     pub shape: Vec<u8>,
     pub regions: BTreeMap<String, Vec<FaceId>>,
     pub packages: EngineDigest,
+    pub container_peak_bytes: Option<u64>,
 }
 
 impl GeometryJob {
@@ -314,6 +315,7 @@ impl Docker {
             shape,
             regions,
             packages: packages.digest,
+            container_peak_bytes: run.container_peak_bytes,
         })
     }
 }
