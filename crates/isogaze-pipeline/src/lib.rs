@@ -4,6 +4,7 @@ mod boundary_flow;
 mod built_mesh;
 #[cfg(test)]
 mod built_mesh_tests;
+mod cad;
 mod calculix;
 mod capability;
 mod case;
@@ -71,6 +72,7 @@ pub use built_mesh::{
     Annulus, Block, BlockFace, BlockLine, BuiltMesh, CylinderSector, HexahedronOrder, HollowSphere,
     Layer, LineAxis, PipeWedge, SectorFace, SphereFace,
 };
+pub use cad::*;
 pub use capability::*;
 pub use case::*;
 pub use checkpoint::{CheckpointPart, CheckpointUnit, Continuation, ContinuedRun};
