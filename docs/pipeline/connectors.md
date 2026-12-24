@@ -283,3 +283,7 @@ Publish a matrix per connector: tool versions, problem classes, element and cell
 | CalculiX 2.23 | amd64 | Reference runs under emulation on arm64 hosts |
 | gmsh 4.15.2 | arm64 | Reference meshes on arm64 hosts |
 | gmsh 4.15.2 | amd64 | Conformance tests under emulation. The earlier reference cantilever had a sliver there. [Details](../product/phase-07-status.md#gmsh-on-amd64) |
+
+### Geometry document mesh planning
+
+[Sizes and refinement](sizes-and-refinement.md) describes the Rust entry points. CalculiX static evidence includes optional `stress_peak` with SI coordinates, stress, the maximum distance to a neighbouring node in an incident element, all matching mesh surface names and a likely cause. Older saved evidence can omit it. Support takes precedence over load transfer, followed by a junction of named surfaces. These labels describe node membership. A support alone cannot establish a singularity. Resolve a unique straight concave edge using `singular_corner` on the same design and its modelling tolerance before acting on a corner peak.

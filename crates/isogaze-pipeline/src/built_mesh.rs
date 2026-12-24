@@ -223,7 +223,7 @@ impl BuiltMesh {
         }
     }
 
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         if self.version != MESH_VERSION {
             return Err(format!("mesh version {} is not supported", self.version));
         }

@@ -1,0 +1,108 @@
+use crate::{solid_analysis::results::von_mises, solid_mesh::SolidMesh};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PeakCause {
+    Support,
+    LoadTransfer,
+    SurfaceJunction,
+    Unresolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StressPeak {
+    pub point_m: [f64; 3],
+    pub von_mises_pa: f64,
+    pub regions: Vec<String>,
+    pub likely_cause: PeakCause,
+    pub element_span_m: f64,
+}
+
+impl StressPeak {
+    pub(crate) fn locate(
+        mesh: &SolidMesh,
+        stress: &[[f64; 6]],
+        held: impl Fn(usize) -> bool,
+        loaded: impl Fn(usize) -> bool,
+    ) -> Option<Self> {
+        let (node, value) = stress
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| (i, von_mises(s)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let point_m = mesh.points[node];
+        let regions: Vec<_> = mesh
+            .surfaces
+            .iter()
+            .filter(|surface| surface.measure.nodes.contains(&node))
+            .map(|surface| surface.name.to_string())
+            .collect();
+        let likely_cause = if held(node) {
+            PeakCause::Support
+        } else if loaded(node) {
+            PeakCause::LoadTransfer
+        } else if regions.len() > 1 {
+            PeakCause::SurfaceJunction
+        } else {
+            PeakCause::Unresolved
+        };
+        let element_span_m = mesh
+            .elements
+            .iter()
+            .filter(|cell| cell.contains(&node))
+            .flatten()
+            .map(|&other| {
+                crate::geometry::norm(crate::geometry::subtract(mesh.points[other], point_m))
+            })
+            .fold(0., f64::max);
+        Some(Self {
+            point_m,
+            von_mises_pa: value,
+            regions,
+            likely_cause,
+            element_span_m,
+        })
+    }
+}
+
+impl StressPeak {
+    pub fn singular_corner(
+        &self,
+        document: &crate::GeometryDocument,
+        tolerance_m: f64,
+    ) -> Option<crate::EdgeId> {
+        if !tolerance_m.is_finite() || tolerance_m <= 0. {
+            return None;
+        }
+        let mut candidates = document.edges.iter().filter(|edge| {
+            if edge.join != crate::EdgeJoin::Concave
+                || !matches!(edge.curve, crate::Curve::Line { .. })
+                || edge.faces.len() != 2
+            {
+                return false;
+            }
+            if !edge.faces.iter().all(|id| {
+                self.regions.contains(&id.0)
+                    && document
+                        .face(id)
+                        .is_some_and(|face| matches!(face.surface, crate::Surface::Plane {}))
+            }) {
+                return false;
+            }
+            let Some([a, b]) = edge.ends_m else {
+                return false;
+            };
+            let ab = crate::geometry::subtract(b, a);
+            let ap = crate::geometry::subtract(self.point_m, a);
+            let length_squared = crate::geometry::dot(ab, ab);
+            if length_squared <= 0. {
+                return false;
+            }
+            let t = (crate::geometry::dot(ap, ab) / length_squared).clamp(0., 1.);
+            crate::geometry::norm(std::array::from_fn(|i| ap[i] - t * ab[i])) <= tolerance_m
+        });
+        let edge = candidates.next()?;
+        candidates.next().is_none().then(|| edge.id.clone())
+    }
+}
