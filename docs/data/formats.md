@@ -55,7 +55,7 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | .ply | ASCII and binary 1.0 XYZ vertices with optional triangle or quad faces | ASCII geometry |
 | .off | Plain ASCII XYZ geometry with triangle or quad faces | |
 | .csv, .tsv | Unquoted numeric columns with case-insensitive X, Y and Z headers. Other columns become scalar point fields. | CSV XYZ coordinates |
-| .msh | Gmsh ASCII 2.2 and 4.1 explicit linear and quadratic elements. Entity tags and result fields are discarded. | |
+| .msh | Gmsh ASCII 2.2 and 4.1 explicit linear and quadratic elements. Reads scalar, vector and tensor node and element fields from the first stored result step. | |
 | .inp | Flat Abaqus or CalculiX meshes with explicit nodes and supported linear and quadratic elements. Solver definitions and sets are discarded. A node without a Z value lies at Z = 0. A node section with `INPUT` or `SYSTEM` is refused. | |
 
 Text files can start with a UTF-8 byte order mark.

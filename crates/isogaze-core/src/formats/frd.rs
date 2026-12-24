@@ -11,7 +11,7 @@ use std::{
 use input::Input;
 
 use crate::{
-    Association, Dataset, Field, NumericBuffer,
+    Association, Dataset, Field, ModeShape, NumericBuffer,
     admission::{ProductBudgets, SourceAdmission, SourceEstimate},
     graph::CancellationToken,
     resources::Resources,
@@ -88,7 +88,7 @@ fn real(value: &str) -> Result<f64, FormatError> {
 }
 
 struct Step {
-    mode: Option<u32>,
+    mode: Option<ModeShape>,
     increment: u32,
     step: u32,
     time: f64,
@@ -295,7 +295,8 @@ fn scan(
     let mut mode = None;
     input.skip_marker()?;
     loop {
-        let row = input.line()?.trim();
+        let line = input.line()?;
+        let row = line.trim();
         let mut columns = row.split_ascii_whitespace();
         match columns.next() {
             Some("2C") if !nodes => {
@@ -368,7 +369,15 @@ fn scan(
                 let rows = parse(columns.next().ok_or(INVALID)?)?;
                 let encoding = Encoding::from_header(row, true)?;
                 let (step, increment) = identity.take().unwrap_or((number, 0));
-                let mode = mode.take();
+                let analysis = line.get(56..58).map(str::trim);
+                let number = mode.take().or_else(|| match analysis {
+                    Some("2" | "3") => parse(line.get(58..63)?).ok(),
+                    _ => None,
+                });
+                let mode = number.map(|number| ModeShape {
+                    number,
+                    frequency: (analysis == Some("2") || row.contains("MODAL")).then_some(time),
+                });
                 if !steps.last().is_some_and(|last| {
                     (last.step, last.increment, last.mode) == (step, increment, mode)
                         && last.time == time
@@ -432,6 +441,7 @@ fn make_frames(
             frame.source_generation = generation
                 .checked_add(index as u64)
                 .ok_or(FormatError::Limit)?;
+            frame.mode_shape = step.mode;
             frame.fields = step.fields.into();
             Ok(FrdFrame {
                 step: step.step,

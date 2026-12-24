@@ -226,10 +226,17 @@ pub struct CellBlock {
     pub connectivity: Arc<[u64]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModeShape {
+    pub number: u32,
+    pub frequency: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dataset {
     pub schema_version: u32,
     pub source_generation: u64,
+    pub mode_shape: Option<ModeShape>,
     pub points: Arc<[[f64; 3]]>,
     pub cells: CellBlock,
     pub fields: Arc<[Field]>,
@@ -365,6 +372,7 @@ impl Dataset {
         Ok(Self {
             schema_version,
             source_generation,
+            mode_shape: None,
             points: points.into(),
             cells,
             fields: fields.into(),

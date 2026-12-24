@@ -378,9 +378,7 @@ impl DesktopTabViewer<'_> {
             let _ = self.outline.reorder_node(id, delta);
         }
         if let Some(id) = to_remove {
-            let _ = self.outline.remove_node(id);
-            filter_chain::keep_listed(&mut self.inside.opacities, self.outline);
-            self.actions.rebuild_snapshot = true;
+            filter_chain::remove_filter(self.outline, &mut self.inside.opacities, self.actions, id);
         }
         if let Some((id, visible)) = to_show {
             self.outline.set_visible(id, visible);
@@ -852,9 +850,17 @@ impl DesktopTabViewer<'_> {
             ui.weak("Open a result to see key measurements.");
             return;
         };
-        let answers =
-            self.key_answers_cache
-                .answers(ds, self.active_field.as_ref(), self.boundary_flow);
+        let shown_frame = self
+            .time_series
+            .zip(self.time_display.displayed_index)
+            .and_then(|(series, index)| series.frames.get(index));
+        let ds = shown_frame.map_or(ds, |frame| &frame.dataset);
+        let answers = self.key_answers_cache.answers(
+            ds,
+            self.active_field.as_ref(),
+            self.boundary_flow,
+            self.source_kind,
+        );
         if self.key_answers_cache.is_pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
@@ -864,6 +870,14 @@ impl DesktopTabViewer<'_> {
         emphasis_label(ui, "Key results", Metrics::BODY);
         ui.add_space(Metrics::UNIT);
         for answer in answers.iter() {
+            let Some(binding) = &answer.field_binding else {
+                ui.label(&answer.label).on_hover_text(&answer.exact_tooltip);
+                if !answer.value_text.is_empty() {
+                    ui.weak(&answer.value_text)
+                        .on_hover_text(&answer.exact_tooltip);
+                }
+                continue;
+            };
             let avail_w = ui.available_width().max(120.0);
             let (rect, resp) =
                 ui.allocate_exact_size(egui::vec2(avail_w, 24.0), egui::Sense::click());
@@ -909,8 +923,8 @@ impl DesktopTabViewer<'_> {
                     });
                     self.actions.focus_world_point = Some(pos);
                 }
-                if self.active_field.as_ref() != Some(&answer.field_binding) {
-                    *self.active_field = Some(answer.field_binding.clone());
+                if self.active_field.as_ref() != Some(binding) {
+                    *self.active_field = Some(binding.clone());
                     self.actions.rebuild_snapshot = true;
                 }
             }
@@ -1192,6 +1206,39 @@ fn ui_scalar_field_picker(
 #[cfg(test)]
 mod review_tests {
     use super::*;
+
+    #[test]
+    fn removing_a_clip_commits_the_new_pipeline_while_the_view_is_preparing() {
+        let mut app = crate::app::inside::tests::opened("f-cube.vtu");
+        app.add_default_filter("clip");
+        crate::app::tests::wait_desktop_idle(&mut app, 10);
+        let clip = app.outline.selected_node().unwrap();
+        let input = app.outline.input_of(clip).unwrap();
+        assert!(!app.outline.is_visible(input));
+        app.rebuild_render_snapshot();
+
+        let mut actions = PendingUiActions::default();
+        filter_chain::remove_filter(
+            &mut app.outline,
+            &mut app.inside.opacities,
+            &mut actions,
+            clip,
+        );
+        let quality = actions
+            .run_quality
+            .expect("removing a filter should run the revised pipeline");
+        app.run_pipeline_with_options(quality, None, Duration::ZERO, "Run Exact".into());
+        crate::app::tests::wait_desktop_idle(&mut app, 10);
+        assert!(!app.outline.is_draft_dirty());
+        assert!(app.outline.is_visible(input));
+        assert!(
+            !app.committed_outputs
+                .as_ref()
+                .unwrap()
+                .output
+                .contains_key(&clip)
+        );
+    }
 
     #[test]
     fn review_23_a_hidden_calculator_still_supplies_its_field_to_its_filters() {

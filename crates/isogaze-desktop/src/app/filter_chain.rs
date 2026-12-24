@@ -159,6 +159,18 @@ fn has_surface_or_solid_cells(ds: &Dataset) -> bool {
         .any(|kind| matches!(kind, 5..=10 | 12..=14 | 22..=29))
 }
 
+pub(super) fn remove_filter(
+    outline: &mut PipelineOutline,
+    opacities: &mut crate::render::Opacities,
+    actions: &mut PendingUiActions,
+    id: isogaze_core::graph::NodeId,
+) {
+    if outline.remove_node(id).is_ok() {
+        keep_listed(opacities, outline);
+        actions.run_quality = Some(RenderQuality::Exact);
+    }
+}
+
 pub(super) fn keep_listed(opacities: &mut crate::render::Opacities, outline: &PipelineOutline) {
     let listed = outline.nodes();
     opacities
@@ -756,6 +768,7 @@ mod tests {
         Dataset {
             schema_version: 1,
             source_generation: 1,
+            mode_shape: None,
             points: points.into(),
             cells: isogaze_core::CellBlock {
                 types: vec![cell_type].into(),
