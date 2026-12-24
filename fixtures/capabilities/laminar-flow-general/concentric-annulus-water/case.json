@@ -1,0 +1,82 @@
+{
+  "version": 3,
+  "intent": "Find pressure drop and volume flow rate of laminar water in a concentric circular annulus.",
+  "materials": [
+    {
+      "name": "water",
+      "density_kg_m3": 998.0,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.0040080160320641e-06
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "fluid",
+      "regions": [
+        "fluid"
+      ],
+      "material": "water"
+    }
+  ],
+  "steps": [
+    {
+      "name": "flow",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inlet",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.037933571,
+          "profile": "fully_developed"
+        },
+        {
+          "region": "outlet",
+          "condition": "pressure_outlet",
+          "gauge_pressure_pa": 0.0
+        },
+        {
+          "region": "inner",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "outer",
+          "condition": "no_slip_wall"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "pressure_drop",
+      "quantity": "pressure_drop",
+      "from": "inlet",
+      "to": "outlet",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 1.0,
+        "relative_tolerance": 0.03,
+        "source": "Exact cylindrical annular Poiseuille solution"
+      }
+    },
+    {
+      "name": "volume_flow_rate",
+      "quantity": "volume_flow",
+      "region": "outlet",
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": 6.256521e-05,
+        "relative_tolerance": 0.015,
+        "source": "Exact cylindrical annular Poiseuille solution"
+      }
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 1000,
+      "non_orthogonal_correctors": 1,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}

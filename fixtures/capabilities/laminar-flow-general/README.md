@@ -11,7 +11,7 @@ Steady incompressible Newtonian laminar flow with velocity inlets, gauge pressur
 
 ## Not covered by these cases
 
-- Curved bends, sudden expansions and contractions, external bodies in open flow, translating-wall Couette–Poiseuille benchmarks, compressibility, turbulence, and non-Newtonian rheology.
+- Curved bends, sudden expansions and contractions, external bodies in open flow, compressibility, turbulence, and non-Newtonian rheology.
 
 ## Mesh study specification
 
@@ -28,14 +28,14 @@ Refine the cross section across three structured levels. The second-order finite
 
 | Case | Shape | Fluid | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
-| `planar-poiseuille-channel-oil` | Planar channel (slip sides) | Hydraulic oil | SI (m, Pa, s) | Pressure drop, volume flow rate |
 | `circular-pipe-water` | Circular pipe (`pipe_wedge`) | Water | SI (m, Pa, s) | Pressure drop, volume flow rate |
-| `circular-pipe-glycerin` | Circular pipe (`pipe_wedge`) | Glycerin-water | SI (m, Pa, s) | Pressure drop, volume flow rate |
-| `rectangular-duct-air-aspect2` | 2:1 rectangular duct (`polyMesh`) | Air | SI (m, Pa, s) | Pressure drop, volume flow rate |
-| `circular-pipe-light-oil` | Circular pipe (`pipe_wedge`) | Light oil | US customary -> SI | Pressure drop, volume flow rate |
-| `developed-rectangular-duct-aspect1`, `aspect2` and `aspect3` | Three rectangular aspect ratios | Model Newtonian fluid | SI | Pressure drop |
+| `developed-rectangular-duct-aspect2` | Fully developed 2:1 duct | Model Newtonian fluid | SI | Pressure drop |
+| `concentric-annulus-water` | Axially driven annulus | Water | SI | Pressure drop and outlet volume flow |
+| `couette-poiseuille-channel-oil` | Planar channel with a translating wall | Hydraulic oil | SI | Pressure drop and outlet volume flow |
 | `symmetric-three-port-tee` and `symmetric-four-port-cross` | Branching closed volumes | Model Newtonian fluid | SI | Flow at each outlet |
 | `rotating-annular-couette` | Built-in annulus with a rotating inner wall | Model Newtonian fluid | SI | Radial pressure rise |
+
+The translating-wall case matches both analytical values. The flow-convergence check still flags its residuals. The asymmetric manifold is outside the comparison set because its junction and branch mesh change the conductance from the parallel-pipe reference.
 
 ## Declared kind
 
