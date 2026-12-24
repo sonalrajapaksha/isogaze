@@ -11,7 +11,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:06:50Z",
+      "recorded_at": "2026-12-24T09:48:19Z",
       "conditions": {
         "setting": {
           "mesh": "wedge",
@@ -56,20 +56,6 @@
               "kind": "pressure_drop"
             },
             "measured": 0.9207714874582
-          },
-          {
-            "reference": {
-              "quantity": "outputs/volume_flow/value",
-              "unit": "m³/s",
-              "value": 9.0477868e-06,
-              "relative_tolerance": 0.01,
-              "source": "Exact Hagen-Poiseuille circular pipe",
-              "set": "known"
-            },
-            "measure": {
-              "kind": "volume_flow"
-            },
-            "measured": 9.047786845465374e-06
           }
         ],
         "failures": [
@@ -138,7 +124,7 @@
             "reference": {
               "quantity": "outputs/volume_flow_rate/value",
               "unit": "m³/s",
-              "value": 6.256521e-05,
+              "value": 0.00006256521,
               "relative_tolerance": 0.015,
               "source": "Exact cylindrical annular Poiseuille solution",
               "set": "known"
@@ -146,7 +132,7 @@
             "measure": {
               "kind": "volume_flow"
             },
-            "measured": 6.216396969e-05
+            "measured": 0.00006216396969
           }
         ]
       }
@@ -648,7 +634,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:26:59Z",
+      "recorded_at": "2026-12-24T09:48:27Z",
       "conditions": {
         "setting": {
           "mesh": "wedge",
@@ -760,7 +746,7 @@
             "reference": {
               "quantity": "outputs/east/value",
               "unit": "m³/s",
-              "value": 5e-07,
+              "value": 5e-7,
               "relative_tolerance": 0.005,
               "source": "Conservation and reflection symmetry of the four-port cross.",
               "set": "known"
@@ -768,13 +754,13 @@
             "measure": {
               "kind": "volume_flow"
             },
-            "measured": 4.985280793e-07
+            "measured": 4.985280793e-7
           },
           {
             "reference": {
               "quantity": "outputs/west/value",
               "unit": "m³/s",
-              "value": 5e-07,
+              "value": 5e-7,
               "relative_tolerance": 0.005,
               "source": "Conservation and reflection symmetry of the four-port cross.",
               "set": "known"
@@ -782,7 +768,7 @@
             "measure": {
               "kind": "volume_flow"
             },
-            "measured": 5.014719207e-07
+            "measured": 5.014719207e-7
           }
         ]
       }
