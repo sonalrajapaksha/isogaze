@@ -5,7 +5,7 @@ from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.Quantity import Quantity_Color
 from OCP.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
-from OCP.STEPControl import STEPControl_AsIs
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.TColStd import TColStd_SequenceOfAsciiString
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name, TDataStd_Real
@@ -112,7 +112,12 @@ def length_unit(reader):
     return (name, UNITS[name]) if name in UNITS else refuse(f"the length unit {name} is not known")
 
 
-def read(path, name, digest):
+def without_time(path):
+    text = path.read_bytes()
+    path.write_bytes(re.sub(rb"'\d{4}-\d\d-\d\dT[^']*'", b"'1970-01-01T00:00:00'", text, count=1))
+
+
+def read(path, name, digest, form="step"):
     text = path.read_bytes().decode("latin-1")
     Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")
     document = new_document()
@@ -130,7 +135,7 @@ def read(path, name, digest):
             "name": name,
             "sha256": digest,
             "shape_sha256": digest,
-            "format": "step",
+            "format": form,
             "unit": unit,
             "metres_per_unit": metres,
             "schema": schema and schema.group(1).strip(),
@@ -319,6 +324,26 @@ def record_unread(model, text, definitions):
         )
 
 
+def reread(path):
+    reader = STEPControl_Reader()
+    if reader.ReadFile(str(path)) != IFSelect_RetDone or not reader.TransferRoots():
+        refuse("OpenCASCADE could not read the changed shape again")
+    return reader.OneShape()
+
+
+def as_written(shape, folder):
+    path = folder / "settled.step"
+    writer = STEPControl_Writer()
+    if (
+        writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone
+        or writer.Write(str(path)) != IFSelect_RetDone
+    ):
+        refuse("OpenCASCADE could not write the changed shape")
+    found = reread(path)
+    path.unlink()
+    return found
+
+
 def write(model, path):
     document = new_document()
     shapes = XCAFDoc_DocumentTool.ShapeTool_s(document.Main())
@@ -338,3 +363,4 @@ def write(model, path):
     writer.SetColorMode(True)
     if not writer.Transfer(document, STEPControl_AsIs) or writer.Write(str(path)) != IFSelect_RetDone:
         refuse("OpenCASCADE could not write the changed shape")
+    without_time(path)
