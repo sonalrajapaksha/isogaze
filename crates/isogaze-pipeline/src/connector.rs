@@ -11,7 +11,7 @@ use crate::{
     verification::{FLOW_MESH_LIMITS, ResultSources},
 };
 use isogaze_core::graph::CancellationToken;
-use isogaze_verify::{Capability, MeshFailure, ReportCheck};
+use isogaze_verify::{Capability, Conditions, MeshFailure, ReportCheck};
 use std::{fmt::Debug, path::Path, sync::Arc};
 
 pub(crate) struct ConnectorResult {
@@ -34,6 +34,13 @@ pub(crate) trait Connector: Debug + Send + Sync {
     fn limits(&self) -> serde_json::Value;
 
     fn limitations(&self) -> Vec<String>;
+
+    fn conditions(&self) -> Conditions {
+        Conditions {
+            not_comparable: Some("the range of this analysis is not described yet".into()),
+            ..Conditions::default()
+        }
+    }
 
     fn mesh_quality(&self) -> Option<MeshQuality>;
 

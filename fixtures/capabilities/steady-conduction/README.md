@@ -39,6 +39,12 @@ Refine characteristic element size $h$ across three levels ($h_0, h_0/2, h_0/4$)
 | `hollow-sphere-convection` | Hollow sphere (`hollow_sphere`) | Alumina ceramic | SI (m, W, K) | Heat rate, outer $T$ |
 | `convective-fin-titanium` | Rectangular fin | Titanium | SI (m, W, K) | Tip $T$, base heat rate |
 
+## Builder cases
+
+The known reference cases above were written by the examiner. These builder cases add coverage.
+
+- `specified-flux-wall`. A prescribed face heat flux with an opposite temperature constraint.
+
 ## Declared kind
 
 - **Equations:** `linear-steady-heat-conduction`

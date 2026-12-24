@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "capability": "thermal-stress",
+  "cases": [
+    {
+      "name": "mistake-missing-supports",
+      "set": "known",
+      "case_sha256": "32ad3d5c8777113891520aaf5884b763af6f314312497f46bd945054264d9e0c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:34Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Every support was removed and the body has unconstrained rigid motion.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the constraints allow rigid body motion: no region holds the x axis in step stress"
+      }
+    },
+    {
+      "name": "mistake-stress-at-support",
+      "set": "known",
+      "case_sha256": "0153ff728b64e1fdda14a9cf5d56bd20c99db027ddbb3d008456811ba76f5d33",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:34Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A point probe was placed on the constrained face instead of at an interior stress location.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: stress output primary lies on a support. Use an interior mesh point or an area mean"
+      }
+    },
+    {
+      "name": "mistake-stress-material-temperature",
+      "set": "known",
+      "case_sha256": "d9f88467af108247ef6edf26abbdc42dc3516cbf9c159843bf50bba9b072f50d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:34Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The thermal load takes the solid outside the declared temperature range of its constant material properties.",
+        "flagged_by": "thermal.material-temperature",
+        "found": true,
+        "detail": "thermal.material-temperature: Compare the temperature envelope with declared material limits."
+      }
+    },
+    {
+      "name": "radial-quarter-thermal-stress",
+      "set": "known",
+      "case_sha256": "67932cd7ccf4b7981d5fb0946533b4deb8680c046d998ae87239d845134cb469",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:36Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "Pa",
+              "value": -4904270.6200185325,
+              "relative_tolerance": 0.03,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": -4837000.0
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/primary/value",
+          "against": "reference",
+          "reference": -4904270.6200185325,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.3333333333333333,
+              "measured": -5444790.0
+            },
+            {
+              "size": 0.16666666666666666,
+              "measured": -4632020.0
+            },
+            {
+              "size": 0.08333333333333333,
+              "measured": -4837000.0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "three-axis-thermal-restraints",
+      "set": "known",
+      "case_sha256": "ff6347997f0cca87947991a13b39c2a8493f5b170482ab209cc811d0fe38442e",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:44Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "Pa",
+              "value": -504000000.0,
+              "relative_tolerance": 0.005,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": -503980000.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "uni-axially-held-cooling",
+      "set": "known",
+      "case_sha256": "5724a8ea96709893b47157e63107e34ef7dc3331a390b2c033c1ec005ce6f7c2",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:47Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "Pa",
+              "value": 50400000.0,
+              "relative_tolerance": 0.005,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": 50398000.0
+          }
+        ]
+      }
+    }
+  ]
+}

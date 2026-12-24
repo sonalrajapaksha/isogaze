@@ -1,4 +1,4 @@
 {
-  "mistake": "Both temperature constraints were omitted from a steady solve.",
+  "mistake": "The steady solve has no temperature or convection boundary to fix its absolute temperature.",
   "flagged_by": "refusal"
 }

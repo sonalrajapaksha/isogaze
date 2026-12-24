@@ -1,0 +1,4 @@
+{
+  "mistake": "The imposed sink temperature is above the declared material temperature range.",
+  "flagged_by": "thermal.material-temperature"
+}

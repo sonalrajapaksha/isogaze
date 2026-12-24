@@ -4,6 +4,10 @@
 
 Every material property and curve carries its source, license, condition, optional thickness range, temperature range, scatter, rank (`customer_measured`, `standard`, `supplier_sheet`, `estimate`), and valid operating range. Strength values used to support claims must be verified lower bounds (`is_lower_bound: true` with rank other than `estimate`). An `estimate` cannot be marked as a lower bound and always triggers a warning when used in `material.valid-range`.
 
+## Plausibility checks
+
+Version 3 analyses report `material.plausible` when a supplied property or derived thermal diffusivity falls outside broad engineering ranges. The warning gives the value, the range and the likely unit mix-up. Values inside the ranges still require source and operating-range checks.
+
 ## Built-in library, sources, and licenses
 
 Each record states its own license and marks only values read from an opened primary source or computed from a published formula as `standard`. Every other property and curve (including all built-in yield/ultimate strengths and plasticity curves) is honestly marked `estimate` (`is_lower_bound: false`) and must not be used to support a strength claim without substituting verified lower-bound standard or customer-measured data.

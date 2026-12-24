@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "problem": "linear_static_cantilever",
+  "materials": [
+    {
+      "regions": [
+        "beam"
+      ],
+      "young_modulus_pa": 210000000000.0,
+      "poisson_ratio": 0.3
+    }
+  ],
+  "boundaries": [
+    {
+      "region": "root",
+      "condition": "fixed",
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ]
+    },
+    {
+      "region": "tip",
+      "condition": "surface_force",
+      "force_n": [
+        0.0,
+        0.0,
+        -100.0
+      ]
+    },
+    {
+      "region": "sides",
+      "condition": "traction_free"
+    }
+  ],
+  "solver": {
+    "equation_solver": "direct"
+  }
+}
