@@ -356,7 +356,7 @@ impl GeometryDocument {
         self.edges.iter().find(|edge| edge.id == *id)
     }
 
-    fn validate(&self) -> Result<(), SolveError> {
+    pub(crate) fn validate(&self) -> Result<(), SolveError> {
         if self.version != GEOMETRY_DOCUMENT_VERSION {
             return Err(SolveError::Unsupported(format!(
                 "geometry document version {}",

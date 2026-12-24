@@ -301,7 +301,7 @@ impl<'a> Expected<'a> {
             Ok(_) => Some(ResultCurrency::OutOfDate(format!(
                 "the inputs of the {name} stage or Isogaze itself changed since the last run"
             ))),
-            Err(error @ SolveError::MeshQuality { .. }) => {
+            Err(error @ (SolveError::MeshQuality { .. } | SolveError::Regions(_))) => {
                 Some(ResultCurrency::OutOfDate(error.to_string()))
             }
             Err(error) => Some(cannot_check(&error)),
