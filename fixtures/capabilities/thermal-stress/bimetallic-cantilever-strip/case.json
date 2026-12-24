@@ -95,6 +95,22 @@
         "relative_tolerance": 0.025,
         "source": "Exact Timoshenko bimetallic strip"
       }
+    },
+    {
+      "name": "outer_fiber_axial_stress",
+      "quantity": "stress",
+      "component": "xx",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "relative_tolerance": 0.03,
+        "source": "Laminate equilibrium for two bonded elastic layers",
+        "value": -32969201.71322373
+      },
+      "point_m": [
+        0.05,
+        0.0002,
+        0.002
+      ]
     }
   ]
 }
