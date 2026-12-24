@@ -363,7 +363,7 @@ def measure(binary, folder, case_name="case.json", mesh_name="mesh.json"):
     started = monotonic()
     process = run(
         [str(binary), "solve", str(folder / case_name), "--mesh", str(folder / mesh_name),
-         "--cores", "2", "--memory-bytes", "536870912", "--disk-bytes", "134217728", "--wall-time", "30"],
+         "--cores", "2", "--memory-bytes", "268435456", "--disk-bytes", "134217728", "--wall-time", "30"],
         timeout=65, text=True, capture_output=True,
     )
     try:
@@ -447,7 +447,7 @@ def measurements(binary, target):
         record = measure(binary, folder)
         expected = json.loads((folder / "mistake.json").read_text())["flagged_by"]
         if expected == "refusal":
-            flagged = record["status"] in [2, 3, 6, 7] and not record["result"]
+            flagged = record["status"] in [2, 3, 7] and not record["result"]
         else:
             report = record["result"].get("verification_report", {})
             flagged = any(check["id"] == expected and check["verdict"] == "fail" for check in report.get("checks", []))

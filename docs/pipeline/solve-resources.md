@@ -2,7 +2,7 @@
 
 The default solve grant is 1 CPU core, 256 MiB of solver memory, 64 MiB of staging space, and 120 seconds of wall time. The Docker client has a separate 256 MiB admission allowance. A grant is a maximum. OpenFOAM's existing duct connector runs the solver in serial, so granting extra cores does not make that solver parallel.
 
-Use `isogaze solve case.json --cores 2 --memory-bytes 536870912 --disk-bytes 134217728 --wall-time 3601` to override the grant. `isogaze solve --project` also accepts the grant from the project, with per-flag overrides. `isogaze run project.isogaze.json` uses the project settings. Add the following keys inside the existing `pipeline` object or edit them under **Set Up → Status → Solve Resources** in the desktop.
+Use `isogaze solve case.json --cores 2 --memory-bytes 536870912 --disk-bytes 134217728 --wall-time 3601` to override the grant. `isogaze solve --project` also accepts the grant from the project, with per-flag overrides. `isogaze run project.isogaze.json` uses the project settings. Add the following keys inside the existing `pipeline` object or edit them under **Set up → Project & Run → Solve Resources** in the desktop.
 
 ```json
 {
