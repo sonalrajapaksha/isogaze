@@ -1,5 +1,624 @@
 {
   "version": 1,
   "capability": "harmonic-response",
-  "cases": []
+  "cases": [
+    {
+      "name": "axial-bar-harmonic-brass-offres",
+      "set": "known",
+      "case_sha256": "5f087a47b3cbc92fef776e5dd57c6d17f6d131611c731ed44ae5a607b935facd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:33:35Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then harmonic response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000004,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "damping_ratio": {
+            "value": 0.04,
+            "unit": "1",
+            "covered": "between"
+          },
+          "highest_to_first_natural_frequency": {
+            "value": 0.6683672698537504,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999963,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_axial_displacement_amplitude/value",
+              "unit": "m",
+              "value": 8.7349e-6,
+              "relative_tolerance": 0.02,
+              "source": "Exact 1D axial bar modal harmonic response",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "response_amplitude",
+              "place": "mean"
+            },
+            "measured": 8.597304163751314e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "axial-bar-harmonic-steel-resonant",
+      "set": "known",
+      "case_sha256": "04cb16ee61bc4165a0727f730ccdbecaadac07e107f7c5061d5ef408f81dce2c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:33:37Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then harmonic response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 7.500000000000006,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "damping_ratio": {
+            "value": 0.05,
+            "unit": "1",
+            "covered": "between"
+          },
+          "highest_to_first_natural_frequency": {
+            "value": 1.5000300301128584,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 60.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.26666666666666644,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_axial_displacement_amplitude/value",
+              "unit": "m",
+              "value": 0.0000579519,
+              "relative_tolerance": 0.02,
+              "source": "Exact 1D axial bar modal harmonic response",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "response_amplitude",
+              "place": "mean"
+            },
+            "measured": 0.000057946627034949154
+          }
+        ]
+      }
+    },
+    {
+      "name": "axial-bar-harmonic-tip-force-aluminum",
+      "set": "known",
+      "case_sha256": "4a42d5432ad900f7c014320659ffc6f4e09b2137281fade9ce661c0c33dae1ee",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:33:39Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then harmonic response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.125,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "damping_ratio": {
+            "value": 0.02,
+            "unit": "1",
+            "covered": "between"
+          },
+          "highest_to_first_natural_frequency": {
+            "value": 0.9502307220374385,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 50.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.64,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_axial_displacement_amplitude/value",
+              "unit": "m",
+              "value": 0.0000560917,
+              "relative_tolerance": 0.02,
+              "source": "Exact 1D axial bar modal harmonic response",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "response_amplitude",
+              "place": "mean"
+            },
+            "measured": 0.00005539668541268107
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/tip_axial_displacement_amplitude/value",
+          "measure": {
+            "kind": "response_amplitude",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": 0.0000560917,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.125,
+              "measured": 0.000055543860409399056
+            },
+            {
+              "size": 0.0625,
+              "measured": 0.00005540831249585662
+            },
+            {
+              "size": 0.03125,
+              "measured": 0.00005539668541268107
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "cantilever-steel-beam-harmonic-subres",
+      "set": "known",
+      "case_sha256": "bd70e29e697b1154278a60a4ad52950c08e896c760cae661505c1f1c54915544",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:33:44Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "natural frequencies, then harmonic response",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 7.500000000000006,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "damping_ratio": {
+            "value": 0.02,
+            "unit": "1",
+            "covered": "between"
+          },
+          "highest_to_first_natural_frequency": {
+            "value": 1.494984845929997,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 60.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.26666666666666644,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_transverse_amplitude/value",
+              "unit": "m",
+              "value": 0.007142471,
+              "relative_tolerance": 0.03,
+              "source": "Exact Euler-Bernoulli cantilever fundamental modal response",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "response_amplitude",
+              "place": "mean"
+            },
+            "measured": 0.007049781666666665
+          }
+        ]
+      }
+    },
+    {
+      "name": "cantilever-titanium-beam-base-excitation",
+      "set": "known",
+      "case_sha256": "37fc16f523b8ce196a09d5f23b3c708f2b0f803277b37c89b7870090c62a4110",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:33:46Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "shaking along the shortest side",
+          "shape": "block",
+          "steps": "natural frequencies, then harmonic response",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000019,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "damping_ratio": {
+            "value": 0.03,
+            "unit": "1",
+            "covered": "between"
+          },
+          "highest_to_first_natural_frequency": {
+            "value": 1.239322525152745,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 50.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.875,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.3999999999999985,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/resonant_tip_relative_displacement_amplitude/value",
+              "unit": "m",
+              "value": 0.00394491,
+              "relative_tolerance": 0.025,
+              "source": "Exact Euler-Bernoulli cantilever modal base excitation",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "response_amplitude",
+              "place": "mean"
+            },
+            "measured": 0.0038938100000000006
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-insufficient-retained-modes",
+      "set": "known",
+      "case_sha256": "39df7bd8787c51b97b0827583191b4aebae0976d598825d30ebfcd181e92aa2d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:33:48Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then harmonic response",
+          "supports": "clamped and guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 10.000000000000009,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "damping_ratio": {
+            "value": 0.02,
+            "unit": "1",
+            "covered": "between"
+          },
+          "highest_to_first_natural_frequency": {
+            "value": 3.2525934112838466,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 50.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999982,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The frequency step keeps one mode, which lies below the frequency range of the response.",
+        "flagged_by": "harmonic.modes-cover-range",
+        "found": true,
+        "detail": "harmonic.modes-cover-range: The computed modes end too close to the frequency range or inside it. Ask for more modes in the frequency step.; harmonic.missing-modes: The missing modes carry a noticeable part of the response. Ask for more modes in the frequency step.; analysis.expected-values: a is 4.743350e-6 m and 2.147660e-5 was expected within 5%"
+      }
+    },
+    {
+      "name": "mistake-rad-s-vs-hz-frequency-error",
+      "set": "known",
+      "case_sha256": "60b3e32e67bf845b2132660e7a2f826c4e9da803252c23ab71a887cc2875c5c8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:33:50Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Harmonic step without preceding frequency step must be refused.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step harm cannot run: a harmonic step needs a frequency step before it, which gives its modes and supports"
+      }
+    },
+    {
+      "name": "mistake-zero-damping-at-resonance",
+      "set": "known",
+      "case_sha256": "1839201bfd7f79b354e46b192ebf2c6f979dbd6da1dd7b2f91479cf63d6a6bad",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:33:50Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Undamped harmonic solve requested directly at natural frequency omega = omega_n (singular).",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: steps[1].damping_ratio is 0, outside the supported range 1e-5 to 5e-1"
+      }
+    }
+  ]
 }

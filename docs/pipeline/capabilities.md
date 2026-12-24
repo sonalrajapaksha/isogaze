@@ -79,6 +79,8 @@ isogaze capability check linear-static-solid --case deep-beam
 isogaze capability check linear-static-solid --cases /path/to/held-out --record fixtures/capabilities/linear-static-solid/evidence.json
 ```
 
+`--cases` takes the folder of the capability or the folder that holds it. `isogaze capability check --help` lists the options.
+
 Each solve may take 120 seconds. `--wall-time <seconds>` changes this limit for every solve of the command, including those of a mesh study.
 
 `--engine-sha256 <digest>` runs the cases on a native engine from the [engine store](engine-store.md) instead of the solver image. Docker is then needed only for cases with a mesh request. The evidence of each engine build is stored beside that of the others, so a rebuilt engine starts at level 1 and reaches level 2 with its own cases.
