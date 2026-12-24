@@ -201,11 +201,15 @@ impl Solution {
                     "the solution has no evidence of a version 3 case".into(),
                 ));
             };
+            let mut checks = connector.checks(self, evidence)?;
+            if let crate::CaseDocument::General(general) = &case.document {
+                checks.push(crate::materials::check_material_plausibility(general));
+            }
             let mut report = VerificationReport::of_analysis(
                 evidence.capability,
                 self.identity.clone(),
                 solver_provenance(case)?,
-                connector.checks(self, evidence)?,
+                checks,
                 connector.limitations(),
             )?;
             report.capability = Some(case.capability_used_by(&self.provenance));
