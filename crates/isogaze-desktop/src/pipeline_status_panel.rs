@@ -29,6 +29,7 @@ pub struct PipelineStatusState {
     pub rechecking: bool,
     pub selected_stage: usize,
     pub(crate) resource_editor: Option<ResourceEditor>,
+    pub(crate) saving_resources: bool,
 }
 
 impl PipelineStatusState {
@@ -38,6 +39,7 @@ impl PipelineStatusState {
         self.resource_editor = None;
         self.loading = true;
         self.rechecking = false;
+        self.saving_resources = false;
     }
 
     pub fn apply_inspection(
@@ -49,6 +51,7 @@ impl PipelineStatusState {
         self.inspection = Some(inspection);
         self.loading = false;
         self.rechecking = false;
+        self.saving_resources = false;
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> PipelineStatusAction {
@@ -135,7 +138,7 @@ impl PipelineStatusState {
                 }
 
                 if let Some(editor) = &mut self.resource_editor
-                    && let Some(save) = editor.ui(ui)
+                    && let Some(save) = editor.ui(ui, self.saving_resources)
                 {
                     action = PipelineStatusAction::SaveResources(path.clone(), save);
                 }
