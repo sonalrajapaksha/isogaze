@@ -27,6 +27,7 @@ Isogaze refuses to start the service when the packages are missing, and prints t
 | `view` | Triangles for each face and points for each edge, for drawing only. `deviation_m` is the requested distance to the true surface |
 | `shape` | The STEP file that the document describes. It is the source file when nothing was changed |
 | `regions` | The faces of each region that a build123d source named |
+| `container_peak_bytes` | The peak memory of the container, when Docker reports it |
 | `packages` | The digest of the installed packages |
 
 The service runs in the pinned gmsh image with no network, a read-only file system and one core. `GEOMETRY_GRANT` gives it 1 GiB of memory and 256 MiB of disk. A CAD file may have 64 MiB, 2,000 bodies, 50,000 faces and 200,000 edges. An assembly may be 64 levels deep.
@@ -67,7 +68,7 @@ The document of a built part has findings but no proposed changes. Change the so
 | `changes` | Proposed, accepted and refused changes |
 | `not_read` | What the file holds and the service did not read, with the number and the reason |
 
-An id such as `face-7` is the same each time the same file is read. After a repair, a face that still exists keeps its id. When a face is split, one piece keeps the id and the other pieces get new ones. After a design change, use named regions and not the ids.
+An id such as `face-7` is the same each time the same file is read. After a repair, a face that still exists keeps its id. When a face is split, one piece keeps the id and the other pieces get new ones. After a design change, use the [named regions](regions.md) and not the ids.
 
 ## Findings
 
