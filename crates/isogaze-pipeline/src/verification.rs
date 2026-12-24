@@ -127,6 +127,21 @@ impl ResultSources {
         }
     }
 
+    pub(crate) fn with_previous_velocity(
+        mut self,
+        work: &Path,
+        iterations: u32,
+    ) -> Result<Self, SolveError> {
+        let previous = work
+            .join(iterations.saturating_sub(1).to_string())
+            .join("U");
+        if previous.is_file() {
+            self.supporting_sha256
+                .insert("previous-U".into(), sha256_file(previous)?);
+        }
+        Ok(self)
+    }
+
     pub(crate) fn calculix(work: &Path) -> Result<Self, SolveError> {
         Ok(Self {
             primary_sha256: sha256_file(work.join("beam.frd"))?,

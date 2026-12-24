@@ -1,6 +1,6 @@
 use crate::{
-    CaseError, FlowCase, FlowCondition, GeneralCase, InletProfile, MeshQuality, Patch, Progress,
-    Solution, SolveError,
+    CaseError, FlowCase, FlowCondition, GeneralCase, InletProfile, MeshQuality, Patch, Solution,
+    SolveError,
     connector::{Connector, ConnectorResult},
     flow::{
         FlowMesh, FlowNumerics, FlowPatch, FlowSetup, InletPressure, InletVelocity, Opening,
@@ -10,16 +10,15 @@ use crate::{
     general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue},
     geometry::{Vector, cross, dot, norm, polygon_area_and_centre, scale, subtract, unit},
     mesh_budget::MeshBudget,
-    openfoam,
+    openfoam, openfoam_velocity_check,
     polymesh::PolyMesh,
     verification::{FLOW_MESH_LIMITS, ResultSources},
 };
-use isogaze_core::Association;
 use isogaze_verify::{
     MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_volume_mesh,
-        flow::{MASS_IMBALANCE_LIMIT, RESIDUAL_LIMIT, convergence, mass_balance},
+        flow::{MASS_IMBALANCE_LIMIT, RESIDUAL_LIMIT, mass_balance},
         solver_finished,
     },
 };
@@ -31,7 +30,6 @@ pub(crate) struct GeneralFlow {
     setup: FlowSetup,
     declared_inflow: f64,
     wall_flow_scale: f64,
-    depth_axis: Option<usize>,
 }
 
 impl GeneralFlow {
@@ -88,7 +86,6 @@ impl GeneralFlow {
                 setup,
                 declared_inflow,
                 wall_flow_scale: 0.,
-                depth_axis: None,
             });
         }
         let on_median_dual = source.is_tetrahedral();
@@ -191,26 +188,6 @@ impl GeneralFlow {
             )
             .into());
         }
-        let depth_axis = mesh.one_layer_depth(
-            |end| {
-                patches.iter().any(|patch| {
-                    patch.name == end.name.as_str() && matches!(patch.role, PatchRole::SlipWall)
-                })
-            },
-            |axis| {
-                patches.iter().all(|patch| match &patch.role {
-                    PatchRole::Inlet { velocity, .. } | PatchRole::MovingWall(velocity) => {
-                        match velocity {
-                            InletVelocity::Uniform(velocity) => velocity[axis] == 0.,
-                            InletVelocity::PerFace(velocities) => {
-                                velocities.iter().all(|velocity| velocity[axis] == 0.)
-                            }
-                        }
-                    }
-                    _ => true,
-                })
-            },
-        );
         let setup = FlowSetup {
             mesh: FlowMesh::External(mesh),
             on_median_dual,
@@ -238,15 +215,18 @@ impl GeneralFlow {
             setup,
             declared_inflow,
             wall_flow_scale,
-            depth_axis,
         })
     }
 
-    fn quality(&self) -> isogaze_verify::CfdMeshQuality {
+    fn mesh(&self) -> &PolyMesh {
         let FlowMesh::External(mesh) = &self.setup.mesh else {
             unreachable!("general flow uses an exported mesh")
         };
-        mesh.quality()
+        mesh
+    }
+
+    fn quality(&self) -> isogaze_verify::CfdMeshQuality {
+        self.mesh().quality()
     }
 }
 
@@ -328,9 +308,17 @@ impl Connector for GeneralFlow {
             evidence: GeneralEvidence {
                 capability: self.case.capability(),
                 outputs,
-                details: AnalysisEvidence::Flow { patches },
+                details: AnalysisEvidence::Flow {
+                    patches,
+                    velocity_change: openfoam_velocity_check::sample(
+                        work,
+                        self.setup.numerics.iterations,
+                        self.mesh().cell_count(),
+                    )?,
+                },
             },
-            sources: ResultSources::single(digest),
+            sources: ResultSources::single(digest)
+                .with_previous_velocity(work, self.setup.numerics.iterations)?,
         })
     }
 
@@ -339,7 +327,11 @@ impl Connector for GeneralFlow {
         solution: &Solution,
         evidence: &GeneralEvidence,
     ) -> Result<Vec<ReportCheck>, SolveError> {
-        let AnalysisEvidence::Flow { patches } = &evidence.details else {
+        let AnalysisEvidence::Flow {
+            patches,
+            velocity_change,
+        } = &evidence.details
+        else {
             return Err(SolveError::Failed("missing general flow evidence".into()));
         };
         let fluxes = patches
@@ -389,43 +381,22 @@ impl Connector for GeneralFlow {
         } else {
             (incoming / self.declared_inflow - 1.).abs().max(wall_leak)
         };
-        let negligible = self
-            .depth_axis
-            .filter(|&axis| {
-                let Some(velocity) = solution.dataset.field(Association::Cell, "U") else {
-                    return false;
-                };
-                if velocity.components != 3 || velocity.values.is_empty() {
-                    return false;
-                }
-                let mut peak = [0_f64; 3];
-                for index in 0..velocity.values.len() {
-                    let Some(value) = velocity.values.value_f64(index) else {
-                        return false;
-                    };
-                    if !value.is_finite() {
-                        return false;
+        let velocity_scale = self
+            .setup
+            .patches
+            .iter()
+            .map(|patch| match &patch.role {
+                PatchRole::Inlet { velocity, .. } | PatchRole::MovingWall(velocity) => {
+                    match velocity {
+                        InletVelocity::Uniform(value) => norm(*value),
+                        InletVelocity::PerFace(values) => {
+                            values.iter().copied().map(norm).fold(0., f64::max)
+                        }
                     }
-                    peak[index % 3] = peak[index % 3].max(value.abs());
                 }
-                let speed = peak.into_iter().fold(0., f64::max);
-                speed > 0. && peak[axis] <= speed * 64. * f64::EPSILON
+                _ => 0.,
             })
-            .map(|axis| ["Ux", "Uy", "Uz"][axis]);
-        let residuals = ["p", "Ux", "Uy", "Uz"].map(|equation| {
-            solution
-                .progress
-                .iter()
-                .rev()
-                .find_map(|progress| match progress {
-                    Progress::Residual {
-                        equation: name,
-                        initial,
-                        ..
-                    } if name == equation => Some(*initial),
-                    _ => None,
-                })
-        });
+            .fold(0., f64::max);
         let outputs = self.case.expected_values(&evidence.outputs);
         Ok(vec![
             solver_finished(
@@ -434,12 +405,13 @@ impl Connector for GeneralFlow {
             )?,
             finite_volume_mesh(Some(self.quality()), &FLOW_MESH_LIMITS)?,
             mass_balance(imbalance, inflow_error, wrong_direction)?,
-            convergence(
+            openfoam_velocity_check::check(
                 "analysis.flow-convergence",
-                ["p", "Ux", "Uy", "Uz"]
-                    .into_iter()
-                    .zip(residuals)
-                    .filter(|&(equation, _)| Some(equation) != negligible),
+                solution,
+                self.setup.numerics.iterations,
+                &["p"],
+                *velocity_change,
+                velocity_scale,
             )?,
             expected_values(&outputs)?,
         ])

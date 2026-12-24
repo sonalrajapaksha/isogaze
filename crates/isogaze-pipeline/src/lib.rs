@@ -29,6 +29,7 @@ mod mesh_quality;
 mod native_engine;
 mod natural_convection;
 mod openfoam;
+mod openfoam_velocity_check;
 mod pipeline;
 mod polymesh;
 mod polymesh_quality;
