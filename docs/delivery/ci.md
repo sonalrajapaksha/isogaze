@@ -118,7 +118,7 @@ The CLI produces 960 × 540 processor pictures on the Mac and in Linux. The comp
 
 ## Partitioning over SSH
 
-`tools/partition_ssh_check.py` runs an independent coordinator and three SSH workers in separate Linux containers on one physical computer. Use a Linux CLI built from this checkout and a second Linux CLI built with an incompatible partition protocol number. The check uses an internal Docker network and fresh identities which disappear with the containers. It compares the distributed run with runs using one and three local partitions, then exercises a stopped worker that is killed, a worker that is slow, an incompatible protocol version, a wrong host key, a disconnected network, and cancellation. Run it through the shared heavy wrapper. It removes its containers, network, and test image.
+`tools/partition_ssh_check.py` runs an independent coordinator and three SSH workers in separate Linux containers on one physical computer. Use a Linux CLI built from this checkout and a second Linux CLI built from a disposable copy with the partition `VERSION` constant incremented. The check uses an internal Docker network and fresh identities which disappear with the containers. It compares the distributed run with runs using one and three local partitions, then exercises a stopped worker that is killed, a worker that is slow, an incompatible protocol version, a wrong host key, a disconnected network, and cancellation. Run it through the shared heavy wrapper. It removes its containers, network, and test image.
 
 ```sh
 ../parity-handoff/heavy python3 tools/partition_ssh_check.py \
