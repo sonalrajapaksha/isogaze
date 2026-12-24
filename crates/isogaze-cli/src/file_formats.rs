@@ -5,7 +5,7 @@ use isogaze_core::{
     admission::{AdmissionError, ProductBudgets, SourceAdmission},
     formats::{
         DECODE_RESERVATION, FORMATS, Format, FormatError, is_extended_vtu, read_frd_file_admitted,
-        read_mesh, read_vtk_file_admitted, write_dataset,
+        read_mesh, read_surface_file_admitted, read_vtk_file_admitted, write_dataset,
     },
     graph::CancellationToken,
     resources::Resources,
@@ -36,17 +36,17 @@ pub(super) fn read_streamed(
     format: Format,
     budgets: &ProductBudgets,
 ) -> Result<Option<(Dataset, SourceAdmission)>, CliError> {
-    if !matches!(format, Format::Vtu | Format::Vtk) {
-        return Ok(None);
+    let token = CancellationToken::default();
+    let progress = &mut |_| {};
+    match format {
+        Format::Vtu | Format::Vtk => {
+            read_vtk_file_admitted(path, format, 1, budgets, &token, progress)
+        }
+        Format::Stl | Format::Ply => {
+            read_surface_file_admitted(path, format, 1, budgets, &token, progress)
+        }
+        _ => Ok(None),
     }
-    read_vtk_file_admitted(
-        path,
-        format,
-        1,
-        budgets,
-        &CancellationToken::default(),
-        &mut |_| {},
-    )
     .map_err(format_error)
 }
 
@@ -157,7 +157,7 @@ pub(super) fn report_at(
     let (mut dataset, _streaming_lease) = if let Some((dataset, admission)) = streamed {
         (dataset, Some(admission))
     } else if format == Format::Frd {
-        let (series, admission) = read_frd_file_admitted(
+        let (series, mut admission) = read_frd_file_admitted(
             Path::new(path),
             1,
             &budgets,
@@ -178,6 +178,8 @@ pub(super) fn report_at(
             "step": frame.step, "increment": frame.increment, "time": frame.time,
             "fields": frame.dataset.fields.iter().map(|field| &field.name).collect::<Vec<_>>(),
         })).collect::<Vec<_>>());
+        drop(series);
+        admission.finish_reading([&dataset]);
         (dataset, Some(admission))
     } else {
         (read(Path::new(path), format)?, None)

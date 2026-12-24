@@ -65,6 +65,10 @@ components. It verifies record counts and sizes the decoded arrays before
 allocating geometry or result arrays. A second pass loads the arrays within
 those sizes. Both passes check cancellation.
 
+The binary STL and PLY file readers verify that the declared geometry fits
+the file before memory admission. PLY also bounds its header and checks
+each face count and index while decoding.
+
 Opening a project can retain automation metadata for a later save. It
 does not invoke a user script, macro, or installed plugin. The agent cannot
 install or enable plugins, and its export destinations remain subject to
