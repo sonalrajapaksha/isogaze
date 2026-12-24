@@ -2,8 +2,8 @@ use crate::{
     MeshJob, MeshResult, OverrideStore, Pipeline, PipelineDocument, PreparedCase, ProjectEvidence,
     ProposalState, ProposalStore, Solution, SolveError, StageName, StageStore,
     pipeline::{
-        REPORT, SOLUTION, case_signature_inputs, geometry_signature_inputs, mesh_signature_inputs,
-        solve_signature_inputs, verify_signature_inputs,
+        REPORT, SOLUTION, case_signature_inputs, geometry_signature_inputs, solve_signature_inputs,
+        verify_signature_inputs,
     },
     project_evidence::same_project,
     stage_store::{StageRecord, StageSignature, read_json, stored_stages, tree_sha256},
@@ -317,10 +317,11 @@ impl<'a> Expected<'a> {
             StageName::Mesh => {
                 let (mut request, name, _) = self.pipeline.geometry_source(self.source.clone())?;
                 request.geometry = name;
-                mesh_signature_inputs(&MeshJob::new(
-                    request,
-                    &self.directory(StageName::Geometry),
-                )?)?
+                let base = MeshJob::new(request, &self.directory(StageName::Geometry))?;
+                let size = crate::stage_store::stored_inputs(self.store_path)
+                    .and_then(|record| record.trial_size_bits)
+                    .map(f64::from_bits);
+                self.pipeline.trial_mesh(base, size)?.1
             }
             StageName::Case => {
                 let prepared = self.pipeline.prepare_in(

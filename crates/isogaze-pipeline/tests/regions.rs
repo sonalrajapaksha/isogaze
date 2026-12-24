@@ -1,9 +1,9 @@
 use isogaze_core::graph::CancellationToken;
 use isogaze_pipeline::{
     ContactKind, ContactModel, ContactSearch, Docker, FaceId, FaceOrigins, FluidRefusal,
-    FluidRequest, GEOMETRY_GRANT, GeometryDocument, GeometryJob, GeometryLimits, MeshJob,
-    MeshRequest, Pipeline, PipelineDocument, Region, RegionDocument, SolveError, SolveLimits,
-    Solver, StageStore, Surface, WallTime,
+    FluidRequest, GEOMETRY_GRANT, GeometryDocument, GeometryJob, GeometryLimits, GeometryResult,
+    MeshJob, MeshRequest, Pipeline, PipelineDocument, Region, RegionDocument, SolveError,
+    SolveLimits, Solver, StageStore, Surface, WallTime,
 };
 use serde_json::json;
 use std::{
@@ -180,6 +180,77 @@ fn a_leak_is_reported_with_its_place() {
     assert!(!directory.path().join("fluid").exists());
 }
 
+fn build(docker: &Docker, source: &str, directory: &Path) -> Option<GeometryResult> {
+    let source = format!("from build123d import *\n{source}");
+    let job = GeometryJob::build(&source, &Default::default(), GeometryLimits::default()).unwrap();
+    match docker.geometry(
+        &job,
+        directory,
+        GEOMETRY_GRANT.limits(WallTime::DEFAULT),
+        &CancellationToken::default(),
+    ) {
+        Err(SolveError::Unsupported(reason)) => {
+            isogaze_test_support::skip(format!("geometry service: {reason}"));
+            None
+        }
+        built => Some(built.unwrap()),
+    }
+}
+
+#[test]
+fn bodies_that_meet_over_whole_faces_have_a_contact_and_a_fluid_volume() {
+    let Some(docker) = docker() else { return };
+    let directory = tempfile::tempdir().unwrap();
+    let token = CancellationToken::default();
+    let plates = "part = Compound([Box(20, 20, 5), Pos(0, 0, 5) * Box(20, 20, 5)])";
+    let Some(plates) = build(&docker, plates, directory.path()) else {
+        return;
+    };
+    let cad = directory.path().join("plates.step");
+    fs::write(&cad, &plates.shape).unwrap();
+    let report = docker
+        .find_contacts(
+            &cad,
+            &plates.document,
+            ContactSearch::default(),
+            directory.path(),
+            SolveLimits::DEFAULT,
+            &token,
+        )
+        .unwrap();
+    let [contact] = &report.contacts[..] else {
+        panic!("{report:?}");
+    };
+    assert_eq!(contact.kind, ContactKind::Touching);
+    assert!(is_close(contact.area_m2, 4e-4, 1e-9), "{contact:?}");
+
+    let pipes =
+        "tube = Cylinder(12, 50) - Cylinder(10, 50)\npart = Compound([tube, Pos(0, 0, 50) * tube])";
+    let pipes = build(&docker, pipes, directory.path()).unwrap();
+    let cad = directory.path().join("pipes.step");
+    fs::write(&cad, &pipes.shape).unwrap();
+    let ends = pipes.document.faces.iter();
+    let mut ends: Vec<_> = ends
+        .filter(|face| matches!(face.surface, Surface::Plane {}))
+        .collect();
+    ends.sort_by(|a, b| a.centre_m[2].total_cmp(&b.centre_m[2]));
+    let volume = docker
+        .extract_fluid(
+            &cad,
+            &pipes.document,
+            &openings(&ends[0].id.0, &ends[ends.len() - 1].id.0),
+            &directory.path().join("fluid"),
+            directory.path(),
+            SolveLimits::DEFAULT,
+            &token,
+        )
+        .unwrap();
+    assert!(
+        is_close(volume.volume_m3, PI * 1e-4 * 0.1, 1e-6),
+        "{volume:?}"
+    );
+}
+
 const PIPE: &str = "
 part = Cylinder(12, 100, align=(Align.CENTER, Align.CENTER, Align.MIN))
 part -= Cylinder(10, 100, align=(Align.CENTER, Align.CENTER, Align.MIN))
@@ -191,21 +262,10 @@ for height, turn, radius in ((20, 0, 1.0), (55, 90, 1.5), (85, 200, 0.8)):
 fn several_leaks_are_reported_at_once() {
     let Some(docker) = docker() else { return };
     let directory = tempfile::tempdir().unwrap();
-    let source = format!("from build123d import *\n{PIPE}");
-    let job = GeometryJob::build(&source, &Default::default(), GeometryLimits::default()).unwrap();
-    let token = CancellationToken::default();
-    let built = match docker.geometry(
-        &job,
-        directory.path(),
-        GEOMETRY_GRANT.limits(WallTime::DEFAULT),
-        &token,
-    ) {
-        Err(SolveError::Unavailable(reason) | SolveError::Unsupported(reason)) => {
-            isogaze_test_support::skip(format!("geometry service: {reason}"));
-            return;
-        }
-        built => built.unwrap(),
+    let Some(built) = build(&docker, PIPE, directory.path()) else {
+        return;
     };
+    let token = CancellationToken::default();
     let end = |side: f64| {
         let face =
             built.document.faces.iter().find(|face| {
@@ -339,4 +399,49 @@ fn a_lost_region_stops_the_run_before_a_tool_starts() {
     let message = error.to_string();
     assert!(matches!(error, SolveError::Regions(_)), "{message}");
     assert!(message.contains("root is lost") && message.contains("tip is lost"));
+}
+
+#[test]
+fn a_part_with_regions_reaches_the_mesher() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| directory.path().join(name);
+    project(directory.path(), "longer-cantilever", 1.1);
+    let digest = "0".repeat(64);
+    let part = json!({
+        "version": 1,
+        "part": {},
+        "interfaces": {},
+        "support_zone_mm": 0.0,
+        "built": {
+            "source_sha256": digest,
+            "packages": digest,
+            "regions": {},
+            "origins": {},
+            "step": fs::read_to_string(path("shape.step")).unwrap(),
+        },
+    });
+    fs::write(path("shape.part"), part.to_string()).unwrap();
+    let mut mesh: serde_json::Value =
+        serde_json::from_slice(&fs::read(path("mesh.json")).unwrap()).unwrap();
+    mesh["geometry"] = json!("shape.part");
+    fs::write(path("mesh.json"), mesh.to_string()).unwrap();
+    let document: PipelineDocument = serde_json::from_value(json!({
+        "version": 1,
+        "mesh": "mesh.json",
+        "case": "case.json",
+        "regions": {"record": "regions.json", "geometry": "geometry.json"}
+    }))
+    .unwrap();
+    let error = Pipeline::new(&document, directory.path())
+        .unwrap()
+        .run(
+            || Err(SolveError::Unavailable("the mesher was asked".into())),
+            &StageStore::open(&path("stages")).unwrap(),
+            |_, _| Ok(None),
+            &CancellationToken::default(),
+            |_| {},
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("the mesher was asked"), "{error}");
 }

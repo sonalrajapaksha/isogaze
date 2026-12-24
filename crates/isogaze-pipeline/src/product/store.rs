@@ -2,6 +2,7 @@ use super::{
     Claim, ClaimEvidence, ClaimState, EngineerDecision, MAX_ENTRIES, ProductContent, ProductDraft,
     ProductEntry, ProductError, ProductModel,
     judge::{ResultFacts, judge, stored_evidence},
+    region_change::StagedRecord,
 };
 use crate::{
     AgentJournal, OverrideStore, ResultCurrency, Solution,
@@ -156,13 +157,15 @@ impl ProductStore {
                     return Err(ProductError::ClaimRefused(reasons));
                 }
             }
-            if let ProductContent::Regions(change) = &reviewed.content {
-                change.apply(&self.path, &engineer)?;
-            }
-            Ok(ProductEntry {
+            let staged = match &reviewed.content {
+                ProductContent::Regions(change) => Some(change.stage(&self.path, &engineer)?),
+                _ => None,
+            };
+            let entry = ProductEntry {
                 confirmed: Some(decision(&engineer, None)),
                 ..reviewed.clone()
-            })
+            };
+            Ok((entry, staged))
         })
     }
 
@@ -175,10 +178,11 @@ impl ProductStore {
         let engineer = engineer_name(engineer).map_err(ProductError::Invalid)?;
         let reason = engineer_reason(reason).map_err(ProductError::Invalid)?;
         self.decide("product_withdraw", reviewed, &engineer, None, |_| {
-            Ok(ProductEntry {
+            let entry = ProductEntry {
                 withdrawn: Some(decision(&engineer, Some(reason))),
                 ..reviewed.clone()
-            })
+            };
+            Ok((entry, None))
         })
     }
 
@@ -188,9 +192,9 @@ impl ProductStore {
         reviewed: &ProductEntry,
         engineer: &str,
         result: Option<&CurrentResult>,
-        change: impl FnOnce(&ProductModel) -> Result<ProductEntry, ProductError>,
+        change: impl FnOnce(&ProductModel) -> Result<(ProductEntry, Option<StagedRecord>), ProductError>,
     ) -> Result<ProductUpdate, ProductError> {
-        self.update(result, |model| {
+        self.update_with(result, |model| {
             let index = model
                 .entries
                 .iter()
@@ -202,7 +206,7 @@ impl ProductStore {
             if reviewed.withdrawn.is_some() {
                 return Err(ProductError::Withdrawn(reviewed.id.clone()));
             }
-            let entry = change(model)?;
+            let (entry, staged) = change(model)?;
             let mut journal = AgentJournal::open(&self.path).map_err(ProductError::Audit)?;
             journal
                 .append(json!({
@@ -215,7 +219,7 @@ impl ProductStore {
                 .and_then(|()| journal.sync())
                 .map_err(ProductError::Audit)?;
             model.entries[index] = entry.clone();
-            Ok(entry)
+            Ok((entry, staged))
         })
     }
 
@@ -224,6 +228,16 @@ impl ProductStore {
         result: Option<&CurrentResult>,
         change: impl FnOnce(&mut ProductModel) -> Result<ProductEntry, ProductError>,
     ) -> Result<ProductUpdate, ProductError> {
+        self.update_with(result, |model| Ok((change(model)?, None)))
+    }
+
+    fn update_with(
+        &self,
+        result: Option<&CurrentResult>,
+        change: impl FnOnce(
+            &mut ProductModel,
+        ) -> Result<(ProductEntry, Option<StagedRecord>), ProductError>,
+    ) -> Result<ProductUpdate, ProductError> {
         let lock = ProjectLock::try_acquire(&self.path)?;
         let update = ManifestUpdate::begin(&lock)?;
         let mut project = self.load()?;
@@ -231,7 +245,7 @@ impl ProductStore {
             return Err(ProductError::ProjectChanged);
         }
         let mut model = ProductModel::of_project(&project)?;
-        let entry = change(&mut model)?;
+        let (entry, staged) = change(&mut model)?;
         let copy_of_old_project = if project.schema_version < PRODUCT_PROJECT_VERSION {
             let old = fs::read(&self.path).map_err(ProductError::Copy)?;
             let mut copy = self.path.clone().into_os_string();
@@ -243,7 +257,13 @@ impl ProductStore {
         let json = serde_json::to_string(&model)
             .map_err(|error| ProductError::Damaged(error.to_string()))?;
         project.extensions.insert(PRODUCT_MODEL_EXTENSION, &json)?;
-        project.save_atomic(&self.path)?;
+        let saved = project.save_atomic(&self.path);
+        if let Some(staged) = staged
+            && matches!(saved, Ok(()) | Err(ProjectError::ReplacedNotSynced(_)))
+        {
+            staged.publish()?;
+        }
+        saved?;
         update.commit()?;
         Ok(ProductUpdate {
             entry,

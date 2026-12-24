@@ -471,8 +471,7 @@ impl GeometryDocument {
 mod tests {
     use crate::cad::*;
 
-    #[test]
-    fn rectangular_document_preserves_faces_and_relaxes_sizes_to_budget() {
+    fn rectangular_document() -> GeometryDocument {
         let mut doc = GeometryDocument {
             version: 1,
             source: GeometrySource {
@@ -539,6 +538,73 @@ mod tests {
                 neighbours: vec![],
             });
         }
+        doc
+    }
+
+    #[test]
+    fn section_and_sheet_use_the_view_of_the_original_source() {
+        let mut doc = rectangular_document();
+        let sides = doc.faces[..4]
+            .iter()
+            .map(|f| f.id.clone())
+            .collect::<Vec<_>>();
+        for face in &mut doc.faces[4..] {
+            face.neighbours = sides.clone();
+        }
+        let ends = [doc.faces[4].id.clone(), doc.faces[5].id.clone()];
+        let mut view = GeometryView {
+            version: 1,
+            source_sha256: doc.source.sha256.clone(),
+            deviation_m: 1e-5,
+            faces: vec![FaceView {
+                face: ends[0].clone(),
+                points_m: vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+            }],
+            edges: vec![],
+        };
+        let sweep = |v: &GeometryView| doc.sweep_section(v, [&ends[0], &ends[1]], 2, 4);
+        let sheet = |v: &GeometryView| doc.mid_surface(v, std::slice::from_ref(&ends), 2);
+        assert!(sheet(&view).is_ok());
+        assert!(sweep(&view).is_ok());
+        view.source_sha256 = doc.source.shape_sha256.clone();
+        assert!(sheet(&view).is_err());
+        assert!(sweep(&view).is_err());
+    }
+
+    #[test]
+    fn named_boundaries_are_independent_of_corner_face_ids() {
+        let mut doc = rectangular_document();
+        let mut peak = crate::StressPeak {
+            point_m: [0., 0., 0.025],
+            von_mises_pa: 10.,
+            regions: vec!["support".into(), "load".into()],
+            likely_cause: crate::PeakCause::SurfaceJunction,
+            element_span_m: 0.01,
+        };
+        doc.edges.push(Edge {
+            id: EdgeId("inner".into()),
+            body: BodyId("plate".into()),
+            curve: Curve::Line {
+                direction: [0., 0., 1.],
+            },
+            length_m: 0.05,
+            ends_m: Some([[0.; 3], [0., 0., 0.05]]),
+            centre_m: peak.point_m,
+            join: EdgeJoin::Concave,
+            faces: vec![FaceId("face0".into()), FaceId("face2".into())],
+        });
+        assert_eq!(
+            peak.singular_corner(&doc, 1e-8),
+            Some(EdgeId("inner".into()))
+        );
+        peak.point_m[2] = 0.06;
+        assert!(peak.singular_corner(&doc, 1e-8).is_none());
+    }
+
+    #[test]
+    fn rectangular_document_preserves_faces_and_relaxes_sizes_to_budget() {
+        let mut doc = rectangular_document();
         let plan = doc.plan_size(0.1, &[0.03], 1000000).unwrap();
         assert_eq!(plan.maximum_size_m, 0.01);
         let limited = doc.plan_size(0.1, &[0.03], 100).unwrap();
@@ -593,7 +659,7 @@ mod tests {
         }
         let view = GeometryView {
             version: 1,
-            source_sha256: bent.source.shape_sha256.clone(),
+            source_sha256: bent.source.sha256.clone(),
             deviation_m: 1e-5,
             faces: vec![FaceView {
                 face: bent.faces[0].id.clone(),

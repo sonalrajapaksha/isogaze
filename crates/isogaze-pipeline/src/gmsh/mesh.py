@@ -20,7 +20,7 @@ CURVATURE_SAMPLES = 17
 
 
 def stop(status, message):
-    print("*ERROR " + message, flush=True)
+    print("\n*ERROR " + message, flush=True)
     sys.exit(status)
 
 
@@ -39,20 +39,55 @@ def inside(selection, bounds, tolerance):
     return False
 
 
-def faces_at(region, entities, tolerance):
-    measured = {
-        tag: (gmsh.model.occ.getMass(2, tag), gmsh.model.occ.getCenterOfMass(2, tag))
-        for tag in entities
-    }
-    found = []
+def places_of(region):
     selection = region["select"]
-    for face in selection.get("faces", [selection]):
-        matches = [
-            tag
-            for tag, (area, centre) in measured.items()
-            if abs(area - face["area_m2"]) <= RELATIVE_FACE_AREA * face["area_m2"]
-            and math.dist(centre, face["centre_m"]) <= tolerance
-        ]
+    if selection["by"] not in ("faces", "cad_face"):
+        return []
+    return selection.get("faces", [selection])
+
+
+def fitting(face, measured, tolerance):
+    return [
+        tag
+        for tag, (area, centre) in measured.items()
+        if abs(area - face["area_m2"]) <= RELATIVE_FACE_AREA * face["area_m2"]
+        and math.dist(centre, face["centre_m"]) <= tolerance
+    ]
+
+
+def join_bodies(requested, tolerance):
+    bodies = gmsh.model.getEntities(3)
+    places = [face for region in requested for face in places_of(region)]
+    surfaces = gmsh.model.getEntities(2) if places else []
+    measured = {tag: record(2, tag) for _, tag in surfaces}
+    wanted = sorted({tag for face in places for tag in fitting(face, measured, tolerance)})
+    originals = bodies + [(2, tag) for tag in wanted]
+    _, made = gmsh.model.occ.fragment(originals[:1], originals[1:])
+    gmsh.model.occ.synchronize()
+    return {
+        tag: (measured[tag], [piece for dimension, piece in pieces if dimension == 2])
+        for tag, pieces in zip(wanted, made[len(bodies) :])
+    }
+
+
+def faces_at(region, entities, tolerance, joined):
+    measured = {tag: record(2, tag) for tag in entities}
+    before = {tag: shape for tag, (shape, _) in joined.items()}
+    found = []
+    for face in places_of(region):
+        matches = fitting(face, measured, tolerance)
+        if not matches:
+            originals = fitting(face, before, tolerance)
+            pieces = {piece for tag in originals for piece in joined[tag][1]}
+            free = sorted(pieces & set(entities))
+            if pieces and not free:
+                stop(
+                    INVALID_REQUEST,
+                    f"a face of region {region['name']} is covered by another body",
+                )
+            if len(originals) == 1 and free:
+                found.extend(free)
+                continue
         if len(matches) != 1:
             stop(
                 INVALID_REQUEST,
@@ -62,7 +97,7 @@ def faces_at(region, entities, tolerance):
     return found
 
 
-def assign(dimension, kind, entities, names, requested, tolerance):
+def assign(dimension, kind, entities, names, requested, tolerance, joined):
     owners = {}
     regions = {name: [] for name in names}
 
@@ -97,7 +132,7 @@ def assign(dimension, kind, entities, names, requested, tolerance):
             claim(region["name"], matches[0])
             continue
         if region["select"]["by"] in ("faces", "cad_face"):
-            for tag in faces_at(region, entities, tolerance):
+            for tag in faces_at(region, entities, tolerance, joined):
                 claim(region["name"], tag)
             continue
         for tag in entities:
@@ -386,10 +421,8 @@ def main():
     gmsh.option.setString("Geometry.OCCTargetUnit", "M")
     gmsh.open("/input/" + job["geometry"])
 
-    if job["joins_bodies"]:
-        bodies = gmsh.model.getEntities(3)
-        gmsh.model.occ.fragment(bodies[:1], bodies[1:])
-        gmsh.model.occ.synchronize()
+    tolerance = job["selection_tolerance_m"]
+    joined = join_bodies(job["boundaries"], tolerance) if job["joins_bodies"] else {}
     volumes = [tag for _, tag in gmsh.model.getEntities(3)]
     if not volumes:
         stop(INVALID_REQUEST, "geometry has no solid volume")
@@ -398,12 +431,11 @@ def main():
         for _, tag in gmsh.model.getEntities(2)
         if len(gmsh.model.getAdjacencies(2, tag)[0]) == 1
     ]
-    tolerance = job["selection_tolerance_m"]
     boundary_regions, free_surfaces = assign(
-        2, "surface", surfaces, job["boundary_names"], job["boundaries"], tolerance
+        2, "surface", surfaces, job["boundary_names"], job["boundaries"], tolerance, joined
     )
     volume_regions, free_volumes = assign(
-        3, "volume", volumes, job["volume_names"], job["volumes"], tolerance
+        3, "volume", volumes, job["volume_names"], job["volumes"], tolerance, {}
     )
     if free_volumes:
         stop(INVALID_REQUEST, "volumes without a region: " + describe(3, free_volumes))
@@ -426,8 +458,6 @@ def main():
         gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", job["edges_per_turn"])
         if job.get("size_floor_m"):
             gmsh.option.setNumber("Mesh.MeshSizeMin", job["size_floor_m"])
-        elif sizes:
-            gmsh.option.setNumber("Mesh.MeshSizeMin", min(job["region_sizes_m"].values()))
     if job["sweep"]:
         gmsh.model.mesh.generate(3)
     else:

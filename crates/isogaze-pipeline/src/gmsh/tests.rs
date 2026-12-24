@@ -393,6 +393,39 @@ fn request(geometry: &str, boundaries: &str) -> MeshRequest {
 const GEO: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 1, 1, 1};\nBox(2) = {1, 0, 0, 1, 1, 1};\nCoherence;\nPhysical Volume(\"left\") = {1};\nPhysical Volume(\"right\") = {2};\n";
 
 #[test]
+fn local_sizing_cannot_coarsen_a_remote_curved_wall() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("bore.geo"),
+        r#"SetFactory("OpenCASCADE");
+Cylinder(1)={0,0,0,0.03,0,0,0.002};
+"#,
+    )
+    .unwrap();
+    let mut job = request(
+        "bore.geo",
+        r#"{"name":"end","select":{"by":"plane","axis":"x","at_m":0.03}},{"name":"rest","select":{"by":"remaining"}}"#,
+    );
+    job.maximum_size_m = 0.01;
+    job.volumes =
+        serde_json::from_str(r#"[{"name":"solid","select":{"by":"remaining"}}]"#).unwrap();
+    job.edges_per_turn = Some(24);
+    job.region_sizes_m.insert("end".into(), 0.005);
+    let mesh = run(&docker, &MeshJob::new(job, root.path()).unwrap())
+        .unwrap()
+        .mesh;
+    let ring = mesh
+        .points()
+        .iter()
+        .filter(|p| p[0].abs() < 1e-8 && (p[1].hypot(p[2]) - 0.002).abs() < 1e-8)
+        .count();
+    assert!(ring >= 23, "only {ring} vertices around the bore");
+}
+
+#[test]
 fn geo_groups_and_selections_name_the_regions_together() {
     let Some(docker) = gmsh() else {
         return;
@@ -425,6 +458,40 @@ fn geo_groups_and_selections_name_the_regions_together() {
         result.mesh.regions()
     );
     assert!(result.publish(&path, &token).is_err());
+}
+
+#[test]
+fn a_face_under_another_body_keeps_its_free_part_when_bodies_are_joined() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("stand.geo"),
+        "SetFactory(\"OpenCASCADE\"); Box(1) = {-2,-2,-1,4,4,1}; Box(2) = {-0.5,-0.5,0,1,1,1};",
+    )
+    .unwrap();
+    let meshed = |area: f64| {
+        let mut request = request(
+            "stand.geo",
+            &format!(
+                r#"{{"name":"load","select":{{"by":"faces","faces":[{{"area_m2":{area},"centre_m":[0,0,0]}}]}}}},
+                   {{"name":"foot","select":{{"by":"faces","faces":[{{"area_m2":16,"centre_m":[0,0,-1]}}]}}}},
+                   {{"name":"rest","select":{{"by":"remaining"}}}}"#
+            ),
+        );
+        request.joins_bodies = true;
+        request.volumes =
+            serde_json::from_str(r#"[{"name":"both","select":{"by":"remaining"}}]"#).unwrap();
+        run(&docker, &MeshJob::new(request, root.path()).unwrap())
+    };
+    let result = meshed(16.).unwrap();
+    for (name, exact) in [("load", 15.), ("foot", 16.), ("rest", 21.), ("both", 17.)] {
+        let found = measure(&result.mesh, name);
+        assert!((found - exact).abs() < 1e-9, "{name}: {found}");
+    }
+    let covered = meshed(1.).unwrap_err().to_string();
+    assert!(covered.contains("region load is covered"), "{covered}");
 }
 
 #[test]
