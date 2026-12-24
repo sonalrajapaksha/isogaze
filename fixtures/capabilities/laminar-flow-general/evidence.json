@@ -366,6 +366,38 @@
       }
     },
     {
+      "name": "rotating-annular-couette",
+      "set": "known",
+      "case_sha256": "174cf29b703e4d609cb0022d15d1c39aa0c0fccb298a2d5e62ca1bac0c7a5b08",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T08:27:22Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/radial-pressure/value",
+              "unit": "Pa",
+              "value": 0.08688100246757505,
+              "relative_tolerance": 0.03,
+              "source": "Exact annular Couette velocity profile integrated in the radial momentum equation.",
+              "set": "known"
+            },
+            "measured": 0.08546534123491999
+          }
+        ]
+      }
+    },
+    {
       "name": "symmetric-four-port-cross",
       "set": "known",
       "case_sha256": "e9999ffd60fd92838895512e3bcf7eb46bb8fe9bf40ccded161d0d98f4fbbe96",
