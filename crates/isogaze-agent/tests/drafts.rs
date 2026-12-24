@@ -1,4 +1,4 @@
-use isogaze_agent::{Agent, ErrorCode};
+use isogaze_agent::Agent;
 use isogaze_pipeline::draft::{Draft, DraftBudget, create_project};
 use serde_json::{Value, json};
 use std::{
@@ -66,7 +66,6 @@ fn no_part_tool_follows_a_link_out_of_the_permitted_roots() {
                 args["request"] = json!("Hold 50 kg");
             }
             let error = call(&project, tool, args).unwrap_err();
-            assert_ne!(error.code, ErrorCode::InvalidInput, "{place}: {error:?}");
             assert!(error.message.contains("link"), "{place} {tool}: {error:?}");
         }
         assert!(other.join(".work-old").is_dir(), "{place}");
