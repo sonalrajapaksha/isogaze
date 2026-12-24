@@ -21,6 +21,15 @@ pub struct OutputValue {
 #[serde(tag = "analysis", rename_all = "snake_case")]
 pub enum AnalysisEvidence {
     Static(StaticEvidence),
+    Frequency(FrequencyEvidence),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FrequencyEvidence {
+    pub frequencies_hz: Vec<f64>,
+    pub effective_mass_kg: Vec<[f64; 3]>,
+    pub moving_mass_kg: [f64; 3],
+    pub midside_deviation: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

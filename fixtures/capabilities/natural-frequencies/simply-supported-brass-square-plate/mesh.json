@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "block": {
+    "origin_m": [
+      0,
+      0,
+      0
+    ],
+    "size_m": [
+      0.4,
+      0.4,
+      0.004
+    ],
+    "divisions": [
+      20,
+      20
+    ],
+    "layers": [
+      {
+        "name": "plate",
+        "divisions": 1
+      }
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "x_min": "west",
+      "x_max": "east",
+      "y_min": "south",
+      "y_max": "north"
+    }
+  }
+}

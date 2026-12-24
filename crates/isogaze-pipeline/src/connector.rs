@@ -53,6 +53,9 @@ pub(crate) fn connect(
                 Capability::LinearStaticSolid => {
                     Arc::new(solid_analysis::Statics::new(case, mesh)?)
                 }
+                Capability::NaturalFrequencies => {
+                    Arc::new(solid_analysis::Frequency::new(case, mesh)?)
+                }
                 other => return Err(without_connector(other)),
             };
             Ok((Setup::General(connector), sha256))

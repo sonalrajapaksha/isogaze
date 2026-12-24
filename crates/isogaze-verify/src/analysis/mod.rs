@@ -1,3 +1,4 @@
+pub mod frequency;
 mod shared;
 pub mod statics;
 
@@ -21,6 +22,12 @@ impl Capability {
     pub const fn own_checks(self) -> &'static [&'static str] {
         match self {
             Self::LinearStaticSolid => &["statics.force-balance", "statics.small-displacement"],
+            Self::NaturalFrequencies => &[
+                "frequency.rigid-body-modes",
+                "frequency.effective-mass",
+                "frequency.enough-modes",
+                "frequency.mesh-resolution",
+            ],
             _ => &[],
         }
     }

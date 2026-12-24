@@ -1,6 +1,9 @@
 use crate::{
-    BuiltMesh, CaseError, MeshRegion, RegionKind, RegionName, SolveError, faces::SurfaceMeasure,
-    geometry::Vector, solid::Elements, tetmesh::TetMesh,
+    BuiltMesh, CaseError, MeshRegion, RegionKind, RegionName, SolveError,
+    faces::{SurfaceMeasure, integrate},
+    geometry::{Vector, dot},
+    solid::Elements,
+    tetmesh::TetMesh,
 };
 use isogaze_core::graph::CancellationToken;
 use std::path::Path;
@@ -52,6 +55,25 @@ impl SolidMesh {
             return Ok(mesh.solid(sha256)?);
         }
         Ok(TetMesh::read(path, token)?.into())
+    }
+
+    pub(crate) fn element_volumes(&self) -> Vec<f64> {
+        let sides = match self.elements {
+            Elements::Hexahedra(_) | Elements::QuadraticHexahedra(_) => HEXAHEDRON_SIDES.len(),
+            Elements::QuadraticTetrahedra(_) => TETRAHEDRON_SIDES.len(),
+        };
+        (0..self.elements.len())
+            .map(|element| {
+                let mut volume = 0.;
+                for side in 0..sides {
+                    let face = side_nodes(&self.elements, element, side);
+                    integrate(&self.points, &face, |point| {
+                        volume += dot(point.position, point.area) / 3.;
+                    });
+                }
+                volume
+            })
+            .collect()
     }
 
     pub(crate) fn regions(&self) -> Vec<MeshRegion> {

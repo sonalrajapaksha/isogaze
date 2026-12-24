@@ -107,11 +107,15 @@ A case takes one of these with `--mesh`:
 }
 ```
 
-`divisions` counts the elements along x and y. Each layer along z is a volume region of its own, and all elements along z have the same height. A face without a name is free of any condition. `hexahedron8` uses incompatible modes, and `hexahedron20` uses reduced integration. `cylinder_sector` has `inner_radius_m`, `outer_radius_m`, `angle_deg` up to 180 and `length_m`, with `divisions` along the radius and the angle and the faces `inner`, `outer`, `start_angle`, `end_angle`, `bottom` and `top`. `pipe_wedge` is the axisymmetric pipe mesh of version 1.
+`divisions` counts the elements along x and y. Each layer along z is a volume region of its own, and all elements along z have the same height. A face without a name is free of any condition. `hexahedron8` uses incompatible modes, and `hexahedron20` uses reduced integration. `cylinder_sector` has `inner_radius_m`, `outer_radius_m`, `angle_deg` up to 180 and `length_m`, with `divisions` along the radius and the angle and the faces `inner`, `outer`, `start_angle`, `end_angle`, `bottom` and `top`. `cylinder` is a solid round bar along z with `radius_m`, `length_m`, `core_divisions` across the square core, `rim_divisions` from the core to the surface and the faces `side`, `bottom` and `top`. `pipe_wedge` is the axisymmetric pipe mesh of version 1.
 
 ## Conversion
 
 `isogaze case convert old.json --out new.json` writes the version 3 form. A version 1 case also needs `--mesh-out`, because its mesh becomes a file. The reference formula becomes the `expected` value of an output. `crates/isogaze-pipeline/tests/general_case.rs` proves that the solver input is the same byte for byte.
+
+## Natural frequencies
+
+`modes` counts every mode from the lowest one, also free motions of the whole body. `rigid_body_modes` declares how many free motions are intended, and a different number fails the check. `covers_up_to_hz` states up to which frequency no mode may be missing. The step needs quadratic elements, because linear ones are too stiff in bending. A mode shape has no size, so the result shows each shape scaled to a largest movement of 1.
 
 ## Limits
 

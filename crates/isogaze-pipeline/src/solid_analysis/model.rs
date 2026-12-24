@@ -168,6 +168,29 @@ impl SolidModel {
             .fold(0., f64::max)
     }
 
+    pub(crate) fn element_masses(&self) -> Vec<f64> {
+        let mut masses = self.mesh.element_volumes();
+        for body in &self.bodies {
+            let density = body.material.density_kg_m3.unwrap_or(f64::NAN);
+            for &element in &body.elements {
+                masses[element] *= density;
+            }
+        }
+        masses
+    }
+
+    pub(crate) fn wave_crossing_hz(&self) -> f64 {
+        let slowest = self
+            .bodies
+            .iter()
+            .filter_map(|body| {
+                let law = body.material.elastic?;
+                Some((law.young_modulus_pa / body.material.density_kg_m3?).sqrt())
+            })
+            .fold(f64::INFINITY, f64::min);
+        slowest / self.extent_m()
+    }
+
     pub(crate) fn extent_m(&self) -> f64 {
         extent(&self.mesh.points)
     }

@@ -1,0 +1,55 @@
+{
+  "version": 3,
+  "intent": "Find the first two frequencies of a clamped beam in its weak direction.",
+  "materials": [
+    {
+      "name": "titanium",
+      "density_kg_m3": 4430,
+      "elastic": {
+        "young_modulus_pa": 113800000000.0,
+        "poisson_ratio": 0.55
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "beam"
+      ],
+      "material": "titanium"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 4,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "bending_natural_frequency_mode_1",
+      "quantity": "natural_frequency",
+      "mode": 1,
+      "relative_accuracy": 0.02
+    },
+    {
+      "name": "bending_natural_frequency_mode_2",
+      "quantity": "natural_frequency",
+      "mode": 3,
+      "relative_accuracy": 0.02
+    }
+  ]
+}

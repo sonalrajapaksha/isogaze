@@ -131,7 +131,9 @@ impl Connector for Statics {
         solution: &Solution,
         evidence: &GeneralEvidence,
     ) -> Result<Vec<ReportCheck>, SolveError> {
-        let AnalysisEvidence::Static(found) = &evidence.details;
+        let AnalysisEvidence::Static(found) = &evidence.details else {
+            return Err(results::foreign_evidence());
+        };
         Ok(vec![
             solver_finished(
                 results::finished(&solution.log),

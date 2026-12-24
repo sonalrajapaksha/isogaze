@@ -30,6 +30,7 @@ mod project_evidence;
 mod proposal;
 mod quality;
 mod result_fields;
+mod round_bar;
 mod section;
 mod solid;
 mod solid_analysis;
@@ -57,7 +58,9 @@ pub use durability::{
     safe_open_pipeline_project,
 };
 pub use engineer_override::OverrideStore;
-pub use general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue, StaticEvidence};
+pub use general_evidence::{
+    AnalysisEvidence, FrequencyEvidence, GeneralEvidence, OutputValue, StaticEvidence,
+};
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
@@ -87,6 +90,7 @@ pub use result_fields::{
     SolverView, is_solver_result, read_solver_result, read_solver_result_cancellable,
     read_solver_view,
 };
+pub use round_bar::{Cylinder, CylinderFace};
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;

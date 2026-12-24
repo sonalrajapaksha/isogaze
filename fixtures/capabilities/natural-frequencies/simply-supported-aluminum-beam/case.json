@@ -1,0 +1,63 @@
+{
+  "version": 3,
+  "intent": "Find the first two frequencies of a simply supported beam in its weak direction.",
+  "materials": [
+    {
+      "name": "aluminium",
+      "density_kg_m3": 2700,
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "beam"
+      ],
+      "material": "aluminium"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 5,
+      "rigid_body_modes": 1,
+      "conditions": [
+        {
+          "region": "start",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "end",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "bending_natural_frequency_mode_1",
+      "quantity": "natural_frequency",
+      "mode": 2,
+      "relative_accuracy": 0.015
+    },
+    {
+      "name": "bending_natural_frequency_mode_2",
+      "quantity": "natural_frequency",
+      "mode": 4,
+      "relative_accuracy": 0.015
+    }
+  ]
+}

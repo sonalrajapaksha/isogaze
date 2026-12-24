@@ -4,6 +4,7 @@ use crate::{
     faces::SurfaceMeasure,
     geometry::Vector,
     mesh_budget::invalid,
+    round_bar::Cylinder,
     solid::Elements,
     solid_mesh::{SolidMesh, SolidSurface, side_nodes},
 };
@@ -13,7 +14,7 @@ use std::{collections::BTreeMap, path::Path};
 
 const MESH_VERSION: u32 = 1;
 const LARGEST_NODES: u64 = 2_000_000;
-const HEXAHEDRON_LATTICE: [[usize; 3]; 20] = [
+pub(crate) const HEXAHEDRON_LATTICE: [[usize; 3]; 20] = [
     [0, 0, 0],
     [2, 0, 0],
     [2, 2, 0],
@@ -44,6 +45,8 @@ pub struct BuiltMesh {
     pub block: Option<Block>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cylinder_sector: Option<CylinderSector>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cylinder: Option<Cylinder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipe_wedge: Option<PipeWedge>,
 }
@@ -146,6 +149,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: Some(block),
             cylinder_sector: None,
+            cylinder: None,
             pipe_wedge: None,
         }
     }
@@ -155,6 +159,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: None,
             cylinder_sector: None,
+            cylinder: None,
             pipe_wedge: Some(pipe),
         }
     }
@@ -168,11 +173,17 @@ impl BuiltMesh {
                 .iter()
                 .all(|value| value.is_finite() && (1e-9..=1e6).contains(value))
         };
-        let sound = match (&self.block, &self.cylinder_sector, &self.pipe_wedge) {
-            (Some(block), None, None) => {
+        let shapes = (
+            &self.block,
+            &self.cylinder_sector,
+            &self.cylinder,
+            &self.pipe_wedge,
+        );
+        let sound = match shapes {
+            (Some(block), None, None, None) => {
                 positive(&block.size_m) && block.origin_m.iter().all(|value| value.abs() <= 1e6)
             }
-            (None, Some(sector), None) => {
+            (None, Some(sector), None, None) => {
                 positive(&[
                     sector.inner_radius_m,
                     sector.outer_radius_m,
@@ -180,10 +191,11 @@ impl BuiltMesh {
                 ]) && sector.outer_radius_m > sector.inner_radius_m
                     && (1. ..=180.).contains(&sector.angle_deg)
             }
-            (None, None, Some(_)) => return Ok(()),
+            (None, None, Some(cylinder), None) => positive(&[cylinder.radius_m, cylinder.length_m]),
+            (None, None, None, Some(_)) => return Ok(()),
             _ => {
                 return Err(
-                    "a built mesh needs exactly one of block, cylinder_sector and pipe_wedge"
+                    "a built mesh needs exactly one of block, cylinder_sector, cylinder and pipe_wedge"
                         .into(),
                 );
             }
@@ -191,17 +203,21 @@ impl BuiltMesh {
         if !sound {
             return Err("the size of the shape is outside the supported range".into());
         }
-        let lattice = self.lattice().expect("a solid shape has a lattice");
-        let nodes: u64 = lattice
-            .divisions
-            .iter()
-            .map(|&count| u64::from(count) + 1)
-            .try_fold(1, u64::checked_mul)
-            .unwrap_or(u64::MAX);
-        if lattice.divisions.contains(&0)
-            || lattice.layers.iter().any(|layer| layer.divisions == 0)
-            || nodes.saturating_mul(4) > LARGEST_NODES
-        {
+        let (nodes, is_divided) = if let Some(cylinder) = &self.cylinder {
+            (cylinder.node_bound(), cylinder.has_divisions())
+        } else {
+            let lattice = self.lattice().expect("a solid shape has a lattice");
+            let corners: u64 = lattice
+                .divisions
+                .iter()
+                .map(|&count| u64::from(count) + 1)
+                .try_fold(1, u64::checked_mul)
+                .unwrap_or(u64::MAX);
+            let is_divided = !lattice.divisions.contains(&0)
+                && lattice.layers.iter().all(|layer| layer.divisions > 0);
+            (corners.saturating_mul(4), is_divided)
+        };
+        if !is_divided || nodes > LARGEST_NODES {
             return Err(format!(
                 "the divisions must be at least 1 and give at most {LARGEST_NODES} nodes"
             ));
@@ -287,6 +303,9 @@ impl BuiltMesh {
     }
 
     pub(crate) fn solid(&self, sha256: String) -> Result<SolidMesh, CaseError> {
+        if let Some(cylinder) = &self.cylinder {
+            return cylinder.solid(sha256);
+        }
         let Some(lattice) = self.lattice() else {
             return Err(CaseError::MeshArgument(
                 "a pipe wedge is a mesh for a flow, and the case needs a solid",

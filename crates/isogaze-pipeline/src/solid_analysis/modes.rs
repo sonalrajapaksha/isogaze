@@ -1,0 +1,198 @@
+use crate::{SolveError, calculix::read_field, geometry::*, solid::Elements};
+use std::{fs, path::Path};
+
+const HEXAHEDRON_EDGES: [[usize; 3]; 12] = [
+    [0, 1, 8],
+    [1, 2, 9],
+    [2, 3, 10],
+    [3, 0, 11],
+    [4, 5, 12],
+    [5, 6, 13],
+    [6, 7, 14],
+    [7, 4, 15],
+    [0, 4, 16],
+    [1, 5, 17],
+    [2, 6, 18],
+    [3, 7, 19],
+];
+const TETRAHEDRON_EDGES: [[usize; 3]; 6] = [
+    [0, 1, 4],
+    [1, 2, 5],
+    [2, 0, 6],
+    [0, 3, 7],
+    [1, 3, 8],
+    [2, 3, 9],
+];
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct ModeTable {
+    pub(crate) frequencies_hz: Vec<f64>,
+    pub(crate) effective_mass_kg: Vec<Vector>,
+    pub(crate) moving_mass_kg: Vector,
+}
+
+impl ModeTable {
+    pub(crate) fn with_more_digits(mut self, shapes: &[ModeShape]) -> Result<Self, SolveError> {
+        for (frequency, shape) in self.frequencies_hz.iter_mut().zip(shapes) {
+            if *frequency > 0. {
+                if (shape.printed_hz / *frequency - 1.).abs() > 1e-5 {
+                    return Err(malformed());
+                }
+                *frequency = shape.printed_hz;
+            }
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn read(work: &Path, modes: usize) -> Result<Self, SolveError> {
+        Self::parse(&fs::read_to_string(work.join("beam.dat"))?, modes)
+    }
+
+    fn parse(text: &str, modes: usize) -> Result<Self, SolveError> {
+        let frequencies_hz = numbered(section(text, "E I G E N V A L U E   O U T P U T")?, modes)?
+            .into_iter()
+            .map(|row| match row[..] {
+                [_, _, cycles, growth] => Ok(if growth == 0. {
+                    cycles
+                } else {
+                    -growth.abs() / std::f64::consts::TAU
+                }),
+                _ => Err(malformed()),
+            })
+            .collect::<Result<_, _>>()?;
+        let effective_mass_kg = numbered(
+            section(text, "E F F E C T I V E   M O D A L   M A S S")?,
+            modes,
+        )?
+        .iter()
+        .map(|row| first_three(row))
+        .collect::<Result<_, _>>()?;
+        let moving_mass_kg = section(text, "T O T A L   E F F E C T I V E   M A S S")?
+            .lines()
+            .find_map(numbers)
+            .ok_or_else(malformed)
+            .and_then(|row| first_three(&row))?;
+        Ok(Self {
+            frequencies_hz,
+            effective_mass_kg,
+            moving_mass_kg,
+        })
+    }
+}
+
+fn malformed() -> SolveError {
+    SolveError::Failed("malformed CalculiX table of modes".into())
+}
+
+fn section<'a>(text: &'a str, title: &str) -> Result<&'a str, SolveError> {
+    text.lines()
+        .position(|line| line.trim() == title)
+        .and_then(|_| text.split_once(title))
+        .map(|(_, rest)| rest)
+        .ok_or_else(malformed)
+}
+
+fn numbered(section: &str, modes: usize) -> Result<Vec<Vec<f64>>, SolveError> {
+    let rows: Vec<_> = section
+        .lines()
+        .skip_while(|line| numbers(line).is_none())
+        .map_while(numbers)
+        .collect();
+    let in_order = rows
+        .iter()
+        .enumerate()
+        .all(|(index, row)| row[0] == (index + 1) as f64);
+    if rows.len() != modes || !in_order {
+        return Err(SolveError::Failed(format!(
+            "CalculiX gave {} modes and {modes} were requested",
+            rows.len()
+        )));
+    }
+    Ok(rows.into_iter().map(|row| row[1..].to_vec()).collect())
+}
+
+fn numbers(line: &str) -> Option<Vec<f64>> {
+    let row: Option<Vec<_>> = line.split_whitespace().map(number).collect();
+    row.filter(|row| !row.is_empty())
+}
+
+fn number(text: &str) -> Option<f64> {
+    text.parse()
+        .ok()
+        .or_else(|| {
+            let sign = text.rfind(['+', '-']).filter(|&at| at > 0)?;
+            format!("{}E{}", &text[..sign], &text[sign..]).parse().ok()
+        })
+        .filter(|value: &f64| value.is_finite())
+}
+
+fn first_three(row: &[f64]) -> Result<Vector, SolveError> {
+    match row {
+        [x, y, z, ..] => Ok([*x, *y, *z]),
+        _ => Err(malformed()),
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct ModeShape {
+    pub(crate) printed_hz: f64,
+    pub(crate) movement: Vec<Vector>,
+}
+
+pub(crate) fn shapes(
+    work: &Path,
+    points: usize,
+    modes: usize,
+) -> Result<Vec<ModeShape>, SolveError> {
+    let frd = fs::read_to_string(work.join("beam.frd"))?;
+    let shapes = frd
+        .split("\n  100CL")
+        .skip(1)
+        .filter(|block| {
+            block.lines().any(|line| {
+                line.strip_prefix(" -4")
+                    .is_some_and(|header| header.split_whitespace().next() == Some("DISP"))
+            })
+        })
+        .map(|block| {
+            let shape: Vec<Vector> = read_field(block, "DISP", 3, points)?
+                .chunks_exact(3)
+                .map(|row| [row[0], row[1], row[2]])
+                .collect();
+            let largest = shape.iter().map(|&u| norm(u)).fold(0., f64::max);
+            Ok(ModeShape {
+                printed_hz: block
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(number)
+                    .ok_or_else(malformed)?,
+                movement: shape.iter().map(|&u| scale(u, 1. / largest)).collect(),
+            })
+        })
+        .collect::<Result<Vec<_>, SolveError>>()?;
+    if shapes.len() == modes {
+        Ok(shapes)
+    } else {
+        Err(SolveError::Failed(format!(
+            "CalculiX gave {} mode shapes and {modes} were requested",
+            shapes.len()
+        )))
+    }
+}
+
+pub(crate) fn midside_deviation(elements: &Elements, shape: &[Vector]) -> f64 {
+    let edges: &[[usize; 3]] = match elements {
+        Elements::QuadraticHexahedra(_) => &HEXAHEDRON_EDGES,
+        Elements::QuadraticTetrahedra(_) => &TETRAHEDRON_EDGES,
+        Elements::Hexahedra(_) => &[],
+    };
+    elements
+        .iter()
+        .flat_map(|element| {
+            edges.iter().map(|&[start, end, middle]| {
+                let straight = midpoint(shape[element[start]], shape[element[end]]);
+                norm(subtract(shape[element[middle]], straight))
+            })
+        })
+        .fold(0., f64::max)
+}
