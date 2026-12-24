@@ -63,7 +63,9 @@ pub(super) fn write(model: &SolidModel, directory: &Path) -> Result<&'static str
     let (element_type, face_type) = match &model.mesh.elements {
         Elements::Hexahedra(_) => (808, 404),
         Elements::QuadraticTetrahedra(_) => (510, 306),
-        Elements::QuadraticHexahedra(_) => return Err(unsupported("use linear hexahedra or quadratic tetrahedra")),
+        Elements::QuadraticHexahedra(_) => {
+            return Err(unsupported("use linear hexahedra or quadratic tetrahedra"));
+        }
     };
     let cells = &model.mesh.elements;
     let input = directory.join("case");
@@ -137,7 +139,12 @@ pub(super) fn write(model: &SolidModel, directory: &Path) -> Result<&'static str
         .unwrap();
         for &(element, side) in &surface.sides {
             face_count += 1;
-            write!(boundaries, "{face_count} {id} {} 0 {face_type}", element + 1).unwrap();
+            write!(
+                boundaries,
+                "{face_count} {id} {} 0 {face_type}",
+                element + 1
+            )
+            .unwrap();
             for node in side_nodes(&model.mesh.elements, element, side) {
                 write!(boundaries, " {}", node + 1).unwrap();
             }

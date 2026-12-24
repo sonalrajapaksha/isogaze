@@ -9,6 +9,7 @@ mod checkpoint_calculix;
 mod connector;
 mod docker;
 pub mod durability;
+mod elmer_flow;
 mod engine_store;
 mod engineer_override;
 #[cfg(test)]

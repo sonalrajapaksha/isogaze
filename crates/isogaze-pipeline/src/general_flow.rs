@@ -2,6 +2,7 @@ use crate::{
     CaseError, FlowCase, FlowCondition, GeneralCase, InletProfile, MeshQuality, Patch, Solution,
     SolveError,
     connector::{Connector, ConnectorResult},
+    elmer_flow,
     flow::{
         FlowMesh, FlowNumerics, FlowPatch, FlowSetup, InletPressure, InletVelocity, Opening,
         PatchRole,
@@ -30,6 +31,7 @@ pub(crate) struct GeneralFlow {
     setup: FlowSetup,
     declared_inflow: f64,
     wall_flow_scale: f64,
+    elmer_mesh: Option<PolyMesh>,
 }
 
 impl GeneralFlow {
@@ -67,6 +69,19 @@ impl GeneralFlow {
                 .filter(|boundary| wanted(&boundary.condition))
                 .count()
         };
+        let elmer_mesh = (source.is_tetrahedral()
+            && openings(|condition| {
+                matches!(
+                    condition,
+                    FlowCondition::VelocityInlet {
+                        profile: InletProfile::Uniform,
+                        ..
+                    }
+                )
+            }) == 1
+            && openings(|condition| matches!(condition, FlowCondition::PressureOutlet { .. }))
+                == 1)
+            .then(|| source.clone());
         if openings(|condition| matches!(condition, FlowCondition::VelocityInlet { .. })) == 1
             && openings(|condition| matches!(condition, FlowCondition::PressureOutlet { .. })) == 1
             && openings(|condition| {
@@ -86,6 +101,7 @@ impl GeneralFlow {
                 setup,
                 declared_inflow,
                 wall_flow_scale: 0.,
+                elmer_mesh,
             });
         }
         let on_median_dual = source.is_tetrahedral();
@@ -215,6 +231,7 @@ impl GeneralFlow {
             setup,
             declared_inflow,
             wall_flow_scale,
+            elmer_mesh,
         })
     }
 
@@ -269,57 +286,42 @@ impl Connector for GeneralFlow {
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
         let (dataset, patches, digest) = openfoam::read_flow(&self.setup, work, log, generation)?;
-        let patch = |region: &crate::RegionName| -> Result<&Patch, SolveError> {
-            patches
-                .iter()
-                .find(|patch| patch.name == region.as_str())
-                .ok_or_else(|| {
-                    SolveError::Failed(format!("OpenFOAM did not record patch {region}"))
-                })
-        };
-        let outputs = self
-            .case
-            .outputs()
-            .iter()
-            .map(|output| {
-                let value = match &output.quantity {
-                    Quantity::VolumeFlow { region } => patch(region)?.outward_flow_m3_s,
-                    Quantity::PressureDrop { from, to } => patch(from)?
-                        .mean_pressure_pa
-                        .zip(patch(to)?.mean_pressure_pa)
-                        .map(|(entry, exit)| entry - exit),
-                    _ => unreachable!("the connector validates output kinds"),
-                }
-                .ok_or_else(|| {
-                    SolveError::Failed(format!("missing OpenFOAM output {}", output.name))
-                })?;
-                Ok((
-                    output.name.to_string(),
-                    OutputValue {
-                        unit: output.quantity.unit().into(),
-                        value,
-                        relative_accuracy: output.relative_accuracy,
-                    },
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>, SolveError>>()?;
-        Ok(ConnectorResult {
+        self.result(
             dataset,
-            evidence: GeneralEvidence {
-                capability: self.case.capability(),
-                outputs,
-                details: AnalysisEvidence::Flow {
-                    patches,
-                    velocity_change: openfoam_velocity_check::sample(
-                        work,
-                        self.setup.numerics.iterations,
-                        self.mesh().cell_count(),
-                    )?,
-                },
-            },
-            sources: ResultSources::single(digest)
+            ResultSources::single(digest)
                 .with_previous_velocity(work, self.setup.numerics.iterations)?,
-        })
+            AnalysisEvidence::Flow {
+                patches,
+                velocity_change: openfoam_velocity_check::sample(
+                    work,
+                    self.setup.numerics.iterations,
+                    self.mesh().cell_count(),
+                )?,
+                elmer_residual: None,
+            },
+        )
+    }
+
+    fn write_elmer(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        elmer_flow::write(&self.case.as_duct_flow()?, self.elmer_mesh()?, directory)
+    }
+
+    fn read_elmer(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        let result = elmer_flow::read(self.elmer_mesh()?, work, log, generation)?;
+        self.result(
+            result.dataset,
+            ResultSources::single(result.digest),
+            AnalysisEvidence::Flow {
+                patches: result.patches,
+                velocity_change: None,
+                elmer_residual: Some(result.residual),
+            },
+        )
     }
 
     fn checks(
@@ -330,6 +332,7 @@ impl Connector for GeneralFlow {
         let AnalysisEvidence::Flow {
             patches,
             velocity_change,
+            elmer_residual,
         } = &evidence.details
         else {
             return Err(SolveError::Failed("missing general flow evidence".into()));
@@ -397,14 +400,13 @@ impl Connector for GeneralFlow {
                 _ => 0.,
             })
             .fold(0., f64::max);
-        let outputs = self.case.expected_values(&evidence.outputs);
-        Ok(vec![
-            solver_finished(
-                solution.log.lines().any(|line| line.trim() == "End"),
-                "OpenFOAM did not finish the flow solve.",
-            )?,
-            finite_volume_mesh(Some(self.quality()), &FLOW_MESH_LIMITS)?,
-            mass_balance(imbalance, inflow_error, wrong_direction)?,
+        let elmer = solution.provenance.solver == crate::Solver::Elmer;
+        let convergence = if elmer {
+            isogaze_verify::analysis::flow::convergence(
+                "analysis.flow-convergence",
+                [("elmer_nonlinear_relative_change", *elmer_residual)],
+            )?
+        } else {
             openfoam_velocity_check::check(
                 "analysis.flow-convergence",
                 solution,
@@ -412,7 +414,21 @@ impl Connector for GeneralFlow {
                 &["p"],
                 *velocity_change,
                 velocity_scale,
+            )?
+        };
+        let outputs = self.case.expected_values(&evidence.outputs);
+        Ok(vec![
+            solver_finished(
+                if elmer {
+                    elmer_flow::finished(&solution.log)
+                } else {
+                    solution.log.lines().any(|line| line.trim() == "End")
+                },
+                "The solver did not finish the flow solve.",
             )?,
+            finite_volume_mesh(Some(self.quality()), &FLOW_MESH_LIMITS)?,
+            mass_balance(imbalance, inflow_error, wrong_direction)?,
+            convergence,
             expected_values(&outputs)?,
         ])
     }
@@ -434,5 +450,67 @@ impl Connector for GeneralFlow {
 
     fn mesh_failures(&self) -> Vec<MeshFailure> {
         FLOW_MESH_LIMITS.failures(&self.quality())
+    }
+}
+
+impl GeneralFlow {
+    fn elmer_mesh(&self) -> Result<&PolyMesh, SolveError> {
+        self.elmer_mesh.as_ref().ok_or_else(|| SolveError::Unsupported(
+            "Elmer needs a tetrahedral duct mesh with one uniform inlet and one pressure outlet".into()
+        ))
+    }
+
+    fn result(
+        &self,
+        dataset: crate::SolvedDataset,
+        sources: ResultSources,
+        details: AnalysisEvidence,
+    ) -> Result<ConnectorResult, SolveError> {
+        let AnalysisEvidence::Flow { patches, .. } = &details else {
+            unreachable!("the general flow result has flow evidence");
+        };
+        let patch = |region: &crate::RegionName| -> Result<&Patch, SolveError> {
+            patches
+                .iter()
+                .find(|patch| patch.name == region.as_str())
+                .ok_or_else(|| {
+                    SolveError::Failed(format!("OpenFOAM did not record patch {region}"))
+                })
+        };
+        let outputs = self
+            .case
+            .outputs()
+            .iter()
+            .map(|output| {
+                let value = match &output.quantity {
+                    Quantity::VolumeFlow { region } => patch(region)?.outward_flow_m3_s,
+                    Quantity::PressureDrop { from, to } => patch(from)?
+                        .mean_pressure_pa
+                        .zip(patch(to)?.mean_pressure_pa)
+                        .map(|(entry, exit)| entry - exit),
+                    _ => unreachable!("the connector validates output kinds"),
+                }
+                .ok_or_else(|| {
+                    SolveError::Failed(format!("missing OpenFOAM output {}", output.name))
+                })?;
+                Ok((
+                    output.name.to_string(),
+                    OutputValue {
+                        unit: output.quantity.unit().into(),
+                        value,
+                        relative_accuracy: output.relative_accuracy,
+                    },
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>, SolveError>>()?;
+        Ok(ConnectorResult {
+            dataset,
+            evidence: GeneralEvidence {
+                capability: self.case.capability(),
+                outputs,
+                details,
+            },
+            sources,
+        })
     }
 }
