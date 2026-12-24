@@ -12,13 +12,13 @@ use std::{collections::BTreeSet, fmt::Write, fs, path::Path};
 
 const SCRIPT: &str = r#"
 set -eu
-export ELMER_HOME=/input/engine
-export LD_LIBRARY_PATH=/input/engine/lib/elmersolver:/input/engine/share/elmersolver/lib
+export ELMER_HOME=/engine
+export LD_LIBRARY_PATH=/engine/lib/elmersolver:/engine/share/elmersolver/lib
 export OMP_NUM_THREADS=1
 cp -r /input/case/. /work/
 cd /work
 TIMEFORMAT="isogaze_compute_seconds %R"
-time /input/engine/bin/ElmerSolver
+time /engine/bin/ElmerSolver
 "#;
 
 const SOLVERS: &str = r#"

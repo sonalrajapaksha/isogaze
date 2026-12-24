@@ -11,11 +11,60 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:17Z",
+      "recorded_at": "2026-12-24T08:28:25Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "solid cylinder",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.125368327061933,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 29.999999999999993,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 34.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.7071067811865476,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333275,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -29,6 +78,9 @@
               "source": "Exact 1D longitudinal wave equation, fixed-free bar",
               "set": "known"
             },
+            "measure": {
+              "kind": "natural_frequency"
+            },
             "measured": 1077.523847
           },
           {
@@ -40,6 +92,9 @@
               "source": "Exact 1D longitudinal wave equation, fixed-free bar",
               "set": "known"
             },
+            "measure": {
+              "kind": "natural_frequency"
+            },
             "measured": 3232.173492
           },
           {
@@ -50,6 +105,9 @@
               "relative_tolerance": 0.015,
               "source": "Exact 1D longitudinal wave equation, fixed-free bar",
               "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
             },
             "measured": 5385.632312
           }
@@ -65,11 +123,60 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:23Z",
+      "recorded_at": "2026-12-24T08:28:35Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.1250000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 62.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.875,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.342,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.6399999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -83,6 +190,9 @@
               "source": "Exact Euler-Bernoulli clamped-free cantilever",
               "set": "known"
             },
+            "measure": {
+              "kind": "natural_frequency"
+            },
             "measured": 26.26986938
           },
           {
@@ -93,6 +203,9 @@
               "relative_tolerance": 0.02,
               "source": "Exact Euler-Bernoulli clamped-free cantilever",
               "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
             },
             "measured": 164.4333131
           }
@@ -108,11 +221,60 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:24Z",
+      "recorded_at": "2026-12-24T08:28:37Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "solid cylinder",
+          "steps": "natural frequencies",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.6669940684994913,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 26.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.7071067811865476,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.499999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -126,6 +288,9 @@
               "source": "Exact 1D longitudinal wave equation, free-free bar",
               "set": "known"
             },
+            "measure": {
+              "kind": "natural_frequency"
+            },
             "measured": 4741.400085
           },
           {
@@ -136,6 +301,9 @@
               "relative_tolerance": 0.01,
               "source": "Exact 1D longitudinal wave equation, free-free bar",
               "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
             },
             "measured": 9477.735658
           }
@@ -151,11 +319,60 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:28Z",
+      "recorded_at": "2026-12-24T08:28:45Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "solid cylinder",
+          "steps": "natural frequencies",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.6669940684994913,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.7071067811865476,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.499999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -169,6 +386,9 @@
               "source": "Exact 1D torsional wave equation, free-free circular shaft",
               "set": "known"
             },
+            "measure": {
+              "kind": "natural_frequency"
+            },
             "measured": 2896.781842
           },
           {
@@ -179,6 +399,9 @@
               "relative_tolerance": 0.01,
               "source": "Exact 1D torsional wave equation, free-free circular shaft",
               "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
             },
             "measured": 5793.579545
           }
@@ -194,11 +417,60 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:31Z",
+      "recorded_at": "2026-12-24T08:29:02Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.000000000000018,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.12499999999999972,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "mistake",
@@ -217,7 +489,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:31Z",
+      "recorded_at": "2026-12-24T08:29:07Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Isotropic material supplied with Poisson ratio 0.55, above the limit of 0.5.",
@@ -235,11 +507,60 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:31Z",
+      "recorded_at": "2026-12-24T08:29:07Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 15.625,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 62.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.875,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.342,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.064,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "mistake",
@@ -258,7 +579,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:32Z",
+      "recorded_at": "2026-12-24T08:29:11Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "All supports removed on a clamped cantilever, which leaves six free motions that the case does not declare.",
@@ -276,11 +597,60 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:32Z",
+      "recorded_at": "2026-12-24T08:29:11Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "solid cylinder",
+          "steps": "natural frequencies",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.6669940684994913,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.7071067811865476,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.499999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "mistake",
@@ -299,11 +669,60 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:35Z",
+      "recorded_at": "2026-12-24T08:29:25Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.000000000000055,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.4999999999999968,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -317,6 +736,9 @@
               "source": "Exact Euler-Bernoulli simply supported beam",
               "set": "known"
             },
+            "measure": {
+              "kind": "natural_frequency"
+            },
             "measured": 35.78246393
           },
           {
@@ -328,11 +750,17 @@
               "source": "Exact Euler-Bernoulli simply supported beam",
               "set": "known"
             },
+            "measure": {
+              "kind": "natural_frequency"
+            },
             "measured": 143.0246606
           }
         ],
         "mesh_study": {
           "quantity": "outputs/bending_natural_frequency_mode_1/value",
+          "measure": {
+            "kind": "natural_frequency"
+          },
           "against": "differences",
           "reference": 35.791262,
           "expected_order": 4.0,
@@ -363,11 +791,60 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:02:46Z",
+      "recorded_at": "2026-12-24T08:29:56Z",
       "conditions": {
-        "setting": {},
-        "parameters": {},
-        "not_comparable": "the range of this analysis is not described yet"
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000019,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 7.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999926,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
       },
       "outcome": {
         "kind": "reference",
@@ -381,6 +858,9 @@
               "source": "Exact Kirchhoff-Love Navier simply supported plate",
               "set": "known"
             },
+            "measure": {
+              "kind": "natural_frequency"
+            },
             "measured": 86.21933645
           },
           {
@@ -391,6 +871,9 @@
               "relative_tolerance": 0.02,
               "source": "Exact Kirchhoff-Love Navier simply supported plate",
               "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
             },
             "measured": 215.7402342
           }

@@ -23,6 +23,12 @@ const SCRIPT: &str = r#"
 set +e
 source /usr/lib/openfoam/openfoam2412/etc/bashrc
 set -e
+if test -d /engine; then
+    export PATH="/engine/bin:$PATH"
+    export LD_LIBRARY_PATH="/engine/lib:$LD_LIBRARY_PATH"
+    export FOAM_ETC=/engine/etc
+    test -x /engine/bin/checkMesh
+fi
 test "${WM_PROJECT_VERSION#v}" = 2412 || exit 78
 trap 'find /work -type l -delete' EXIT
 cp -Rs /input/. /work/

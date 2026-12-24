@@ -92,6 +92,7 @@ fn in_solver(
                 platform: crate::docker::platform(solver),
                 script,
                 staging: &staging,
+                runtime: None,
                 started: Instant::now(),
                 limits: SolveLimits::default(),
             },

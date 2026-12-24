@@ -4,7 +4,7 @@ mod run;
 pub(crate) mod tests;
 
 pub(crate) use run::measure;
-pub use run::{CapabilityRun, CaseEngine, run_capability};
+pub use run::{CapabilityRun, CaseEngine, capability_folder, run_capability};
 
 use crate::{SolveError, Solver, stage_store::read_json};
 use isogaze_core::sidecar::write_atomic;
@@ -320,6 +320,7 @@ pub fn record_evidence(
     let mut json = serde_json::to_vec_pretty(&evidence)
         .map_err(|error| SolveError::Failed(error.to_string()))?;
     json.push(b'\n');
-    write_atomic(path, &json)?;
+    write_atomic(path, &json)
+        .map_err(|error| SolveError::Failed(format!("cannot write {}: {error}", path.display())))?;
     Ok(evidence)
 }

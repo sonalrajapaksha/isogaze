@@ -272,10 +272,13 @@ impl Docker {
             SolveRoute::Native(engine) => Some(engine),
         };
         let solver = engine.map_or_else(|| case.solver(), |engine| engine.solver);
-        let elmer_docker = (solver == Solver::Elmer).then(Self::local).transpose()?;
+        let stored_docker = engine
+            .filter(|entry| entry.containerized)
+            .map(|_| Self::local())
+            .transpose()?;
         let docker = match route {
             SolveRoute::Docker(docker) => Some(docker),
-            SolveRoute::Native(_) => elmer_docker.as_ref(),
+            SolveRoute::Native(_) => stored_docker.as_ref(),
         };
         if let Some(docker) = docker {
             docker.discover(solver, cancellation)?;
@@ -293,14 +296,14 @@ impl Docker {
             };
             let input = staging.input();
             let script = connector.write_elmer(&input)?;
-            let snapshot = engine
-                .expect("Elmer is selected by its receipt")
-                .snapshot(&input)?;
-            fs::rename(snapshot.path(), input.join("engine"))?;
             script.to_owned()
         } else {
             write_input(&staging.input())?
         };
+        let runtime = engine
+            .filter(|entry| entry.containerized)
+            .map(|entry| entry.snapshot(staging_root))
+            .transpose()?;
         let platform = platform(solver);
         let checkpoint =
             Checkpoint::prepare(continuation, solver, platform, &staging, limits, &script)?;
@@ -328,6 +331,7 @@ impl Docker {
                         platform,
                         script: &script,
                         staging: &staging,
+                        runtime: runtime.as_ref().map(|tree| tree.path()),
                         started,
                         limits,
                     },
@@ -452,6 +456,7 @@ impl Docker {
             platform,
             script,
             staging,
+            runtime,
             started,
             limits,
         } = job;
@@ -502,6 +507,11 @@ impl Docker {
             &mount(&job.staging.input(), "/input", true)?,
             "--mount",
             &mount(&job.staging.work(), "/work", false)?,
+        ]);
+        if let Some(path) = runtime {
+            create.args(["--mount", &mount(path, "/engine", true)?]);
+        }
+        create.args([
             "--entrypoint=/bin/bash",
             image,
             "-c",
@@ -893,6 +903,7 @@ pub(crate) struct ContainerJob<'a> {
     pub platform: &'a str,
     pub script: &'a str,
     pub staging: &'a Staging,
+    pub runtime: Option<&'a Path>,
     pub started: Instant,
     pub limits: SolveLimits,
 }
