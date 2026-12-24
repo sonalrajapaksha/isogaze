@@ -1,0 +1,56 @@
+{
+  "capability": "laminar-flow-general",
+  "shape": "rectangular_duct",
+  "units": {
+    "length": "m",
+    "pressure_gradient": "Pa/m",
+    "viscosity": "Pa*s",
+    "flow_rate": "m^3/s"
+  },
+  "dimensions": {
+    "width_m": 0.04,
+    "height_m": 0.02,
+    "length_m": 1.0
+  },
+  "fluid": {
+    "name": "Air",
+    "density_kg_m3": 1.2,
+    "dynamic_viscosity_pa_s": 1.81e-05
+  },
+  "boundary_conditions": [
+    {
+      "region": "inlet",
+      "pressure_pa": 0.5
+    },
+    {
+      "region": "outlet",
+      "pressure_pa": 0.0
+    },
+    {
+      "region": "walls",
+      "type": "no_slip"
+    }
+  ],
+  "mesh_study": {
+    "cross_section_cells": [
+      [
+        16,
+        8
+      ],
+      [
+        32,
+        16
+      ],
+      [
+        64,
+        32
+      ]
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "steady-incompressible-laminar-navier-stokes",
+    "step_type": "steady-laminar-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  }
+}

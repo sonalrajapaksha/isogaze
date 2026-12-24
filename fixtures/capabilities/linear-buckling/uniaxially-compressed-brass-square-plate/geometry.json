@@ -1,0 +1,45 @@
+{
+  "capability": "linear-buckling",
+  "shape": "rectangular_plate",
+  "units": {
+    "length": "m",
+    "stress": "Pa",
+    "force_per_length": "N/m",
+    "force": "N"
+  },
+  "dimensions": {
+    "length_a_m": 0.5,
+    "width_b_m": 0.5,
+    "thickness_m": 0.005
+  },
+  "material": {
+    "name": "Cartridge brass",
+    "young_modulus_pa": 110000000000.0,
+    "poisson_ratio": 0.34
+  },
+  "boundary_conditions": [
+    {
+      "region": "perimeter",
+      "type": "simply_supported_w_zero"
+    }
+  ],
+  "loads": [
+    {
+      "region": "x_edges",
+      "type": "uniform_uniaxial_compression"
+    }
+  ],
+  "mesh_study": {
+    "in_plane_divisions": [
+      8,
+      16,
+      32
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-eigenvalue-buckling",
+    "step_type": "buckle",
+    "element_family": "C3D20"
+  }
+}

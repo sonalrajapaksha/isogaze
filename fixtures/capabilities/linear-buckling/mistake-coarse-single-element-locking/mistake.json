@@ -1,0 +1,4 @@
+{
+  "mistake": "Single linear element through bending thickness causes shear locking and overpredicts critical load.",
+  "flagged_by": "fea.reference-comparison"
+}

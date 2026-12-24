@@ -1,7 +1,9 @@
 mod accuracy;
+pub mod analysis;
 mod boundary;
 
 mod bounds;
+mod capability;
 mod conservation;
 
 mod convergence;
@@ -22,6 +24,7 @@ pub use boundary::{
 };
 
 pub use bounds::{CfdBounds, FeaBounds, cfd_bounds, fea_bounds};
+pub use capability::Capability;
 pub use conservation::{
     ForceBalanceTolerance, MassBalanceTolerance, cfd_conservation, fea_conservation,
 };
@@ -46,6 +49,8 @@ use serde::{Deserialize, Serialize};
 pub enum ResultKind {
     SimpleFoamLaminarDuct,
     CalculixLinearCantilever,
+    #[serde(untagged)]
+    Analysis(Capability),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

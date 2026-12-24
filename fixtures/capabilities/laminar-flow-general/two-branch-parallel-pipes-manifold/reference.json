@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "outputs/branch_1_volume_flow_rate/value",
+    "unit": "m^3/s",
+    "value": 3.29897e-06,
+    "relative_tolerance": 0.02,
+    "source": "Exact parallel Hagen-Poiseuille conductance split",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/branch_2_volume_flow_rate/value",
+    "unit": "m^3/s",
+    "value": 1.670103e-05,
+    "relative_tolerance": 0.02,
+    "source": "Exact parallel Hagen-Poiseuille conductance split",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/manifold_pressure_drop/value",
+    "unit": "Pa",
+    "value": 10.498981,
+    "relative_tolerance": 0.02,
+    "source": "Exact parallel Hagen-Poiseuille conductance split",
+    "set": "known"
+  }
+]

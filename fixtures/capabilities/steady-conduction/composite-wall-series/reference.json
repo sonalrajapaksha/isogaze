@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/heat_flux/value",
+    "unit": "W/m^2",
+    "value": 990.09901,
+    "relative_tolerance": 0.005,
+    "source": "Exact 1D series thermal resistance network",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/interface_temperature/value",
+    "unit": "K",
+    "value": 399.009901,
+    "relative_tolerance": 0.005,
+    "source": "Exact 1D series thermal resistance network",
+    "set": "known"
+  }
+]

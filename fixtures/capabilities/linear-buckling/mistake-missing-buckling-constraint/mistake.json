@@ -1,0 +1,4 @@
+{
+  "mistake": "Lateral support omitted at pinned column end, creating a rigid-body mechanism.",
+  "flagged_by": "fea.boundary-consistency"
+}

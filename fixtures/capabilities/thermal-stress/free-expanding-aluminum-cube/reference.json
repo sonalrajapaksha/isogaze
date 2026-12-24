@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/x_elongation/value",
+    "unit": "mm",
+    "value": 0.2832,
+    "relative_tolerance": 0.005,
+    "source": "Exact stress-free uniform thermal expansion",
+    "set": "known"
+  }
+]

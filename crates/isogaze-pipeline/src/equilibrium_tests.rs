@@ -24,7 +24,7 @@ fn external() -> PreparedCase {
 fn solid(case: &PreparedCase) -> &SolidSetup {
     match &case.setup {
         Setup::Solid(setup) => setup,
-        Setup::Flow(_) => panic!("expected a solid case"),
+        Setup::Flow(_) | Setup::General(_) => panic!("expected a solid case"),
     }
 }
 

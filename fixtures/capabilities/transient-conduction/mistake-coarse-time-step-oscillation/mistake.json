@@ -1,0 +1,4 @@
+{
+  "mistake": "Single large time step violates stability/accuracy bounds and produces unphysical temperature undershoot.",
+  "flagged_by": "fea.physical-bounds"
+}

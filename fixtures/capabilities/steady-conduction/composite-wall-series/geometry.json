@@ -1,0 +1,46 @@
+{
+  "capability": "steady-conduction",
+  "shape": "composite_slab",
+  "units": {
+    "length": "m",
+    "conductivity": "W/(m*K)",
+    "temperature": "K",
+    "heat_flux": "W/m^2"
+  },
+  "layers": [
+    {
+      "name": "steel",
+      "thickness_m": 0.05,
+      "conductivity_w_mk": 50.0
+    },
+    {
+      "name": "insulation",
+      "thickness_m": 0.02,
+      "conductivity_w_mk": 0.2
+    }
+  ],
+  "cross_section_m2": 0.1,
+  "boundary_conditions": [
+    {
+      "region": "x_min",
+      "temperature_k": 400.0
+    },
+    {
+      "region": "x_max",
+      "temperature_k": 300.0
+    }
+  ],
+  "mesh_study": {
+    "divisions_per_layer": [
+      4,
+      8,
+      16
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-steady-heat-conduction",
+    "step_type": "heat-transfer-steady",
+    "element_family": "DC3D20"
+  }
+}

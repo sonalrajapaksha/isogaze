@@ -1,0 +1,10 @@
+{
+  "capability": "linear-buckling",
+  "kind": {
+    "equations": "linear-eigenvalue-buckling",
+    "step_type": "buckle",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-coarse-single-element-locking",
+  "description": "Single linear element through bending thickness causes shear locking and overpredicts critical load."
+}

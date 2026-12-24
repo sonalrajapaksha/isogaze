@@ -1,0 +1,10 @@
+{
+  "capability": "thermal-stress",
+  "kind": {
+    "equations": "one-way-linear-thermoelasticity",
+    "step_type": "static-thermal-stress",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-wrong-reference-temperature",
+  "description": "Stress-free reference temperature set to 0 K instead of 293.15 K, adding spurious 293 K thermal strain."
+}

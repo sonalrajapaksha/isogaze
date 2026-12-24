@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/critical_buckling_load_mode_1/value",
+    "unit": "N",
+    "value": 1922.699217,
+    "relative_tolerance": 0.015,
+    "source": "Exact Euler clamped-free column",
+    "set": "known"
+  }
+]

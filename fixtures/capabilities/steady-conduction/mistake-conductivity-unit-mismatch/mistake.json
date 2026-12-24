@@ -1,0 +1,4 @@
+{
+  "mistake": "Thermal conductivity entered in W/(m*K) on a millimeter mesh without unit conversion.",
+  "flagged_by": "fea.reference-comparison"
+}

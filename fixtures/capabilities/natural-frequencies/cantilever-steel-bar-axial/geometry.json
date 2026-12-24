@@ -1,0 +1,43 @@
+{
+  "capability": "natural-frequencies",
+  "shape": "circular_cylinder",
+  "units": {
+    "length": "m",
+    "stress": "Pa",
+    "density": "kg/m^3",
+    "frequency": "Hz"
+  },
+  "dimensions": {
+    "length_m": 1.2,
+    "diameter_m": 0.04
+  },
+  "material": {
+    "name": "Structural steel",
+    "young_modulus_pa": 210000000000.0,
+    "poisson_ratio": 0.3,
+    "density_kg_m3": 7850.0
+  },
+  "boundary_conditions": [
+    {
+      "region": "x_min",
+      "type": "fixed_axial_and_lateral"
+    },
+    {
+      "region": "x_max",
+      "type": "free"
+    }
+  ],
+  "mesh_study": {
+    "axial_divisions": [
+      20,
+      40,
+      80
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-elastodynamics-modal",
+    "step_type": "frequency",
+    "element_family": "C3D20"
+  }
+}

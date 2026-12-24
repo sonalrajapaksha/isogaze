@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/center_temperature/value",
+    "unit": "K",
+    "value": 304.394398,
+    "relative_tolerance": 0.01,
+    "source": "Exact 2D separation of variables for Laplace equation",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/top_edge_heat_rate_per_thickness/value",
+    "unit": "W/m",
+    "value": 4514.887589,
+    "relative_tolerance": 0.015,
+    "source": "Exact 2D separation of variables for Laplace equation",
+    "set": "known"
+  }
+]
