@@ -33,11 +33,11 @@ const REPORTED_OCC_VERSION: &str = "7.9.3";
 
 const ARTIFACT_VERSION: u32 = 1;
 const REQUEST_VERSION: u32 = 1;
-pub(crate) const MAX_REQUEST_BYTES: u64 = 16 * 1024;
+pub(crate) const MAX_REQUEST_BYTES: u64 = 1 << 20;
 const MAX_STEP_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_GEO_BYTES: u64 = 1024 * 1024;
 const EXPORT_BYTES: u64 = DISK_BYTES / 2;
-const MAX_REGIONS: usize = 64;
+const MAX_REGIONS: usize = 4096;
 const MAX_SWEEP_LAYERS: u32 = 10_000;
 const EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 6..=10_000;
 const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;

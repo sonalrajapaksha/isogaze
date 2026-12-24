@@ -1,0 +1,136 @@
+use super::SolidModel;
+use crate::{
+    SolveError,
+    calculix::{PRINTED_NODES, SCRIPT, write_mesh, write_set},
+    general::{ConditionKind, Step},
+    solid::Support,
+};
+use std::{fmt::Write, fs, path::Path};
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct MaterialCards {
+    pub(crate) density: bool,
+}
+
+pub(crate) fn save(deck: &str, root: &Path) -> Result<&'static str, SolveError> {
+    fs::write(root.join("beam.inp"), deck)?;
+    Ok(SCRIPT)
+}
+
+pub(crate) fn model(model: &SolidModel, cards: MaterialCards) -> String {
+    let mut deck = String::new();
+    write_mesh(&mut deck, &model.mesh.points, &model.mesh.elements);
+    for (index, body) in model.bodies.iter().enumerate() {
+        write_set(
+            &mut deck,
+            &format!("*ELSET,ELSET=SECTION{index}"),
+            &body.elements,
+        );
+        writeln!(deck, "*MATERIAL,NAME=MATERIAL{index}").unwrap();
+        if let Some(law) = body.material.elastic {
+            writeln!(
+                deck,
+                "*ELASTIC\n{:.10e},{:.10e}",
+                law.young_modulus_pa, law.poisson_ratio
+            )
+            .unwrap();
+        }
+        if let Some(density) = body.material.density_kg_m3.filter(|_| cards.density) {
+            writeln!(deck, "*DENSITY\n{density:.10e}").unwrap();
+        }
+        writeln!(
+            deck,
+            "*SOLID SECTION,ELSET=SECTION{index},MATERIAL=MATERIAL{index}"
+        )
+        .unwrap();
+    }
+    deck
+}
+
+pub(crate) fn node_sets(deck: &mut String, model: &SolidModel, supports: &[Support]) {
+    for support in supports {
+        write_set(
+            deck,
+            &format!("*NSET,NSET={}", support.name),
+            &support.nodes,
+        );
+    }
+    writeln!(
+        deck,
+        "*NSET,NSET={PRINTED_NODES},GENERATE\n1,{},1",
+        model.mesh.points.len()
+    )
+    .unwrap();
+}
+
+pub(crate) fn fixed(deck: &mut String, supports: &[Support]) {
+    if supports.is_empty() {
+        return;
+    }
+    deck.push_str("*BOUNDARY\n");
+    for support in supports {
+        for axis in (0..3).filter(|&axis| support.axes[axis]) {
+            writeln!(deck, "{},{},{}", support.name, axis + 1, axis + 1).unwrap();
+        }
+    }
+}
+
+pub(crate) fn equation_solver(model: &SolidModel) -> &'static str {
+    match model.case.engine().calculix {
+        None => "",
+        Some(_) => ",SOLVER=SPOOLES",
+    }
+}
+
+pub(crate) fn displacements(deck: &mut String, model: &SolidModel, step: &Step) {
+    let moved: Vec<_> = model
+        .on_surfaces(step)
+        .filter_map(|(surface, condition)| match condition.kind {
+            ConditionKind::Displacement { displacement_m } => Some((surface, displacement_m)),
+            _ => None,
+        })
+        .collect();
+    if moved.is_empty() {
+        return;
+    }
+    deck.push_str("*BOUNDARY\n");
+    for (surface, displacement) in moved {
+        for (axis, value) in displacement.into_iter().enumerate() {
+            if let Some(value) = value {
+                for node in &surface.measure.nodes {
+                    writeln!(deck, "{},{},{},{value:.10e}", node + 1, axis + 1, axis + 1).unwrap();
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn loads(deck: &mut String, model: &SolidModel, step: &Step) {
+    let forces = model.nodal_forces(step);
+    if !forces.is_empty() {
+        deck.push_str("*CLOAD\n");
+    }
+    for (node, force) in &forces {
+        for (axis, component) in force.iter().enumerate() {
+            if *component != 0. {
+                writeln!(deck, "{},{},{component:.10e}", node + 1, axis + 1).unwrap();
+            }
+        }
+    }
+    let pressures = model.pressures(step);
+    if !pressures.is_empty() {
+        deck.push_str("*DLOAD\n");
+    }
+    for pressed in pressures {
+        for (element, side) in &pressed.surface.sides {
+            writeln!(
+                deck,
+                "{},P{},{:.10e}",
+                element + 1,
+                side + 1,
+                pressed.pressure_pa
+            )
+            .unwrap();
+        }
+    }
+}

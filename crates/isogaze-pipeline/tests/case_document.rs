@@ -211,7 +211,7 @@ fn a_developed_flow_reference_needs_a_developed_inlet() {
 
 #[test]
 fn unsupported_versions_are_refused() {
-    for version in [0., 1.5, 3.] {
+    for version in [0., 1.5, 4.] {
         let mut document: Value = serde_json::from_str(Template::LaminarPipe.document()).unwrap();
         document["version"] = json!(version);
         let error = CaseDocument::parse(&serde_json::to_vec(&document).unwrap()).unwrap_err();

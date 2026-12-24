@@ -107,7 +107,13 @@ pub(crate) struct FlowSetup {
     pub(crate) maximum_speed_m_s: Option<f64>,
 }
 
-fn hagen_poiseuille(density: f64, viscosity: f64, length: f64, velocity: f64, radius: f64) -> f64 {
+pub(crate) fn hagen_poiseuille(
+    density: f64,
+    viscosity: f64,
+    length: f64,
+    velocity: f64,
+    radius: f64,
+) -> f64 {
     8. * density * viscosity * length * velocity / radius.powi(2)
 }
 
