@@ -269,6 +269,32 @@ def local_sizes(job, boundary_regions, volume_regions):
     return fields
 
 
+def mesh_accepted(job):
+    limits = job.get("solid_quality")
+    if limits is None:
+        return meets_limits(gmsh.model)
+    tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    order = np.argsort(tags)
+    points = coordinates.reshape(-1, 3)[order]
+    nodes = gmsh.model.mesh.getElementsByType(11)[1].reshape(-1, 10)
+    if not len(nodes):
+        return False
+    cells = points[np.searchsorted(tags[order], nodes)]
+    corners = cells[:, :4]
+    raw = scaled_jacobian(corners)
+    if not np.all(raw >= limits[0]) or not np.all(raw * np.sqrt(2) * curvature_ratio(cells) >= limits[0]):
+        return False
+    a, b, c, d = corners.transpose(1, 0, 2)
+    determinant = np.sum(np.cross(b - a, c - a) * (d - a), axis=1)
+    lengths = np.linalg.norm(corners[:, EDGES[:, 0]] - corners[:, EDGES[:, 1]], axis=-1)
+    longest = lengths.max(axis=1)
+    if np.max(longest / lengths.min(axis=1)) > limits[1]:
+        return False
+    area = sum(np.linalg.norm(np.cross(q - p, r - p), axis=1) / 2
+               for p, q, r in ((a, b, c), (a, b, d), (a, c, d), (b, c, d)))
+    return bool(np.max(longest * area / (np.sqrt(6) * determinant)) <= limits[1])
+
+
 def mesh_with(surface_algorithm, volumes, job):
     gmsh.option.setNumber("Mesh.MeshSizeFactor", 1)
     gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
@@ -292,7 +318,7 @@ def mesh_with(surface_algorithm, volumes, job):
         moved = improve_cells(gmsh.model)
         print(f"isogaze_relocated {moved}", flush=True)
     gmsh.model.mesh.setOrder(job["element_order"])
-    if job["element_order"] == 2 and not meets_limits(gmsh.model):
+    if job["element_order"] == 2 and not mesh_accepted(job):
         if len(gmsh.model.mesh.getElementsByType(11)[0]) <= MOST_ELASTIC_CELLS:
             gmsh.model.mesh.optimize("HighOrderElastic")
 
@@ -373,7 +399,7 @@ def main():
             field.setNumbers(smallest, "FieldsList", sizes)
             field.setAsBackgroundMesh(smallest)
         mesh_with(FRONTAL_DELAUNAY, volumes, job)
-        if job["element_order"] == 2 and not meets_limits(gmsh.model):
+        if job["element_order"] == 2 and not mesh_accepted(job):
             gmsh.model.mesh.clear()
             mesh_with(MESH_ADAPT, volumes, job)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)

@@ -333,6 +333,7 @@ impl GeometryFormat {
 
 #[derive(Debug, Clone)]
 pub struct MeshJob {
+    pub(crate) solid_quality: Option<[f64; 2]>,
     pub(crate) cell_limit: Option<u64>,
     pub(crate) size_floor_m: Option<f64>,
     wall_spacing_m: Option<f64>,
@@ -415,6 +416,7 @@ impl MeshJob {
             format,
             source_sha256,
             wall_spacing_m: None,
+            solid_quality: None,
             cell_limit: None,
             size_floor_m: None,
             refinement_centre_m: None,
@@ -517,6 +519,9 @@ impl MeshJob {
             .map(|p| p.map(f64::to_bits))
             .hash(&mut signature);
         self.source_sha256.hash(&mut signature);
+        self.solid_quality
+            .map(|pair| pair.map(f64::to_bits))
+            .hash(&mut signature);
         self.cell_limit.hash(&mut signature);
         self.size_floor_m.map(f64::to_bits).hash(&mut signature);
         serde_json::to_vec(&self.request)
@@ -558,6 +563,7 @@ impl MeshJob {
             sweep: Option<&'a Sweep>,
             maximum_sweep_layers: u32,
             wall_spacing_m: Option<f64>,
+            solid_quality: Option<[f64; 2]>,
             cell_limit: Option<u64>,
             size_floor_m: Option<f64>,
             refinement_centre_m: Option<[f64; 3]>,
@@ -580,6 +586,7 @@ impl MeshJob {
             sweep: self.request.sweep.as_ref(),
             maximum_sweep_layers: MAX_SWEEP_LAYERS,
             wall_spacing_m: self.wall_spacing_m,
+            solid_quality: self.solid_quality,
             cell_limit: self.cell_limit,
             size_floor_m: self.size_floor_m,
             refinement_centre_m: self.refinement_centre_m,
