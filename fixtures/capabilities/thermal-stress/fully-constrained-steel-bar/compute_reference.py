@@ -17,7 +17,7 @@ def main():
 
     refs = json.loads((Path(__file__).parent / "reference.json").read_text(encoding="utf-8"))
     assert abs(refs[0]["value"] - sig_xx) / abs(sig_xx) < 1e-4
-    assert abs(refs[1]["value"] - eps_yy) / eps_yy < 1e-4
+    assert abs(refs[1]["value"] / 0.04 - eps_yy) / eps_yy < 1e-4
     print("OK", round(sig_xx, 2), round(eps_yy, 7))
 
 

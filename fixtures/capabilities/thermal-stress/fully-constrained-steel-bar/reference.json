@@ -8,9 +8,9 @@
     "set": "known"
   },
   {
-    "quantity": "outputs/lateral_strain/value",
-    "unit": "1",
-    "value": 0.001248,
+    "quantity": "outputs/lateral_displacement/value",
+    "unit": "m",
+    "value": 4.992e-05,
     "relative_tolerance": 0.005,
     "source": "Exact 3D linear thermoelasticity",
     "set": "known"
