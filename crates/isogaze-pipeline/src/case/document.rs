@@ -347,6 +347,11 @@ impl ExternalCase {
             ("linear_static_cantilever", Solver::Calculix),
         ])? {
             Solver::OpenFoam => Problem::LaminarPipeFlow(flow_case(&mut fields)?),
+            Solver::Elmer => {
+                return Err(CaseError::UnsupportedAnalysis(
+                    "select Elmer by engine digest on a version 3 case".into(),
+                ));
+            }
             Solver::Calculix => Problem::LinearStaticCantilever(solid_case(&mut fields)?),
         };
         fields.finish()?;

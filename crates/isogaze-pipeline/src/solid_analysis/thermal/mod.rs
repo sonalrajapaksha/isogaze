@@ -1,5 +1,6 @@
 mod balance;
 mod deck;
+mod elmer;
 
 use super::{
     SolidModel,
@@ -76,6 +77,96 @@ impl Connector for Thermal {
         let thermal_file = if coupled { "heat.frd" } else { "beam.frd" };
         let frames = read_frd_frames(&work.join(thermal_file), generation)
             .map_err(|error| SolveError::Failed(error.to_string()))?;
+        let sources = ResultSources::calculix_thermal(work, coupled)?;
+        self.read_frames(work, generation, frames, sources)
+    }
+
+    fn write_elmer(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        elmer::write(&self.model, directory)
+    }
+
+    fn read_elmer(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        let (file, frame) = elmer::read(&self.model, work, log, generation)?;
+        let sources = ResultSources::single(isogaze_core::project::sha256_file(&file)?);
+        self.read_frames(work, generation, vec![frame], sources)
+    }
+
+    fn checks(
+        &self,
+        solution: &Solution,
+        evidence: &GeneralEvidence,
+    ) -> Result<Vec<ReportCheck>, SolveError> {
+        let AnalysisEvidence::Thermal(found) = &evidence.details else {
+            return Err(SolveError::Failed("thermal evidence is missing".into()));
+        };
+        let mut checks = vec![
+            solver_finished(
+                if solution.provenance.solver == crate::Solver::Elmer {
+                    elmer::finished(&solution.log)
+                } else {
+                    results::finished(&solution.log)
+                },
+                "The solver did not complete the thermal analysis.",
+            )?,
+            finite_element_mesh(self.model.quality(), &self.model.mesh_limits())?,
+            expected_values(&self.model.case.expected_values(&evidence.outputs))?,
+        ];
+        checks.extend(thermal::checks(found)?);
+        Ok(checks)
+    }
+
+    fn limits(&self) -> serde_json::Value {
+        serde_json::json!({
+            "steady_balance_relative": STEADY_BALANCE_TOLERANCE,
+            "transient_balance_relative": TRANSIENT_BALANCE_TOLERANCE,
+            "radiation_screen_k": RADIATION_SCREEN_K,
+        })
+    }
+
+    fn limitations(&self) -> Vec<String> {
+        vec![
+            "Conduction uses constant, isotropic solid material properties and perfectly bonded conforming interfaces.".into(),
+            "This thermal model omits radiation and phase change.".into(),
+            "The error at a mesh point and at a saved time depends on the spatial and temporal discretisation. Check those independently.".into(),
+        ]
+    }
+
+    fn mesh_quality(&self) -> Option<MeshQuality> {
+        self.model.mesh_quality()
+    }
+    fn mesh_failures(&self) -> Vec<MeshFailure> {
+        self.model.mesh_failures()
+    }
+}
+
+fn frame_field<'a>(frame: &'a FrdFrame, names: &[&str]) -> Result<&'a Field, SolveError> {
+    frame
+        .dataset
+        .fields
+        .iter()
+        .find(|field| names.contains(&field.name.as_str()))
+        .ok_or_else(|| {
+            SolveError::Failed(format!(
+                "CalculiX frame {} is missing {}",
+                frame.increment, names[0]
+            ))
+        })
+}
+
+impl Thermal {
+    fn read_frames(
+        &self,
+        work: &Path,
+        generation: u64,
+        frames: Vec<FrdFrame>,
+        sources: ResultSources,
+    ) -> Result<ConnectorResult, SolveError> {
+        let model = &self.model;
         let final_frame = frames
             .last()
             .ok_or_else(|| SolveError::Failed("CalculiX returned no thermal frame".into()))?;
@@ -242,51 +333,8 @@ impl Connector for Thermal {
                     inside_material_temperature_range,
                 }),
             },
-            sources: ResultSources::calculix_thermal(work, coupled)?,
+            sources,
         })
-    }
-
-    fn checks(
-        &self,
-        solution: &Solution,
-        evidence: &GeneralEvidence,
-    ) -> Result<Vec<ReportCheck>, SolveError> {
-        let AnalysisEvidence::Thermal(found) = &evidence.details else {
-            return Err(SolveError::Failed("thermal evidence is missing".into()));
-        };
-        let mut checks = vec![
-            solver_finished(
-                results::finished(&solution.log),
-                "CalculiX did not complete the thermal analysis.",
-            )?,
-            finite_element_mesh(self.model.quality(), &self.model.mesh_limits())?,
-            expected_values(&self.model.case.expected_values(&evidence.outputs))?,
-        ];
-        checks.extend(thermal::checks(found)?);
-        Ok(checks)
-    }
-
-    fn limits(&self) -> serde_json::Value {
-        serde_json::json!({
-            "steady_balance_relative": STEADY_BALANCE_TOLERANCE,
-            "transient_balance_relative": TRANSIENT_BALANCE_TOLERANCE,
-            "radiation_screen_k": RADIATION_SCREEN_K,
-        })
-    }
-
-    fn limitations(&self) -> Vec<String> {
-        vec![
-            "Conduction uses constant, isotropic solid material properties and perfectly bonded conforming interfaces.".into(),
-            "This thermal model omits radiation and phase change.".into(),
-            "The error at a mesh point and at a saved time depends on the spatial and temporal discretisation. Check those independently.".into(),
-        ]
-    }
-
-    fn mesh_quality(&self) -> Option<MeshQuality> {
-        self.model.mesh_quality()
-    }
-    fn mesh_failures(&self) -> Vec<MeshFailure> {
-        self.model.mesh_failures()
     }
 }
 
@@ -306,18 +354,4 @@ fn observed_frame<'a>(
                 ))
             }),
     }
-}
-
-fn frame_field<'a>(frame: &'a FrdFrame, names: &[&str]) -> Result<&'a Field, SolveError> {
-    frame
-        .dataset
-        .fields
-        .iter()
-        .find(|field| names.contains(&field.name.as_str()))
-        .ok_or_else(|| {
-            SolveError::Failed(format!(
-                "CalculiX frame {} is missing {}",
-                frame.increment, names[0]
-            ))
-        })
 }

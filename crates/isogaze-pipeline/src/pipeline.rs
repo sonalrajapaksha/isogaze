@@ -354,7 +354,7 @@ impl Pipeline {
         let export = mesh_stage_dir.join(EXPORT);
         let mesh = match self.case.solver() {
             Solver::OpenFoam => export.join("constant/polyMesh"),
-            Solver::Calculix => export.join("mesh.inp"),
+            Solver::Calculix | Solver::Elmer => export.join("mesh.inp"),
         };
         PreparedCase::new(self.case.clone(), Some(&mesh), token)
     }

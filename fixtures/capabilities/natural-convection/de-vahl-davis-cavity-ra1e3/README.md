@@ -19,3 +19,5 @@ G. de Vahl Davis (1983), "Natural convection of air in a square cavity: a bench 
 
 - Relative tolerance: `0.02` on $\overline{\text{Nu}}$, `0.025` on peak velocities.
 - License: Benchmark numbers cited from published literature (de Vahl Davis 1983); case definition CC0-1.0.
+
+The measured structured study uses 10, 20 and 40 cells per side, with one cell through the depth. The three Nusselt numbers were 1.130380469, 1.121374570 and 1.118679544. The absolute errors versus 1.118 gave observed orders of 1.88 and 2.31. The supplied block dictionary reproduces the fine mesh. Substitute 10 or 20 for both in-plane counts to reproduce the coarser meshes.
