@@ -117,8 +117,12 @@ pub(crate) fn connect(
             let mesh = if BuiltMesh::is_document(mesh) {
                 let (built, sha256) = BuiltMesh::read_hashed(mesh)?;
                 if let Some(pipe) = built.pipe_wedge {
-                    let wedge = case.as_wedge_flow(&pipe)?;
-                    let setup = FlowSetup::structured(&wedge).expect("a wedge flow is a pipe case");
+                    let (wedge, profile) = case.as_wedge_flow(&pipe)?;
+                    let mut setup =
+                        FlowSetup::structured(&wedge).expect("a wedge flow is a pipe case");
+                    if profile == crate::InletProfile::FullyDeveloped {
+                        setup.set_pipe_profile(pipe.radial_cells)?;
+                    }
                     return Ok((Setup::Flow(setup), sha256));
                 }
                 let annulus = built.annulus.ok_or(CaseError::MeshArgument(

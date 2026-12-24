@@ -17,6 +17,8 @@ Exact Batchelor (1954) cubic velocity profile gives peak velocity $v_{\max} = \f
 - Relative tolerance: `0.02` (2%).
 - License: CC0-1.0.
 
-## Known problem with the reference
+## Unsuitable comparison for the closed slot
 
 This case fails and marks the limit of the capability. The reference holds for a slot without ends, and the ends of this slot carry extra heat. The [capability README](../README.md#cases-that-mark-the-limit) has the measurements.
+
+**Unsuitable comparison, retained as a failure.** The closed aspect-20 slot gave Nu about 1.308 after 10,000 and 20,000 iterations against an infinite-slot value of 1.0 within 2%. Heat imbalance grew from 0.9% to 1.3% and velocity still changed. This run supplies no settled reference value. The original reference and tolerance remain in `reference.json`.
