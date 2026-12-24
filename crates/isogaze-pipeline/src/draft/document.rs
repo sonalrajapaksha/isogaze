@@ -6,20 +6,23 @@ use crate::{
 use isogaze_core::{
     Association,
     project::{
-        ContourSpec, PreviewProject, QualityMode, SliceSpec, SourceKind, ThresholdSpec,
-        sha256_bytes,
+        ContourSpec, PreviewProject, ProjectError, QualityMode, SliceSpec, SourceKind,
+        ThresholdSpec, sha256_bytes,
     },
+    sidecar::write_atomic,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    fs::{self, File},
+    io::{self, Read},
     path::Path,
 };
 
 const VERSION: u32 = 1;
 const START_FILE: &str = "start.vtu";
+const UNFINISHED: &str = ".unfinished";
 const START: &str = include_str!("start.vtu");
 pub(super) const GEOMETRY_FILE: &str = "shape.part";
 
@@ -165,16 +168,64 @@ fn shown(text: Option<&str>) -> ParameterValue {
 pub fn create_project(path: &Path, name: &str, agent_scope: &Value) -> Result<(), SolveError> {
     let directory = crate::parent_directory(path);
     let design = directory.join("design");
-    for file in [path, &design, &directory.join(START_FILE)] {
-        if file.symlink_metadata().is_ok() {
-            return Err(SolveError::Draft(format!(
-                "{} already exists, so no project was made.",
-                file.display()
-            )));
+    let taken = |file: &Path| {
+        SolveError::Draft(format!(
+            "{} already exists, so no project was made.",
+            file.display()
+        ))
+    };
+    let refused = |error: ProjectError| SolveError::Draft(error.to_string());
+    let owner = path
+        .file_name()
+        .ok_or_else(|| SolveError::Draft("Give the project file a name.".into()))?
+        .to_string_lossy();
+    let project = starter_project(name, agent_scope).map_err(refused)?;
+    project.validate().map_err(refused)?;
+    if path.symlink_metadata().is_ok() {
+        return Err(taken(path));
+    }
+    if design.symlink_metadata().is_err() {
+        let start = directory.join(START_FILE);
+        if start.symlink_metadata().is_ok() {
+            return Err(taken(&start));
+        }
+        fs::create_dir_all(directory)?;
+        let staged = tempfile::Builder::new()
+            .prefix(".new-project-")
+            .tempdir_in(directory)?;
+        let staged = staged.path().join("design");
+        fs::create_dir(&staged)?;
+        write_starter_design(&staged)?;
+        fs::write(staged.join(UNFINISHED), owner.as_bytes())?;
+        if let Err(error) = fs::rename(&staged, &design)
+            && design.symlink_metadata().is_err()
+        {
+            return Err(error.into());
         }
     }
-    fs::create_dir_all(&design)?;
-    fs::write(directory.join(START_FILE), START)?;
+    let mark = design.join(UNFINISHED);
+    let mut lock = match File::options().read(true).write(true).open(&mark) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(taken(&design)),
+        lock => lock?,
+    };
+    lock.try_lock()
+        .map_err(|_| SolveError::Draft("Another command makes this project now.".into()))?;
+    let mut marked = Vec::new();
+    lock.read_to_end(&mut marked)?;
+    if marked != owner.as_bytes() {
+        return Err(taken(&design));
+    }
+    if path.symlink_metadata().is_ok() {
+        return Err(taken(path));
+    }
+    write_atomic(&directory.join(START_FILE), START.as_bytes())?;
+    project.save_atomic(path).map_err(refused)?;
+    drop(lock);
+    fs::remove_file(mark)?;
+    Ok(())
+}
+
+fn write_starter_design(design: &Path) -> Result<(), SolveError> {
     let part = PartDocument {
         version: VERSION,
         ..PartDocument::default()
@@ -198,6 +249,10 @@ pub fn create_project(path: &Path, name: &str, agent_scope: &Value) -> Result<()
     };
     fs::write(design.join("mesh.json"), json!(mesh).to_string() + "\n")?;
     fs::write(design.join("case.json"), "{}\n")?;
+    Ok(())
+}
+
+fn starter_project(name: &str, agent_scope: &Value) -> Result<PreviewProject, ProjectError> {
     let mut project = PreviewProject {
         schema_version: isogaze_core::project::PROJECT_SCHEMA_VERSION,
         name: name.into(),
@@ -227,7 +282,6 @@ pub fn create_project(path: &Path, name: &str, agent_scope: &Value) -> Result<()
         history_field: "start".into(),
         extensions: Default::default(),
     };
-    let refused = |error: isogaze_core::project::ProjectError| SolveError::Draft(error.to_string());
     let pipeline = json!({
         "version": 1,
         "mesh": "design/mesh.json",
@@ -236,10 +290,7 @@ pub fn create_project(path: &Path, name: &str, agent_scope: &Value) -> Result<()
         "solve_resources": {"memory_bytes": 1u64 << 30},
     });
     for (key, value) in [("pipeline", &pipeline), ("agent_scope", agent_scope)] {
-        project
-            .extensions
-            .insert(key, &value.to_string())
-            .map_err(refused)?;
+        project.extensions.insert(key, &value.to_string())?;
     }
-    project.save_atomic(path).map_err(refused)
+    Ok(project)
 }

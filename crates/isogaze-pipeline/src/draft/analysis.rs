@@ -443,7 +443,7 @@ pub(super) fn judge(
                     evidence
                         .pointer(&format!("/{quantity}"))
                         .and_then(Value::as_f64),
-                    unit_of(quantity),
+                    unit_of(quantity, evidence),
                 ),
             };
             let value = value.filter(|value| value.is_finite()).ok_or_else(|| {
@@ -452,12 +452,16 @@ pub(super) fn judge(
                     requirement.quantity
                 ))
             })?;
-            if unit.is_some_and(|unit| unit != requirement.unit) {
+            let unit = unit.ok_or_else(|| {
+                SolveError::InvalidCase(format!(
+                    "the unit of {} is not known, so {id} cannot be judged. Use {MASS}, {STRESS_OUTSIDE_SUPPORTS}, maximum_displacement_m, maximum_von_mises_stress_pa or outputs/<name>/value",
+                    requirement.quantity
+                ))
+            })?;
+            if unit != requirement.unit {
                 return Err(SolveError::InvalidCase(format!(
-                    "{id} is given in {}, and {} is in {}",
-                    requirement.unit,
-                    requirement.quantity,
-                    unit.unwrap_or_default()
+                    "{id} is given in {}, and {} is in {unit}",
+                    requirement.unit, requirement.quantity
                 )));
             }
             let (crate::Limit::AtMost(limit) | crate::Limit::AtLeast(limit)) = requirement.limit;
@@ -475,13 +479,14 @@ pub(super) fn judge(
         .collect()
 }
 
-fn unit_of(quantity: &str) -> Option<&'static str> {
-    if quantity.ends_with("_pa") {
-        Some("Pa")
-    } else if quantity.ends_with("_m") {
-        Some("m")
-    } else {
-        None
+fn unit_of<'a>(quantity: &str, evidence: &'a Value) -> Option<&'a str> {
+    match quantity {
+        "maximum_displacement_m" => Some("m"),
+        "maximum_von_mises_stress_pa" => Some("Pa"),
+        _ => {
+            let name = quantity.strip_prefix("outputs/")?.strip_suffix("/value")?;
+            evidence["outputs"][name]["unit"].as_str()
+        }
     }
 }
 
@@ -806,5 +811,36 @@ mod tests {
         assert!(sharp_corner_near(&edges, peak, 0.002 * CORNER_REACH).is_none());
         edges[0].join = EdgeJoin::Convex;
         assert!(sharp_corner_near(&edges, peak, 0.004 * CORNER_REACH).is_none());
+    }
+
+    #[test]
+    fn a_requirement_is_judged_only_in_the_unit_of_the_measured_value() {
+        let evidence = json!({
+            "force_scale_n": 5.,
+            "outputs": {"tip": {"unit": "m", "value": 0.002, "relative_accuracy": 0.01}},
+        });
+        let judged = |quantity: &str, unit: &str| {
+            let requirement = crate::Requirement {
+                quantity: quantity.into(),
+                unit: unit.into(),
+                limit: crate::Limit::AtMost(1.),
+                load_case: "pull".into(),
+                safety_factor: 1.,
+                source: "request".into(),
+            };
+            let id = "requirement-1".into();
+            judge(
+                &[NamedRequirement { id, requirement }],
+                1.,
+                Some((&evidence, 1.)),
+            )
+        };
+        assert!(judged("outputs/tip/value", "m").unwrap()[0].margin > 0.);
+        let error = judged("outputs/tip/value", "mm").unwrap_err().to_string();
+        assert!(error.contains("is in m"), "{error}");
+        for quantity in ["outputs/tip/relative_accuracy", "force_scale_n"] {
+            let error = judged(quantity, "N").unwrap_err().to_string();
+            assert!(error.contains("unit"), "{error}");
+        }
     }
 }

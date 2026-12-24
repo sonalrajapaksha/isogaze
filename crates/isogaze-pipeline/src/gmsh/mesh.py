@@ -318,6 +318,7 @@ def mesh_with(surface_algorithm, volumes, job):
     if job["element_order"] == 1 or mesh_accepted(job):
         return
     gmsh.model.mesh.setOrder(1)
+    gmsh.model.mesh.optimize("Netgen")
     moved = improve_cells(gmsh.model)
     print(f"isogaze_relocated {moved}", flush=True)
     gmsh.model.mesh.setOrder(2)
