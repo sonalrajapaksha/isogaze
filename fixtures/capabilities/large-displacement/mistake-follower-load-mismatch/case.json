@@ -1,0 +1,85 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: mixing small and large displacement static steps must be refused.",
+  "materials": [
+    {
+      "name": "al",
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "al"
+    }
+  ],
+  "steps": [
+    {
+      "name": "s1",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            5.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "s2",
+      "after": "s1",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            25.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_vertical_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.02
+    }
+  ]
+}

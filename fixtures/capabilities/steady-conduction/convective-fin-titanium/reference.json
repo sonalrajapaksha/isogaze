@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/fin_tip_temperature/value",
+    "unit": "K",
+    "value": 313.854968,
+    "relative_tolerance": 0.015,
+    "source": "Exact 1D convective fin with adiabatic tip",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/fin_heat_flow/value",
+    "unit": "W",
+    "value": 9.632855,
+    "relative_tolerance": 0.02,
+    "source": "Exact 1D convective fin with adiabatic tip",
+    "set": "known"
+  }
+]

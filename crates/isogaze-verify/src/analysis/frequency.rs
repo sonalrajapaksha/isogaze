@@ -128,37 +128,6 @@ pub fn enough_modes(
     )
 }
 
-pub fn mode_resolution(
-    midside_deviation: &[f64],
-    limits: &FrequencyLimits,
-) -> Result<ReportCheck, ReportError> {
-    let worst = midside_deviation
-        .iter()
-        .copied()
-        .fold(0., |a: f64, b| if b.is_nan() { b } else { a.max(b) });
-    let coarse: Vec<_> = midside_deviation
-        .iter()
-        .enumerate()
-        .filter(|(_, deviation)| deviation.is_nan() || **deviation > limits.midside_deviation)
-        .map(|(mode, _)| (mode + 1).to_string())
-        .collect();
-    ReportCheck::new(
-        "frequency.mesh-resolution",
-        1,
-        "For each mode, measure how far the middle node of an element edge moves away from the straight line between its corner nodes, relative to the largest movement. A half wave on two quadratic elements gives 0.29.",
-        limits.midside_deviation,
-        check_outcome(
-            coarse.is_empty() && !midside_deviation.is_empty(),
-            "The mesh has at least two elements for each half wave of every mode.",
-            &format!(
-                "The mesh is too coarse for mode {}. Use smaller elements or ask for fewer modes.",
-                coarse.join(", ")
-            ),
-            vec![measurement("largest_midside_deviation", "1", worst)],
-        ),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,18 +179,26 @@ mod tests {
         assert_eq!(check(113.04, 7.85e6), Verdict::Fail);
     }
 
+    fn resolution(deviation: &[f64], limits: &FrequencyLimits) -> Result<ReportCheck, ReportError> {
+        crate::analysis::mode_resolution(
+            "frequency.mesh-resolution",
+            deviation,
+            limits.midside_deviation,
+        )
+    }
+
     #[test]
     fn too_few_modes_and_coarse_meshes_are_flagged() {
         assert_eq!(verdict(enough_modes(500., Some(400.))), Verdict::Pass);
         assert_eq!(verdict(enough_modes(500., Some(600.))), Verdict::Fail);
         assert_eq!(verdict(enough_modes(500., None)), Verdict::NotApplicable);
-        assert_eq!(verdict(mode_resolution(&[0.05], &LIMITS)), Verdict::Pass);
+        assert_eq!(verdict(resolution(&[0.05], &LIMITS)), Verdict::Pass);
         assert_eq!(
-            verdict(mode_resolution(&[0.05, 0.9], &LIMITS)),
+            verdict(resolution(&[0.05, 0.9], &LIMITS)),
             Verdict::Fail
         );
         assert_eq!(
-            verdict(mode_resolution(&[f64::NAN], &LIMITS)),
+            verdict(resolution(&[f64::NAN], &LIMITS)),
             Verdict::Fail
         );
     }

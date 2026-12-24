@@ -1,10 +1,10 @@
 [
   {
-    "quantity": "outputs/critical_buckling_load_mode_1/value",
-    "unit": "N",
-    "value": 53977.068784,
+    "quantity": "outputs/buckling_factor_mode_1/value",
+    "unit": "1",
+    "value": 5.397707,
     "relative_tolerance": 0.02,
-    "source": "Exact Euler clamped-clamped hollow tube",
+    "source": "Exact Euler clamped-clamped copper tube (180 deg half, P0=5 kN)",
     "set": "known"
   }
 ]

@@ -4,8 +4,8 @@ use crate::{
     faces::SurfaceMeasure,
     geometry::Vector,
     mesh_budget::invalid,
-    solid_cylinder::SolidCylinder,
     solid::Elements,
+    solid_cylinder::SolidCylinder,
     solid_mesh::{SolidMesh, SolidSurface, side_nodes},
 };
 use isogaze_core::project::sha256_bytes;

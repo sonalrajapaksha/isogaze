@@ -1,0 +1,20 @@
+{
+  "capability": "large-displacement",
+  "set": "known",
+  "shape": "slender_strip",
+  "dimensions": {
+    "length_m": 0.7,
+    "width_m": 0.018,
+    "height_m": 0.0035
+  },
+  "material": {
+    "name": "Cartridge brass",
+    "young_modulus_pa": 110000000000.0,
+    "poisson_ratio": 0.34
+  },
+  "kind": {
+    "equations": "nonlinear-static-elasticity-nlgeom",
+    "step_type": "static-nlgeom",
+    "element_family": "C3D20R"
+  }
+}

@@ -14,10 +14,10 @@ use isogaze_verify::{
     analysis::{
         expected_values, finite_element_mesh,
         frequency::{
-            FrequencyLimits, ModalMass, effective_mass, enough_modes, mode_resolution,
+            FrequencyLimits, ModalMass, effective_mass, enough_modes,
             rigid_body_modes,
         },
-        solver_finished,
+        mode_resolution, solver_finished,
     },
 };
 use std::{fmt::Write, path::Path};
@@ -95,8 +95,18 @@ impl Connector for Frequency {
         results::require_finished(log, "frequency step")?;
         let model = &self.model;
         let modes = self.modes as usize;
-        let shapes = modes::shapes(work, model.mesh.points.len(), modes)?;
+        let shapes = modes::Blocks::read(work)?.vectors(model.mesh.points.len())?;
+        if shapes.len() != modes {
+            return Err(SolveError::Failed(format!(
+                "CalculiX gave {} mode shapes and {modes} were requested",
+                shapes.len()
+            )));
+        }
         let table = modes::ModeTable::read(work, modes)?.with_more_digits(&shapes)?;
+        let shapes: Vec<_> = shapes
+            .iter()
+            .map(modes::ModeShape::scaled_to_one)
+            .collect();
         let outputs = model.outputs(|output| match output.quantity {
             Quantity::NaturalFrequency { mode } => Ok(table.frequencies_hz[mode as usize - 1]),
             ref other => unreachable!("a parsed frequency case has no output {other:?}"),
@@ -104,19 +114,13 @@ impl Connector for Frequency {
         let evidence = FrequencyEvidence {
             midside_deviation: shapes
                 .iter()
-                .map(|shape| modes::midside_deviation(&model.mesh.elements, &shape.movement))
+                .map(|shape| modes::midside_deviation(&model.mesh.elements, shape))
                 .collect(),
             moving_mass_kg: table.moving_mass_kg,
             effective_mass_kg: table.effective_mass_kg,
             frequencies_hz: table.frequencies_hz,
         };
-        let fields = shapes
-            .iter()
-            .enumerate()
-            .map(|(mode, shape)| {
-                results::point_field(format!("mode_{:03}_shape", mode + 1), &shape.movement)
-            })
-            .collect();
+        let fields = modes::shape_fields(&shapes);
         Ok(ConnectorResult {
             dataset: results::dataset(model, generation, fields)?.into(),
             evidence: GeneralEvidence {
@@ -186,7 +190,11 @@ impl Connector for Frequency {
                 found.frequencies_hz.last().copied().unwrap_or(f64::NAN),
                 self.covers_up_to_hz,
             )?,
-            mode_resolution(&found.midside_deviation, &LIMITS)?,
+            mode_resolution(
+                "frequency.mesh-resolution",
+                &found.midside_deviation,
+                LIMITS.midside_deviation,
+            )?,
             expected_values(&model.case.expected_values(&evidence.outputs))?,
         ])
     }

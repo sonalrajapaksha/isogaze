@@ -1,0 +1,79 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: purely elastic material above yield gives wildly wrong stress.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "end_a",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "end_b",
+          "condition": "displacement",
+          "displacement_m": [
+            0.002,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "peak_axial_stress",
+      "quantity": "stress",
+      "point_m": [
+        0.1,
+        0.01,
+        0.01
+      ],
+      "component": "xx",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 267326732.67,
+        "relative_tolerance": 0.005,
+        "source": "Exact 1D J2 plasticity"
+      }
+    }
+  ]
+}

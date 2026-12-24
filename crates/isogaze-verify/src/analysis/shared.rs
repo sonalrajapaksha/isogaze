@@ -155,3 +155,35 @@ pub fn expected_values(outputs: &[ExpectedValue]) -> Result<ReportCheck, ReportE
         outcome,
     )
 }
+
+pub fn mode_resolution(
+    id: &'static str,
+    midside_deviation: &[f64],
+    limit: f64,
+) -> Result<ReportCheck, ReportError> {
+    let worst = midside_deviation
+        .iter()
+        .copied()
+        .fold(0., |a: f64, b| if b.is_nan() { b } else { a.max(b) });
+    let coarse: Vec<_> = midside_deviation
+        .iter()
+        .enumerate()
+        .filter(|(_, deviation)| deviation.is_nan() || **deviation > limit)
+        .map(|(mode, _)| (mode + 1).to_string())
+        .collect();
+    ReportCheck::new(
+        id,
+        1,
+        "For each mode, measure how far the middle node of an element edge moves away from the straight line between its corner nodes, relative to the largest movement. A half wave on two quadratic elements gives 0.29.",
+        limit,
+        check_outcome(
+            coarse.is_empty() && !midside_deviation.is_empty(),
+            "The mesh has at least two elements for each half wave of every mode.",
+            &format!(
+                "The mesh is too coarse for mode {}. Use smaller elements or ask for fewer modes.",
+                coarse.join(", ")
+            ),
+            vec![measurement("largest_midside_deviation", "1", worst)],
+        ),
+    )
+}

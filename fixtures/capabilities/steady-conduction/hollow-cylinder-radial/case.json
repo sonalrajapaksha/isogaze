@@ -1,0 +1,83 @@
+{
+  "version": 3,
+  "intent": "Find radial heat rate and mid-radius temperature in a 90-degree sector of a hollow copper pipe.",
+  "materials": [
+    {
+      "name": "copper",
+      "thermal": {
+        "conductivity_w_m_k": 385.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "pipe",
+      "regions": [
+        "body"
+      ],
+      "material": "copper"
+    }
+  ],
+  "steps": [
+    {
+      "name": "conduction",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "inner",
+          "condition": "temperature",
+          "temperature_k": 373.15
+        },
+        {
+          "region": "outer",
+          "condition": "temperature",
+          "temperature_k": 293.15
+        },
+        {
+          "region": "sym1",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "sym2",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "bot",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "top",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "sector_heat_rate",
+      "quantity": "heat_flow",
+      "region": "inner",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 10560.082119,
+        "relative_tolerance": 0.01,
+        "source": "Exact cylindrical steady conduction"
+      }
+    },
+    {
+      "name": "mid_radius_temperature",
+      "quantity": "temperature",
+      "point_m": [
+        0.035,
+        0.0,
+        0.1
+      ],
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 324.290766,
+        "relative_tolerance": 0.005,
+        "source": "Exact cylindrical steady conduction"
+      }
+    }
+  ]
+}

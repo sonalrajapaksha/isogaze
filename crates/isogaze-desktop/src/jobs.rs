@@ -1381,7 +1381,7 @@ fn handle_command(
                                 dataset,
                                 time_series,
                                 boundary_flow: None,
-                requested: None,
+                                requested: None,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });

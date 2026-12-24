@@ -72,7 +72,9 @@ pub enum CaseError {
         "the line {line} does not run along nodes of the mesh. Change its place or the divisions of the block"
     )]
     MeshLine { line: String },
-    #[error("{condition} on the line {region} has no area to act on. Use a boundary face, or give a total force")]
+    #[error(
+        "{condition} on the line {region} has no area to act on. Use a boundary face, or give a total force"
+    )]
     NoArea {
         condition: &'static str,
         region: String,

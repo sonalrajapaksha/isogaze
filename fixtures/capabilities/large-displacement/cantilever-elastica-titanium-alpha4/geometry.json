@@ -1,0 +1,20 @@
+{
+  "capability": "large-displacement",
+  "set": "known",
+  "shape": "slender_strip",
+  "dimensions": {
+    "length_m": 0.6,
+    "width_m": 0.016,
+    "height_m": 0.003
+  },
+  "material": {
+    "name": "Ti-6Al-4V",
+    "young_modulus_pa": 113800000000.0,
+    "poisson_ratio": 0.342
+  },
+  "kind": {
+    "equations": "nonlinear-static-elasticity-nlgeom",
+    "step_type": "static-nlgeom",
+    "element_family": "C3D20R"
+  }
+}

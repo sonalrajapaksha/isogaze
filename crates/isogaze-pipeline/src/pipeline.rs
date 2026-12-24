@@ -1,8 +1,10 @@
 use crate::{
-    AdmittedCase, CaseDocument, Docker, GMSH_IMAGE, MeshJob, MeshProgress, PreparedCase, Progress,
-    Solution, SolveError, SolveLimits, SolveResult, Solver, WallTime,
+    AdmittedCase, CaseDocument, Docker, EngineDigest, GMSH_IMAGE, MeshJob, MeshProgress,
+    PreparedCase, Progress, Solution, SolveError, SolveGrant, SolveLimits, SolveResult, Solver,
+    WallTime,
     case::read_document,
     docker::{native_platform, platform},
+    engine_store::StoredEngine,
     list,
     prepared::Setup,
     publish_artifact,
@@ -39,8 +41,12 @@ pub struct PipelineDocument {
     pub version: u32,
     pub mesh: PathBuf,
     pub case: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_sha256: Option<EngineDigest>,
     #[serde(default)]
     pub wall_time_s: WallTime,
+    #[serde(default)]
+    pub solve_resources: SolveGrant,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +54,7 @@ pub struct Pipeline {
     mesh_request: PathBuf,
     case: CaseDocument,
     case_sha256: String,
+    engine_sha256: Option<EngineDigest>,
     limits: SolveLimits,
 }
 
@@ -139,12 +146,21 @@ impl Pipeline {
             mesh_request: resolve(&document.mesh, directory)?,
             case,
             case_sha256: sha256_bytes(&case_bytes),
-            limits: document.wall_time_s.into(),
+            engine_sha256: document.engine_sha256.clone(),
+            limits: document.solve_resources.limits(document.wall_time_s),
         })
+    }
+
+    pub fn limits(&self) -> SolveLimits {
+        self.limits
     }
 
     pub(crate) fn case(&self) -> &CaseDocument {
         &self.case
+    }
+
+    pub(crate) fn engine_sha256(&self) -> Option<&EngineDigest> {
+        self.engine_sha256.as_ref()
     }
 
     pub(crate) fn mesh_job(&self) -> Result<MeshJob, SolveError> {
@@ -193,7 +209,10 @@ impl Pipeline {
                         &job.stage()?,
                         &job,
                         directory,
-                        self.limits,
+                        SolveLimits {
+                            wall_time: self.limits.wall_time,
+                            ..SolveLimits::DEFAULT
+                        },
                         token,
                         |event| report(PipelineProgress::Mesh(event)),
                     )
@@ -350,7 +369,16 @@ impl Pipeline {
     ) -> Result<(Solution, u64), SolveError> {
         let solver = self.case.solver();
         let (store, token) = (stages.store, stages.token);
-        let inputs = solve_signature_inputs(solver, stages.artifact(StageName::Case));
+        let engine = self
+            .engine_sha256
+            .as_ref()
+            .map(|digest| StoredEngine::open(digest, solver))
+            .transpose()?;
+        let inputs = solve_signature_inputs(
+            solver,
+            stages.artifact(StageName::Case),
+            self.engine_sha256(),
+        );
         let input_refs: Vec<&[u8]> = inputs.iter().map(Vec::as_slice).collect();
         let signature =
             StageSignature::new(StageName::Solve, &stages.completed, &input_refs).content();
@@ -377,6 +405,7 @@ impl Pipeline {
                         directory,
                         self.limits,
                         token,
+                        engine.as_ref(),
                         |event| report(PipelineProgress::Solve(event)),
                     )
                 })?;
@@ -516,7 +545,18 @@ pub(crate) fn case_signature_inputs(
     Ok(vec![json(settings)?, mesh_sha256.as_bytes().to_vec()])
 }
 
-pub(crate) fn solve_signature_inputs(solver: Solver, case_artifact: &str) -> Vec<Vec<u8>> {
+pub(crate) fn solve_signature_inputs(
+    solver: Solver,
+    case_artifact: &str,
+    engine: Option<&EngineDigest>,
+) -> Vec<Vec<u8>> {
+    if let Some(engine) = engine {
+        return vec![
+            b"native".to_vec(),
+            engine.as_str().as_bytes().to_vec(),
+            case_artifact.as_bytes().to_vec(),
+        ];
+    }
     vec![
         solver.image().as_bytes().to_vec(),
         platform(solver).as_bytes().to_vec(),

@@ -300,25 +300,25 @@ pub(crate) fn requested_answers(
     let row = |label: String, value: f64, unit: &str| {
         let unit = (unit != "1").then_some(unit);
         KeyAnswer {
-            exact_tooltip: format!(
-                "{label}: {}",
-                wording::format_exact_with_unit(value, unit)
-            ),
+            exact_tooltip: format!("{label}: {}", wording::format_exact_with_unit(value, unit)),
             label,
             value_text: wording::format_with_unit(value, unit),
             location: None,
             field_binding: None,
         }
     };
-    let shown_mode = match &evidence.details {
-        AnalysisEvidence::Frequency(found) => active_field
-            .and_then(|(_, name)| wording::mode_of_shape(name))
-            .and_then(|mode| {
-                let frequency = found.frequencies_hz.get(mode.checked_sub(1)?)?;
-                Some(row(format!("Mode {mode}, size is relative"), *frequency, "Hz"))
-            }),
+    let modes = match &evidence.details {
+        AnalysisEvidence::Frequency(found) => Some((&found.frequencies_hz, "Hz")),
+        AnalysisEvidence::Buckling(found) => Some((&found.factors, "× the given load")),
         _ => None,
     };
+    let shown_mode = active_field
+        .and_then(|(_, name)| wording::mode_of_shape(name))
+        .zip(modes)
+        .and_then(|(mode, (values, unit))| {
+            let value = values.get(mode.checked_sub(1)?)?;
+            Some(row(format!("Mode {mode}, size is relative"), *value, unit))
+        });
     let outputs = evidence.outputs.iter().map(|(name, output)| {
         let label = crate::review_text::readable_parameter(name, None);
         row(label, output.value, &output.unit)
@@ -810,7 +810,8 @@ mod review_tests {
         let shown = (Association::Point, "mode_002_shape".into());
         let answers = requested_answers(&evidence, Some(&shown));
         assert_eq!(answers.len(), 2);
-        assert_result(&answers[0], "Mode 2, size is relative", "49.2 Hz");
+        assert_eq!(answers[0].label, "Mode 2, size is relative");
+        assert_eq!(answers[0].value_text, "49.2 Hz");
         assert_eq!(answers[1].value_text, "26.27 Hz");
     }
 

@@ -1,0 +1,22 @@
+{
+  "capability": "metal-plasticity",
+  "set": "known",
+  "shape": "rectangular_prism",
+  "dimensions": {
+    "length_m": 0.2,
+    "width_m": 0.02,
+    "height_m": 0.02
+  },
+  "material": {
+    "name": "Ti-6Al-4V",
+    "young_modulus_pa": 113800000000.0,
+    "poisson_ratio": 0.342,
+    "yield_stress_pa": 880000000.0,
+    "isotropic_hardening_pa": 1800000000.0
+  },
+  "kind": {
+    "equations": "small-strain-j2-elastoplasticity",
+    "step_type": "static-plasticity",
+    "element_family": "C3D20R"
+  }
+}

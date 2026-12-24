@@ -76,11 +76,9 @@ impl SurfaceMeasure {
         for share in node_share.values_mut() {
             *share /= length;
         }
-        let centroid = node_share
-            .iter()
-            .fold([0.; 3], |sum, (&node, &share)| {
-                add(sum, scale(points[node], share))
-            });
+        let centroid = node_share.iter().fold([0.; 3], |sum, (&node, &share)| {
+            add(sum, scale(points[node], share))
+        });
         Self {
             nodes: nodes.iter().copied().collect(),
             centroid,

@@ -1,0 +1,201 @@
+use super::{SolidModel, deck, frequency::require_quadratic, modes, results};
+use crate::{
+    GeneralCase, MeshQuality, Solution, SolveError,
+    connector::{Connector, ConnectorResult},
+    general::{Analysis, Quantity, Step},
+    general_evidence::{AnalysisEvidence, BucklingEvidence, GeneralEvidence},
+    geometry::*,
+    solid_mesh::SolidMesh,
+    verification::ResultSources,
+};
+use isogaze_verify::{
+    MeshFailure, ReportCheck,
+    analysis::{
+        buckling::{
+            BucklingLimits, linear_value_alone, load_direction, movement_before_buckling,
+            yield_before_buckling,
+        },
+        expected_values, finite_element_mesh, mode_resolution, solver_finished,
+    },
+};
+use std::{collections::BTreeMap, fmt::Write, path::Path};
+
+const LIMITS: BucklingLimits = BucklingLimits {
+    midside_deviation: 0.3,
+    movement_before_buckling_to_size: 0.02,
+};
+
+#[derive(Debug)]
+pub(crate) struct Buckling {
+    model: SolidModel,
+    modes: u32,
+}
+
+impl Buckling {
+    pub(crate) fn new(case: &GeneralCase, mesh: SolidMesh) -> Result<Self, SolveError> {
+        let model = SolidModel::new(case, mesh);
+        let step = &case.steps()[0];
+        let Analysis::Buckling { modes } = step.analysis else {
+            unreachable!("a buckling case has one buckling step");
+        };
+        require_quadratic(&model.mesh.elements)?;
+        model.require_held_bodies(step)?;
+        Ok(Self { model, modes })
+    }
+
+    fn step(&self) -> &Step {
+        &self.model.case.steps()[0]
+    }
+
+    fn stress_to_strength(&self, found: &BucklingEvidence) -> Option<f64> {
+        let factor = found.factors.first()?.abs();
+        self.model
+            .case
+            .bodies()
+            .iter()
+            .filter_map(|body| {
+                let origin = self.model.case.material_of(body).origin.as_ref()?;
+                let stress = found.maximum_stress_pa.get(body.name.as_str())?;
+                Some(factor * stress / origin.strength_pa?)
+            })
+            .max_by(f64::total_cmp)
+    }
+}
+
+impl Connector for Buckling {
+    fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        let supports = self.model.supports(self.step());
+        let mut text = deck::model(&self.model, deck::MaterialCards::default());
+        deck::node_sets(&mut text, &self.model, &supports);
+        deck::fixed(&mut text, &supports);
+        writeln!(
+            text,
+            "*STEP\n*BUCKLE{}\n{}",
+            deck::equation_solver(&self.model),
+            self.modes
+        )
+        .unwrap();
+        deck::loads(&mut text, &self.model, self.step());
+        text.push_str("*NODE FILE\nU\n*EL FILE\nS\n*END STEP\n");
+        deck::save(&text, directory)
+    }
+
+    fn read(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        results::require_finished(log, "buckling step")?;
+        let model = &self.model;
+        let modes = self.modes as usize;
+        let points = model.mesh.points.len();
+        let blocks = modes::Blocks::read(work)?;
+        let movement = blocks.vectors(points)?;
+        let [given, shapes @ ..] = movement.as_slice() else {
+            return Err(SolveError::Failed("CalculiX gave no buckling shape".into()));
+        };
+        if shapes.len() != modes {
+            return Err(SolveError::Failed(format!(
+                "CalculiX gave {} buckling modes and {modes} were requested",
+                shapes.len()
+            )));
+        }
+        let stress = blocks.first_stress(points)?;
+        let factors: Vec<f64> = shapes.iter().map(|shape| shape.printed_value).collect();
+        let shapes: Vec<_> = shapes
+            .iter()
+            .map(modes::ModeShape::scaled_to_one)
+            .collect();
+        let outputs = model.outputs(|output| match output.quantity {
+            Quantity::BucklingFactor { mode } => Ok(factors[mode as usize - 1]),
+            ref other => unreachable!("a parsed buckling case has no output {other:?}"),
+        })?;
+        let elements: Vec<_> = model.mesh.elements.iter().collect();
+        let maximum_stress_pa: BTreeMap<String, f64> = model
+            .case
+            .bodies()
+            .iter()
+            .zip(&model.bodies)
+            .map(|(body, parts)| {
+                let largest = parts
+                    .elements
+                    .iter()
+                    .flat_map(|&element| elements[element])
+                    .map(|&node| results::von_mises(stress[node]))
+                    .fold(0., f64::max);
+                (body.name.to_string(), largest)
+            })
+            .collect();
+        let evidence = BucklingEvidence {
+            factors,
+            largest_movement_m: given.movement.iter().map(|&u| norm(u)).fold(0., f64::max),
+            maximum_stress_pa,
+            midside_deviation: shapes
+                .iter()
+                .map(|shape| modes::midside_deviation(&model.mesh.elements, shape))
+                .collect(),
+        };
+        let mut fields = modes::shape_fields(&shapes);
+        fields.push(results::point_field("displacement_m", &given.movement));
+        fields.push(results::point_field("stress_pa", &stress));
+        Ok(ConnectorResult {
+            dataset: results::dataset(model, generation, fields)?.into(),
+            evidence: GeneralEvidence {
+                capability: model.case.capability(),
+                outputs,
+                details: AnalysisEvidence::Buckling(evidence),
+            },
+            sources: ResultSources::calculix(work)?,
+        })
+    }
+
+    fn checks(
+        &self,
+        solution: &Solution,
+        evidence: &GeneralEvidence,
+    ) -> Result<Vec<ReportCheck>, SolveError> {
+        let AnalysisEvidence::Buckling(found) = &evidence.details else {
+            return Err(results::foreign_evidence());
+        };
+        let model = &self.model;
+        let lowest = found.factors.first().copied().unwrap_or(f64::NAN);
+        Ok(vec![
+            solver_finished(
+                results::finished(&solution.log),
+                "CalculiX did not finish the buckling step.",
+            )?,
+            finite_element_mesh(model.quality(), &model.mesh_limits())?,
+            load_direction(&found.factors)?,
+            movement_before_buckling(
+                lowest.abs() * found.largest_movement_m,
+                model.extent_m(),
+                &LIMITS,
+            )?,
+            yield_before_buckling(self.stress_to_strength(found))?,
+            mode_resolution(
+                "buckling.mesh-resolution",
+                &found.midside_deviation,
+                LIMITS.midside_deviation,
+            )?,
+            linear_value_alone(&found.factors)?,
+            expected_values(&model.case.expected_values(&evidence.outputs))?,
+        ])
+    }
+
+    fn limits(&self) -> serde_json::Value {
+        serde_json::json!(LIMITS)
+    }
+
+    fn limitations(&self) -> Vec<String> {
+        vec!["The buckling factor belongs to a perfect shape and an elastic material. Imperfections and yielding can make the real structure fail at a much lower load.".into()]
+    }
+
+    fn mesh_quality(&self) -> Option<MeshQuality> {
+        self.model.mesh_quality()
+    }
+
+    fn mesh_failures(&self) -> Vec<MeshFailure> {
+        self.model.mesh_failures()
+    }
+}

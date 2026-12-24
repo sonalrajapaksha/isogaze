@@ -22,6 +22,22 @@ pub struct OutputValue {
 pub enum AnalysisEvidence {
     Static(StaticEvidence),
     Frequency(FrequencyEvidence),
+    Buckling(BucklingEvidence),
+    Flow {
+        patches: Vec<crate::Patch>,
+    },
+    NaturalConvection {
+        heat_imbalance: f64,
+        peak_velocity_components_m_s: [f64; 3],
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct BucklingEvidence {
+    pub factors: Vec<f64>,
+    pub largest_movement_m: f64,
+    pub maximum_stress_pa: BTreeMap<String, f64>,
+    pub midside_deviation: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

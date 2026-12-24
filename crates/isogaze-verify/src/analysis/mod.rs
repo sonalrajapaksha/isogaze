@@ -1,9 +1,12 @@
+pub mod buckling;
+pub mod flow;
 pub mod frequency;
 mod shared;
 pub mod statics;
 
 pub use shared::{
-    ExpectedValue, expected_values, finite_element_mesh, finite_volume_mesh, solver_finished,
+    ExpectedValue, expected_values, finite_element_mesh, finite_volume_mesh, mode_resolution,
+    solver_finished,
 };
 
 use crate::{
@@ -27,6 +30,20 @@ impl Capability {
                 "frequency.effective-mass",
                 "frequency.enough-modes",
                 "frequency.mesh-resolution",
+            ],
+            Self::LinearBuckling => &[
+                "buckling.load-direction",
+                "buckling.movement-before-buckling",
+                "buckling.yield-before-buckling",
+                "buckling.mesh-resolution",
+                "buckling.linear-value-alone",
+            ],
+            Self::LaminarFlowGeneral => {
+                &["analysis.flow-mass-balance", "analysis.flow-convergence"]
+            }
+            Self::NaturalConvection => &[
+                "analysis.convection-heat-balance",
+                "analysis.convection-convergence",
             ],
             _ => &[],
         }

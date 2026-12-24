@@ -25,10 +25,10 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-increment 
 | Case | Shape | Material | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
 | `uniaxial-tension-unload-steel` | Prismatic bar | Structural steel | SI (m, Pa) | Peak stress, residual plastic strain |
-| `thick-walled-cylinder-internal-pressure-al` | Hollow cylinder (plane strain) | Al 6061-T6 | mm-MPa | First yield & collapse pressure |
-| `elastoplastic-bending-rectangular-titanium-beam` | Rectangular beam | Ti-6Al-4V | mm-MPa-N | Partial-yield & fully plastic moment |
-| `elastoplastic-torsion-circular-brass-shaft` | Solid circular shaft | Cartridge brass | SI (m, Pa, N·m) | Partial-yield & fully plastic torque |
-| `pressurized-hollow-sphere-copper` | Hollow sphere | Copper C11000 | US customary -> SI | Yield, partial-yield & collapse pressure |
+| `thick-walled-cylinder-internal-pressure-al` | Hollow cylinder (plane strain) | Al 6061-T6 | mm-MPa | Peak equivalent plastic strain |
+| `uniaxial-tension-hardening-titanium` | Prismatic bar | Ti-6Al-4V | mm-MPa-N | Peak axial stress, plastic strain |
+| `uniaxial-compression-brass` | Prismatic block | Cartridge brass | SI (m, Pa) | Peak axial stress, plastic strain |
+| `thick-walled-cylinder-copper-pressure` | Hollow cylinder (plane strain) | Copper C11000 | US customary -> SI | Peak equivalent plastic strain |
 
 ## Declared kind
 

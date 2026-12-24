@@ -15,3 +15,5 @@ Build effort is a comparison of the upstream build environments. Overlap describ
 - [SU2 source and build instructions](https://github.com/su2code/SU2) · [SU2 theory](https://su2code.github.io/docs_v7/Theory/)
 
 Select Elmer for the share of both solid and fluid physics one future connector could cover and the available serial build. Pin Elmer 9.0 in the [local engine store](../../pipeline/engine-store.md) and keep the exact source and license files with each build. Independent thermal path agreement requires both Elmer and CalculiX to meet the same analytic case tolerance. Engine changes must invalidate the solve result even if the case and mesh are identical.
+
+The [comparison fixture](../../../fixtures/phase12/engine-comparison/README.md) uses a shared two-element slab and a fixed 0.001 K tolerance on its four midplane temperatures.

@@ -138,14 +138,16 @@ impl DesktopTabViewer<'_> {
         ui.add_space(Metrics::UNIT);
         super::model_tree::form_row(ui, "Range", |ui, field_w| {
             let mut mode = self.colormap.range_mode;
-            egui::ComboBox::from_id_salt("color_range_mode_combo")
+            let range_combo = egui::ComboBox::from_id_salt("color_range_mode_combo")
                 .width(field_w)
                 .selected_text(mode.label())
                 .show_ui(ui, |ui| {
                     for candidate in RangeMode::ALL {
                         ui.selectable_value(&mut mode, candidate, candidate.label());
                     }
-                });
+                })
+                .response;
+            label_accesskit_node(ctx, range_combo.id, "Color range");
             if mode != self.colormap.range_mode {
                 self.colormap.range_mode = mode;
                 if mode == RangeMode::Custom
@@ -172,19 +174,21 @@ impl DesktopTabViewer<'_> {
 
         super::model_tree::form_row(ui, "Steps", |ui, field_w| {
             super::model_tree::editable_number_scope(ui, |ui| {
-                ui.add_sized(
-                    [field_w, Metrics::CONTROL],
-                    egui::DragValue::new(&mut self.colormap.steps)
-                        .range(0..=256)
-                        .custom_formatter(|v, _| {
-                            if v == 0.0 {
-                                "Continuous".to_owned()
-                            } else {
-                                format!("{}", v as u16)
-                            }
-                        }),
-                )
-                .on_hover_text("0 uses a continuous color scale");
+                let steps_resp = ui
+                    .add_sized(
+                        [field_w, Metrics::CONTROL],
+                        egui::DragValue::new(&mut self.colormap.steps)
+                            .range(0..=256)
+                            .custom_formatter(|v, _| {
+                                if v == 0.0 {
+                                    "Continuous".to_owned()
+                                } else {
+                                    format!("{}", v as u16)
+                                }
+                            }),
+                    )
+                    .on_hover_text("0 uses a continuous color scale");
+                label_accesskit_node(ctx, steps_resp.id, "Color steps");
             });
         });
 

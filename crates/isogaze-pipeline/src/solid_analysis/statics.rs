@@ -148,6 +148,12 @@ impl Connector for Statics {
             )?,
             small_displacement(found.maximum_displacement_m, self.model.extent_m(), &LIMITS)?,
             expected_values(&self.model.case.expected_values(&evidence.outputs))?,
+            crate::materials::check_general_case_materials(
+                &self.model.case,
+                None,
+                None,
+                Some(found.maximum_von_mises_stress_pa),
+            ),
         ])
     }
 

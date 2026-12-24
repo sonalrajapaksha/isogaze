@@ -86,6 +86,7 @@ mod scene;
 mod shown_run;
 mod slice_handle;
 mod smoke_capture;
+mod solve_resources;
 mod steady_flow;
 mod streamlines;
 mod toolbar;
@@ -257,6 +258,7 @@ pub struct DesktopApp {
     filter_search: String,
     inspector_tab: InspectorTab,
     pipeline_status: PipelineStatusState,
+    material_panel: crate::material_panel::MaterialPanelState,
     verification_panel: VerificationPanelState,
     comparison_panel: ComparisonPanelState,
     proposal_review: ProposalReviewState,
@@ -444,6 +446,7 @@ impl DesktopApp {
             filter_search: String::new(),
             inspector_tab: InspectorTab::Parameters,
             pipeline_status: PipelineStatusState::default(),
+            material_panel: crate::material_panel::MaterialPanelState::default(),
             verification_panel: VerificationPanelState::default(),
             comparison_panel: ComparisonPanelState::default(),
             proposal_review: ProposalReviewState::default(),
@@ -648,6 +651,17 @@ impl DesktopApp {
 
     fn show_reviewed_project(&mut self, project: ReviewedProject, open_in_viewer: bool) {
         let has_pipeline = project.loaded.project.extensions.get("pipeline").is_some();
+        self.pipeline_status.resource_editor =
+            isogaze_pipeline::PipelineDocument::of_project(&project.loaded.project)
+                .ok()
+                .flatten()
+                .map(|pipeline| {
+                    crate::solve_resources::ResourceEditor::new(
+                        project.digest.clone(),
+                        &pipeline,
+                        project.solve_provenance.as_ref(),
+                    )
+                });
         self.active_review_project = Some(project.path.clone());
         self.status_banner = Some((
             format!("Inspected project {}", project.path.display()),
@@ -2495,6 +2509,7 @@ struct DesktopTabViewer<'a> {
     inspector_tab: &'a mut InspectorTab,
     area_state: &'a mut work_areas::AreaState,
     pipeline_status: &'a mut PipelineStatusState,
+    material_panel: &'a mut crate::material_panel::MaterialPanelState,
     verification_panel: &'a mut VerificationPanelState,
     shown_project: Option<&'a Path>,
     comparison_panel: &'a mut ComparisonPanelState,
@@ -2679,6 +2694,7 @@ impl eframe::App for DesktopApp {
                 inspector_tab: &mut self.inspector_tab,
                 area_state: &mut self.area_state,
                 pipeline_status: &mut self.pipeline_status,
+                material_panel: &mut self.material_panel,
                 verification_panel: &mut self.verification_panel,
                 shown_project: self.shown_run.as_ref().map(shown_run::ShownRun::project),
                 comparison_panel: &mut self.comparison_panel,
@@ -2841,8 +2857,12 @@ impl eframe::App for DesktopApp {
         if let Some(position) = actions.pick_position {
             self.pick_viewport(&ctx, position);
         }
-        if let Some(PipelineStatusAction::Refresh(path)) = actions.pipeline_action {
-            self.review_project(path);
+        match actions.pipeline_action {
+            Some(PipelineStatusAction::Refresh(path)) => self.review_project(path),
+            Some(PipelineStatusAction::SaveResources(path, request)) => {
+                self.save_solve_resources(path, request);
+            }
+            _ => {}
         }
         if let Some(VerificationPanelAction::Refresh(path)) = actions.verification_action {
             self.review_project(path);

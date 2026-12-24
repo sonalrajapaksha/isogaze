@@ -1,5 +1,9 @@
-use crate::{SolveError, calculix::read_field, geometry::*, solid::Elements};
-use std::{fs, path::Path};
+use super::results;
+use crate::{SolveError, geometry::*, solid::Elements};
+use isogaze_core::Field;
+use std::{fs, ops::Range, path::Path};
+
+const PRINTED_VALUE: Range<usize> = 5..17;
 
 const HEXAHEDRON_EDGES: [[usize; 3]; 12] = [
     [0, 1, 8],
@@ -35,10 +39,10 @@ impl ModeTable {
     pub(crate) fn with_more_digits(mut self, shapes: &[ModeShape]) -> Result<Self, SolveError> {
         for (frequency, shape) in self.frequencies_hz.iter_mut().zip(shapes) {
             if *frequency > 0. {
-                if (shape.printed_hz / *frequency - 1.).abs() > 1e-5 {
+                if (shape.printed_value / *frequency - 1.).abs() > 1e-5 {
                     return Err(malformed());
                 }
-                *frequency = shape.printed_hz;
+                *frequency = shape.printed_value;
             }
         }
         Ok(self)
@@ -135,49 +139,61 @@ fn first_three(row: &[f64]) -> Result<Vector, SolveError> {
 
 #[derive(Debug)]
 pub(crate) struct ModeShape {
-    pub(crate) printed_hz: f64,
+    pub(crate) printed_value: f64,
     pub(crate) movement: Vec<Vector>,
 }
 
-pub(crate) fn shapes(
-    work: &Path,
-    points: usize,
-    modes: usize,
-) -> Result<Vec<ModeShape>, SolveError> {
-    let frd = fs::read_to_string(work.join("beam.frd"))?;
-    let shapes = frd
-        .split("\n  100CL")
-        .skip(1)
-        .filter(|block| {
+impl ModeShape {
+    pub(crate) fn scaled_to_one(&self) -> Vec<Vector> {
+        let largest = self.movement.iter().map(|&u| norm(u)).fold(0., f64::max);
+        self.movement
+            .iter()
+            .map(|&u| scale(u, 1. / largest))
+            .collect()
+    }
+}
+
+pub(crate) struct Blocks(String);
+
+impl Blocks {
+    pub(crate) fn read(work: &Path) -> Result<Self, SolveError> {
+        Ok(Self(fs::read_to_string(work.join("beam.frd"))?))
+    }
+
+    fn of<'a>(&'a self, field: &'a str) -> impl Iterator<Item = &'a str> {
+        self.0.split("\n  100CL").skip(1).filter(move |block| {
             block.lines().any(|line| {
                 line.strip_prefix(" -4")
-                    .is_some_and(|header| header.split_whitespace().next() == Some("DISP"))
+                    .is_some_and(|header| header.split_whitespace().next() == Some(field))
             })
         })
-        .map(|block| {
-            let shape: Vec<Vector> = read_field(block, "DISP", 3, points)?
-                .chunks_exact(3)
-                .map(|row| [row[0], row[1], row[2]])
-                .collect();
-            let largest = shape.iter().map(|&u| norm(u)).fold(0., f64::max);
-            Ok(ModeShape {
-                printed_hz: block
-                    .split_whitespace()
-                    .nth(1)
-                    .and_then(number)
-                    .ok_or_else(malformed)?,
-                movement: shape.iter().map(|&u| scale(u, 1. / largest)).collect(),
-            })
-        })
-        .collect::<Result<Vec<_>, SolveError>>()?;
-    if shapes.len() == modes {
-        Ok(shapes)
-    } else {
-        Err(SolveError::Failed(format!(
-            "CalculiX gave {} mode shapes and {modes} were requested",
-            shapes.len()
-        )))
     }
+
+    pub(crate) fn vectors(&self, points: usize) -> Result<Vec<ModeShape>, SolveError> {
+        self.of("DISP")
+            .map(|block| {
+                Ok(ModeShape {
+                    printed_value: block
+                        .get(PRINTED_VALUE)
+                        .and_then(|text| number(text.trim()))
+                        .ok_or_else(malformed)?,
+                    movement: results::vectors(block, "DISP", points)?,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn first_stress(&self, points: usize) -> Result<Vec<[f64; 6]>, SolveError> {
+        results::tensors(self.of("STRESS").next().ok_or_else(malformed)?, points)
+    }
+}
+
+pub(crate) fn shape_fields(shapes: &[Vec<Vector>]) -> Vec<Field> {
+    shapes
+        .iter()
+        .enumerate()
+        .map(|(mode, shape)| results::point_field(format!("mode_{:03}_shape", mode + 1), shape))
+        .collect()
 }
 
 pub(crate) fn midside_deviation(elements: &Elements, shape: &[Vector]) -> f64 {

@@ -4,8 +4,8 @@ mod msh;
 mod tests;
 
 use crate::{
-    CaseError, DISK_BYTES, Docker, MEMORY_BYTES, MeshRegion, RegionKind, RegionName, SolveError,
-    SolveLimits, Solver,
+    CaseError, DISK_BYTES, Docker, MeshRegion, RegionKind, RegionName, SolveError, SolveLimits,
+    Solver,
     docker::{ContainerJob, Staging, native_platform, tree_bytes},
     mesh::{Element, RegionSummary, VolumeMesh, require_region_names},
     mesh_export::{write_calculix_mesh, write_poly_mesh},
@@ -669,7 +669,7 @@ impl Docker {
                 script: SCRIPT,
                 staging: &staging,
                 started,
-                wall_time: limits.wall_time,
+                limits,
             },
             cancellation,
             |line| live.line(line),
@@ -684,7 +684,7 @@ impl Docker {
             return Err(SolveError::InvalidMesh(reason.into()));
         }
         if run.exit_code != 0 {
-            return Err(run.failure());
+            return Err(run.failure(limits));
         }
         let raw = fs::read(staging.work().join("mesh.msh"))?;
         let text = std::str::from_utf8(&raw)
@@ -715,8 +715,8 @@ impl Docker {
                 image: GMSH_IMAGE.into(),
                 platform: platform.into(),
                 host_os: std::env::consts::OS.into(),
-                container_memory_limit_bytes: MEMORY_BYTES,
-                staging_limit_bytes: DISK_BYTES,
+                container_memory_limit_bytes: limits.memory_bytes.get(),
+                staging_limit_bytes: limits.disk_bytes.get(),
                 wall_time_limit_ms: limits.wall_time.as_millis() as u64,
                 request: job.request.clone(),
                 geometry_format: job.format,

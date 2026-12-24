@@ -1,0 +1,19 @@
+{
+  "capability": "laminar-flow-general",
+  "shape": "planar_channel",
+  "dimensions": {
+    "length_m": 0.2,
+    "height_m": 0.01,
+    "width_m": 0.01
+  },
+  "fluid": {
+    "name": "Hydraulic oil",
+    "density_kg_m3": 870.0,
+    "dynamic_viscosity_pa_s": 0.04
+  },
+  "kind": {
+    "equations": "steady-incompressible-laminar-navier-stokes",
+    "step_type": "steady-laminar-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  }
+}

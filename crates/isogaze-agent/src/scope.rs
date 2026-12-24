@@ -2,6 +2,7 @@ use std::{
     collections::BTreeSet,
     fs,
     io::{self, Read},
+    num::{NonZeroU32, NonZeroU64},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -17,7 +18,7 @@ use isogaze_core::{
     project_source::SourceSelection,
     resources::Resources,
 };
-use isogaze_pipeline::{PipelineDocument, ProposalStore, StageStore};
+use isogaze_pipeline::{MEMORY_BYTES, PipelineDocument, ProposalStore, SolveLimits, StageStore};
 use isogaze_verify::ReportError;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -46,6 +47,12 @@ pub struct ComputeBudget {
     pub disk_bytes: u64,
     pub wall_time_ms: u64,
     pub concurrent_processes: usize,
+    #[serde(default = "one_core")]
+    pub cores: NonZeroU32,
+}
+
+fn one_core() -> NonZeroU32 {
+    NonZeroU32::MIN
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -67,6 +74,7 @@ impl Default for AgentScope {
                 disk_bytes: 0,
                 wall_time_ms: 1,
                 concurrent_processes: 0,
+                cores: one_core(),
             },
             approval: ApprovalRules {
                 starts_process_requires_approval: true,
@@ -184,6 +192,28 @@ impl ScopedProject {
             ));
         }
         Ok(requested)
+    }
+
+    pub(crate) fn solve_limits(&self, seconds: Option<u64>) -> Result<SolveLimits, ToolError> {
+        let wall_time = self.tool_wall_time(seconds)?;
+        let budget = &self.scope.budget;
+        let memory_bytes = NonZeroU64::new(budget.memory_bytes.saturating_sub(MEMORY_BYTES))
+            .ok_or_else(|| ToolError::new(
+                ErrorCode::BudgetRefused,
+                "agent_scope.budget.memory_bytes does not leave memory for the solver after the Docker client allowance",
+            ))?;
+        let disk_bytes = NonZeroU64::new(budget.disk_bytes).ok_or_else(|| {
+            ToolError::new(
+                ErrorCode::BudgetRefused,
+                "agent_scope.budget.disk_bytes leaves no staging space for the solver",
+            )
+        })?;
+        Ok(SolveLimits {
+            wall_time,
+            cores: budget.cores,
+            memory_bytes,
+            disk_bytes,
+        })
     }
 
     pub(crate) fn concurrent_processes(&self) -> usize {

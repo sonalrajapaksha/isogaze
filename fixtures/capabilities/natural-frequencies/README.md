@@ -39,6 +39,7 @@ Elements without middle nodes, which lock in bending, are refused for every freq
 | `clamped-free-titanium-beam` | Rectangular cantilever | Ti-6Al-4V | SI (m, Pa, kg/m³) | Bending 1, 2 |
 | `simply-supported-brass-square-plate` | Square thin plate | Cartridge brass | SI (m, Pa, kg/m³) | Flexural (1,1), (1,2) |
 | `free-free-copper-bar-torsional` | Circular shaft | Copper C11000 | US customary -> SI | Torsional 1, 2 |
+| `free-free-copper-bar-axial` | Circular shaft | Copper C11000 | SI (m, Pa, kg/m³) | Axial 1, 2 |
 
 ## Declared kind
 
@@ -52,6 +53,7 @@ Elements without middle nodes, which lock in bending, are refused for every freq
 These choices were made before the first run. The reference values and tolerances did not change.
 
 - The axial rod is held only along its axis at the root. A root that is also held sideways stops the lateral contraction, which the one-dimensional formula does not include. Three free motions remain and are declared.
+- The free copper bar has no side guides. Guides on the side faces stop the lateral contraction and raise the axial frequencies by about 16%.
 - The simply supported beam and plate hold the transverse movement over the thickness of the supported faces, not only on the middle line. The remaining free motions are declared.
 - A mode number counts all modes, also the free motions and modes of other kinds between the wanted ones. The effective mass and the mode shape identify each wanted mode.
 - The mesh study moved from the axial rod to the simply supported beam, and its expected order rose from 2 to 4, which is right for quadratic elements.

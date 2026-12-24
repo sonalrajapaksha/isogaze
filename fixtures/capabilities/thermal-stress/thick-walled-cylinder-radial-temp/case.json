@@ -1,0 +1,135 @@
+{
+  "version": 3,
+  "intent": "Find inner and outer wall hoop stresses in a plane-strain hollow Ti-6Al-4V cylinder with steady radial temperature gradient.",
+  "materials": [
+    {
+      "name": "ti6al4v",
+      "elastic": {
+        "young_modulus_pa": 113800000000.0,
+        "poisson_ratio": 0.342
+      },
+      "thermal": {
+        "conductivity_w_m_k": 6.7
+      },
+      "expansion": {
+        "coefficient_per_k": 8.6e-06,
+        "stress_free_temperature_k": 293.15
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "pipe",
+      "regions": [
+        "body"
+      ],
+      "material": "ti6al4v"
+    }
+  ],
+  "steps": [
+    {
+      "name": "heat",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "inner",
+          "condition": "temperature",
+          "temperature_k": 393.15
+        },
+        {
+          "region": "outer",
+          "condition": "temperature",
+          "temperature_k": 293.15
+        },
+        {
+          "region": "sym1",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "sym2",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "bot",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "top",
+          "condition": "adiabatic"
+        }
+      ]
+    },
+    {
+      "name": "stress",
+      "after": "heat",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "sym1",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "sym2",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bot",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "inner_wall_hoop_stress",
+      "step": "stress",
+      "quantity": "stress",
+      "point_m": [
+        0.02,
+        0.0,
+        0.0
+      ],
+      "component": "yy",
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": -95904371.764,
+        "relative_tolerance": 0.015,
+        "source": "Exact Timoshenko & Goodier plane-strain hollow cylinder"
+      }
+    },
+    {
+      "name": "outer_wall_hoop_stress",
+      "step": "stress",
+      "quantity": "stress",
+      "point_m": [
+        0.05,
+        0.0,
+        0.0
+      ],
+      "component": "yy",
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": 52831190.5461,
+        "relative_tolerance": 0.015,
+        "source": "Exact Timoshenko & Goodier plane-strain hollow cylinder"
+      }
+    }
+  ]
+}
