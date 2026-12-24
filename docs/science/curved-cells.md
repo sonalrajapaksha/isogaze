@@ -53,7 +53,7 @@ A pyramid has a tip where its local coordinates meet. The gradient there is take
 
 ## Cuts are approximations
 
-A plane cuts a curved cell along a curve. The slice, contour and clip filters split the cells into straight pieces first, and cut these. A slice or contour splits only the cells that the cut can reach. `element.range` finds these cells, so a cut through a bulge or through a peak between the nodes is not missed. A clip splits all cells at the same level, so that the pieces fit together. If the shape cuts no cell, a clip keeps the true cells.
+A plane cuts a curved cell along a curve. The slice, contour and clip filters split the cells into straight pieces first, and cut these. A slice or contour splits only the cells that the cut can reach. `element.range` finds these cells, so a cut through a bulge or through a peak between the nodes is not missed. A clip splits all cells at the same level, so that the pieces fit together. If the shape cuts no cell, a clip keeps the true cells. A clip that keeps whole cells also returns true cells, but it uses the pieces to decide if the shape cuts a cell. A cell that only touches the shape within the error limit can thus be on either side.
 
 All cells of one cut use the same number of parts along each edge: 1, 2, 4, 8 or 16. The filter takes the smallest number that keeps the limit below 0.1% of the model size and of the field range for a slice or contour, and below 0.4% for a clip. It stops at 16 parts, or when the next step needs more than 6 million tetrahedra. In a clip with a ball, the limit includes the flat pieces of the ball.
 

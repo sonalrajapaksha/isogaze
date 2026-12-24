@@ -93,6 +93,8 @@ and clips must be within 0.5% of the exact value. The limits against VTK are wid
 - `vtkGradientFilter` gives no value at the tip of a pyramid and wrong values at a side length of
   `1e-6`. Its gradients are compared at the other nodes and sizes.
 
+The script also checks that each cell type is refused when a middle node turns it inside out.
+
 ### Expected numerical differences
 
 - Sphere clipping replaces the curved boundary with faces between edge

@@ -159,6 +159,22 @@ def check(lib, stat, binary, directory, name, size):
             measures[10]["area"][0], lib.measure(surface, "Area"), size**2), CUT)
 
 
+def refuse_turned(lib, stat, binary, directory, name):
+    grid, xyz = curved_mesh(lib, name, 1., lambda xyz: xyz)
+    cell = grid.GetCell(0)
+    corner_count = {"tetra": 4, "hex": 8, "wedge": 6, "pyramid": 5}[KINDS[name][2]]
+    first, second, middle = (cell.GetPointId(i) for i in (0, 1, corner_count))
+    grid.GetPoints().SetPoint(middle, *(xyz[first] + 1.4 * (xyz[second] - xyz[first])))
+    source = directory / f"turned-{name}.vtu"
+    lib.write_grid(grid, source)
+    project = lib.new_project(binary, source, source.with_suffix(".json"),
+                              [lib.node(7, "integrate")], [.21, .34, .37])
+    stat.test(f"{name} turned inside out", lambda: lib.refuse(
+        binary, ["execute", project, "--node-vtu", 7], "inside out"))
+
+
 def check_all(lib, stat, binary, directory, sizes):
     for name, size in itertools.product(KINDS, sizes):
         check(lib, stat, binary, directory, name, size)
+    for name in KINDS:
+        refuse_turned(lib, stat, binary, directory, name)
