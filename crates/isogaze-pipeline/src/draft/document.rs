@@ -127,6 +127,18 @@ impl PartDocument {
             };
             add(format!("parameter/{name}/range"), None, range(a), range(b));
         }
+        let order = |part: &Part| {
+            ParameterValue::Text(
+                json!(
+                    part.features
+                        .iter()
+                        .map(|feature| &feature.name)
+                        .collect::<Vec<_>>()
+                )
+                .to_string(),
+            )
+        };
+        add("feature_order".into(), None, order(a), order(b));
         let features: BTreeSet<_> = a
             .features
             .iter()
@@ -342,6 +354,22 @@ fn starter_project(name: &str, agent_scope: &Value) -> Result<PreviewProject, Pr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reordering_a_cut_and_a_rib_is_listed() {
+        let mut old = PartDocument::default();
+        old.part.features = serde_json::from_value(json!([
+            {"name": "cut", "source": "part -= Cylinder(1, 5)"},
+            {"name": "rib", "source": "part += Box(2, 6, 3)"}
+        ]))
+        .unwrap();
+        let mut new = old.clone();
+        new.part.features.reverse();
+        let changes = old.changes_to(&new);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].parameter, "feature_order");
+        assert_ne!(changes[0].old, changes[0].new);
+    }
 
     #[test]
     fn a_review_lists_the_unjudged_zone_the_places_the_regions_and_the_ranges() {

@@ -396,7 +396,13 @@ pub fn read_design(project: &Path, key: PathBuf) -> Task<CadModel> {
     Task::start("Reading the design".into(), move |token| {
         let folder = tempfile::tempdir()?;
         let step = folder.path().canonicalize()?.join("design.step");
-        std::fs::write(&step, DesignShape::of_project(&project)?.step)?;
+        let shape = DesignShape::of_project(&project)?;
+        if key != folder_of(&project).join(format!("design-{}", shape.sha256)) {
+            return Err(SolveError::InvalidCase(
+                "The design changed while loading the shape.".into(),
+            ));
+        }
+        std::fs::write(&step, shape.step)?;
         read_shape(&Docker::local()?, &step, key, token)
     })
 }
@@ -434,6 +440,7 @@ impl DesignState {
             if self.facts.as_ref().is_some_and(is_other) {
                 self.focus = None;
                 self.fluid = None;
+                self.extracting = None;
                 self.openings.clear();
                 self.assigned.clear();
             }
@@ -571,6 +578,9 @@ impl DesignState {
     }
 
     pub fn add_opening(&mut self, picked: &[Picked]) -> Result<(), String> {
+        if self.extracting.is_some() {
+            return Err("Wait for extraction to finish before changing openings.".into());
+        }
         let name = self.opening.trim();
         if name.is_empty() || self.openings.iter().any(|opening| opening.name == name) {
             return Err("Give each opening its own name.".into());
@@ -794,12 +804,15 @@ impl DesignState {
             ui,
             "Name each opening of the inside space: pick the flat face around it, or all edges of its rim. A volume needs an inlet and an outlet.",
         );
+        let unlocked = self.extracting.is_none();
         let mut removed = None;
         for (at, opening) in self.openings.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(format!("{}, {}", opening.name, opening_kind(opening.kind)));
                 let name = format!("Remove opening {}", opening.name);
-                if crate::design::icon_button(ui, Icon::Trash, &name, palette, false).clicked() {
+                if unlocked
+                    && crate::design::icon_button(ui, Icon::Trash, &name, palette, false).clicked()
+                {
                     removed = Some(at);
                 }
             });
@@ -820,7 +833,7 @@ impl DesignState {
         ui.add_space(Metrics::UNIT);
         text_field(ui, &mut self.opening, "Name of the opening");
         ui.horizontal(|ui| {
-            let can_add = !picked.is_empty() && !self.opening.trim().is_empty();
+            let can_add = unlocked && !picked.is_empty() && !self.opening.trim().is_empty();
             if button(ui, "Add opening", ControlKind::Secondary, can_add) {
                 self.said = self.add_opening(picked).err().map(Err);
             }
@@ -951,5 +964,25 @@ fn contact_state(state: ContactState, palette: Palette) -> (Icon, egui::Color32,
             palette.caution,
             "The shape changed. Find the contacts again.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openings_are_locked_during_extraction() {
+        let mut state = DesignState {
+            opening: "out".into(),
+            extracting: Some(Task::start("Extracting".into(), |_| Err("cancelled"))),
+            ..DesignState::default()
+        };
+        assert!(
+            state
+                .add_opening(&[Picked::Face(FaceId("face-3".into()))])
+                .is_err()
+        );
+        assert!(state.openings.is_empty());
     }
 }

@@ -72,6 +72,8 @@ pub struct Start {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DraftRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charged_ms: Option<u64>,
     pub request: String,
     pub state: DraftState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -233,6 +235,7 @@ impl Draft {
                 .map_err(|error| refused(format!("The draft record is damaged: {error}")))?,
             Err(error) if error.kind() == io::ErrorKind::NotFound && !request.is_empty() => {
                 DraftRecord {
+                    charged_ms: None,
                     request: request.into(),
                     state: DraftState::Running,
                     proposal_id: None,
@@ -384,8 +387,10 @@ impl Draft {
     pub fn solve_ms(&self) -> u64 {
         self.iterations
             .iter()
-            .map(|iteration| iteration.solve_ms)
-            .sum()
+            .fold(0u64, |total, iteration| {
+                total.saturating_add(iteration.solve_ms)
+            })
+            .max(self.record.charged_ms.unwrap_or_default())
     }
 
     pub fn edit(
@@ -431,6 +436,11 @@ impl Draft {
             ..limits
         };
         let base = Base::of(&self.directory, &self.iterations, change.undo)?;
+        let used = self.solve_ms();
+        if change.solve {
+            self.record.charged_ms = Some(start.budget.solve_ms);
+            self.save()?;
+        }
         let clock = Instant::now();
         let made = self.until_stopped(token, |token| {
             make(
@@ -445,7 +455,12 @@ impl Draft {
             )
         });
         let solve_ms = if change.solve {
-            u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX)
+            let elapsed = u64::try_from(clock.elapsed().as_millis())
+                .unwrap_or(u64::MAX)
+                .max(1);
+            self.record.charged_ms = Some(used.saturating_add(elapsed));
+            self.save()?;
+            elapsed
         } else {
             0
         };
@@ -515,7 +530,11 @@ impl Draft {
                     }
                 }
             });
-            let result = work(inner);
+            let result = if token.is_cancelled() || self.stop_requested() {
+                Err(SolveError::Cancelled)
+            } else {
+                work(inner)
+            };
             drop(done);
             result
         })

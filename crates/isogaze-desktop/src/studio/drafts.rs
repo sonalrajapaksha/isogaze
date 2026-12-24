@@ -89,6 +89,7 @@ pub fn create(project: &Path, request: &str) -> Result<String, String> {
             result => result.map_err(failed)?,
         }
         let record = DraftRecord {
+            charged_ms: None,
             request: request.to_owned(),
             state: DraftState::Running,
             proposal_id: None,
