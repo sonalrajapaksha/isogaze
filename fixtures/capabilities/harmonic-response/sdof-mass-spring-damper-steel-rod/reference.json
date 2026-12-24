@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "displacement_amplitude_r0p5",
+    "unit": "m",
+    "value": 0.00133038,
+    "relative_tolerance": 0.005,
+    "source": "Exact SDOF harmonic transfer function",
+    "set": "known"
+  },
+  {
+    "quantity": "displacement_amplitude_resonance",
+    "unit": "m",
+    "value": 0.01,
+    "relative_tolerance": 0.005,
+    "source": "Exact SDOF harmonic transfer function",
+    "set": "known"
+  },
+  {
+    "quantity": "phase_lag_resonance",
+    "unit": "rad",
+    "value": 1.570796,
+    "relative_tolerance": 0.005,
+    "source": "Exact SDOF harmonic transfer function",
+    "set": "known"
+  }
+]

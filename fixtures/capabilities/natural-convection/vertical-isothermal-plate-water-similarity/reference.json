@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "average_nusselt_number",
+    "unit": "1",
+    "value": 19.315676,
+    "relative_tolerance": 0.03,
+    "source": "Exact Ostrach (1953) laminar natural convection similarity",
+    "set": "known"
+  },
+  {
+    "quantity": "wall_temperature_gradient_nondim",
+    "unit": "1",
+    "value": 1.053806,
+    "relative_tolerance": 0.02,
+    "source": "Exact Ostrach (1953) laminar natural convection similarity",
+    "set": "known"
+  }
+]
