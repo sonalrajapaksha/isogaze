@@ -51,11 +51,14 @@ struct Receipt {
     version: String,
     platform: String,
     files: BTreeMap<String, String>,
+    #[serde(default)]
+    build_container: Option<String>,
 }
 
 pub(crate) struct StoredEngine {
     pub(crate) digest: EngineDigest,
     pub(crate) platform: String,
+    pub(crate) solver: Solver,
     entry: PathBuf,
     files: BTreeMap<String, String>,
 }
@@ -74,19 +77,33 @@ impl StoredEngine {
         }
         let receipt: Receipt = serde_json::from_slice(&content)
             .map_err(|error| SolveError::Unsupported(format!("engine receipt: {error}")))?;
-        let family = match solver {
-            Solver::Calculix => "calculix",
-            Solver::OpenFoam => "open_foam",
+        let installed = match receipt.solver.as_str() {
+            "calculix" => Solver::Calculix,
+            "open_foam" => Solver::OpenFoam,
+            "elmer" => Solver::Elmer,
+            _ => {
+                return Err(SolveError::Unsupported(
+                    "unknown engine family in the receipt".into(),
+                ));
+            }
         };
-        let host = format!("{}-{}", env::consts::OS, env::consts::ARCH);
+        let platform = if installed == Solver::Elmer {
+            if receipt.build_container.as_deref() != Some(installed.image()) {
+                return Err(SolveError::Unsupported(
+                    "the Elmer receipt needs the pinned runtime image".into(),
+                ));
+            }
+            format!("linux-{}", env::consts::ARCH)
+        } else {
+            format!("{}-{}", env::consts::OS, env::consts::ARCH)
+        };
         if receipt.format != 1
-            || receipt.solver != family
-            || receipt.version != solver.version()
-            || receipt.platform != host
+            || (installed != solver && installed != Solver::Elmer)
+            || receipt.version != installed.version()
+            || receipt.platform != platform
         {
             return Err(SolveError::Unsupported(format!(
-                "this case needs {family} {} built for {host}",
-                solver.version()
+                "engine receipt does not match the requested solver and platform {platform}",
             )));
         }
         let mut remaining = receipt.files.clone();
@@ -98,6 +115,7 @@ impl StoredEngine {
         Ok(Self {
             digest: digest.clone(),
             platform: receipt.platform,
+            solver: installed,
             entry,
             files: receipt.files,
         })

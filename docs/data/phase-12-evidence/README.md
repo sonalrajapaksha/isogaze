@@ -68,3 +68,15 @@ The initial examiner run flagged excessive mesh aspect ratios in the composite w
 Targeted CLI reruns passed the titanium fin, heated slab, hollow sphere, and concrete wall. The corrected rates were 9.62828 W for the fin, 31.99998 W outward from the heated slab face, and 314.14969 W outward for the equivalent whole sphere. The first concrete wall rerun used the reported nodal conduction rate alone and measured 2,247.01248 W/m². Two further fixed-temperature transient cases failed the energy check even when their reported temperatures met the original tolerances. [First corrected heat rates](thermal-registry/corrected-heat-rates.json)
 
 The constrained heat-capacity rows explain the discrepancy. From 30 s to 1,800 s, the concrete wall stored 16,961.984 J. The measured end-of-increment power supplied 16,497.001 J, and the constrained rows added 464.990 J. The difference from the stored heat was about 0.007 J. The same projection includes the capacity of adjacent free nodes in the fixed-face heat rate. The energy tolerance stayed at 2%. [Concrete integration comparison](thermal-registry/concrete-power-integration.json)
+
+## Consolidated thermal registry
+
+The public registry suite ran `isogaze capability check` with a 120 s wall-time grant per solve. The independent cases ran alongside the retained builder cases. All 20 known references and all four three-mesh studies passed. All 18 seeded mistakes triggered their named independent checks or a refusal. The examiner supplied the steady cylinder and steel slab studies. The builder supplied the cold-face mesh and time-step studies and the interior stress probe at 45 degrees. These counts cover the public set. The registry computes each grade separately for the selected engine and range.
+
+| Capability | References | Seeded mistakes | Spatial studies |
+| --- | ---: | ---: | --- |
+| [Steady conduction](../../../fixtures/capabilities/steady-conduction/evidence.json) | 6/6 | 6/6 | Hollow cylinder |
+| [Transient conduction](../../../fixtures/capabilities/transient-conduction/evidence.json) | 7/7 | 6/6 | Steel slab and cold faces |
+| [Thermal stress](../../../fixtures/capabilities/thermal-stress/evidence.json) | 7/7 | 6/6 | Radially heated sector |
+
+The steel wall and titanium cylinder had previously met their temperature tolerances but failed the energy check. Both passed after including the consistent heat-capacity rows. The corrected concrete wall returned 2,249.82 W/m² against the original 2,238.51 W/m² reference. [Transient measurements before the correction](thermal-registry/transient-before-capacity-correction.json)

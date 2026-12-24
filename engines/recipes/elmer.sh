@@ -13,12 +13,12 @@ tar --no-same-owner -xf "$sources/elmer-9.0.tgz"
     -DCMAKE_Fortran_FLAGS_RELEASE=-O1 \
     -DWITH_MPI=OFF -DWITH_OpenMP=OFF -DWITH_ELMERGUI=OFF \
     -DWITH_Mumps=OFF -DWITH_Hypre=OFF -DWITH_Trilinos=OFF > elmer.log 2>&1
-"$cmake" --build build --parallel "$jobs" --target Solver_TGT HeatSolve ResultOutputSolve >> elmer.log 2>&1
+"$cmake" --build build --parallel "$jobs" --target Solver_TGT HeatSolve FlowSolve ResultOutputSolve >> elmer.log 2>&1
 mkdir -p "$output/bin" "$output/lib/elmersolver" "$output/share/elmersolver/lib" "$output/licenses"
 find build/fem/src -maxdepth 1 -type f -name ElmerSolver -exec cp '{}' "$output/bin/ElmerSolver" \;
 find build \( -type f -o -type l \) \( -name 'lib*.so' -o -name 'lib*.so.*' -o -name 'lib*.dylib' \) \
     -exec cp -L '{}' "$output/lib/elmersolver/" \;
-for module in HeatSolve ResultOutputSolve; do
+for module in HeatSolve FlowSolve ResultOutputSolve; do
     find build/fem/src/modules -type f \( -name "$module.so" -o -name "$module.dylib" \) \
         -exec cp '{}' "$output/share/elmersolver/lib/" \;
 done
