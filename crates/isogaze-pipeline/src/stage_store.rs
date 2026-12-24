@@ -217,6 +217,8 @@ pub(crate) struct StoredInputs {
     record_sha256: String,
     pub mesh_request_sha256: String,
     pub case_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_size_bits: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -521,12 +523,14 @@ impl StageStore {
         &self,
         mesh_request_sha256: String,
         case_sha256: String,
+        trial_size_m: Option<f64>,
     ) -> Result<(), SolveError> {
         let inputs = StoredInputs {
             version: INPUTS_VERSION,
             record_sha256: sha256_file(self.root.join(RECORD_FILE))?,
             mesh_request_sha256,
             case_sha256,
+            trial_size_bits: trial_size_m.map(f64::to_bits),
         };
         let bytes =
             serde_json::to_vec(&inputs).map_err(|error| SolveError::Failed(error.to_string()))?;

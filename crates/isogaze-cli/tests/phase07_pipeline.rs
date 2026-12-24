@@ -954,6 +954,9 @@ fn requested_accuracy_solves_a_hole_and_a_reentrant_plate_on_successive_meshes()
             String::from_utf8_lossy(&output.stderr)
         );
         let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(inspected(&project), ResultCurrency::Current);
+        project.edit("mesh.json", |req| req["maximum_size_m"] = json!(0.006));
+        assert_out_of_date(&project, "mesh");
         let history = summary["accuracy"].as_array().unwrap();
         assert_eq!(history.len(), 2);
         let pair = &history[1]["comparison"];
