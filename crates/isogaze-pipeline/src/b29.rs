@@ -125,6 +125,22 @@ pub struct B29Metrics {
     pub maximum_aspect_ratio: Option<f64>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct B29StageTimes {
+    pub read_ms: Option<u64>,
+    pub apply_ms: Option<u64>,
+    pub plan_ms: Option<u64>,
+    pub mesh_ms: Option<u64>,
+    pub retry_ms: Option<u64>,
+}
+
+fn timed<T>(slot: &mut Option<u64>, run: impl FnOnce() -> T) -> T {
+    let started = Instant::now();
+    let result = run();
+    *slot = Some(started.elapsed().as_millis() as u64);
+    result
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct B29FileResult {
     pub path: String,
@@ -145,6 +161,8 @@ pub struct B29FileResult {
     pub refused_repair: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<B29Metrics>,
+    #[serde(default)]
+    pub stages: B29StageTimes,
     pub wall_ms: u64,
     pub compute_wall_ms: Option<u64>,
     pub peak_memory_bytes: Option<u64>,
@@ -175,12 +193,25 @@ pub struct B29Summary {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct B29Comparison {
+    pub primary_secs: u64,
+    pub primary_pass_rate: f64,
+    pub secondary_secs: u64,
+    pub secondary_pass_rate: f64,
+    pub secondary_passed: usize,
+    pub total: usize,
+    pub timeout_retries: Vec<B29FileResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct B29Report {
     pub schema_version: u32,
     pub folder: String,
     pub image: String,
     pub limits: B29Limits,
     pub summary: B29Summary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<B29Comparison>,
     pub failures_by_cause: Vec<B29FailureGroup>,
     pub files: Vec<B29FileResult>,
 }
@@ -188,6 +219,7 @@ pub struct B29Report {
 #[derive(Debug, Clone, Default)]
 pub struct B29Options {
     pub limits: B29Limits,
+    pub secondary_wall_time_secs: Option<u64>,
     pub offset: usize,
     pub limit: Option<usize>,
     pub only: Option<String>,
@@ -259,6 +291,7 @@ pub fn build_report(folder: &Path, limits: B29Limits, files: Vec<B29FileResult>)
     });
     B29Report {
         schema_version: REPORT_VERSION,
+        comparison: None,
         folder: folder.display().to_string(),
         image: GMSH_IMAGE.into(),
         limits,
@@ -332,6 +365,29 @@ pub fn evaluate_metrics(
     )
 }
 
+fn compare_deadlines(
+    report: &B29Report,
+    seconds: u64,
+    timeout_retries: Vec<B29FileResult>,
+) -> B29Comparison {
+    let total = report.summary.total;
+    let secondary_passed =
+        report.summary.passed + timeout_retries.iter().filter(|file| file.passed).count();
+    B29Comparison {
+        primary_secs: report.limits.wall_time_limit_secs,
+        primary_pass_rate: report.summary.pass_rate,
+        secondary_secs: seconds,
+        secondary_pass_rate: if total == 0 {
+            0.
+        } else {
+            secondary_passed as f64 / total as f64
+        },
+        secondary_passed,
+        total,
+        timeout_retries,
+    }
+}
+
 impl Docker {
     pub fn run_b29_folder(
         &self,
@@ -341,6 +397,14 @@ impl Docker {
         cancellation: &CancellationToken,
         mut progress: impl FnMut(&B29FileResult),
     ) -> Result<B29Report, SolveError> {
+        if let Some(seconds) = options.secondary_wall_time_secs {
+            if seconds <= options.limits.wall_time_limit_secs {
+                return Err(SolveError::InvalidMesh(
+                    "The comparison deadline must exceed the primary deadline".into(),
+                ));
+            }
+            WallTime::from_seconds(seconds)?;
+        }
         self.discover_gmsh(cancellation)?;
         let discovered = discover_step_files(folder)?;
         let filtered: Vec<PathBuf> = discovered
@@ -372,7 +436,38 @@ impl Docker {
             progress(&outcome);
             results.push(outcome);
         }
-        Ok(build_report(folder, options.limits, results))
+        let mut report = build_report(folder, options.limits, results);
+        if let Some(seconds) = options.secondary_wall_time_secs {
+            let extended = B29Limits {
+                wall_time_limit_secs: seconds,
+                ..options.limits
+            };
+            let mut timeout_retries = Vec::new();
+            for file in &report.files {
+                if file.failure_cause != Some(B29FailureCause::WallTimeExceeded) {
+                    continue;
+                }
+                if cancellation.is_cancelled() {
+                    return Err(SolveError::Cancelled);
+                }
+                let repeated = self.check_b29_file(
+                    &folder.join(&file.path),
+                    &file.path,
+                    staging_root,
+                    extended,
+                    cancellation,
+                )?;
+                if repeated.sha256 != file.sha256 {
+                    return Err(SolveError::InvalidMesh(format!(
+                        "{} changed between deadline measurements",
+                        file.path
+                    )));
+                }
+                timeout_retries.push(repeated);
+            }
+            report.comparison = Some(compare_deadlines(&report, seconds, timeout_retries));
+        }
+        Ok(report)
     }
 
     fn check_b29_file(
@@ -437,6 +532,7 @@ impl Docker {
         let mut initial_metrics = None;
         let mut refused_repair = None;
         let mut compute_wall_ms = None;
+        let mut stages = B29StageTimes::default();
         let attempt = (|| {
             let geometry_limits = GeometryLimits {
                 small_edge_m: Some(1e-6),
@@ -444,12 +540,15 @@ impl Docker {
                 gap_m: Some(1e-6),
                 ..GeometryLimits::default()
             };
-            let mut read = self.geometry(
-                &GeometryJob::read(path, geometry_limits)?,
-                staging_root,
-                budget()?,
-                cancellation,
-            )?;
+            let mut read = timed(&mut stages.read_ms, || {
+                self.geometry(
+                    &GeometryJob::read(path, geometry_limits)?,
+                    staging_root,
+                    budget()?,
+                    cancellation,
+                )
+            })?;
+            peak_memory_bytes = read.container_peak_bytes;
             if read.document.source.sha256 != digest {
                 return Err(SolveError::Geometry("STEP changed during import".into()));
             }
@@ -489,8 +588,13 @@ impl Docker {
                 .any(|state| *state == ChangeState::Accepted)
             {
                 let apply = GeometryJob::apply(path, &read.document, &decisions, geometry_limits)?;
-                match self.geometry(&apply, staging_root, budget()?, cancellation) {
-                    Ok(repaired) => read = repaired,
+                match timed(&mut stages.apply_ms, || {
+                    self.geometry(&apply, staging_root, budget()?, cancellation)
+                }) {
+                    Ok(repaired) => {
+                        peak_memory_bytes = peak_memory_bytes.max(repaired.container_peak_bytes);
+                        read = repaired;
+                    }
                     Err(SolveError::Geometry(reason))
                         if read
                             .document
@@ -529,7 +633,9 @@ impl Docker {
                 .fold(0.0, f64::max)
                 / 8.;
             cause = B29FailureCause::CellBudgetExceeded;
-            let plan = document.plan_size(target, &[], CELL_BUDGET)?;
+            let plan = timed(&mut stages.plan_ms, || {
+                document.plan_size(target, &[], CELL_BUDGET)
+            })?;
             cause = B29FailureCause::MeshGenerationError;
             let staging = Staging::new(staging_root, "isogaze-b29-")?;
             let name = PathBuf::from("geometry.step");
@@ -546,9 +652,10 @@ impl Docker {
                 select: crate::VolumeSelector::Remaining {},
             }];
             let job = MeshJob::new(request, &staging.input())?;
-            let mut result =
-                self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)?;
-            peak_memory_bytes = result.provenance.container_peak_bytes;
+            let mut result = timed(&mut stages.mesh_ms, || {
+                self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)
+            })?;
+            peak_memory_bytes = peak_memory_bytes.max(result.provenance.container_peak_bytes);
             compute_wall_ms = Some(result.provenance.mesher_wall_ms);
             plan.check_result(document, &result, CELL_BUDGET)?;
             let initial = measure_mesh(document, &result, source_volume_m3, source_area_m2)?;
@@ -568,13 +675,15 @@ impl Docker {
             refinement_attempted = true;
             initial_metrics = Some(initial);
             drop(result);
-            result = self.mesh(
-                &refined.stage()?,
-                &refined,
-                staging_root,
-                budget()?,
-                cancellation,
-            )?;
+            result = timed(&mut stages.retry_ms, || {
+                self.mesh(
+                    &refined.stage()?,
+                    &refined,
+                    staging_root,
+                    budget()?,
+                    cancellation,
+                )
+            })?;
             peak_memory_bytes = peak_memory_bytes.max(result.provenance.container_peak_bytes);
             compute_wall_ms =
                 Some(compute_wall_ms.unwrap_or_default() + result.provenance.mesher_wall_ms);
@@ -607,6 +716,7 @@ impl Docker {
                     category,
                     error.to_string(),
                 );
+                failed.stages = stages;
                 failed.simplifications = simplifications;
                 failed.refinement_attempted = refinement_attempted;
                 failed.initial_metrics = initial_metrics;
@@ -636,6 +746,7 @@ impl Docker {
             refinement_blocked,
             refused_repair,
             metrics: Some(metrics),
+            stages,
             wall_ms,
             compute_wall_ms,
             peak_memory_bytes,
@@ -743,6 +854,7 @@ fn failed_file(
         refinement_blocked: None,
         refused_repair: None,
         metrics: None,
+        stages: B29StageTimes::default(),
         wall_ms,
         compute_wall_ms,
         peak_memory_bytes,
@@ -794,6 +906,38 @@ mod tests {
         let (mesh_ok, _, _, failure) = evaluate_metrics(&bad_jac, limits);
         assert!(!mesh_ok);
         assert_eq!(failure.unwrap().0, B29FailureCause::MeshQualityLimit);
+    }
+
+    #[test]
+    fn secondary_deadline_counts_a_recovered_timeout_once_without_changing_the_gate() {
+        let make_file = |name: &str| {
+            failed_file(
+                name,
+                name.into(),
+                100,
+                30_000,
+                None,
+                None,
+                B29FailureCause::WallTimeExceeded,
+                "timeout".into(),
+            )
+        };
+        let mut passed = make_file("first.step");
+        passed.passed = true;
+        passed.failure_cause = None;
+        passed.failure_owner = None;
+        passed.failure_reason = None;
+        let mut recovered = passed.clone();
+        recovered.path = "second.step".into();
+        recovered.sha256 = recovered.path.clone();
+        let files = vec![passed, make_file("second.step"), make_file("third.step")];
+        let report = build_report(Path::new("."), B29Limits::default(), files);
+        let comparison = compare_deadlines(&report, 60, vec![recovered, make_file("third.step")]);
+        assert_eq!(comparison.primary_secs, 30);
+        assert_eq!(comparison.primary_pass_rate, 1. / 3.);
+        assert_eq!(comparison.secondary_pass_rate, 2. / 3.);
+        assert_eq!(report.summary.passed, 1);
+        assert!(!report.summary.meets_target);
     }
 
     #[test]

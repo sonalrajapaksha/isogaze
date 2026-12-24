@@ -16,9 +16,9 @@ Increase the offset by five per batch. The 16 bundled NIST originals occupy 2,96
 
 For each file the supervised geometry worker reads the original volume and surface area. The benchmark accepts duplicate removal, gap closure, sliver and edge repair within a one-micrometre review scope. Holes and fillets stay in place. Each applied change carries its own measured deltas. Mesh comparisons use the original measurements throughout.
 
-The size planner starts at one eighth of the largest body diagonal and applies its thickness and curvature rules with a budget of 500,000 cells. The benchmark selects all solids as one remaining volume region and clears named boundary selections because it applies no loads or constraints. The product connectivity and quality checks still run. The product mesher builds quadratic tetrahedra. A failed quality gate permits one local half-size retry at the worst cell under the same cell budget and the original 30-second deadline. Both the independent corner checks and the structural quality limits must pass. Volume and area use the corner tetrahedra and exterior triangles. The report records whole-file elapsed time and the mesher container peak when available. An absent peak means no measurement was returned.
+The size planner starts at one eighth of the largest body diagonal and applies its thickness and curvature rules with a budget of 500,000 cells. The benchmark selects all solids as one remaining volume region and clears named boundary selections because it applies no loads or constraints. The product connectivity and quality checks still run. The product mesher builds quadratic tetrahedra. A failed quality gate permits one local half-size retry at the worst cell under the same cell budget and the original 30-second deadline. The runner uses the lower of the structural and independent corner Jacobians and the larger of their aspect ratios against the original B29 thresholds. Volume and area use the corner tetrahedra and exterior triangles. The report records whole-file elapsed time and the largest available peak across import, accepted repair and mesh containers. An absent peak means no measurement was returned. The early trial reports recorded the mesher peak alone.
 
-The initial minimum scaled Jacobian is 0.05 and maximum aspect ratio is 50. Relative deviations allow 2% in volume and 5% in surface area. The target is 95% passing. Inspect individual failure reasons and the groups by cause and owner even when the command exits below target.
+A failed import stops the file. An optional repair refusal on closed solids keeps the source and records the refusal. The service still stops unusable imports. A blocked local refinement keeps the measured failure and the reason it could not run. A failed second mesh retains the first measurements. The deadline includes the supervised stages. Container shutdown and report export can make the reported elapsed time longer than the deadline.
 
 ## Region changes
 
@@ -27,3 +27,9 @@ The separate seeded bracket study uses 100 generated edits and reserves 33 befor
 ## Historical measurements
 
 The [initial 20-case measurements](geometry-baseline.md) describe the original linear checker before service integration.
+
+## Timing a failed batch
+
+Each result includes wall times in milliseconds for supervised read, accepted change application, size planning, first mesh and local retry. A null entry means the operation did not start. The measurements include a failed call's elapsed time. File staging, host checks and teardown also count towards wall time. Earlier schema reports without stage measurements cannot identify which kernel step used the budget.
+
+Use `--compare-wall-time 60` only when a second measurement is requested. The main run keeps the original 30-second deadline. After the primary batch completes, only timeouts get a separate 60-second diagnostic attempt. Other outcomes are reused. Both rates share the original denominator and retain every quality and deviation limit. The JSON comparison lists the repeated attempts and both deadlines. An input digest mismatch aborts comparison. A longer run never converts a primary timeout into a gate pass or changes the CLI exit status.

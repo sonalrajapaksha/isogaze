@@ -928,7 +928,7 @@ fn requested_accuracy_solves_a_hole_and_a_reentrant_plate_on_successive_meshes()
         "steps":[{"name":"load","analysis":"static","displacement":"small","conditions":[
             {"region":"root","condition":"fixed","axes":["x","y","z"]},
             {"region":"tip","condition":"surface_force","force_n":[0.,0.,-10.]},
-            {"region":"sides","condition":"traction_free"}
+            {"region":"sides","condition":"free"}
         ]}],
         "outputs":[{"name":"tip_deflection","quantity":"displacement","region":"tip","statistic":"mean","component":"z","relative_accuracy":0.02}]
     });
@@ -940,7 +940,7 @@ fn requested_accuracy_solves_a_hole_and_a_reentrant_plate_on_successive_meshes()
         fs::write(project.path("part.geo"),format!("SetFactory(\"OpenCASCADE\");\nBox(1) = {{0,0,0,0.12,0.08,0.02}};\n{cutter}\nBooleanDifference(3) = {{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }};\n")).unwrap();
         project.edit("mesh.json", |request| {
             request["geometry"] = json!("part.geo");
-            request["maximum_size_m"] = json!(0.012);
+            request["maximum_size_m"] = json!(0.008);
             request["boundaries"][1]["select"]["at_m"] = json!(0.12);
         });
         project.edit("project.json", |manifest| {
