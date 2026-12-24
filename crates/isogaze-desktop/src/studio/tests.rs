@@ -1,0 +1,635 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use eframe::egui;
+use isogaze_pipeline::draft::{Iteration, Parameter, Part, create_project, record};
+use isogaze_pipeline::sketch::{Operation, Plane};
+use isogaze_pipeline::{
+    ChangeId, ChangeKind, ChangeState, Docker, EdgeId, FaceId, GEOMETRY_GRANT, GeometryDocument,
+    GeometryJob, GeometryLimits, GeometryView, SolveError, WallTime,
+};
+use serde_json::{Value, json};
+
+use super::agent::AgentState;
+use super::direct::{self, DirectEdit, hole};
+use super::drafts::{self, Progress, Verdict, differences, outcome};
+use super::model::{CadModel, DOCUMENT_FILE, OpenError, Picked, VIEW_FILE, number};
+use super::panels::between;
+use super::service::Task;
+use super::sketch::{Item, SketchEditor, Tool};
+use super::viewport::{CadView, Marks, Shown, ViewAction};
+use super::{StudioState, StudioTab};
+use crate::design::{FontSet, Theme, ViewportBackground};
+
+const SIZE: [f64; 3] = [0.04, 0.02, 0.01];
+
+fn block_json() -> (Value, Value) {
+    let [x, y, z] = SIZE;
+    type Side = (&'static str, [f64; 3], [[f64; 3]; 4]);
+    let faces: [Side; 6] = [
+        (
+            "face-1",
+            [0., 0., 1.],
+            [[0., 0., z], [x, 0., z], [x, y, z], [0., y, z]],
+        ),
+        (
+            "face-2",
+            [0., 0., -1.],
+            [[0., 0., 0.], [0., y, 0.], [x, y, 0.], [x, 0., 0.]],
+        ),
+        (
+            "face-3",
+            [1., 0., 0.],
+            [[x, 0., 0.], [x, y, 0.], [x, y, z], [x, 0., z]],
+        ),
+        (
+            "face-4",
+            [-1., 0., 0.],
+            [[0., 0., 0.], [0., 0., z], [0., y, z], [0., y, 0.]],
+        ),
+        (
+            "face-5",
+            [0., 1., 0.],
+            [[0., y, 0.], [0., y, z], [x, y, z], [x, y, 0.]],
+        ),
+        (
+            "face-6",
+            [0., -1., 0.],
+            [[0., 0., 0.], [x, 0., 0.], [x, 0., z], [0., 0., z]],
+        ),
+    ];
+    let bounds = |points: &[[f64; 3]]| {
+        let of = |pick: fn(f64, f64) -> f64| {
+            points
+                .iter()
+                .copied()
+                .reduce(|a, b| std::array::from_fn(|axis| pick(a[axis], b[axis])))
+        };
+        json!({"minimum_m": of(f64::min), "maximum_m": of(f64::max)})
+    };
+    let sides = [[x, y], [x, y], [y, z], [y, z], [x, z], [x, z]];
+    let change_ids = ["change-1", "change-2", "change-3"];
+    let document = json!({
+        "version": 1,
+        "source": {
+            "name": "block.step", "sha256": "ab", "shape_sha256": "ab", "format": "step", "unit": "millimetre",
+            "metres_per_unit": 0.001, "schema": null, "kernel": "test"
+        },
+        "parts": [{
+            "id": "part-1", "parent": null, "name": "Block", "colour": "#4080C0",
+            "placement": {
+                "rotation": [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                "translation_m": [0., 0., 0.]
+            }
+        }],
+        "bodies": [{
+            "id": "body-1", "part": "part-1", "kind": "solid", "volume_m3": x * y * z,
+            "area_m2": 2. * (x * y + y * z + x * z), "centre_m": [x / 2., y / 2., z / 2.],
+            "bounds": bounds(&[[0.; 3], SIZE]), "tolerance_m": 1e-7
+        }],
+        "faces": faces.iter().zip(sides).map(|((id, normal, points), [a, b])| json!({
+            "id": id, "body": "body-1", "surface": {"type": "plane"}, "area_m2": a * b,
+            "centre_m": std::array::from_fn::<_, 3, _>(|axis| {
+                points.iter().map(|point| point[axis]).sum::<f64>() / 4.
+            }),
+            "normal": normal, "bounds": bounds(points), "colour": null, "neighbours": []
+        })).collect::<Vec<_>>(),
+        "edges": [{
+            "id": "edge-1", "body": "body-1",
+            "curve": {"type": "line", "direction": [1., 0., 0.]},
+            "length_m": x, "ends_m": [[0., 0., z], [x, 0., z]], "centre_m": [x / 2., 0., z],
+            "join": "convex", "faces": ["face-1", "face-6"]
+        }],
+        "tolerances": [], "findings": [],
+        "changes": change_ids.iter().enumerate().map(|(at, id)| json!({
+            "id": id, "kind": if at < 2 { "remove_small_edge" } else { "remove_hole" },
+            "reason": "Too small to mesh", "size_m": 0.0002, "bodies": ["body-1"],
+            "faces": ["face-1"], "edges": ["edge-1"], "state": "proposed", "effect": null
+        })).collect::<Vec<_>>(),
+        "not_read": []
+    });
+    let view = json!({
+        "version": 1, "source_sha256": "ab", "deviation_m": 0.,
+        "faces": faces.iter().map(|(id, _, points)| json!({
+            "face": id, "points_m": points, "triangles": [[0, 1, 2], [0, 2, 3]]
+        })).collect::<Vec<_>>(),
+        "edges": [{"edge": "edge-1", "points_m": [[0., 0., z], [x, 0., z]]}]
+    });
+    (document, view)
+}
+
+fn block() -> CadModel {
+    let (document, view) = block_json();
+    CadModel::new(
+        PathBuf::from("geometry.json"),
+        GeometryDocument::parse(document.to_string().as_bytes()).unwrap(),
+        GeometryView::parse(view.to_string().as_bytes()).unwrap(),
+    )
+    .unwrap()
+}
+
+fn face(id: &str) -> FaceId {
+    FaceId(id.into())
+}
+
+fn change(id: &str) -> ChangeId {
+    ChangeId(id.into())
+}
+
+fn part(thickness: f64) -> Part {
+    Part {
+        source: "box".into(),
+        parameters: BTreeMap::from([(
+            "thickness".into(),
+            Parameter {
+                unit: "mm".into(),
+                min: 2.,
+                max: 20.,
+                value: thickness,
+            },
+        )]),
+        ..Part::default()
+    }
+}
+
+fn frame(
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+    mut show: impl FnMut(&mut egui::Ui),
+) -> egui::FullOutput {
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280., 800.),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| show(ui));
+    });
+    output.textures_delta.clear();
+    output
+}
+
+#[test]
+fn a_view_of_another_shape_is_refused() {
+    assert!(matches!(
+        CadModel::open(Path::new("part.xyz")),
+        Err(OpenError::UnknownFormat(_))
+    ));
+    let (document, mut view) = block_json();
+    view["source_sha256"] = json!("cd");
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(DOCUMENT_FILE);
+    std::fs::write(&path, document.to_string()).unwrap();
+    std::fs::write(folder.path().join(VIEW_FILE), view.to_string()).unwrap();
+    assert!(matches!(
+        CadModel::open(&path),
+        Err(OpenError::OtherSource(_))
+    ));
+}
+
+#[test]
+fn measures_are_in_the_unit_of_the_file() {
+    let model = block();
+    let units = model.units();
+    assert_eq!(units.volume(model.volume_m3().unwrap()), "8000 mm³");
+    assert_eq!(
+        units.length(model.edge(&EdgeId("edge-1".into())).unwrap().length_m),
+        "40 mm"
+    );
+    let at = |id: &str| model.face(&face(id)).unwrap();
+    assert_eq!(
+        between(at("face-1"), at("face-2"), units),
+        Some(("Distance", "10 mm".into()))
+    );
+    assert_eq!(
+        between(at("face-1"), at("face-3"), units),
+        Some(("Angle", "90°".into()))
+    );
+    assert_eq!(number(0.123_456_78), "0.12346");
+    assert_eq!(number(-0.), "0");
+}
+
+#[test]
+fn a_click_picks_the_face_or_edge_in_front_and_not_one_behind_it() {
+    let model = block();
+    let ctx = egui::Context::default();
+    ctx.set_global_style(Theme::Light.style(&FontSet::default()));
+    let mut view = CadView::default();
+    view.camera.fit(&model);
+    let click = |view: &mut CadView, at: egui::Pos2| {
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut picked = None;
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![press(true)],
+            vec![press(false)],
+        ] {
+            let _ = frame(&ctx, events, |ui| {
+                let shown = Shown {
+                    model: &model,
+                    marks: Marks::default(),
+                    notice: None,
+                    background: ViewportBackground::Automatic,
+                };
+                if let Some(ViewAction::Pick { item, .. }) = view.ui(ui, "test", &shown) {
+                    picked = Some(item);
+                }
+            });
+        }
+        picked
+    };
+    view.camera.yaw = 0.;
+    view.camera.pitch = 0.;
+    assert_eq!(
+        click(&mut view, egui::pos2(640., 420.)),
+        Some(Picked::Face(face("face-3")))
+    );
+    view.camera.yaw = std::f64::consts::PI;
+    assert_eq!(
+        click(&mut view, egui::pos2(640., 420.)),
+        Some(Picked::Face(face("face-4")))
+    );
+    assert_eq!(click(&mut view, egui::pos2(20., 780.)), None);
+}
+
+#[test]
+fn repairs_are_decided_one_by_one_or_by_kind_and_the_document_stays_as_read() {
+    let mut model = block();
+    model.decide_kind(ChangeKind::RemoveSmallEdge, ChangeState::Accepted);
+    model.decide(&change("change-2"), ChangeState::Refused);
+    let states: Vec<_> = model
+        .document
+        .changes
+        .iter()
+        .map(|change| model.state_of(change))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ChangeState::Accepted,
+            ChangeState::Refused,
+            ChangeState::Proposed
+        ]
+    );
+    assert!(
+        model
+            .document
+            .changes
+            .iter()
+            .all(|change| change.state == ChangeState::Proposed)
+    );
+}
+
+fn saved_block(folder: &Path, edit: impl FnOnce(&mut Value)) -> CadModel {
+    let (mut document, view) = block_json();
+    edit(&mut document);
+    let path = folder.join(DOCUMENT_FILE);
+    std::fs::write(&path, document.to_string()).unwrap();
+    std::fs::write(folder.join(VIEW_FILE), view.to_string()).unwrap();
+    CadModel::open(&path).unwrap()
+}
+
+#[test]
+fn a_region_is_kept_on_disk_and_a_lost_one_waits_for_an_engineer() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut model = saved_block(folder.path(), |_| {});
+    assert!(model.name_region(" ", &[face("face-1")]).is_err());
+    assert!(model.name_region("load", &[]).is_err());
+    assert!(model.name_region("load", &[face("face-99")]).is_err());
+    model.name_region("load", &[face("face-1")]).unwrap();
+    model.name_region("support", &[face("face-2")]).unwrap();
+    assert!(model.name_region("other", &[face("face-1")]).is_err());
+    assert_eq!(model.regions().len(), 2);
+
+    let reopened = saved_block(folder.path(), |_| {});
+    assert_eq!(reopened.region_faces("load"), [face("face-1")]);
+
+    let mut changed = saved_block(folder.path(), |document| {
+        document["source"]["shape_sha256"] = json!("cd");
+        document["faces"][0]["surface"] = json!({"type": "freeform", "kernel_type": "bspline"});
+    });
+    assert!(changed.regions().is_empty());
+    assert!(changed.name_region("new", &[face("face-3")]).is_err());
+    assert!(
+        changed
+            .confirm_assignments("An engineer", "New top")
+            .is_err()
+    );
+    changed.assign_region("load", vec![face("face-1")]);
+    assert!(changed.confirm_assignments(" ", "New top").is_err());
+    changed
+        .confirm_assignments("An engineer", "New top")
+        .unwrap();
+    assert_eq!(changed.region_faces("load"), [face("face-1")]);
+    assert_eq!(changed.region_faces("support"), [face("face-2")]);
+}
+
+#[test]
+fn a_draft_is_asked_for_followed_changed_by_the_engineer_and_stopped() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project.json");
+    assert!(drafts::create(&project, "  ").is_err());
+    let first = drafts::create(&project, "A lighter bracket").unwrap();
+    let second = drafts::create(&project, "A stiffer bracket").unwrap();
+    assert_ne!(first, second);
+    let mut found = Vec::new();
+    assert!(drafts::refresh(&project, &mut found).unwrap());
+    assert!(!drafts::refresh(&project, &mut found).unwrap());
+    assert_eq!(found[0].progress(), Progress::Waiting);
+    let directory = found[0].directory.clone();
+    for thickness in [12., 10.] {
+        let iteration = Iteration {
+            part: part(thickness),
+            reason: "Try it".into(),
+            result: json!({}),
+            solve_ms: 0,
+        };
+        record(&directory, iteration, 9, 9).unwrap();
+    }
+    drafts::refresh(&project, &mut found).unwrap();
+    assert_eq!(found[0].iterations.len(), 2);
+    assert_eq!(found[0].progress(), Progress::Working);
+    found[0].request_stop().unwrap();
+    found[0].request_stop().unwrap();
+    let mut reread = Vec::new();
+    drafts::refresh(&project, &mut reread).unwrap();
+    assert_eq!(reread[0].progress(), Progress::Stopping);
+    let [before, after]: &[Iteration; 2] = reread[0].iterations.as_slice().try_into().unwrap();
+    let changes = differences(&before.part, &after.part);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].before, "12 mm");
+    assert_eq!(changes[0].after, "10 mm");
+}
+
+#[test]
+fn a_draft_result_is_met_only_with_a_margin_and_without_an_error() {
+    let verdict = |result: Value| outcome(&result).verdict;
+    assert_eq!(verdict(json!({"margin": 0.1})), Verdict::Met);
+    assert_eq!(verdict(json!({"margin": -0.1})), Verdict::Missed);
+    assert_eq!(verdict(json!({"value": 5})), Verdict::NotChecked);
+    assert_eq!(
+        verdict(json!({"margin": 0.1, "meets_requirements": false})),
+        Verdict::Unreliable
+    );
+    assert_eq!(
+        verdict(json!({"margin": 1, "error": "missing solid"})),
+        Verdict::Failed
+    );
+}
+
+#[test]
+fn every_tab_draws_in_both_themes() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project.json");
+    drafts::create(&project, "A lighter bracket").unwrap();
+    for theme in [Theme::Light, Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_global_style(theme.style(&FontSet::default()));
+        let mut studio = StudioState::default();
+        studio.show_model(block());
+        studio.picked = vec![Picked::Face(face("face-1"))];
+        for (tab, _) in StudioTab::ALL {
+            studio.tab = tab;
+            let output = frame(&ctx, Vec::new(), |ui| {
+                studio.ui(ui, ViewportBackground::Automatic, Some(&project));
+            });
+            assert!(!output.shapes.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_drawn_rectangle_is_sized_and_saved_in_the_draft_and_an_open_line_is_not() {
+    let mut editor = SketchEditor::default();
+    editor.tool = Tool::Line;
+    editor.click([0., 0.]);
+    editor.click([5., 0.]);
+    assert!(editor.finished().is_err());
+    editor.undo();
+    editor.tool = Tool::Rectangle;
+    editor.click([0., 0.]);
+    editor.click([20., 10.]);
+    editor.selected = vec![Item::Curve(0)];
+    editor.set_dimension(32.);
+    let sketch = editor.finished().unwrap();
+    let length = sketch.points_mm[1][0] - sketch.points_mm[0][0];
+    assert!((length.abs() - 32.).abs() < 1e-6);
+    assert!(sketch.points_mm[0][0].abs() < 1e-9);
+    editor.selected = vec![Item::Curve(2)];
+    editor.delete_selected();
+    assert!(editor.finished().is_err());
+    editor.undo();
+
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project.json");
+    drafts::create(&project, "A plate").unwrap();
+    let mut agent = AgentState::default();
+    agent.set_project(Some(&project));
+    agent.poll(&egui::Context::default());
+    let candidate = agent.with_sketch(sketch).unwrap();
+    assert_eq!(candidate.part.sketch.unwrap().curves.len(), 4);
+    assert!(agent.with_feature("Move face", String::new()).is_none());
+}
+
+#[test]
+fn a_step_file_is_read_repaired_saved_and_read_again() {
+    let finish = |work: Task<CadModel>| {
+        loop {
+            if let Some(loaded) = work.finished() {
+                return loaded;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("part.step");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/phase13/geometry/faults/features.step");
+    std::fs::copy(fixture, &path).unwrap();
+    let source = std::fs::read(&path).unwrap();
+    let mut model = match finish(Task::open(path.clone())) {
+        Ok(model) => model,
+        Err(error) => {
+            let error = error.to_string();
+            assert!(
+                error.contains("not installed") || error.contains("Docker"),
+                "{error}"
+            );
+            eprintln!("skipped: {error}");
+            return;
+        }
+    };
+    assert!(!model.document.changes.is_empty());
+    let largest = model
+        .document
+        .faces
+        .iter()
+        .max_by(|a, b| a.area_m2.total_cmp(&b.area_m2))
+        .unwrap()
+        .id
+        .clone();
+    model.name_region("load", &[largest]).unwrap();
+    let kinds: Vec<_> = model.document.changes.iter().map(|it| it.kind).collect();
+    for kind in kinds {
+        model.decide_kind(kind, ChangeState::Accepted);
+    }
+    let before = model.volume_m3().unwrap();
+    let mut repaired = finish(Task::apply(&model)).unwrap();
+    assert!(repaired.repaired.is_some());
+    assert_ne!(repaired.volume_m3().unwrap(), before);
+    assert!(repaired.unmatched.is_none(), "{:?}", repaired.unmatched);
+    let saved = repaired.save_repaired().unwrap();
+    assert_ne!(saved, path);
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+    let again = finish(Task::open(saved)).unwrap();
+    assert!((again.volume_m3().unwrap() / repaired.volume_m3().unwrap() - 1.).abs() < 1e-9);
+    assert_eq!(again.region_faces("load").len(), 1);
+}
+
+#[test]
+fn a_face_is_moved_and_a_hole_changed_by_a_feature_that_finds_them_by_their_measures() {
+    let base = "from build123d import *\npart = Box(40, 20, 10) - Pos(8, 0, 0) * Cylinder(4, 10)\n";
+    let build = |source: &str| {
+        let staging = tempfile::tempdir().unwrap();
+        let job = GeometryJob::build(source, &BTreeMap::new(), GeometryLimits::default()).unwrap();
+        Docker::local().and_then(|docker| {
+            docker.geometry(
+                &job,
+                &staging.path().canonicalize().unwrap(),
+                GEOMETRY_GRANT.limits(WallTime::DEFAULT),
+                &Default::default(),
+            )
+        })
+    };
+    let volume = |document: &GeometryDocument| {
+        1e9 * document
+            .bodies
+            .iter()
+            .map(|body| body.volume_m3.unwrap())
+            .sum::<f64>()
+    };
+    let start = match build(base) {
+        Ok(result) => result.document,
+        Err(SolveError::Unavailable(reason) | SolveError::Unsupported(reason)) => {
+            eprintln!("skipped: {reason}");
+            return;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let top = start.faces.iter().find(|it| it.normal[2] > 0.9).unwrap();
+    let round = start.faces.iter().find(|it| hole(it).is_ok()).unwrap();
+    assert!(DirectEdit::MoveFace { mm: 1. }.source(round).is_err());
+    assert!(
+        DirectEdit::ResizeHole { diameter_mm: 6. }
+            .source(top)
+            .is_err()
+    );
+    let solid = |height: f64, radius: f64| height * (800. - std::f64::consts::PI * radius * radius);
+    for (edit, face, wanted) in [
+        (DirectEdit::MoveFace { mm: 2.5 }, top, solid(12.5, 4.)),
+        (DirectEdit::MoveFace { mm: -3. }, top, solid(7., 4.)),
+        (
+            DirectEdit::ResizeHole { diameter_mm: 10. },
+            round,
+            solid(10., 5.),
+        ),
+        (
+            DirectEdit::ResizeHole { diameter_mm: 5. },
+            round,
+            solid(10., 2.5),
+        ),
+    ] {
+        let made = build(&format!("{base}{}", edit.source(face).unwrap())).unwrap();
+        let found = volume(&made.document);
+        assert!(
+            (found - wanted).abs() < 1e-3,
+            "{edit:?}: {found} and {wanted}"
+        );
+    }
+    let gone = format!(
+        "from build123d import *\npart = Box(5, 5, 5)\n{}",
+        DirectEdit::MoveFace { mm: 1. }.source(top).unwrap()
+    );
+    let error = build(&gone).unwrap_err().to_string();
+    assert!(error.contains("not there any more"), "{error}");
+}
+
+#[test]
+fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
+    fn wait<T>(task: Task<T>) -> Result<T, String> {
+        loop {
+            if let Some(result) = task.finished() {
+                return result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().canonicalize().unwrap().join("project.json");
+    create_project(&project, "Plate", &json!({})).unwrap();
+    let id = drafts::create(&project, "A plate with a hole").unwrap();
+    let first = Part {
+        source: "part = Box(40, 20, thickness) - Pos(8, 0, 0) * Cylinder(4, thickness)".into(),
+        ..part(10.)
+    };
+    let add = |part: Part| wait(Task::record(&project, &id, "A plate", part, "Try it"));
+    match add(first) {
+        Err(error) if error.contains("not installed") || error.contains("Docker") => {
+            eprintln!("skipped: {error}");
+            return;
+        }
+        added => assert_eq!(added, Ok(0)),
+    }
+    let mut agent = AgentState::default();
+    agent.set_project(Some(&project));
+    agent.poll(&egui::Context::default());
+    let shown = wait(Task::open(agent.shape(0).unwrap())).unwrap();
+    let top = shown
+        .document
+        .faces
+        .iter()
+        .find(|face| face.normal[2] > 0.9)
+        .unwrap();
+    let source = DirectEdit::MoveFace { mm: 2. }.source(top).unwrap();
+    let candidate = agent.with_feature("move_face", source).unwrap();
+    let preview = wait(Task::build(candidate.part.clone())).unwrap();
+    let grown = preview.volume_m3().unwrap() / shown.volume_m3().unwrap();
+    assert!((grown - 1.2).abs() < 1e-6, "{grown}");
+    assert_eq!(add(candidate.part.clone()), Ok(1));
+    let mut found = Vec::new();
+    drafts::refresh(&project, &mut found).unwrap();
+    assert_eq!(found[0].iterations.len(), 2);
+    assert!(found[0].shape_path(1).is_some());
+
+    let on_top = agent
+        .with_region("top", direct::region(&[top], &shown.document.faces))
+        .unwrap();
+    let mut boss = SketchEditor::default();
+    boss.sketch.plane = Plane::Region("top".into());
+    boss.sketch.operation = Operation::ExtrudeMm(3.);
+    boss.tool = Tool::Rectangle;
+    boss.click([-12., -5.]);
+    boss.click([-2., 5.]);
+    let with_boss = Part {
+        sketch: Some(boss.finished().unwrap()),
+        ..on_top.part
+    };
+    let raised = wait(Task::build(with_boss)).unwrap();
+    let added = 1e9 * (raised.volume_m3().unwrap() - shown.volume_m3().unwrap());
+    assert!((added - 300.).abs() < 1e-3, "{added}");
+    let mut gone = candidate.part.clone();
+    gone.regions
+        .insert("top".into(), direct::region(&[top], &shown.document.faces));
+    gone.sketch.clone_from(&boss.finished().ok());
+    assert!(wait(Task::build(gone)).is_err());
+    found[0].request_stop().unwrap();
+    assert!(add(candidate.part).unwrap_err().contains("stopped"));
+}

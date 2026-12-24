@@ -1,0 +1,1 @@
+A machined wall bracket of 6061-T6 aluminium. It carries 50 kg that hang from a 10 mm hole, 80 mm from the wall. Four M6 bolts hold it, 40 mm apart sideways and 60 mm apart in height. It must not yield with a safety factor of 3, it must sag at most 0.3 mm, and it may weigh at most 200 g. Make it as light as you can.

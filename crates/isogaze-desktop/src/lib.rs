@@ -28,6 +28,7 @@ pub use isogaze_render as render;
 pub mod review_text;
 pub mod session;
 mod source_watch;
+pub mod studio;
 pub mod time;
 pub mod verification_panel;
 pub mod view_jobs;

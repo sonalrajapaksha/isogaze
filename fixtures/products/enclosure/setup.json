@@ -1,0 +1,38 @@
+{
+  "case": {
+    "version": 3,
+    "intent": "A person leans on the lid of the enclosure with 150 N while it stands on its four feet.",
+    "materials": [
+      { "name": "pa12", "density_kg_m3": 1010.0, "elastic": { "young_modulus_pa": 1700000000.0, "poisson_ratio": 0.39 } },
+      { "name": "board-material", "density_kg_m3": 1850.0, "elastic": { "young_modulus_pa": 18000000000.0, "poisson_ratio": 0.14 } }
+    ],
+    "bodies": [
+      { "name": "base", "regions": ["base"], "material": "pa12" },
+      { "name": "lid", "regions": ["lid"], "material": "pa12" },
+      { "name": "fan", "regions": ["fan"], "material": "pa12" },
+      { "name": "board", "regions": ["board"], "material": "board-material" }
+    ],
+    "interactions": [{ "kind": "bonded", "bodies": ["base", "lid", "fan", "board"] }],
+    "steps": [
+      {
+        "name": "lean",
+        "analysis": "static",
+        "displacement": "small",
+        "conditions": [
+          { "region": "feet", "condition": "fixed", "axes": ["x", "y", "z"] },
+          { "region": "lid-top", "condition": "surface_force", "force_n": [0.0, 0.0, -150.0] }
+        ]
+      }
+    ]
+  },
+  "interfaces": {
+    "feet": [
+      { "centre_mm": [-70.0, -40.0, -3.0], "direction": [0.0, 0.0, -1.0] },
+      { "centre_mm": [70.0, -40.0, -3.0], "direction": [0.0, 0.0, -1.0] },
+      { "centre_mm": [-70.0, 40.0, -3.0], "direction": [0.0, 0.0, -1.0] },
+      { "centre_mm": [70.0, 40.0, -3.0], "direction": [0.0, 0.0, -1.0] }
+    ],
+    "lid-top": [{ "centre_mm": [0.0, 0.0, 50.0], "direction": [0.0, 0.0, 1.0] }]
+  },
+  "support_zone_mm": 3.0
+}

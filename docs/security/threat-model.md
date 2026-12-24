@@ -47,6 +47,19 @@ An agent also proposes requirements, assumptions and claims, and only an enginee
 
 An agent with a shell under the engineer's account can bypass all of these. Run it under another account that cannot write to the project directory.
 
+## Drafts of a part
+
+An agent writes the source of a part and solves it in a [draft](../pipeline/parametric-parts.md#the-draft-folder). The source is untrusted code.
+
+| Route | Defense |
+| --- | --- |
+| Source that opens a file or a connection, starts a program, never ends or fills the memory | The geometry service refuses it with the feature and the line, and its container has no network, no writable system files and fixed limits |
+| Source that names a face like a load or a support | The load case comes from the draft record, and each load needs a face at its recorded place. The part cannot name or move one |
+| Change with a field for a load, a limit, a budget or an approval | Unknown fields are refused |
+| Easier requirement or a changed design during a draft | The draft keeps the first requirements and stops when the project differs from them |
+| Tool output written over a draft record | Every name that starts with the name of the project file is refused as a destination |
+| Finish without a result, or with one that fails | Refused. A finished draft is only a proposal, and the engineer decides |
+
 Define data retention, enterprise audit access and privacy obligations before exposing hosted capabilities. Review distributor rights on optional adapters and fixture permissions before publication. Document incident reporting and readiness gates in [release engineering](../delivery/release.md).
 
 Collection readers cap each PVD or VTM XML record at 256 KiB before the

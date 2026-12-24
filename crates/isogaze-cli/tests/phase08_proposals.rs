@@ -289,6 +289,8 @@ fn b17_no_tool_call_approves_a_proposal_or_writes_a_design_input() {
         "project.json.proposals",
         "project.json.proposals/p-0002.json",
         "PROJECT.json.Proposals/p-0002.json",
+        "project.json.drafts/bracket/0.json",
+        "project.json.Drafts/bracket/draft.json",
         "project.json.stages",
         "project.json.STAGES",
         "project.json.journal.jsonl",

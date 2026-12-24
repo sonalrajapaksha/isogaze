@@ -9,6 +9,8 @@ INVALID_REQUEST = 65
 UNSUPPORTED_VERSION = 78
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
+FRONTAL_DELAUNAY = 6
+MOST_ELASTIC_CELLS = 40_000
 RELATIVE_MASS = 1e-6
 RELATIVE_FACE_AREA = 1e-4
 LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
@@ -83,6 +85,15 @@ def assign(dimension, kind, entities, names, requested, tolerance):
             claim(name, int(tag))
     for region in requested:
         if region["select"]["by"] == "remaining":
+            continue
+        if region["select"]["by"] == "body":
+            wanted = (region["select"]["volume_m3"], region["select"]["centre_m"])
+            matches = [
+                tag for tag in entities if same_shape(wanted, record(dimension, tag), tolerance)
+            ]
+            if len(matches) != 1:
+                stop(INVALID_REQUEST, f"part {region['name']} fits {len(matches)} volumes")
+            claim(region["name"], matches[0])
             continue
         if region["select"]["by"] in ("faces", "cad_face"):
             for tag in faces_at(region, entities, tolerance):
@@ -213,7 +224,16 @@ def rebuild_as_sweep(job, boundary_regions, volume_regions, tolerance):
 
 
 def mesh_solids(volumes, retry):
-    gmsh.model.mesh.generate(3)
+    try:
+        gmsh.model.mesh.generate(3)
+    except Exception:
+        faces = [tag for dim, tag in gmsh.model.mesh.getLastEntityError() if dim == 2]
+        if not faces:
+            raise
+        gmsh.model.mesh.clear()
+        for face in faces:
+            gmsh.model.mesh.setAlgorithm(2, face, MESH_ADAPT)
+        gmsh.model.mesh.generate(3)
     if not retry:
         return
     selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
@@ -224,6 +244,54 @@ def mesh_solids(volumes, retry):
     gmsh.option.setNumber("Mesh.Algorithm3D", 4)
     gmsh.model.mesh.generate(3)
     gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
+
+
+def local_sizes(job, boundary_regions, volume_regions):
+    requested = job.get("region_sizes_m", {})
+    mesh = gmsh.model.mesh
+    fields = []
+    for dim, groups in ((3, volume_regions), (2, boundary_regions)):
+        by_size = {}
+        for name, tags in groups.items():
+            if name in requested:
+                by_size.setdefault(requested[name], []).extend((dim, tag) for tag in tags)
+        for size, selected in by_size.items():
+            entities = selected
+            field = mesh.field.add("Constant")
+            mesh.field.setNumber(field, "VIn", size)
+            mesh.field.setNumber(field, "VOut", job["maximum_size_m"])
+            for dimension in range(dim, -1, -1):
+                key = ("PointsList", "CurvesList", "SurfacesList", "VolumesList")[dimension]
+                mesh.field.setNumbers(field, key, [tag for _, tag in entities])
+                if dimension > 0:
+                    entities = gmsh.model.getBoundary(entities, combined=False, oriented=False)
+            fields.append(field)
+    return fields
+def mesh_with(surface_algorithm, volumes, job):
+    gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
+    gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)
+    mesh_solids(volumes, job.get("refinement_centre_m"))
+    cells, _ = gmsh.model.mesh.getElementsByType(4)
+    limit = job.get("cell_limit")
+    if limit is not None and len(cells) > limit:
+        if not limit or job.get("refinement_centre_m"):
+            stop(INVALID_REQUEST, f"{len(cells)} tetrahedra exceed the allowance of {limit}")
+        factor = 1.15 * (len(cells) / limit) ** (1 / 3)
+        gmsh.model.mesh.clear()
+        gmsh.option.setNumber("Mesh.MeshSizeFactor", factor)
+        mesh_solids(volumes, None)
+        cells, _ = gmsh.model.mesh.getElementsByType(4)
+        if len(cells) > limit:
+            stop(INVALID_REQUEST, f"{len(cells)} tetrahedra exceed the allowance of {limit}")
+    if not job.get("size_floor_m") or min(gmsh.model.mesh.getElementQualities(cells, "minSICN"), default=0) < 0.25:
+        gmsh.model.mesh.optimize("Netgen")
+    if job["element_order"] == 2:
+        moved = improve_cells(gmsh.model)
+        print(f"isogaze_relocated {moved}", flush=True)
+    gmsh.model.mesh.setOrder(job["element_order"])
+    if job["element_order"] == 2 and not meets_limits(gmsh.model):
+        if len(gmsh.model.mesh.getElementsByType(11)[0]) <= MOST_ELASTIC_CELLS:
+            gmsh.model.mesh.optimize("HighOrderElastic")
 
 
 def main():
@@ -240,6 +308,10 @@ def main():
     gmsh.option.setString("Geometry.OCCTargetUnit", "M")
     gmsh.open("/input/" + job["geometry"])
 
+    if job["joins_bodies"]:
+        bodies = gmsh.model.getEntities(3)
+        gmsh.model.occ.fragment(bodies[:1], bodies[1:])
+        gmsh.model.occ.synchronize()
     volumes = [tag for _, tag in gmsh.model.getEntities(3)]
     if not volumes:
         stop(INVALID_REQUEST, "geometry has no solid volume")
@@ -271,8 +343,13 @@ def main():
             gmsh.model.addPhysicalGroup(dimension, tags, index + MESH_TAG_OFFSET)
 
     gmsh.option.setNumber("Mesh.MeshSizeMax", largest_edge)
+    sizes = local_sizes(job, boundary_regions, volume_regions)
     if job["edges_per_turn"]:
         gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", job["edges_per_turn"])
+        if job.get("size_floor_m"):
+            gmsh.option.setNumber("Mesh.MeshSizeMin", job["size_floor_m"])
+        elif sizes:
+            gmsh.option.setNumber("Mesh.MeshSizeMin", min(job["region_sizes_m"].values()))
     if job["sweep"]:
         gmsh.model.mesh.generate(3)
     else:
@@ -286,15 +363,16 @@ def main():
                 "VIn": largest_edge / 2, "VOut": largest_edge,
             }.items():
                 field.setNumber(ball, key, value)
-            field.setAsBackgroundMesh(ball)
-        gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
-        gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
-        mesh_solids(volumes, job.get("refinement_centre_m"))
-        gmsh.model.mesh.optimize("Netgen")
-        if job["element_order"] == 2:
-            moved = improve_interior(gmsh.model.mesh)
-            print(f"isogaze_relocated {moved}", flush=True)
-        gmsh.model.mesh.setOrder(job["element_order"])
+            sizes.append(ball)
+        if sizes:
+            field = gmsh.model.mesh.field
+            smallest = field.add("Min")
+            field.setNumbers(smallest, "FieldsList", sizes)
+            field.setAsBackgroundMesh(smallest)
+        mesh_with(FRONTAL_DELAUNAY, volumes, job)
+        if job["element_order"] == 2 and not meets_limits(gmsh.model):
+            gmsh.model.mesh.clear()
+            mesh_with(MESH_ADAPT, volumes, job)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)
     gmsh.option.setNumber("Mesh.SaveAll", 0)
