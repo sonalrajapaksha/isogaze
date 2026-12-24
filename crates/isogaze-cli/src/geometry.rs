@@ -1,7 +1,7 @@
 use crate::{
     CliError, USAGE,
-    pipeline::{at_terminal, confirm, runtime},
-    regions::{Arguments, docker, print, write_new},
+    pipeline::{at_terminal, confirm},
+    regions::{Arguments, docker, print},
 };
 use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
 use isogaze_pipeline::{
@@ -9,7 +9,7 @@ use isogaze_pipeline::{
     GeometryResult, LengthUnit, WallTime,
 };
 use serde_json::json;
-use std::{collections::BTreeMap, env, fs, path::Path};
+use std::{collections::BTreeMap, env, path::Path};
 
 pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     let [action, args @ ..] = args else {
@@ -133,28 +133,19 @@ fn decide(shown: &str, declined: &str) -> Result<(), CliError> {
 }
 
 fn finish(job: &GeometryJob, out: Option<&str>) -> Result<GeometryResult, CliError> {
-    let folder = out.map(Path::new);
-    if let Some(folder) = folder {
-        fs::create_dir(folder).map_err(runtime)?;
+    let token = CancellationToken::default();
+    let result = docker()?
+        .geometry(
+            job,
+            &env::temp_dir(),
+            GEOMETRY_GRANT.limits(WallTime::DEFAULT),
+            &token,
+        )
+        .map_err(CliError::from_case)?;
+    if let Some(folder) = out {
+        result
+            .publish(Path::new(folder), &token)
+            .map_err(CliError::from_case)?;
     }
-    let result = docker()?.geometry(
-        job,
-        &env::temp_dir(),
-        GEOMETRY_GRANT.limits(WallTime::DEFAULT),
-        &CancellationToken::default(),
-    );
-    let Some(folder) = folder else {
-        return result.map_err(CliError::from_case);
-    };
-    let result = match result {
-        Ok(result) => result,
-        Err(error) => {
-            fs::remove_dir(folder).map_err(runtime)?;
-            return Err(CliError::from_case(error));
-        }
-    };
-    write_new(folder.join("geometry.json"), &result.document)?;
-    write_new(folder.join("view.json"), &result.view)?;
-    fs::write(folder.join("shape.step"), &result.shape).map_err(runtime)?;
     Ok(result)
 }

@@ -89,10 +89,18 @@ pub(crate) fn print(value: &impl Serialize) {
 }
 
 pub(crate) fn write_new(path: impl AsRef<Path>, value: &impl Serialize) -> Result<(), CliError> {
-    let mut file = fs::File::create_new(path).map_err(runtime)?;
+    let path = path.as_ref();
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(runtime)?;
     file.write_all(format!("{:#}\n", json!(value)).as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(runtime)
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(runtime)?;
+    file.persist_noclobber(path)
+        .map_err(|error| runtime(error.error))?;
+    Ok(())
 }
 
 fn record(arguments: &Arguments) -> Result<(), CliError> {

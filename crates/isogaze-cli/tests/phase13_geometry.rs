@@ -107,3 +107,18 @@ fn a_unit_is_stated_by_an_engineer_and_recorded() {
     assert_eq!(source["unit"], "inch");
     assert_eq!(source["unit_stated"], true);
 }
+
+#[test]
+fn a_missing_geometry_runner_leaves_the_destination_available_for_retry() {
+    let folder = tempfile::tempdir().unwrap();
+    let out = folder.path().join("result");
+    let result = geometry("read", &fixture("faults/sliver.step"))
+        .env("PATH", folder.path())
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Docker CLI"));
+    assert!(!out.exists());
+}
