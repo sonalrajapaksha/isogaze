@@ -75,6 +75,13 @@ A mesh that meets the limits at first is written as Gmsh made it.
 
 With angles and straight edges in the repair, two assemblies at 6 mm and 12 divisions per turn improved but still failed. The enclosure went from 80 bad cells to 52, and the pump from 111 to 57. Such shapes need a simpler detail or thicker walls.
 
+Two more ideas did not help on a pump with a pipe and a shaft bore, which kept 5 bad cells of 19,170 at 5 mm:
+
+- The `HighOrder` step of Gmsh after the elastic step changed none of the bad cells, with thresholds of 0.3 to 0.5.
+- A repair goal of 1.8 instead of 1.3 took 40 s instead of 3 s and left the same 5 cells.
+
+The cells that remain touch round faces, whose nodes do not move.
+
 The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent checks and their limits.
 
 ### Operating limits

@@ -38,7 +38,7 @@ Isogaze also follows each named region from the last shape that was built, or fr
 
 Loads and supports stay at the places of the load case. If a shape has no face there, the error also says what became of the old face, for example how far it moved.
 
-The result of an iteration holds the size, the volume, the mass, the shortest edge, the regions and the features. For a solved shape it adds each requirement with value, limit and margin, the requirement with the smallest margin, and `worst`. `worst` says where the highest stress is, which features meet there, and what lowers it. This text comes from fixed rules on the shape and the stress. It is a hint and not a proof.
+The result of an iteration holds the size, the volume, the mass, the shortest edge, the regions and the features. For a part with a sketch the answer also says in how many directions its points can still move, and which constraints repeat others. For a solved shape it adds each requirement with value, limit and margin, the requirement with the smallest margin, and `worst`. `worst` says where the highest stress is, which features meet there, and what lowers it. This text comes from fixed rules on the shape and the stress. It is a hint and not a proof.
 
 A negative margin means that the requirement is not met. `meets_requirements` is true only when every margin is at least 0, every check of the result passed, and the highest stress is not on a sharp corner.
 

@@ -233,6 +233,7 @@ pub fn create_project(path: &Path, name: &str, agent_scope: &Value) -> Result<()
         "mesh": "design/mesh.json",
         "case": "design/case.json",
         "wall_time_s": 600,
+        "solve_resources": {"memory_bytes": 1u64 << 30},
     });
     for (key, value) in [("pipeline", &pipeline), ("agent_scope", agent_scope)] {
         project
