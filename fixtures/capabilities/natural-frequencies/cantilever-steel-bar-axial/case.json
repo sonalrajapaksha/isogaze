@@ -1,0 +1,112 @@
+{
+  "version": 3,
+  "intent": "Find the first three axial natural frequencies of a fixed-free steel bar with lateral guides.",
+  "materials": [
+    {
+      "name": "steel",
+      "density_kg_m3": 7850.0,
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 4,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "ymax",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "zmax",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "axial_natural_frequency_mode_1",
+      "quantity": "natural_frequency",
+      "mode": 1,
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 1077.540449,
+        "relative_tolerance": 0.01,
+        "source": "Exact 1D longitudinal wave equation, fixed-free bar"
+      }
+    },
+    {
+      "name": "axial_natural_frequency_mode_2",
+      "quantity": "natural_frequency",
+      "mode": 2,
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 3232.621346,
+        "relative_tolerance": 0.01,
+        "source": "Exact 1D longitudinal wave equation, fixed-free bar"
+      }
+    },
+    {
+      "name": "axial_natural_frequency_mode_3",
+      "quantity": "natural_frequency",
+      "mode": 3,
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": 5387.702243,
+        "relative_tolerance": 0.015,
+        "source": "Exact 1D longitudinal wave equation, fixed-free bar"
+      }
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "version": 3,
+  "intent": "Find the flexural natural frequencies of a simply supported square brass plate.",
+  "materials": [
+    {
+      "name": "brass",
+      "density_kg_m3": 8530.0,
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0.34
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "body"
+      ],
+      "material": "brass"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 6,
+      "rigid_body_modes": 3,
+      "conditions": [
+        {
+          "region": "e1",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "e2",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "e3",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "e4",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "plate_natural_frequency_mode_1_1",
+      "quantity": "natural_frequency",
+      "mode": 1,
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 86.575841,
+        "relative_tolerance": 0.02,
+        "source": "Exact Kirchhoff-Love Navier simply supported plate"
+      }
+    },
+    {
+      "name": "plate_natural_frequency_mode_1_2",
+      "quantity": "natural_frequency",
+      "mode": 2,
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 216.439602,
+        "relative_tolerance": 0.02,
+        "source": "Exact Kirchhoff-Love Navier simply supported plate"
+      }
+    }
+  ]
+}
