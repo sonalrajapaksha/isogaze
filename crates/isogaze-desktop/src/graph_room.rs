@@ -34,9 +34,17 @@ pub(crate) fn reserve_for_graph(
         }) {
             return Ok(lease);
         }
-        let others_are_starting = budget.promised() != Resources::default();
-        if !others_are_starting || cancellation.is_cancelled() || started.elapsed() >= PATIENCE {
-            return Err(too_little_memory(graph, needed, budget.available().memory));
+        let free = budget.available().memory;
+        let promised = budget.promised();
+        let free_later = free
+            .saturating_add(promised.memory)
+            .saturating_add(promised.shared);
+        if needed > free_later {
+            return Err(too_little_memory(graph, needed, free_later));
+        }
+        let nothing_will_change = promised == Resources::default();
+        if nothing_will_change || cancellation.is_cancelled() || started.elapsed() >= PATIENCE {
+            return Err(too_little_memory(graph, needed, free));
         }
         thread::sleep(BETWEEN_CHECKS);
     }
@@ -110,6 +118,21 @@ mod tests {
         );
         let two = reserve_for_graph(&budgets, &graph(2), &cube, &stop).unwrap_err();
         assert!(two.contains("the slice and slice together"), "{two}");
+    }
+
+    #[test]
+    fn a_filter_that_can_never_fit_is_refused_at_once() {
+        let cube = unit_cube_pressure(1).unwrap();
+        let limit = Resources {
+            memory: 100,
+            ..Resources::default()
+        };
+        let budgets = Arc::new(ProductBudgets::with_limits(limit));
+        let _picture = budgets.reserve(limit, "the picture").unwrap();
+        let started = Instant::now();
+        let stop = CancellationToken::default();
+        assert!(reserve_for_graph(&Ok(budgets), &graph(1), &cube, &stop).is_err());
+        assert!(started.elapsed() < PATIENCE / 2);
     }
 
     #[test]
