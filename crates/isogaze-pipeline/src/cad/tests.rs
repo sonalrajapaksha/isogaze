@@ -365,6 +365,8 @@ fn a_built_source_keeps_its_parts_regions_and_checksum() {
     let result = run(&docker, &job).unwrap();
     let document = &result.document;
     assert_eq!(document.source.format, SourceFormat::Build123d);
+    let peak = result.container_peak_bytes.unwrap();
+    assert!((1 << 26..=1 << 30).contains(&peak), "{peak}");
     assert_eq!(
         document
             .parts

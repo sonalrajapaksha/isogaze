@@ -225,6 +225,17 @@ mod tests {
         assert_eq!(wrap.points_m.len(), 4);
         assert!((wrap.deviation_bound_m - 0.00011).abs() < 1e-12);
         assert!(view.wrap_seams(0.001, 0.0001, 4).is_err());
+        let mut touching = view.faces[0].clone();
+        for point in &mut touching.points_m {
+            point[0] += 0.25;
+        }
+        touching.face = FaceId("other".into());
+        view.faces.push(touching);
+        assert!(view.outer_skin(0.25, 0.01, 1000).is_err());
+        let skin = view.outer_skin(0.25, 3., 1000).unwrap();
+        assert!(skin.deviation_bound_m > 0. && skin.deviation_bound_m < 3.);
+        assert_eq!(skin.triangles.len() % 2, 0);
+        view.faces.pop();
         view.faces[0].triangles.pop();
         assert!(view.wrap_seams(0.001, 0.0002, 4).is_err());
         view.faces[0].triangles.push([0, 2, 1]);

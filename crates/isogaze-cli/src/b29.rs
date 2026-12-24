@@ -11,6 +11,7 @@ const HELP: &str = "usage: isogaze b29 <folder> [options]
 options:
   --out <report.json>           write the JSON report to this file
   --wall-time <seconds>         per-file wall-time limit (default: 30)
+  --compare-wall-time <seconds>  retry primary timeouts once under a longer deadline
   --offset <n>                  skip the first n sorted STEP files
   --limit <n>                   run at most n STEP files
   --only <substring>            run only files whose relative path contains substring
@@ -40,6 +41,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
                     value.parse().ok().filter(|&secs| secs > 0).ok_or_else(|| {
                         CliError::invalid("--wall-time needs a positive whole number")
                     })?;
+            }
+            [flag, value] if flag == "--compare-wall-time" => {
+                run_options.secondary_wall_time_secs = Some(value.parse().map_err(|_| {
+                    CliError::invalid("--compare-wall-time needs a positive whole number")
+                })?);
             }
             [flag, value] if flag == "--offset" => {
                 run_options.offset = value
@@ -99,6 +105,19 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         )
         .map_err(CliError::from_case)?;
 
+    if let Some(comparison) = &report.comparison {
+        eprintln!(
+            "B29 primary {} s {:.2}% ({}/{}), secondary {} s {:.2}% ({}/{})",
+            comparison.primary_secs,
+            100. * comparison.primary_pass_rate,
+            report.summary.passed,
+            comparison.total,
+            comparison.secondary_secs,
+            100. * comparison.secondary_pass_rate,
+            comparison.secondary_passed,
+            comparison.total
+        );
+    }
     let json = serde_json::to_string_pretty(&report)
         .map_err(|error| CliError::invalid(error.to_string()))?;
     if let Some(destination) = &out {

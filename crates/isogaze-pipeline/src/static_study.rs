@@ -137,17 +137,17 @@ impl StaticStudy {
                 "The change in maximum displacement meets the requested accuracy".into();
         } else if self.solves >= self.goal.max_solves {
             decision.reason = format!("The {} solve allowance is exhausted", self.goal.max_solves);
-        } else if cells > self.goal.max_cells / 8 {
+        } else if cells.saturating_mul(64).div_ceil(27) > self.goal.max_cells {
             decision.reason = format!(
-                "Halving spacing could require {} cells above the {} cell ceiling",
-                cells.saturating_mul(8),
+                "Reducing spacing by a quarter could require {} cells above the {} cell ceiling",
+                cells.saturating_mul(64).div_ceil(27),
                 self.goal.max_cells
             );
         } else {
             self.stopped = false;
-            decision.next_size_m = Some(size_m / 2.);
+            decision.next_size_m = Some(size_m * 0.75);
             decision.reason =
-                "Halve the solid spacing and compare maximum displacement again".into();
+                "Reduce solid spacing by a quarter and compare maximum displacement again".into();
         }
         Ok(decision)
     }
@@ -161,12 +161,12 @@ mod tests {
         let mut study = StaticStudy::new(0.01, 800, 3).unwrap();
         assert_eq!(
             study.compare(0.97, 0.1, 10, None).unwrap().next_size_m,
-            Some(0.05)
+            Some(0.1 * 0.75)
         );
         let mut limited = study.clone();
         assert!(
             limited
-                .compare(1., 0.05, 101, None)
+                .compare(1., 0.05, 340, None)
                 .unwrap()
                 .next_size_m
                 .is_none()
