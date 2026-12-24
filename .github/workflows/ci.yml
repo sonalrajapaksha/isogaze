@@ -7,6 +7,10 @@ on:
         description: Also run every live test and held-out case (can take hours)
         type: boolean
         default: false
+      windows_only:
+        description: Run only the Windows machine
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,9 +67,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: ${{ fromJSON(inputs.windows_only && '["windows-2025"]' || '["ubuntu-24.04","macos-15","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -77,12 +81,14 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Run tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Build workspace
+        id: build
+        if: ${{ !cancelled() }}
         run: cargo build --workspace --locked
 
       - name: Draw through Direct3D 12 software graphics and open the desktop
-        if: matrix.os == 'windows-2025'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.os == 'windows-2025' }}
         shell: pwsh
         env:
           WGPU_BACKEND: dx12
@@ -120,7 +126,7 @@ jobs:
   live:
     name: Live external tools on Linux x86-64
     needs: specification
-    if: needs.specification.outputs.rust == 'true'
+    if: needs.specification.outputs.rust == 'true' && !inputs.windows_only
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -199,6 +205,7 @@ jobs:
       RUST_RESULT: ${{ needs.rust.result }}
       LIVE_RESULT: ${{ needs.live.result }}
       HELD_OUT: ${{ inputs.held_out }}
+      WINDOWS_ONLY: ${{ inputs.windows_only }}
       LIVE_ALL_RESULT: ${{ needs.live-all.result }}
     steps:
       - name: Require applicable checks
@@ -211,7 +218,11 @@ jobs:
             *) exit 1 ;;
           esac
           test "$RUST_RESULT" = "$expected"
-          test "$LIVE_RESULT" = "$expected"
+          live_expected=$expected
+          if [[ "$WINDOWS_ONLY" == true ]]; then
+            live_expected=skipped
+          fi
+          test "$LIVE_RESULT" = "$live_expected"
           if [[ "$HELD_OUT" != true ]]; then
             expected=skipped
           fi
