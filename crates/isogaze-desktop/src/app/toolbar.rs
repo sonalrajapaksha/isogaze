@@ -25,7 +25,7 @@ impl DesktopApp {
                     .and_then(|(a, n)| ds.field(*a, n))
                     .is_some_and(|f| f.components > 1)
             });
-        let tight = avail_w < if wide_field_controls { 1420.0 } else { 1220.0 };
+        let tight = avail_w < if wide_field_controls { 1420.0 } else { 1320.0 };
         let hide_secondary_filters = avail_w < 1140.0;
 
         egui::Panel::top("isogaze_top_bar")

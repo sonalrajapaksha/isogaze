@@ -103,7 +103,7 @@ def artifacts(binary, cli, base):
             def source_row():
                 run("xdotool", "mousemove", "76", "92", "click", "1")
 
-            time.sleep(2)
+            time.sleep(4)
             snap("posts")
             command("slice plane")
             time.sleep(2)
@@ -123,7 +123,7 @@ def artifacts(binary, cli, base):
             if sorted(kinds) != ["clip", "slice", "streamlines"]:
                 raise RuntimeError(f"saved filter graph did not contain the three desktop edits: {kinds}")
             command("reopen saved project")
-            time.sleep(3)
+            time.sleep(4)
             snap("reopened")
             if app.poll() is not None:
                 raise RuntimeError("desktop exited while reopening its project")

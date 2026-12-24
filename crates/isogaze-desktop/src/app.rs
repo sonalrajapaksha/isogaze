@@ -1676,7 +1676,17 @@ impl DesktopApp {
         let mut toggle_palette = false;
 
         ctx.input(|i| {
-            let cmd = i.modifiers.command;
+            let command_key = |wanted| {
+                i.events.iter().find_map(|event| match event {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if *key == wanted && modifiers.command => Some(*modifiers),
+                    _ => None,
+                })
+            };
             if i.key_pressed(egui::Key::Escape) {
                 if self.palette_open || self.open_modal_open || self.session.question.is_some() {
                     dismiss_modal = true;
@@ -1685,7 +1695,7 @@ impl DesktopApp {
                 }
                 return;
             }
-            if cmd && i.key_pressed(egui::Key::O) {
+            if command_key(egui::Key::O).is_some() {
                 command_to_run = Some(PaletteCommand::OpenDialog);
                 return;
             }
@@ -1701,16 +1711,16 @@ impl DesktopApp {
                 command_to_run = Some(PaletteCommand::SaveProject);
                 return;
             }
-            if cmd && i.key_pressed(egui::Key::K) {
+            if command_key(egui::Key::K).is_some() {
                 toggle_palette = true;
                 return;
             }
-            if cmd && i.key_pressed(egui::Key::Enter) {
+            if command_key(egui::Key::Enter).is_some() {
                 command_to_run = Some(PaletteCommand::RunExactGraph);
                 return;
             }
-            if cmd && i.key_pressed(egui::Key::Z) {
-                command_to_run = Some(if i.modifiers.shift {
+            if let Some(modifiers) = command_key(egui::Key::Z) {
+                command_to_run = Some(if modifiers.shift {
                     PaletteCommand::RedoGraph
                 } else {
                     PaletteCommand::UndoGraph
@@ -3281,6 +3291,16 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::COMMAND,
         });
+        cmd_k.events.push(egui::Event::Key {
+            key: egui::Key::K,
+            physical_key: Some(egui::Key::K),
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        cmd_k
+            .events
+            .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
         let mut out = ctx.run_ui(cmd_k, |ui| {
             let c = ui.ctx().clone();
             egui::CentralPanel::default().show(ui, |ui| {
