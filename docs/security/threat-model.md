@@ -48,8 +48,17 @@ Define data retention, enterprise audit access and privacy obligations before ex
 
 Collection readers cap each PVD or VTM XML record at 256 KiB before the
 parser can grow its buffer. This limit applies to a single tag or text
-record, so manifests may still contain many ordinary records. Native mesh
-readers reject oversized bodies and impossible sizes before decoding them.
+record, so manifests may still contain many ordinary records.
+
+The binary VTU and legacy VTK file readers check declared tuple counts,
+byte ranges, offsets and compressed block lengths against the input
+before reserving memory. XML metadata, temporary buffers, compressed
+block counts and decoded block sizes have separate bounds. The decoder
+rejects a block that ends early or expands past its declared length.
+Payloads are read in chunks and cancellation is checked during indexing,
+decoding and fingerprinting. The in-memory reader keeps its smaller
+limits for input from plugins and partition workers. The confined VTK
+worker keeps its own output and process limits.
 
 Opening a project can retain automation metadata for a later save. It
 does not invoke a user script, macro, or installed plugin. The agent cannot

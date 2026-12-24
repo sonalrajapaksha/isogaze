@@ -9,7 +9,7 @@ use crate::{Association, Field, NumericBuffer, VtkDtype, vtk_xml::parse_numeric_
 
 use super::{
     Format, FormatError, MAX_INDICES, MAX_POINTS, Mesh,
-    xml_payload::{Encoding, base64, binary, debit, dtype, unsigned, width},
+    xml_payload::{Compression, Encoding, base64, binary, debit, dtype, unsigned, width},
 };
 
 const INVALID: FormatError = FormatError::Malformed("invalid VTK XML structure");
@@ -17,18 +17,18 @@ const SHAPE: FormatError = FormatError::Malformed("VTK XML array size does not m
 const ARRAY_LIMIT: usize = 256;
 const GRID_LIMIT: usize = 500_000;
 
-type Attributes = BTreeMap<String, String>;
+pub(super) type Attributes = BTreeMap<String, String>;
 
-struct Array<'a> {
-    name: String,
-    parent: String,
-    dtype: VtkDtype,
-    components: usize,
-    tuples: Option<usize>,
-    storage: Storage<'a>,
+pub(super) struct Array<'a> {
+    pub(super) name: String,
+    pub(super) parent: String,
+    pub(super) dtype: VtkDtype,
+    pub(super) components: usize,
+    pub(super) tuples: Option<usize>,
+    pub(super) storage: Storage<'a>,
 }
 
-enum Storage<'a> {
+pub(super) enum Storage<'a> {
     Ascii(&'a [u8]),
     Inline(&'a [u8]),
     Appended(usize),
@@ -39,11 +39,11 @@ struct Appended<'a> {
     raw: bool,
 }
 
-struct Document<'a> {
-    encoding: Encoding,
+pub(super) struct Document<'a> {
+    pub(super) encoding: Encoding,
     grid: Attributes,
-    piece: Attributes,
-    arrays: Vec<Array<'a>>,
+    pub(super) piece: Attributes,
+    pub(super) arrays: Vec<Array<'a>>,
     appended: Option<Appended<'a>>,
 }
 
@@ -67,7 +67,10 @@ fn attr<'a>(attrs: &'a Attributes, key: &str) -> Result<&'a str, FormatError> {
     attrs.get(key).map(String::as_str).ok_or(INVALID)
 }
 
-fn read_document<'a>(input: &'a [u8], expected: &str) -> Result<Document<'a>, FormatError> {
+pub(super) fn read_document<'a>(
+    input: &'a [u8],
+    expected: &str,
+) -> Result<Document<'a>, FormatError> {
     let mut reader = Reader::from_reader(input);
     let mut stack: Vec<String> = Vec::new();
     let mut encoding = None;
@@ -102,19 +105,20 @@ fn read_document<'a>(input: &'a [u8], expected: &str) -> Result<Document<'a>, Fo
                             Some("UInt64") => true,
                             _ => return Err(INVALID),
                         };
-                        let compressed = match values.get("compressor").map(String::as_str) {
-                            None | Some("") => false,
-                            Some("vtkZLibDataCompressor") => true,
+                        let compression = match values.get("compressor").map(String::as_str) {
+                            None | Some("") => Compression::None,
+                            Some("vtkZLibDataCompressor") => Compression::Zlib,
+                            Some("vtkLZ4DataCompressor") => Compression::Lz4,
                             _ => {
                                 return Err(FormatError::Unsupported(
-                                    "only VTK XML zlib compression is supported",
+                                    "VTK XML supports zlib and LZ4 compression",
                                 ));
                             }
                         };
                         encoding = Some(Encoding {
                             big,
                             wide,
-                            compressed,
+                            compression,
                         });
                     }
                     (1, Some("VTKFile"), tag_name)

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     adapter::AdapterFormat,
     formats::{Format, INPUT_LIMIT},
+    graph::CancellationToken,
     project::{ManifestExtensions, PreviewProject, ProjectError, Sha256, SourceKind},
     vtk_multiblock::{BlockEntry, MultiblockCatalog},
 };
@@ -160,8 +161,16 @@ impl SourceSelection {
     }
 
     pub fn fingerprint(&self, path: &Path) -> Result<String, ProjectError> {
+        self.fingerprint_cancellable(path, &CancellationToken::default())
+    }
+
+    pub(crate) fn fingerprint_cancellable(
+        &self,
+        path: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<String, ProjectError> {
         self.validate(path)?;
-        let value = self.fingerprint_inner(path);
+        let value = self.fingerprint_inner(path, cancellation);
         value.map_err(|source| ProjectError::Io {
             path: path.to_path_buf(),
             source,
@@ -202,15 +211,21 @@ impl SourceSelection {
         }
     }
 
-    fn fingerprint_inner(&self, path: &Path) -> io::Result<String> {
+    fn fingerprint_inner(
+        &self,
+        path: &Path,
+        cancellation: &CancellationToken,
+    ) -> io::Result<String> {
         let path = path.canonicalize()?;
         let mut hasher = Sha256::new();
         hasher.update(b"isogaze-import-v2\0");
         let mut remaining = match self {
-            Self::Native { .. } => INPUT_LIMIT as u64,
+            Self::Native { format } if !matches!(format.as_str(), "vtu" | "vtk") => {
+                INPUT_LIMIT as u64
+            }
             _ => MAX_CASE_BYTES,
         };
-        add_file(&mut hasher, &path, &mut remaining)?;
+        add_file(&mut hasher, &path, &mut remaining, cancellation)?;
         for file in self.dependency_paths(&path)? {
             if self.is_openfoam() {
                 let relative = file
@@ -225,7 +240,7 @@ impl SourceSelection {
                 hasher.update(name.replace(std::path::MAIN_SEPARATOR, "/").as_bytes());
                 hasher.update(b"\0");
             }
-            add_file(&mut hasher, &file, &mut remaining)?;
+            add_file(&mut hasher, &file, &mut remaining, cancellation)?;
         }
         Ok(hasher.finalize_hex())
     }
@@ -302,7 +317,12 @@ fn collect_case_files(
     Ok(())
 }
 
-fn add_file(hasher: &mut Sha256, path: &Path, remaining: &mut u64) -> io::Result<()> {
+fn add_file(
+    hasher: &mut Sha256,
+    path: &Path,
+    remaining: &mut u64,
+    cancellation: &CancellationToken,
+) -> io::Result<()> {
     let input = crate::sidecar::open_regular(OpenOptions::new().read(true), path)?;
     let metadata = input.metadata()?;
     if !metadata.file_type().is_file() {
@@ -319,6 +339,12 @@ fn add_file(hasher: &mut Sha256, path: &Path, remaining: &mut u64) -> io::Result
     let mut buffer = [0; 64 * 1024];
     let mut read = 0;
     loop {
+        if cancellation.is_cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "source read cancelled",
+            ));
+        }
         let n = file.read(&mut buffer)?;
         if n == 0 {
             break;

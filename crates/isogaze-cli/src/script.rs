@@ -16,7 +16,7 @@ use isogaze_core::{
     project::{PreviewProject, sha256_file},
     resources::Resources,
     vtk_series::SourceGeneration,
-    workflow::{open_source_admitted, run_project_file_admitted},
+    workflow::{open_source_admitted_cancellable, run_project_file_admitted},
 };
 use isogaze_render::{
     Camera, ColorMap, Painter, PictureRequest, RenderQuality, RenderSnapshot, VectorDisplay,
@@ -403,8 +403,8 @@ pub(super) fn open(
     token: &CancellationToken,
 ) -> Result<(Arc<Dataset>, SourceAdmission), CliError> {
     let format = Format::detect(path).ok_or_else(|| issue("unknown source extension"))?;
-    if matches!(format, Format::Vtu | Format::Pvd) {
-        match open_source_admitted(path, budgets) {
+    if matches!(format, Format::Vtu | Format::Pvd | Format::Vtk) {
+        match open_source_admitted_cancellable(path, budgets, token) {
             Ok((source, admission)) => {
                 let dataset = source
                     .frame_dataset(frame)
