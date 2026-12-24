@@ -401,9 +401,9 @@ fn a_clipped_curved_cell_shows_no_lines_between_its_straight_pieces() {
         let above = isogaze_core::operators::Clip {
             shape: isogaze_core::operators::ClipShape::Plane {
                 normal: [0.0, 0.0, 1.0],
-                offset: 0.9,
+                offset: 0.5,
             },
-            ..clip.clone()
+            ..clip
         };
         let (_, same) = clip.apply(&whole.dataset, &Default::default()).unwrap();
         assert_eq!(same.pieces_of, None);
@@ -411,11 +411,14 @@ fn a_clipped_curved_cell_shows_no_lines_between_its_straight_pieces() {
         let parents = cut.pieces_of.clone().unwrap();
         assert!(parents.contains(&0) && parents.contains(&1));
         let cut = shown(&Arc::new(cut));
-        let sides_and_floor = 8.0 + 6.0 * 0.9 + 6.0;
+        let floor = 2.0 * 2.09 + 3.0 * 1.015;
+        let uprights = 4.0 * 0.5 + 2.0 * 0.9;
+        let cut_face = 2.0 * 2.0 + 3.0 * 1.015;
+        let expected = floor + uprights + cut_face;
         let seen = length(&cut, &cut.edges);
         assert!(
-            (0.9 * sides_and_floor..1.2 * sides_and_floor + 1.0).contains(&seen),
-            "{kind} {seen} {sides_and_floor}"
+            (seen / expected - 1.0).abs() < 0.02,
+            "{kind} {seen} {expected}"
         );
         let mut camera = Camera::default();
         camera.reset_to_bounds(cut.radius);
