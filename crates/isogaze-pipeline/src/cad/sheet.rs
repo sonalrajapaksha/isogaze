@@ -15,9 +15,7 @@ impl GeometryDocument {
         let unsupported = || {
             SolveError::Unsupported("A wall needs opposing planar or coaxial cylindrical skins, one common thickness and a connected midsurface".into())
         };
-        if self.source.shape_sha256 != view.source_sha256
-            || !self.not_read.is_empty()
-            || pairs.is_empty()
+        if self.source.sha256 != view.source_sha256 || !self.not_read.is_empty() || pairs.is_empty()
         {
             return Err(unsupported());
         }

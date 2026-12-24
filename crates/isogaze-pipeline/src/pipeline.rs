@@ -211,6 +211,25 @@ impl Pipeline {
         self.engine_sha256.as_ref()
     }
 
+    pub(crate) fn trial_mesh(
+        &self,
+        base: MeshJob,
+        size: Option<f64>,
+    ) -> Result<(MeshJob, Vec<Vec<u8>>), SolveError> {
+        let Some(goal) = self.accuracy else {
+            let inputs = mesh_signature_inputs(&base)?;
+            return Ok((base, inputs));
+        };
+        let original = json(&(base.request(), goal, &self.accuracy_geometry))?;
+        let job = match size {
+            Some(h) => base.with_spacing(h)?,
+            None => base,
+        };
+        let mut inputs = mesh_signature_inputs(&job)?;
+        inputs.push(original);
+        Ok((job, inputs))
+    }
+
     pub(crate) fn mesh_job(&self) -> Result<MeshJob, SolveError> {
         self.hashed_mesh_job().map(|(job, _)| job)
     }
@@ -243,12 +262,8 @@ impl Pipeline {
         let mut stages = StageRunner::new(store, token)?;
 
         let (source, mesh_request_sha256) = self.hashed_mesh_job()?;
-        let mut job = self.geometry(&mut stages, source)?;
-        if let Some(size) = self.trial_size_m {
-            job = job.with_spacing(size)?;
-        }
-
-        let mesh_inputs = mesh_signature_inputs(&job)?;
+        let base = self.geometry(&mut stages, source)?;
+        let (job, mesh_inputs) = self.trial_mesh(base, self.trial_size_m)?;
         let mesh_refs: Vec<&[u8]> = mesh_inputs.iter().map(Vec::as_slice).collect();
         let mesher_wall_ms = stages.run(
             StageName::Mesh,
@@ -336,7 +351,11 @@ impl Pipeline {
                 Ok(report)
             },
         )?;
-        store.save_inputs(mesh_request_sha256, self.case_sha256.clone())?;
+        store.save_inputs(
+            mesh_request_sha256,
+            self.case_sha256.clone(),
+            self.trial_size_m,
+        )?;
         Ok(PipelineRun {
             accuracy: vec![],
             stages: stages.runs,
