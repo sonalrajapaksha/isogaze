@@ -1,3 +1,5 @@
+mod accuracy;
+
 use crate::{
     AdmittedCase, CaseDocument, Docker, EngineDigest, GMSH_IMAGE, MeshJob, MeshProgress,
     PreparedCase, Progress, Solution, SolveError, SolveGrant, SolveLimits, SolveResult, Solver,
@@ -47,10 +49,17 @@ pub struct PipelineDocument {
     pub wall_time_s: WallTime,
     #[serde(default)]
     pub solve_resources: SolveGrant,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy: Option<crate::AccuracyGoal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy_geometry: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Pipeline {
+    accuracy: Option<crate::AccuracyGoal>,
+    trial_size_m: Option<f64>,
+    accuracy_geometry: Option<crate::GeometryDocument>,
     mesh_request: PathBuf,
     case: CaseDocument,
     case_sha256: String,
@@ -72,6 +81,7 @@ pub struct PipelineRun {
     pub solver_wall_ms: u64,
     pub total_wall_ms: u64,
     pub result: SolveResult,
+    pub accuracy: Vec<crate::AccuracyDecision>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -143,6 +153,13 @@ impl Pipeline {
             ));
         }
         Ok(Self {
+            accuracy: document.accuracy,
+            accuracy_geometry: document
+                .accuracy_geometry
+                .as_ref()
+                .map(|path| crate::GeometryDocument::read(&resolve(path, directory)?))
+                .transpose()?,
+            trial_size_m: None,
             mesh_request: resolve(&document.mesh, directory)?,
             case,
             case_sha256: sha256_bytes(&case_bytes),
@@ -179,7 +196,7 @@ impl Pipeline {
         Ok((job, sha256))
     }
 
-    pub fn run(
+    fn run_once(
         &self,
         docker: impl Fn() -> Result<Docker, SolveError>,
         store: &StageStore,
@@ -195,7 +212,10 @@ impl Pipeline {
         let mut stages = StageRunner::new(store, token)?;
 
         let (source, mesh_request_sha256) = self.hashed_mesh_job()?;
-        let job = self.geometry(&mut stages, source)?;
+        let mut job = self.geometry(&mut stages, source)?;
+        if let Some(size) = self.trial_size_m {
+            job = job.with_spacing(size)?;
+        }
 
         let mesh_inputs = mesh_signature_inputs(&job)?;
         let mesh_refs: Vec<&[u8]> = mesh_inputs.iter().map(Vec::as_slice).collect();
@@ -223,6 +243,26 @@ impl Pipeline {
             },
         )?;
 
+        if let Some(goal) = self.accuracy {
+            let mesh =
+                crate::MeshResult::read(&store.directory(StageName::Mesh).join("mesh.json"))?;
+            let actual = mesh.mesh.cells().len();
+            if self
+                .accuracy_geometry
+                .as_ref()
+                .is_some_and(|doc| doc.source.shape_sha256 != mesh.provenance.geometry_sha256)
+            {
+                return Err(SolveError::InvalidMesh(
+                    "The supplied corner document belongs to a different shape".into(),
+                ));
+            }
+            if actual as u64 > goal.max_cells {
+                return Err(SolveError::InvalidMesh(format!(
+                    "The mesh has {actual} cells above the {} cell ceiling. The solve was refused",
+                    goal.max_cells
+                )));
+            }
+        }
         let prepared = self.prepare(store, token)?;
         let settings = prepared.document().solver_settings()?;
         let case_inputs =
@@ -265,6 +305,7 @@ impl Pipeline {
         )?;
         store.save_inputs(mesh_request_sha256, self.case_sha256.clone())?;
         Ok(PipelineRun {
+            accuracy: vec![],
             stages: stages.runs,
             mesher_wall_ms,
             solver_wall_ms,

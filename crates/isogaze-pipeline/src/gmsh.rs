@@ -42,7 +42,11 @@ const MAX_SWEEP_LAYERS: u32 = 10_000;
 const EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 6..=10_000;
 const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;
 const INVALID_REQUEST_EXIT: i32 = 65;
-const MESHER: &str = concat!(include_str!("gmsh/relocate.py"), "\n", include_str!("gmsh/mesh.py"));
+const MESHER: &str = concat!(
+    include_str!("gmsh/relocate.py"),
+    "\n",
+    include_str!("gmsh/mesh.py")
+);
 const SCRIPT: &str = r#"
 TIMEFORMAT="isogaze_compute_seconds %R"
 time python3 -I /input/mesh.py
@@ -405,6 +409,12 @@ impl MeshJob {
             return Err(SolveError::InvalidMesh("Wall spacing requires a flow sweep and a positive first spacing below the bulk size".into()));
         }
         self.wall_spacing_m = Some(first_m);
+        Ok(self)
+    }
+
+    pub(crate) fn with_spacing(mut self, size: f64) -> Result<Self, SolveError> {
+        self.request.maximum_size_m = size;
+        self.request.validate()?;
         Ok(self)
     }
 

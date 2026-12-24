@@ -914,3 +914,45 @@ fn a_claim_holds_on_a_real_solve_until_its_requirement_is_withdrawn() {
     ]));
     assert_ne!(state(), json!("current"));
 }
+
+#[test]
+fn requested_accuracy_solves_a_hole_and_a_reentrant_plate_on_successive_meshes() {
+    if !tools_available(Solver::Calculix) {
+        return;
+    }
+    let case = json!({
+        "version":3,
+        "intent":"Measure static deflection of a shaped plate",
+        "materials":[{"name":"steel","elastic":{"young_modulus_pa":210e9,"poisson_ratio":0.3}}],
+        "bodies":[{"name":"plate","regions":["beam"],"material":"steel"}],
+        "steps":[{"name":"load","analysis":"static","displacement":"small","conditions":[
+            {"region":"root","condition":"fixed","axes":["x","y","z"]},
+            {"region":"tip","condition":"surface_force","force_n":[0.,0.,-10.]},
+            {"region":"sides","condition":"traction_free"}
+        ]}],
+        "outputs":[{"name":"tip_deflection","quantity":"displacement","region":"tip","statistic":"mean","component":"z","relative_accuracy":0.02}]
+    });
+    for cutter in [
+        "Cylinder(2) = {0.06,0.04,-0.01,0,0,0.04,0.015};",
+        "Box(2) = {0.06,0.04,-0.01,0.08,0.06,0.04};",
+    ] {
+        let project = Project::new("cantilever", &case.to_string());
+        fs::write(project.path("part.geo"),format!("SetFactory(\"OpenCASCADE\");\nBox(1) = {{0,0,0,0.12,0.08,0.02}};\n{cutter}\nBooleanDifference(3) = {{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }};\n")).unwrap();
+        project.edit("mesh.json",|request|{
+            request["geometry"]=json!("part.geo");
+            request["maximum_size_m"]=json!(0.012);
+            request["boundaries"][1]["select"]["at_m"]=json!(0.12);
+        });
+        project.edit("project.json",|manifest|{
+            manifest["pipeline"]["accuracy"]=json!({"relative_target":0.05,"max_cells":150000,"max_solves":3});
+        });
+        let (output,launches)=project.attempt();
+        assert!(output.status.success(),"{cutter}: {}",String::from_utf8_lossy(&output.stderr));
+        let summary:Value=serde_json::from_slice(&output.stdout).unwrap();
+        let history=summary["accuracy"].as_array().unwrap();
+        assert!(history.len()>=2 && history.len()<=3);
+        assert_eq!(launches.iter().filter(|launch|launch.as_str()==CALCULIX).count(),history.len());
+        assert!(history.last().unwrap()["next_size_m"].is_null());
+        println!("{cutter}: {}",summary["accuracy"]);
+    }
+}
