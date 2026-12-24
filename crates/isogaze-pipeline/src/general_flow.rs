@@ -8,12 +8,13 @@ use crate::{
     },
     general::Quantity,
     general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue},
-    geometry::{dot, norm, polygon_area_and_centre, scale, unit},
+    geometry::{Vector, cross, dot, norm, polygon_area_and_centre, scale, subtract, unit},
     mesh_budget::MeshBudget,
     openfoam,
     polymesh::PolyMesh,
     verification::{FLOW_MESH_LIMITS, ResultSources},
 };
+use isogaze_core::Association;
 use isogaze_verify::{
     MeshFailure, ReportCheck,
     analysis::{
@@ -29,6 +30,8 @@ pub(crate) struct GeneralFlow {
     case: GeneralCase,
     setup: FlowSetup,
     declared_inflow: f64,
+    wall_flow_scale: f64,
+    depth_axis: Option<usize>,
 }
 
 impl GeneralFlow {
@@ -68,6 +71,14 @@ impl GeneralFlow {
         };
         if openings(|condition| matches!(condition, FlowCondition::VelocityInlet { .. })) == 1
             && openings(|condition| matches!(condition, FlowCondition::PressureOutlet { .. })) == 1
+            && openings(|condition| {
+                matches!(
+                    condition,
+                    FlowCondition::MovingWall { .. }
+                        | FlowCondition::RotatingWall { .. }
+                        | FlowCondition::SlipWall
+                )
+            }) == 0
         {
             let setup = FlowSetup::external(&input, source, budget)?;
             let declared_inflow = crate::verification::declared_volume_flow(&setup);
@@ -76,6 +87,8 @@ impl GeneralFlow {
                 case: case.clone(),
                 setup,
                 declared_inflow,
+                wall_flow_scale: 0.,
+                depth_axis: None,
             });
         }
         let on_median_dual = source.is_tetrahedral();
@@ -85,6 +98,7 @@ impl GeneralFlow {
             source
         };
         let mut declared_inflow = 0.;
+        let mut wall_flow_scale = 0.;
         let mut patches = Vec::with_capacity(input.boundaries.len());
         for boundary in input.boundaries {
             let role = match boundary.condition {
@@ -142,12 +156,61 @@ impl GeneralFlow {
                     kinematic_pressure: gauge_pressure_pa / input.fluid.density_kg_m3,
                 },
                 FlowCondition::NoSlipWall => PatchRole::Wall,
+                FlowCondition::SlipWall => PatchRole::SlipWall,
+                FlowCondition::MovingWall { velocity_m_s } => wall_role(
+                    &mesh,
+                    &boundary.region,
+                    |_| velocity_m_s,
+                    &mut wall_flow_scale,
+                )?,
+                FlowCondition::RotatingWall {
+                    origin_m,
+                    axis,
+                    rad_s,
+                } => {
+                    let direction = unit(axis).ok_or_else(|| CaseError::UnsuitableRegion {
+                        region: boundary.region.to_string(),
+                        detail: "a rotating wall needs a nonzero axis".into(),
+                    })?;
+                    wall_role(
+                        &mesh,
+                        &boundary.region,
+                        |centre| scale(cross(direction, subtract(centre, origin_m)), rad_s),
+                        &mut wall_flow_scale,
+                    )?
+                }
             };
             patches.push(FlowPatch {
                 name: boundary.region.to_string(),
                 role,
             });
         }
+        if declared_inflow == 0. && wall_flow_scale == 0. {
+            return Err(CaseError::UnsupportedAnalysis(
+                "a closed flow needs at least one moving face with nonzero speed".into(),
+            )
+            .into());
+        }
+        let depth_axis = mesh.one_layer_depth(
+            |end| {
+                patches.iter().any(|patch| {
+                    patch.name == end.name.as_str() && matches!(patch.role, PatchRole::SlipWall)
+                })
+            },
+            |axis| {
+                patches.iter().all(|patch| match &patch.role {
+                    PatchRole::Inlet { velocity, .. } | PatchRole::MovingWall(velocity) => {
+                        match velocity {
+                            InletVelocity::Uniform(velocity) => velocity[axis] == 0.,
+                            InletVelocity::PerFace(velocities) => {
+                                velocities.iter().all(|velocity| velocity[axis] == 0.)
+                            }
+                        }
+                    }
+                    _ => true,
+                })
+            },
+        );
         let setup = FlowSetup {
             mesh: FlowMesh::External(mesh),
             on_median_dual,
@@ -174,6 +237,8 @@ impl GeneralFlow {
             case: case.clone(),
             setup,
             declared_inflow,
+            wall_flow_scale,
+            depth_axis,
         })
     }
 
@@ -183,6 +248,38 @@ impl GeneralFlow {
         };
         mesh.quality()
     }
+}
+
+fn wall_role(
+    mesh: &PolyMesh,
+    region: &crate::RegionName,
+    speed: impl Fn(Vector) -> Vector,
+    flow_scale: &mut f64,
+) -> Result<PatchRole, CaseError> {
+    let patch = mesh.patch(region).ok_or_else(|| CaseError::UnknownRegion {
+        region: region.to_string(),
+    })?;
+    let velocities = patch
+        .faces
+        .clone()
+        .map(|face| {
+            let (area, centre) = polygon_area_and_centre(&mesh.face_points(face));
+            let invalid = || CaseError::UnsuitableRegion {
+                region: region.to_string(),
+                detail: "wall motion must be tangent to each face and at most 100 m/s".into(),
+            };
+            let normal = unit(area).ok_or_else(invalid)?;
+            let velocity = speed(centre);
+            let magnitude = norm(velocity);
+            let normal_speed = dot(velocity, normal);
+            if !magnitude.is_finite() || magnitude > 100. || normal_speed.abs() > 1e-8 * magnitude {
+                return Err(invalid());
+            }
+            *flow_scale += magnitude * norm(area);
+            Ok(subtract(velocity, scale(normal, normal_speed)))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(PatchRole::MovingWall(InletVelocity::PerFace(velocities)))
 }
 
 impl Connector for GeneralFlow {
@@ -252,7 +349,14 @@ impl Connector for GeneralFlow {
             .ok_or_else(|| {
                 SolveError::Failed("missing patch flux in the OpenFOAM result".into())
             })?;
-        let imbalance = fluxes.iter().sum::<f64>().abs() / self.declared_inflow;
+        let closed = self.declared_inflow == 0.;
+        let flow_scale = if closed {
+            self.wall_flow_scale
+        } else {
+            self.declared_inflow
+        };
+        let imbalance = fluxes.iter().sum::<f64>().abs() / flow_scale;
+        let mut wall_leak = 0_f64;
         let mut wrong_direction = false;
         let mut incoming = 0.;
         for (patch, flow) in patches.iter().zip(fluxes) {
@@ -273,10 +377,41 @@ impl Connector for GeneralFlow {
                     flow >= 0.
                 }
                 PatchRole::Outlet { .. } => flow <= 0.,
-                PatchRole::Wall | PatchRole::Wedge => flow != 0.,
+                PatchRole::Wall | PatchRole::SlipWall | PatchRole::Wedge => flow != 0.,
+                PatchRole::MovingWall(_) => {
+                    wall_leak = wall_leak.max(flow.abs() / flow_scale);
+                    false
+                }
             };
         }
-        let inflow_error = (incoming / self.declared_inflow - 1.).abs();
+        let inflow_error = if closed {
+            wall_leak
+        } else {
+            (incoming / self.declared_inflow - 1.).abs().max(wall_leak)
+        };
+        let negligible = self
+            .depth_axis
+            .filter(|&axis| {
+                let Some(velocity) = solution.dataset.field(Association::Cell, "U") else {
+                    return false;
+                };
+                if velocity.components != 3 || velocity.values.is_empty() {
+                    return false;
+                }
+                let mut peak = [0_f64; 3];
+                for index in 0..velocity.values.len() {
+                    let Some(value) = velocity.values.value_f64(index) else {
+                        return false;
+                    };
+                    if !value.is_finite() {
+                        return false;
+                    }
+                    peak[index % 3] = peak[index % 3].max(value.abs());
+                }
+                let speed = peak.into_iter().fold(0., f64::max);
+                speed > 0. && peak[axis] <= speed * 64. * f64::EPSILON
+            })
+            .map(|axis| ["Ux", "Uy", "Uz"][axis]);
         let residuals = ["p", "Ux", "Uy", "Uz"].map(|equation| {
             solution
                 .progress
@@ -301,7 +436,10 @@ impl Connector for GeneralFlow {
             mass_balance(imbalance, inflow_error, wrong_direction)?,
             convergence(
                 "analysis.flow-convergence",
-                ["p", "Ux", "Uy", "Uz"].into_iter().zip(residuals),
+                ["p", "Ux", "Uy", "Uz"]
+                    .into_iter()
+                    .zip(residuals)
+                    .filter(|&(equation, _)| Some(equation) != negligible),
             )?,
             expected_values(&outputs)?,
         ])
@@ -315,7 +453,7 @@ impl Connector for GeneralFlow {
     }
 
     fn limitations(&self) -> Vec<String> {
-        vec!["Steady isothermal Newtonian fluid with no-slip walls and a uniform pressure on each outlet. Opening fluxes are positive outward.".into()]
+        vec!["Steady isothermal Newtonian fluid with no-slip, slip, translating or rotating walls and a uniform pressure on each outlet. Opening fluxes are positive outward.".into()]
     }
 
     fn mesh_quality(&self) -> Option<MeshQuality> {
