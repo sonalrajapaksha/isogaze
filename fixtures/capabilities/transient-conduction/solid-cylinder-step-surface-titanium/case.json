@@ -41,7 +41,7 @@
           "condition": "adiabatic"
         }
       ],
-      "time_step_s": 0.5
+      "time_step_s": 1.0
     }
   ],
   "outputs": [

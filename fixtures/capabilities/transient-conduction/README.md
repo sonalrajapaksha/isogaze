@@ -5,7 +5,7 @@ Linear isotropic transient heat conduction ($\rho c_p \frac{\partial T}{\partial
 ## Declared valid range
 
 - **Physics:** Transient heat conduction with constant isotropic $k, \rho, c_p$ ($\alpha = k / (\rho c_p)$), uniform initial temperature, fixed-temperature, adiabatic, and convective boundary conditions, and spatially uniform volumetric heating.
-- **Materials:** Solids within $k \in [6.7, 385]\text{ W/(m·K)}$, $\rho \in [2700, 8960]\text{ kg/m}^3$, $c_p \in [385, 896]\text{ J/(kg·K)}$ (titanium, steel, aluminum, copper).
+- **Materials:** Solids within $k \in [1.4, 167]\text{ W/(m·K)}$, $\rho \in [2300, 7850]\text{ kg/m}^3$, $c_p \in [385, 896]\text{ J/(kg·K)}$ (concrete, titanium, steel, aluminum).
 - **Fourier and Biot numbers:** $\text{Fo} \in [0.02, 2.0]$, $\text{Bi} \in [0.001, \infty)$.
 
 ## Not covered by these cases
@@ -32,17 +32,10 @@ Refine spatial element size $h$ and time step $\Delta t$ across three levels ($h
 
 | Case | Model | Comparison |
 | --- | --- | --- |
-| `lumped-capacitance-copper-cube` | Small copper cube with convective cooling | Temperatures at 300 and 900 s |
 | `slab-convective-cooling-aluminum` | Aluminum wall with convective cooling | Center and surface temperatures |
+| `semi-infinite-concrete-wall-step` | Thick concrete wall under a surface temperature step | Interior temperature and surface heat flux |
+| `slab-step-surface-temperature-steel` | Steel wall under a surface temperature step | Centerline temperature |
 | `solid-cylinder-step-surface-titanium` | Titanium rod with fixed outer surface temperature | Centerline temperature |
-
-## Builder cases
-
-The known reference cases above were written by the examiner. These builder cases add coverage.
-
-- `adiabatic-source-ramp`. A time-varying internal heat source.
-- `cold-faces-step`. An independent time-step refinement study with fixed mesh.
-- `slab-with-two-films`. Equal film coefficients with different ambient temperatures on opposing faces.
 
 ## Declared kind
 
