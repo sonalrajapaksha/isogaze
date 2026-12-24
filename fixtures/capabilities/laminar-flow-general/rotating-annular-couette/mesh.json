@@ -5,9 +5,9 @@
     "outer_radius_m": 0.02,
     "length_m": 0.01,
     "divisions": [
-      12,
+      32,
       40,
-      3
+      2
     ]
   }
 }
