@@ -1,6 +1,7 @@
 pub mod buckling;
 pub mod flow;
 pub mod frequency;
+pub mod nonlinear;
 mod shared;
 pub mod statics;
 
@@ -30,6 +31,19 @@ impl Capability {
                 "frequency.effective-mass",
                 "frequency.enough-modes",
                 "frequency.mesh-resolution",
+            ],
+            Self::LargeDisplacement => &[
+                "nonlinear.force-balance",
+                "nonlinear.element-distortion",
+                "nonlinear.mesh-resolution",
+                "large-displacement.small-strain",
+            ],
+            Self::MetalPlasticity => &[
+                "nonlinear.force-balance",
+                "nonlinear.element-distortion",
+                "nonlinear.mesh-resolution",
+                "plasticity.strain-within-curve",
+                "plasticity.small-theory",
             ],
             Self::LinearBuckling => &[
                 "buckling.load-direction",

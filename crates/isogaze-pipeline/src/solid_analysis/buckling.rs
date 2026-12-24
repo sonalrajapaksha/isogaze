@@ -80,12 +80,7 @@ impl Connector for Buckling {
         deck::save(&text, directory)
     }
 
-    fn read(
-        &self,
-        work: &Path,
-        log: &str,
-        generation: u64,
-    ) -> Result<ConnectorResult, SolveError> {
+    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
         results::require_finished(log, "buckling step")?;
         let model = &self.model;
         let modes = self.modes as usize;
@@ -103,10 +98,7 @@ impl Connector for Buckling {
         }
         let stress = blocks.first_stress(points)?;
         let factors: Vec<f64> = shapes.iter().map(|shape| shape.printed_value).collect();
-        let shapes: Vec<_> = shapes
-            .iter()
-            .map(modes::ModeShape::scaled_to_one)
-            .collect();
+        let shapes: Vec<_> = shapes.iter().map(modes::ModeShape::scaled_to_one).collect();
         let outputs = model.outputs(|output| match output.quantity {
             Quantity::BucklingFactor { mode } => Ok(factors[mode as usize - 1]),
             ref other => unreachable!("a parsed buckling case has no output {other:?}"),

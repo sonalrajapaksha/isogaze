@@ -50,9 +50,7 @@ pub fn movement_before_buckling(
     )
 }
 
-pub fn yield_before_buckling(
-    stress_to_strength: Option<f64>,
-) -> Result<ReportCheck, ReportError> {
+pub fn yield_before_buckling(stress_to_strength: Option<f64>) -> Result<ReportCheck, ReportError> {
     let outcome = match stress_to_strength {
         None => CheckOutcome {
             verdict: Verdict::NotApplicable,

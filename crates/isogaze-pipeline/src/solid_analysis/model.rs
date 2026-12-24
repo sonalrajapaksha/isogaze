@@ -112,11 +112,21 @@ impl SolidModel {
     pub(crate) fn nodal_forces(&self, step: &Step) -> BTreeMap<usize, Vector> {
         let mut forces: BTreeMap<usize, Vector> = BTreeMap::new();
         for (surface, condition) in self.on_surfaces(step) {
-            if let ConditionKind::SurfaceForce { force_n } = condition.kind {
-                for (&node, &share) in &surface.measure.node_share {
-                    let total = forces.entry(node).or_default();
-                    *total = add(*total, scale(force_n, share));
+            let spread: BTreeMap<usize, Vector> = match condition.kind {
+                ConditionKind::SurfaceForce { force_n } => surface
+                    .measure
+                    .node_share
+                    .iter()
+                    .map(|(&node, &share)| (node, scale(force_n, share)))
+                    .collect(),
+                ConditionKind::Moment { vector_n_m } => {
+                    surface.measure.moment_forces(&self.mesh.points, vector_n_m)
                 }
+                _ => continue,
+            };
+            for (node, force) in spread {
+                let total = forces.entry(node).or_default();
+                *total = add(*total, force);
             }
         }
         forces
@@ -153,6 +163,10 @@ impl SolidModel {
         self.on_surfaces(step)
             .map(|(surface, condition)| match condition.kind {
                 ConditionKind::SurfaceForce { force_n } => norm(force_n),
+                ConditionKind::Moment { vector_n_m } => {
+                    let forces = surface.measure.moment_forces(&self.mesh.points, vector_n_m);
+                    0.5 * forces.values().map(|&force| norm(force)).sum::<f64>()
+                }
                 ConditionKind::Pressure { pressure_pa } => {
                     norm(scale(surface.measure.outward_area, pressure_pa))
                 }

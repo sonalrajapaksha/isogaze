@@ -55,6 +55,9 @@ pub(crate) fn connect(
                 Capability::LinearStaticSolid => {
                     Arc::new(solid_analysis::Statics::new(case, mesh)?)
                 }
+                Capability::LargeDisplacement | Capability::MetalPlasticity => {
+                    Arc::new(solid_analysis::Nonlinear::new(case, mesh)?)
+                }
                 Capability::LinearBuckling => Arc::new(solid_analysis::Buckling::new(case, mesh)?),
                 Capability::NaturalFrequencies => {
                     Arc::new(solid_analysis::Frequency::new(case, mesh)?)
@@ -112,7 +115,8 @@ fn require_areas(case: &GeneralCase, mesh: &SolidMesh) -> Result<(), CaseError> 
         };
         let needs_area = matches!(
             condition.kind,
-            ConditionKind::Pressure { .. }
+            ConditionKind::Moment { .. }
+                | ConditionKind::Pressure { .. }
                 | ConditionKind::HeatFlux { .. }
                 | ConditionKind::Convection { .. }
         );

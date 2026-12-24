@@ -416,6 +416,7 @@ enum ConditionName {
     Fixed,
     Displacement,
     SurfaceForce,
+    Moment,
     Pressure,
     Free,
     UniformTemperature,
@@ -490,6 +491,7 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
             ("fixed", ConditionName::Fixed),
             ("displacement", ConditionName::Displacement),
             ("surface_force", ConditionName::SurfaceForce),
+            ("moment", ConditionName::Moment),
             ("pressure", ConditionName::Pressure),
             ("free", ConditionName::Free),
             ("uniform_temperature", ConditionName::UniformTemperature),
@@ -511,6 +513,9 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
             },
             ConditionName::SurfaceForce => ConditionKind::SurfaceForce {
                 force_n: nonzero_vector(fields.required("force_n")?, 1e12)?,
+            },
+            ConditionName::Moment => ConditionKind::Moment {
+                vector_n_m: nonzero_vector(fields.required("vector_n_m")?, 1e12)?,
             },
             ConditionName::Pressure => ConditionKind::Pressure {
                 pressure_pa: fields.required("pressure_pa")?.within(-1e12, 1e12)?,

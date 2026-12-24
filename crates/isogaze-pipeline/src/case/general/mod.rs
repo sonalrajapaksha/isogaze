@@ -283,6 +283,9 @@ pub enum ConditionKind {
     SurfaceForce {
         force_n: [f64; 3],
     },
+    Moment {
+        vector_n_m: [f64; 3],
+    },
     Pressure {
         pressure_pa: f64,
     },

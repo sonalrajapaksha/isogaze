@@ -71,7 +71,8 @@ pub use durability::{
 pub use engine_store::EngineDigest;
 pub use engineer_override::OverrideStore;
 pub use general_evidence::{
-    AnalysisEvidence, BucklingEvidence, FrequencyEvidence, GeneralEvidence, OutputValue, StaticEvidence,
+    AnalysisEvidence, BucklingEvidence, FrequencyEvidence, GeneralEvidence, NonlinearEvidence,
+    OutputValue, StaticEvidence, StepEvidence,
 };
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,

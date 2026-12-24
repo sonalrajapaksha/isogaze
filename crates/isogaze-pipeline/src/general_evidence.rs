@@ -1,4 +1,4 @@
-use isogaze_verify::Capability;
+use isogaze_verify::{Capability, FeaMeshQuality};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -23,6 +23,7 @@ pub enum AnalysisEvidence {
     Static(StaticEvidence),
     Frequency(FrequencyEvidence),
     Buckling(BucklingEvidence),
+    Nonlinear(NonlinearEvidence),
     Flow {
         patches: Vec<crate::Patch>,
     },
@@ -30,6 +31,27 @@ pub enum AnalysisEvidence {
         heat_imbalance: f64,
         peak_velocity_components_m_s: [f64; 3],
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct NonlinearEvidence {
+    pub steps: Vec<StepEvidence>,
+    #[schemars(with = "Option<serde_json::Value>")]
+    pub deformed_mesh: Option<FeaMeshQuality>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StepEvidence {
+    pub step: String,
+    pub increments: u32,
+    pub applied_force_n: [f64; 3],
+    pub reaction_force_n: [f64; 3],
+    pub force_scale_n: f64,
+    pub maximum_displacement_m: f64,
+    pub bend_within_element: f64,
+    pub maximum_von_mises_stress_pa: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum_plastic_strain: Option<BTreeMap<String, f64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

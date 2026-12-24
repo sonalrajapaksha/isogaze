@@ -1,11 +1,11 @@
 use super::SolidModel;
 use crate::{
     SolveError,
-    calculix::{PRINTED_NODES, SCRIPT, write_mesh, write_set},
-    general::{ConditionKind, Step},
+    calculix::{PRINTED_NODES, SCRIPT, write_mixed_mesh, write_set},
+    general::{ConditionKind, Material, Step},
     solid::Support,
 };
-use std::{fmt::Write, fs, path::Path};
+use std::{collections::BTreeSet, fmt::Write, fs, path::Path};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct MaterialCards {
@@ -18,8 +18,22 @@ pub(crate) fn save(deck: &str, root: &Path) -> Result<&'static str, SolveError> 
 }
 
 pub(crate) fn model(model: &SolidModel, cards: MaterialCards) -> String {
+    model_with(model, cards, &BTreeSet::new(), |_| None)
+}
+
+pub(crate) fn model_with(
+    model: &SolidModel,
+    cards: MaterialCards,
+    fully_integrated: &BTreeSet<usize>,
+    more_cards: impl Fn(&Material) -> Option<String>,
+) -> String {
     let mut deck = String::new();
-    write_mesh(&mut deck, &model.mesh.points, &model.mesh.elements);
+    write_mixed_mesh(
+        &mut deck,
+        &model.mesh.points,
+        &model.mesh.elements,
+        fully_integrated,
+    );
     for (index, body) in model.bodies.iter().enumerate() {
         write_set(
             &mut deck,
@@ -37,6 +51,9 @@ pub(crate) fn model(model: &SolidModel, cards: MaterialCards) -> String {
         }
         if let Some(density) = body.material.density_kg_m3.filter(|_| cards.density) {
             writeln!(deck, "*DENSITY\n{density:.10e}").unwrap();
+        }
+        if let Some(more) = more_cards(&body.material) {
+            deck.push_str(&more);
         }
         writeln!(
             deck,

@@ -183,8 +183,12 @@ impl Blocks {
             .collect()
     }
 
+    pub(crate) fn nth<'a>(&'a self, field: &'a str, index: usize) -> Result<&'a str, SolveError> {
+        self.of(field).nth(index).ok_or_else(malformed)
+    }
+
     pub(crate) fn first_stress(&self, points: usize) -> Result<Vec<[f64; 6]>, SolveError> {
-        results::tensors(self.of("STRESS").next().ok_or_else(malformed)?, points)
+        results::tensors(self.nth("STRESS", 0)?, points)
     }
 }
 
@@ -196,19 +200,23 @@ pub(crate) fn shape_fields(shapes: &[Vec<Vector>]) -> Vec<Field> {
         .collect()
 }
 
-pub(crate) fn midside_deviation(elements: &Elements, shape: &[Vector]) -> f64 {
-    let edges: &[[usize; 3]] = match elements {
+pub(crate) fn edges(elements: &Elements) -> impl Iterator<Item = [usize; 3]> {
+    let edges: &'static [[usize; 3]] = match elements {
         Elements::QuadraticHexahedra(_) => &HEXAHEDRON_EDGES,
         Elements::QuadraticTetrahedra(_) => &TETRAHEDRON_EDGES,
         Elements::Hexahedra(_) => &[],
     };
-    elements
-        .iter()
-        .flat_map(|element| {
-            edges.iter().map(|&[start, end, middle]| {
-                let straight = midpoint(shape[element[start]], shape[element[end]]);
-                norm(subtract(shape[element[middle]], straight))
-            })
+    elements.iter().flat_map(move |element| {
+        edges
+            .iter()
+            .map(move |edge| edge.map(|local| element[local]))
+    })
+}
+
+pub(crate) fn midside_deviation(elements: &Elements, shape: &[Vector]) -> f64 {
+    edges(elements)
+        .map(|[start, end, middle]| {
+            norm(subtract(shape[middle], midpoint(shape[start], shape[end])))
         })
         .fold(0., f64::max)
 }

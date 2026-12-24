@@ -13,10 +13,7 @@ use isogaze_verify::{
     MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_element_mesh,
-        frequency::{
-            FrequencyLimits, ModalMass, effective_mass, enough_modes,
-            rigid_body_modes,
-        },
+        frequency::{FrequencyLimits, ModalMass, effective_mass, enough_modes, rigid_body_modes},
         mode_resolution, solver_finished,
     },
 };
@@ -103,10 +100,7 @@ impl Connector for Frequency {
             )));
         }
         let table = modes::ModeTable::read(work, modes)?.with_more_digits(&shapes)?;
-        let shapes: Vec<_> = shapes
-            .iter()
-            .map(modes::ModeShape::scaled_to_one)
-            .collect();
+        let shapes: Vec<_> = shapes.iter().map(modes::ModeShape::scaled_to_one).collect();
         let outputs = model.outputs(|output| match output.quantity {
             Quantity::NaturalFrequency { mode } => Ok(table.frequencies_hz[mode as usize - 1]),
             ref other => unreachable!("a parsed frequency case has no output {other:?}"),

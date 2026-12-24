@@ -72,13 +72,15 @@ A condition acts on a boundary `region`, or on a `body` for `uniform_temperature
 
 | Step | Conditions |
 | --- | --- |
-| `static` | `fixed`, `displacement` (a number or `null` for each axis), `surface_force` (total force), `pressure`, `uniform_temperature`, `free` |
+| `static` | `fixed`, `displacement` (a number or `null` for each axis), `surface_force` (total force), `moment`, `pressure`, `uniform_temperature`, `free` |
 | `frequency` | `fixed`, `free`. `rigid_body_modes` says how many are expected, normally none |
-| `buckling` | `fixed`, `surface_force`, `pressure`, `free` |
-| `harmonic` | `surface_force`, `pressure`, `free`. The supports come from the frequency step |
+| `buckling` | `fixed`, `surface_force`, `moment`, `pressure`, `free` |
+| `harmonic` | `surface_force`, `moment`, `pressure`, `free`. The supports come from the frequency step |
 | `steady_heat`, `transient_heat` | `temperature`, `heat_flux` (into the body), `convection`, `heat_source`, `adiabatic`. In a transient step, `history` multiplies the value over time |
 | `steady_flow` | `velocity_inlet`, `pressure_outlet`, `no_slip_wall`, `slip_wall` |
 | `natural_convection` | One wall condition and one heat condition for each region |
+
+`moment` with `vector_n_m` acts about the centroid of the face. It becomes a traction that grows linearly with the distance from the centroid, so its net force is zero and the face can still deform. For bending this is the exact stress distribution of beam theory, and for torsion it is exact on a round face.
 
 ## Outputs
 
@@ -116,6 +118,44 @@ A case takes one of these with `--mesh`:
 ## Natural frequencies
 
 `modes` counts every mode from the lowest one, also free motions of the whole body. `rigid_body_modes` declares how many free motions are intended, and a different number fails the check. `covers_up_to_hz` states up to which frequency no mode may be missing. The step needs quadratic elements, because linear ones are too stiff in bending. A mode shape has no size, so the result shows each shape scaled to a largest movement of 1.
+
+## Large displacement and plasticity
+
+`static` steps with `"displacement": "large"`, or with a `plastic` material, are solved in increments. `increments` sets the `first`, `smallest` and `largest` part of the load and the `limit` on their number. Without it they are 0.1, 0.0001, 0.2 and 200. If the solver cannot reach the full load, the solve fails and there is no result.
+
+- **Steps.** Each step lists all its conditions. A region that is not held again is released. The report checks the balance at the end of every step. The result file shows the end of the last one, and an output can name an earlier `step`.
+- **Release.** CalculiX removes a support at once. For a plastic material, Isogaze first repeats the last load for one increment without a change, because the solver then starts the release with the elastic stiffness. If the material yields again in the other direction during the release, the path matters. Use several steps with a displacement then.
+- **Direction of loads.** `surface_force` keeps its direction. `pressure` and `moment` follow the surface.
+- **Moment with large displacement.** The moment becomes a pressure on each element of the face, so it must lie in the plane of the face and needs at least two elements over the height. A twisting moment is refused. The elements at that face use full integration, because reduced integration lets them deform without stiffness under such a pressure.
+- **Hardening curve.** Beyond its last point the solver keeps the stress constant. `plasticity.strain-within-curve` fails when the strain gets there. A curve of one point means a constant yield stress and has no range.
+
+| Check | Fails when |
+| --- | --- |
+| `nonlinear.force-balance` | The loads on the deformed shape and the reactions differ by more than 0.5 % of the largest force, at the end of any step |
+| `nonlinear.element-distortion` | The deformed elements break the limits of the mesh check |
+| `nonlinear.mesh-resolution` | The middle of an element edge moves more than 3 % of the edge length away from the line between its ends |
+| `large-displacement.small-strain` | The von Mises stress is above 2 % of Young's modulus, where a linear elastic law no longer holds |
+| `plasticity.strain-within-curve` | The plastic strain passes the last point of the curve or the range of the material record |
+| `plasticity.small-theory` | With `"displacement": "small"`, the displacement is above 10 % of the size or the plastic strain above 5 % |
+
+There is no check of the energy balance yet.
+
+## Harmonic response
+
+A `frequency` step gives the modes and the supports, and the `harmonic` step adds up the response of the modes. `points` is the number of frequencies between each pair of neighbouring natural frequencies, with both included, so every resonance in the range is computed exactly. A `response_amplitude` with `frequency_hz` is computed at that frequency. Without it, it is the largest amplitude in the range. `resonance_frequency` is the computed frequency with the largest amplitude, so its accuracy depends on `points`.
+
+`"base_acceleration": {"vector_m_s2": [0, 0, 9.81]}` on the harmonic step shakes all supports together. The displacements are then relative to the supports.
+
+| Check | Fails when |
+| --- | --- |
+| `frequency.effective-mass` | The mass or the density is wrong, as for natural frequencies |
+| `harmonic.modes-cover-range` | The highest mode is below 1.5 times the highest frequency of the range |
+| `harmonic.missing-modes` | The part of the load that the computed modes miss is above 2 % of a requested response. A static step with the same load gives the exact sum of all modes at zero frequency |
+| `harmonic.mesh-resolution` | A mode that matters bends too much within one element |
+| `harmonic.damping-source` | Never fails. It warns when the case gives no source for the damping |
+| `harmonic.small-amplitude` | The amplitude is above 10 % of the size |
+
+Free motions, a phase as an output, and a different damping for each mode are not supported.
 
 ## Limits
 

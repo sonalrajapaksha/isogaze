@@ -193,13 +193,7 @@ mod tests {
         assert_eq!(verdict(enough_modes(500., Some(600.))), Verdict::Fail);
         assert_eq!(verdict(enough_modes(500., None)), Verdict::NotApplicable);
         assert_eq!(verdict(resolution(&[0.05], &LIMITS)), Verdict::Pass);
-        assert_eq!(
-            verdict(resolution(&[0.05, 0.9], &LIMITS)),
-            Verdict::Fail
-        );
-        assert_eq!(
-            verdict(resolution(&[f64::NAN], &LIMITS)),
-            Verdict::Fail
-        );
+        assert_eq!(verdict(resolution(&[0.05, 0.9], &LIMITS)), Verdict::Fail);
+        assert_eq!(verdict(resolution(&[f64::NAN], &LIMITS)), Verdict::Fail);
     }
 }
