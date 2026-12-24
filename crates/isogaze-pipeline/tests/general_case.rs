@@ -360,21 +360,32 @@ fn a_shaking_base_pushes_the_whole_body_the_other_way() {
     assert!(deck.contains(push), "{deck}");
 }
 
-#[test]
-fn a_single_row_of_elements_is_refused_in_a_nonlinear_step() {
-    let folder = capability_case("large-displacement/cantilever-elastica-titanium-alpha4");
+fn refusal_with_divisions(case: &str, along: [u32; 2], layers: u32) -> String {
+    let folder = capability_case(case);
     let mut mesh: Value =
         serde_json::from_slice(&fs::read(folder.join("mesh.json")).unwrap()).unwrap();
-    mesh["block"]["divisions"] = json!([20, 1]);
-    mesh["block"]["layers"][0]["divisions"] = 1.into();
+    mesh["block"]["divisions"] = json!(along);
+    mesh["block"]["layers"][0]["divisions"] = layers.into();
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("mesh.json");
     fs::write(&path, mesh.to_string()).unwrap();
     let document = CaseDocument::parse(&fs::read(folder.join("case.json")).unwrap()).unwrap();
-    let error = PreparedCase::new(document, Some(&path), &Default::default())
+    PreparedCase::new(document, Some(&path), &Default::default())
         .and_then(|case| case.write_input(&root.path().join("input")))
-        .expect_err("a single row");
-    assert!(error.to_string().contains("single row"), "{error}");
+        .expect_err("a mesh that is too coarse")
+        .to_string()
+}
+
+#[test]
+fn a_single_row_of_elements_is_refused_in_a_nonlinear_step() {
+    let case = "large-displacement/cantilever-elastica-titanium-alpha4";
+    assert!(refusal_with_divisions(case, [20, 1], 1).contains("single row"));
+}
+
+#[test]
+fn a_moment_on_one_element_over_the_height_is_refused() {
+    let case = "large-displacement/cantilever-elastica-tip-moment";
+    assert!(refusal_with_divisions(case, [40, 2], 1).contains("one element over the height"));
 }
 
 #[test]

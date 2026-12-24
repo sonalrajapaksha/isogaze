@@ -172,6 +172,12 @@ impl Nonlinear {
             second(across, along),
             second(along, along),
         ];
+        let whole_area = norm(surface.measure.outward_area);
+        if aa <= PURE_BENDING * whole_area * whole_area {
+            return Err(refuse(
+                "one element over the height of the face cannot carry a moment. Use at least two",
+            ));
+        }
         let determinant = aa * cc - ac * ac;
         let (slope, tilt) = if ac.abs() <= PURE_BENDING * aa {
             (1. / aa, 0.)
@@ -179,9 +185,7 @@ impl Nonlinear {
             (cc / determinant, -ac / determinant)
         };
         if !(slope.is_finite() && tilt.is_finite()) {
-            return Err(refuse(
-                "one element over the height of the face cannot carry a moment. Use at least two",
-            ));
+            return Err(refuse("the elements on the face cannot carry this moment"));
         }
         Ok(sides
             .iter()
