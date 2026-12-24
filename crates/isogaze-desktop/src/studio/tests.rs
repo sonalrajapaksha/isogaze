@@ -1155,7 +1155,11 @@ fn contacts_are_found_shown_and_decided_only_by_an_engineer() {
     let (target_node, _) = update
         .nodes
         .iter()
-        .find(|(_, node)| node.label() == Some("Review and decide"))
+        .filter(|(_, node)| node.label() == Some("Review and decide"))
+        .min_by(|(_, a), (_, b)| {
+            let top = |node: &egui::accesskit::Node| node.bounds().unwrap().y0;
+            top(a).total_cmp(&top(b))
+        })
         .expect("a button to decide");
     show(vec![egui::Event::AccessKitActionRequest(
         egui::accesskit::ActionRequest {
