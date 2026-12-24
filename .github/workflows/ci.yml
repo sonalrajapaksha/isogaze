@@ -28,6 +28,8 @@ jobs:
           persist-credentials: false
       - name: Check specification links, phases and traceability
         run: python3 tools/check_specs.py
+      - name: Test agent exam scoring
+        run: python3 fixtures/agent-exam/test_runner.py
       - name: Lint GitHub Actions
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Detect Rust workspace
