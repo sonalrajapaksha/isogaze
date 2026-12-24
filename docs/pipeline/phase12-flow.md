@@ -47,3 +47,5 @@ For the side-heated cavity at Rayleigh number 1,000, use the same block dictiona
 | 40 × 40 | 1.118679544 | 0.000679544 | 2.31 |
 
 The 80 × 80 resolution run reached the 30-second limit. The excessive temperature range, zero gravity and missing wall heat condition cases were all refused.
+
+For Rayleigh numbers 100,000 and 1,000,000, the original 80 × 80 and 120 × 120 runs reached the 30-second limit. Runs on 40 × 40 completed with Nusselt numbers 4.610450 and 9.388375, outside the 2% reference tolerances. Shorter runs on meshes of 48 × 48 and 80 × 80 met the reference tolerances with Nusselt numbers 4.579411 and 8.671259, and failed the convergence checks. The stably stratified solution gave Nusselt number 0.999756 against 1 and also failed the convergence check. Its peak speed component was 2.76 × 10⁻¹⁰ m/s.

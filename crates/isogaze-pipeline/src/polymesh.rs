@@ -6,6 +6,7 @@ use crate::{
 use isogaze_core::project::sha256_bytes;
 use std::{collections::BTreeMap, fmt::Write, fs, ops::Range, path::Path, str::FromStr};
 
+mod annulus;
 mod decompose;
 mod dual;
 

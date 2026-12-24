@@ -1,0 +1,80 @@
+{
+  "version": 3,
+  "intent": "Rotating inner cylinder in a closed annular fluid volume",
+  "materials": [
+    {
+      "name": "model-fluid",
+      "density_kg_m3": 1000,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 0.001
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "domain",
+      "regions": [
+        "fluid"
+      ],
+      "material": "model-fluid"
+    }
+  ],
+  "steps": [
+    {
+      "name": "run",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inner",
+          "rotating_wall": {
+            "origin_m": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "rad_s": 2
+          }
+        },
+        {
+          "region": "outer",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "inlet",
+          "condition": "slip_wall"
+        },
+        {
+          "region": "outlet",
+          "condition": "slip_wall"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "radial-pressure",
+      "quantity": "pressure_drop",
+      "from": "outer",
+      "to": "inner",
+      "relative_accuracy": 0.1,
+      "expected": {
+        "value": 0.08688100246757505,
+        "relative_tolerance": 0.1,
+        "source": "Exact annular Couette velocity profile integrated in the radial momentum equation."
+      }
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 450,
+      "non_orthogonal_correctors": 1,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}

@@ -46,6 +46,8 @@ pub struct BuiltMesh {
     pub cylinder_sector: Option<CylinderSector>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipe_wedge: Option<PipeWedge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annulus: Option<Annulus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,6 +119,15 @@ pub struct PipeWedge {
     pub radial_cells: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Annulus {
+    pub inner_radius_m: f64,
+    pub outer_radius_m: f64,
+    pub length_m: f64,
+    pub divisions: [u32; 3],
+}
+
 struct Lattice<'a> {
     divisions: [u32; 3],
     layers: &'a [Layer],
@@ -146,6 +157,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: Some(block),
             cylinder_sector: None,
+            annulus: None,
             pipe_wedge: None,
         }
     }
@@ -155,6 +167,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: None,
             cylinder_sector: None,
+            annulus: None,
             pipe_wedge: Some(pipe),
         }
     }
@@ -168,11 +181,16 @@ impl BuiltMesh {
                 .iter()
                 .all(|value| value.is_finite() && (1e-9..=1e6).contains(value))
         };
-        let sound = match (&self.block, &self.cylinder_sector, &self.pipe_wedge) {
-            (Some(block), None, None) => {
+        let sound = match (
+            &self.block,
+            &self.cylinder_sector,
+            &self.pipe_wedge,
+            &self.annulus,
+        ) {
+            (Some(block), None, None, None) => {
                 positive(&block.size_m) && block.origin_m.iter().all(|value| value.abs() <= 1e6)
             }
-            (None, Some(sector), None) => {
+            (None, Some(sector), None, None) => {
                 positive(&[
                     sector.inner_radius_m,
                     sector.outer_radius_m,
@@ -180,10 +198,26 @@ impl BuiltMesh {
                 ]) && sector.outer_radius_m > sector.inner_radius_m
                     && (1. ..=180.).contains(&sector.angle_deg)
             }
-            (None, None, Some(_)) => return Ok(()),
+            (None, None, Some(_), None) => return Ok(()),
+            (None, None, None, Some(annulus)) => {
+                let [radial, angular, axial] = annulus.divisions.map(u64::from);
+                if !positive(&[
+                    annulus.inner_radius_m,
+                    annulus.outer_radius_m,
+                    annulus.length_m,
+                ]) || annulus.outer_radius_m <= annulus.inner_radius_m
+                    || angular < 8
+                    || radial == 0
+                    || axial == 0
+                    || radial.saturating_mul(angular).saturating_mul(axial) > 200_000
+                {
+                    return Err("an annulus needs positive ordered radii, a positive length, at least eight angular divisions and no more than 200,000 cells".into());
+                }
+                return Ok(());
+            }
             _ => {
                 return Err(
-                    "a built mesh needs exactly one of block, cylinder_sector and pipe_wedge"
+                    "a built mesh needs exactly one of block, cylinder_sector, pipe_wedge and annulus"
                         .into(),
                 );
             }
@@ -289,7 +323,7 @@ impl BuiltMesh {
     pub(crate) fn solid(&self, sha256: String) -> Result<SolidMesh, CaseError> {
         let Some(lattice) = self.lattice() else {
             return Err(CaseError::MeshArgument(
-                "a pipe wedge is a mesh for a flow, and the case needs a solid",
+                "this built mesh is for a flow and the case needs a solid",
             ));
         };
         let [nx, ny, nz] = lattice.divisions.map(|count| 2 * count as usize);
