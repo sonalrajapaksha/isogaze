@@ -161,6 +161,7 @@ impl Plate {
                 format: SourceFormat::Step,
                 unit: LengthUnit::Millimetre,
                 metres_per_unit: 1e-3,
+                unit_stated: false,
                 schema: None,
                 kernel: "test".into(),
             },

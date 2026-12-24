@@ -1,4 +1,5 @@
 import math
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -16,8 +17,9 @@ from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Pnt2d
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.ShapeFix import ShapeFix_FixSmallFace, ShapeFix_Shape, ShapeFix_Wireframe
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-from OCP.TopAbs import TopAbs_IN, TopAbs_OUT, TopAbs_SHELL, TopAbs_SOLID
-from OCP.TopoDS import TopoDS, TopoDS_Shell
+from OCP.TopAbs import TopAbs_IN, TopAbs_OUT, TopAbs_SHELL, TopAbs_SOLID, TopAbs_WIRE
+from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shell
 
 from measure import (
     Topology,
@@ -30,11 +32,14 @@ from measure import (
     metres,
     outward,
     surface,
+    triangles,
+    view_deviation,
     volume,
 )
 from model import METRES, edges_of, explore, faces_of
 import step
-from outcome import refuse
+from crossing import touching
+from outcome import Refusal, refuse
 
 WORK = Path("/work")
 ROUND_TRIPS = 4
@@ -45,11 +50,14 @@ LARGEST_LIKELY = 10_000.0
 SMALLEST_LIKELY = 1.0
 SAME_FACE = 1e-6
 CHECKED_FACES = 1_000
+TOUCHING = 1e-3
+ENTITY = re.compile(r"\b(?:body|face|edge)-\d+\b")
 DECLARED_MISMATCH = 0.01
 DEFAULTS = {
     "small_edge_m": 1e-3,
     "sliver_width_m": 5e-4,
     "small_radius_m": 1e-2,
+    "small_detail_m": 1e-2,
     "thin_wall_m": 5e-3,
     "gap_m": 2e-3,
 }
@@ -97,27 +105,69 @@ class Report:
                     "edges": entry["edges"],
                     "state": "proposed",
                     "effect": None,
+                    "skipped": None,
                 }
             )
+
+
+    def repeat(self, body, findings, changes, other):
+        names = {body.id: other.id}
+        for items, list_of in ((lambda one: one.faces, faces_of), (lambda one: one.edges, edges_of)):
+            ids = [{hash(shape): name for name, shape in items(one).items()} for one in (body, other)]
+            names.update(
+                (ids[0][hash(old)], ids[1][hash(new)])
+                for old, new in zip(list_of(body.shape), list_of(other.shape))
+            )
+        move = other.shape.Location().Multiplied(body.shape.Location().Inverted()).Transformation()
+
+        def moved(point):
+            place = gp_Pnt(*(value / METRES for value in point)).Transformed(move)
+            return [value * METRES for value in (place.X(), place.Y(), place.Z())]
+
+        def renamed(entry):
+            text = "reason" if "reason" in entry else "message"
+            return {
+                **entry,
+                **{key: [names[name] for name in entry[key]] for key in ("bodies", "faces", "edges")},
+                text: ENTITY.sub(lambda found: names.get(found[0], found[0]), entry[text]),
+            }
+
+        for entry in findings:
+            self.findings.append({**renamed(entry), "at_m": entry["at_m"] and moved(entry["at_m"])})
+        for entry in changes:
+            self.changes.append({**renamed(entry), "id": f"change-{len(self.changes) + 1}"})
 
 
 def examine(model, allowed):
     report = Report()
     check_size(model, report)
+    known = {}
+    deviation = view_deviation(model)
     for body in model.bodies:
-        topology = Topology(body)
-        measured = {name: area(face) for name, face in body.faces.items()}
-        kinds = {name: surface(face) for name, face in body.faces.items()}
-        duplicates = find_duplicates(report, body, measured, kinds)
-        find_openings(report, body, topology, allowed)
-        slivers = find_slivers(report, body, topology, measured, allowed, duplicates)
-        find_small_edges(report, body, topology, allowed, slivers)
-        find_round_features(report, body, topology, kinds, allowed)
-        check_shape(model, report, body)
-        if body.solid and len(body.faces) <= CHECKED_FACES:
-            find_thin_walls(report, body, kinds, allowed)
+        own = hash(body.shape.Located(TopLoc_Location()))
+        if own in known:
+            report.repeat(*known[own], body)
+            continue
+        first = len(report.findings), len(report.changes)
+        examine_body(model, report, body, allowed, deviation)
+        known[own] = body, report.findings[first[0] :], report.changes[first[1] :]
     find_repeated_bodies(report, model)
     return report.findings, report.changes
+
+
+def examine_body(model, report, body, allowed, deviation):
+    topology = Topology(body)
+    measured = {name: area(face) for name, face in body.faces.items()}
+    kinds = {name: surface(face) for name, face in body.faces.items()}
+    duplicates = find_duplicates(report, body, measured, kinds)
+    find_openings(report, body, topology, allowed)
+    slivers = find_slivers(report, body, topology, measured, allowed, duplicates)
+    find_small_edges(report, body, topology, allowed, slivers)
+    holes = find_round_features(report, body, topology, kinds, allowed)
+    find_details(report, body, topology, holes, allowed)
+    check_shape(model, report, body, kinds, deviation)
+    if body.solid and len(body.faces) <= CHECKED_FACES:
+        find_thin_walls(report, body, kinds, allowed)
 
 
 def note_unchecked(model, body, what):
@@ -242,6 +292,8 @@ def find_duplicates(report, body, measured, kinds):
 
 
 def find_repeated_bodies(report, model):
+    if len(model.bodies) < 2:
+        return
     seen = {}
     for body in model.bodies:
         if not body.solid:
@@ -299,7 +351,57 @@ def turn_of(face):
     return last - first
 
 
+def find_details(report, body, topology, holes, allowed):
+    limit = allowed["small_detail_m"]
+    boxes = {}
+
+    def box(name):
+        if name not in boxes:
+            boxes[name] = bounds(body.faces[name], False)
+        return boxes[name]
+
+    taken = set(holes)
+    for carrier, face in body.faces.items():
+        outer = BRepTools.OuterWire_s(face)
+        for wire in explore(face, TopAbs_WIRE):
+            if wire.IsSame(outer):
+                continue
+            inner = {hash(edge) for edge in edges_of(wire)}
+            start = {
+                other
+                for name in topology.edges[carrier]
+                if hash(body.edges[name]) in inner
+                for other in topology.faces[name]
+                if other != carrier
+            }
+            group, waiting = set(), list(start)
+            low, high = [math.inf] * 3, [-math.inf] * 3
+            while waiting and distance(low, high) <= limit or not group and waiting:
+                name = waiting.pop()
+                if name in group:
+                    continue
+                group.add(name)
+                first, last = box(name)
+                low, high = list(map(min, low, first)), list(map(max, high, last))
+                waiting.extend(set(topology.neighbours[name]) - group - {carrier})
+            size = distance(low, high)
+            if waiting or not group or size > limit or not taken.isdisjoint(group):
+                continue
+            taken |= group
+            report.add(
+                "small_detail",
+                f"A detail of {len(group)} faces on {carrier}, {millimetres(size)} across. "
+                "It may be engraved or raised text",
+                body,
+                sorted(group),
+                size=size,
+                at=[(a + b) / 2 for a, b in zip(low, high)],
+                change="remove_detail",
+            )
+
+
 def find_round_features(report, body, topology, kinds, allowed):
+    removed = set()
     holes = defaultdict(list)
     fillets = set()
     for name, (kind, _) in kinds.items():
@@ -326,6 +428,7 @@ def find_round_features(report, body, topology, kinds, allowed):
             }
             group |= inside
             grown = bool(inside)
+        removed |= group
         radius = kinds[names[0]][0]["radius_m"] / METRES
         report.add(
             "small_hole",
@@ -365,6 +468,7 @@ def find_round_features(report, body, topology, kinds, allowed):
             at=[value / METRES for value in metres(area(body.faces[first])[1])],
             change="remove_fillet",
         )
+    return removed
 
 
 def hole_key(kind):
@@ -377,7 +481,7 @@ def hole_key(kind):
     return tuple(round(value, 4) + 0.0 for value in (*axis, *foot, kind["radius_m"] / METRES))
 
 
-def check_shape(model, report, body):
+def check_shape(model, report, body, kinds, deviation):
     if not BRepCheck_Analyzer(body.shape).IsValid():
         report.add(
             "invalid_shape",
@@ -387,8 +491,21 @@ def check_shape(model, report, body):
     if len(body.faces) > CHECKED_FACES:
         note_unchecked(model, body, "self-intersection and thin walls")
         return
+    close = touching_faces(body, deviation)
+    if not close:
+        return
+    if any(kinds[name][0]["type"] == "freeform" for name in close):
+        report.add(
+            "self_intersection",
+            f"{body.id} seems to cut through itself. The faces cross when they are drawn with "
+            f"triangles that are {millimetres(deviation)} from the surface. The exact test takes "
+            "too long on free-form faces and was not made",
+            body,
+            close,
+        )
+        return
     analyzer = BOPAlgo_ArgumentAnalyzer()
-    analyzer.SetShape1(body.shape)
+    analyzer.SetShape1(together(body.faces[name] for name in close))
     analyzer.ArgumentTypeMode = False
     analyzer.SelfInterMode = True
     analyzer.SmallEdgeMode = False
@@ -413,6 +530,21 @@ def check_shape(model, report, body):
             sorted(name for name in touched if name.startswith("face")),
             sorted(name for name in touched if name.startswith("edge")),
         )
+
+
+def touching_faces(body, deviation):
+    names = list(body.faces)
+    meshes = triangles(body, deviation)
+    close = touching([meshes.get(name, []) for name in names], deviation * TOUCHING)
+    return [names[index] for index in sorted(close)]
+
+
+def together(shapes):
+    builder, compound = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(compound)
+    for shape in shapes:
+        builder.Add(compound, shape)
+    return compound
 
 
 def inner_points(face):
@@ -459,7 +591,7 @@ def find_thin_walls(report, body, kinds, allowed):
         )
 
 
-def apply(model, proposed, decisions, allowed):
+def apply(model, proposed, decisions, allowed, skip=False):
     before = {}
     for change in proposed:
         reviewed = decisions.get(change["id"])
@@ -479,25 +611,15 @@ def apply(model, proposed, decisions, allowed):
         if change["state"] != "accepted":
             continue
         body = bodies[change["bodies"][0]]
-        joined = set()
-        first = measures(body)
-        baseline = before.setdefault(body.id, list(first))
-        if change["kind"] == "remove_duplicate_face":
-            baseline[1] -= sum(area(body.faces[name])[0] for name in change["faces"])
-        if not targets(change).isdisjoint({**body.faces, **body.edges}):
-            present = Topology(body)
-            joined = set(make(model, body, change, allowed))
-            joined -= set().union(*(targets(item) for item in proposed))
-            check_consent(body, present, change, proposed, joined)
-        last = measures(body)
-        change["effect"] = {
-            "volume_before_m3": first[0] and first[0] * METRES**3,
-            "volume_after_m3": last[0] and last[0] * METRES**3,
-            "area_before_m2": first[1] * METRES**2,
-            "area_after_m2": last[1] * METRES**2,
-            "joined_faces": sorted(joined),
-        }
-        check_deviation(change["id"], body, baseline, last, allowed)
+        baseline = before.setdefault(body.id, list(measures(body)))
+        kept = (list(baseline), body.shape, body.solid, *map(dict, (body.faces, body.edges, body.colours)))
+        try:
+            carry_out(model, body, change, proposed, baseline, allowed)
+        except Refusal as refusal:
+            if not skip:
+                raise
+            baseline[:], body.shape, body.solid, body.faces, body.edges, body.colours = kept
+            change["state"], change["skipped"], change["effect"] = "skipped", refusal.message, None
     for body in model.bodies:
         before.setdefault(body.id, measures(body))
     settle(model)
@@ -509,6 +631,27 @@ def apply(model, proposed, decisions, allowed):
             made[-1]["effect"]["volume_after_m3"] = last[0] and last[0] * METRES**3
             made[-1]["effect"]["area_after_m2"] = last[1] * METRES**2
     return proposed
+
+
+def carry_out(model, body, change, proposed, baseline, allowed):
+    first = measures(body)
+    joined = set()
+    if change["kind"] == "remove_duplicate_face":
+        baseline[1] -= sum(area(body.faces[name])[0] for name in change["faces"])
+    if not targets(change).isdisjoint({**body.faces, **body.edges}):
+        present = Topology(body)
+        joined = set(make(model, body, change, allowed))
+        joined -= set().union(*(targets(item) for item in proposed))
+        check_consent(body, present, change, proposed, joined)
+    last = measures(body)
+    change["effect"] = {
+        "volume_before_m3": first[0] and first[0] * METRES**3,
+        "volume_after_m3": last[0] and last[0] * METRES**3,
+        "area_before_m2": first[1] * METRES**2,
+        "area_after_m2": last[1] * METRES**2,
+        "joined_faces": sorted(joined),
+    }
+    check_deviation(change["id"], body, baseline, last, allowed)
 
 
 def check_deviation(cause, body, baseline, last, allowed):

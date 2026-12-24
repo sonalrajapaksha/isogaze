@@ -356,6 +356,7 @@ mod tests {
                 format: SourceFormat::Step,
                 unit: LengthUnit::Metre,
                 metres_per_unit: 1.,
+                unit_stated: false,
                 schema: None,
                 kernel: "test".into(),
             },
