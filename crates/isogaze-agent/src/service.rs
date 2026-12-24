@@ -445,7 +445,8 @@ impl Agent {
             }
             ToolArgs::Solve(args) => {
                 provenance.push(args.path.display().to_string());
-                let limits = project.solve_limits(args.wall_time_s, budget.limits())?;
+                let host = project.solve_host(budget.limits(), token)?;
+                let limits = project.solve_limits(args.wall_time_s, host)?;
                 let destination = args.destination.clone();
                 let result = pipeline::solve(args, limits, budget, token, |event| {
                     self.progress(id, JobProgress::Solve(event));
