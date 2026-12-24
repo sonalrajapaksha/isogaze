@@ -59,6 +59,8 @@ impl ToolError {
                 SolveError::InvalidCase(_)
                 | SolveError::InvalidMesh(_)
                 | SolveError::MeshQuality { .. }
+                | SolveError::Regions(_)
+                | SolveError::Fluid(_)
                 | SolveError::Case(_) => ErrorCode::InvalidInput,
                 SolveError::Cancelled => ErrorCode::Cancelled,
                 SolveError::Budget(_) | SolveError::WallTimeExceeded { .. } => {

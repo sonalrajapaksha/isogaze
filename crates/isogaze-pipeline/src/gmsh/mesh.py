@@ -10,6 +10,7 @@ UNSUPPORTED_VERSION = 78
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
 RELATIVE_MASS = 1e-6
+RELATIVE_FACE_AREA = 1e-4
 LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
 CURVATURE_ALLOWANCE = 0.99
 CURVATURE_SAMPLES = 17
@@ -33,6 +34,28 @@ def inside(selection, bounds, tolerance):
             for axis in range(3)
         )
     return False
+
+
+def faces_at(region, entities, tolerance):
+    measured = {
+        tag: (gmsh.model.occ.getMass(2, tag), gmsh.model.occ.getCenterOfMass(2, tag))
+        for tag in entities
+    }
+    found = []
+    for face in region["select"]["faces"]:
+        matches = [
+            tag
+            for tag, (area, centre) in measured.items()
+            if abs(area - face["area_m2"]) <= RELATIVE_FACE_AREA * face["area_m2"]
+            and math.dist(centre, face["centre_m"]) <= tolerance
+        ]
+        if len(matches) != 1:
+            stop(
+                INVALID_REQUEST,
+                f"a face of region {region['name']} fits {len(matches)} surfaces of the geometry",
+            )
+        found.extend(matches)
+    return found
 
 
 def assign(dimension, kind, entities, names, requested, tolerance):
@@ -59,6 +82,10 @@ def assign(dimension, kind, entities, names, requested, tolerance):
             claim(name, int(tag))
     for region in requested:
         if region["select"]["by"] == "remaining":
+            continue
+        if region["select"]["by"] == "faces":
+            for tag in faces_at(region, entities, tolerance):
+                claim(region["name"], tag)
             continue
         for tag in entities:
             bounds = gmsh.model.getBoundingBox(dimension, tag)

@@ -47,6 +47,7 @@ mod product;
 mod project_evidence;
 mod proposal;
 mod quality;
+mod regions;
 mod result_fields;
 mod section;
 mod solid;
@@ -88,7 +89,7 @@ pub use general_evidence::{
     NonlinearEvidence, OutputValue, StaticEvidence, StepEvidence,
 };
 pub use gmsh::{
-    Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
+    Axis, BoundarySelection, BoundarySelector, FacePlace, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
     Sweep, VolumeSelection, VolumeSelector, requested_geometry,
 };
@@ -113,6 +114,7 @@ pub use proposal::{
     design_inputs,
 };
 pub use quality::AdmittedCase;
+pub use regions::*;
 pub use result_fields::{
     SolverView, is_solver_result, read_solver_result, read_solver_result_cancellable,
     read_solver_view,
@@ -160,6 +162,12 @@ pub enum SolveError {
         mesh_sha256: String,
         failures: Vec<isogaze_verify::MeshFailure>,
     },
+    #[error(
+        "the shape changed and these named regions could not be found again, so nothing was run: {0}. An engineer can assign them again"
+    )]
+    Regions(RegionRefusal),
+    #[error("no fluid volume: {0}")]
+    Fluid(FluidRefusal),
     #[error("run cancelled")]
     Cancelled,
     #[error(
