@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use isogaze_pipeline::draft::{Iteration, Parameter, Part};
 use isogaze_pipeline::{
-    ChangeId, ChangeKind, ChangeState, EdgeId, FaceId, GeometryDocument, GeometryView,
+    ChangeId, ChangeKind, ChangeState, Docker, EdgeId, FaceId, GEOMETRY_GRANT, GeometryDocument,
+    GeometryJob, GeometryLimits, GeometryView, SolveError, WallTime,
 };
 use serde_json::{Value, json};
 
 use super::agent::{AgentState, add_iteration};
+use super::direct::{DirectEdit, hole};
 use super::drafts::{self, Progress, Verdict, differences, outcome};
 use super::model::{CadModel, DOCUMENT_FILE, OpenError, Picked, VIEW_FILE, number};
 use super::panels::between;
@@ -481,4 +483,72 @@ fn a_step_file_is_read_repaired_saved_and_read_again() {
     let again = finish(Work::open(saved)).unwrap();
     assert!((again.volume_m3().unwrap() / repaired.volume_m3().unwrap() - 1.).abs() < 1e-9);
     assert_eq!(again.region_faces("load").len(), 1);
+}
+
+#[test]
+fn a_face_is_moved_and_a_hole_changed_by_a_feature_that_finds_them_by_their_measures() {
+    let base = "from build123d import *\npart = Box(40, 20, 10) - Pos(8, 0, 0) * Cylinder(4, 10)\n";
+    let build = |source: &str| {
+        let staging = tempfile::tempdir().unwrap();
+        let job = GeometryJob::build(source, &BTreeMap::new(), GeometryLimits::default()).unwrap();
+        Docker::local().and_then(|docker| {
+            docker.geometry(
+                &job,
+                &staging.path().canonicalize().unwrap(),
+                GEOMETRY_GRANT.limits(WallTime::DEFAULT),
+                &Default::default(),
+            )
+        })
+    };
+    let volume = |document: &GeometryDocument| {
+        1e9 * document
+            .bodies
+            .iter()
+            .map(|body| body.volume_m3.unwrap())
+            .sum::<f64>()
+    };
+    let start = match build(base) {
+        Ok(result) => result.document,
+        Err(SolveError::Unavailable(reason) | SolveError::Unsupported(reason)) => {
+            eprintln!("skipped: {reason}");
+            return;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let top = start.faces.iter().find(|it| it.normal[2] > 0.9).unwrap();
+    let round = start.faces.iter().find(|it| hole(it).is_ok()).unwrap();
+    assert!(DirectEdit::MoveFace { mm: 1. }.source(round).is_err());
+    assert!(
+        DirectEdit::ResizeHole { diameter_mm: 6. }
+            .source(top)
+            .is_err()
+    );
+    let solid = |height: f64, radius: f64| height * (800. - std::f64::consts::PI * radius * radius);
+    for (edit, face, wanted) in [
+        (DirectEdit::MoveFace { mm: 2.5 }, top, solid(12.5, 4.)),
+        (DirectEdit::MoveFace { mm: -3. }, top, solid(7., 4.)),
+        (
+            DirectEdit::ResizeHole { diameter_mm: 10. },
+            round,
+            solid(10., 5.),
+        ),
+        (
+            DirectEdit::ResizeHole { diameter_mm: 5. },
+            round,
+            solid(10., 2.5),
+        ),
+    ] {
+        let made = build(&format!("{base}{}", edit.source(face).unwrap())).unwrap();
+        let found = volume(&made.document);
+        assert!(
+            (found - wanted).abs() < 1e-3,
+            "{edit:?}: {found} and {wanted}"
+        );
+    }
+    let gone = format!(
+        "from build123d import *\npart = Box(5, 5, 5)\n{}",
+        DirectEdit::MoveFace { mm: 1. }.source(top).unwrap()
+    );
+    let error = build(&gone).unwrap_err().to_string();
+    assert!(error.contains("not there any more"), "{error}");
 }

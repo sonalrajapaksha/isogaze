@@ -40,8 +40,8 @@ pub fn hole(face: &Face) -> Result<Hole, String> {
         .sqrt();
     let is_square = (0..3).all(|at| {
         let extent = face.bounds.maximum_m[at] - face.bounds.minimum_m[at];
-        let wanted = length_m * axis[at].abs()
-            + 2. * radius_m * (1. - axis[at] * axis[at]).max(0.).sqrt();
+        let wanted =
+            length_m * axis[at].abs() + 2. * radius_m * (1. - axis[at] * axis[at]).max(0.).sqrt();
         (extent - wanted).abs() <= SQUARE * (length_m + radius_m)
     });
     if off_axis > SQUARE * radius_m || !is_square {
