@@ -261,6 +261,17 @@ def main():
     if job["sweep"]:
         gmsh.model.mesh.generate(3)
     else:
+        if job.get("refinement_centre_m"):
+            x, y, z = job["refinement_centre_m"]
+            field = gmsh.model.mesh.field
+            ball = field.add("Ball")
+            for key, value in {
+                "XCenter": x, "YCenter": y, "ZCenter": z,
+                "Radius": largest_edge, "Thickness": 2 * largest_edge,
+                "VIn": largest_edge / 2, "VOut": largest_edge,
+            }.items():
+                field.setNumber(ball, key, value)
+            field.setAsBackgroundMesh(ball)
         gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
         gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
         gmsh.model.mesh.generate(3)
