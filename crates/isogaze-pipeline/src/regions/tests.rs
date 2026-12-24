@@ -387,6 +387,25 @@ fn history_does_not_hide_a_face_that_is_gone() {
     let holes = region("bolts", &["a", "b", "c", "d"]);
     let gone = outcome(bolts(&four, None), bolts(&four[..3], None), holes.clone());
     assert!(matches!(gone, RegionOutcome::Ambiguous { .. }), "{gone:?}");
+    let mut replacement = bolts(&[("a", 0.01), ("new", 0.06)], None);
+    let new = replacement
+        .faces
+        .iter_mut()
+        .find(|face| face.id.0 == "new")
+        .unwrap();
+    if let Surface::Cylinder { radius_m, .. } = &mut new.surface {
+        *radius_m = 0.006;
+    }
+    new.area_m2 *= 2.;
+    let changed = outcome(
+        bolts(&four[..2], None),
+        replacement,
+        region("bolts", &["a", "b"]),
+    );
+    assert!(
+        matches!(changed, RegionOutcome::Ambiguous { .. }),
+        "{changed:?}"
+    );
     let shifted = four.map(|(name, x)| (name, x + 0.004));
     assert_eq!(
         outcome(bolts(&four, None), bolts(&shifted, None), holes),

@@ -332,27 +332,16 @@ impl RegionDocument {
             .collect();
         for text in texts {
             let made = |origins: &FaceOrigins, face: &Face| origins.get(&face.id) == Some(text);
-            let mut left: BTreeSet<usize> = (0..geometry.faces.len())
-                .filter(|new| made(origins, &geometry.faces[*new]))
-                .collect();
-            let mut unexplained = 0;
-            for old in members
+            let mut family = members
                 .iter()
-                .filter(|old| made(&self.origins, &self.geometry.faces[**old]))
+                .filter(|old| made(&self.origins, &self.geometry.faces[**old]));
+            if family.clone().nth(1).is_some()
+                && family.any(|old| {
+                    matches!(found[*old], FaceMatch::Lost(_) | FaceMatch::Unclear { .. })
+                })
             {
-                match &found[*old] {
-                    FaceMatch::Found(news) => left.retain(|new| !news.contains(new)),
-                    FaceMatch::Merged { into, .. } => {
-                        left.remove(into);
-                    }
-                    FaceMatch::Lost(_) | FaceMatch::Unclear { .. } => unexplained += 1,
-                }
-            }
-            if left.len() < unexplained {
                 return Some(RegionOutcome::Ambiguous {
-                    reason: format!(
-                        "{text} made fewer faces than before, so a face of the region may be gone"
-                    ),
+                    reason: format!("A face of {text} has no confirmed match and may be gone"),
                     candidates: faces,
                 });
             }
