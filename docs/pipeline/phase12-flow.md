@@ -117,6 +117,8 @@ A uniform velocity profile changes abruptly to zero at a shared no-slip edge. Pr
 
 The uniform-inlet pipe reports a pressure difference from a section two hydraulic diameters downstream. The former calculation used the display field, which stores the pressure in binary32. In a linear-gradient test, shifting both ends by 100000 m²/s² moved the reported drop from 101.056 to 101.548 Pa. The reader now integrates the original OpenFOAM pressure in binary64 using the centres and volumes of the solver cells. The regression repeats the shift and requires agreement within 0.1%. The pressure at the outlet comes from the reported area mean. A missing field leaves the optional interior measurement unavailable.
 
+On the version 1 pipe wedge, axial cells run fastest in the OpenFOAM block. The sample at axial index i is centred at (i + ½) Δx. Ring j has volume proportional to (j + 1)² − j² = 2j + 1, so the common wedge angle and cell length cancel in the weighted fit. The [phase 6 pipe](../../fixtures/phase06/pipe.json) measured 0.307266 Pa from 0.020 m inside the duct to its outlet.
+
 The OpenFOAM patch pressure and the two successive velocity fields already parse as binary64. CalculiX temperature frames and Elmer heat-balance integration also use binary64 arithmetic. The accuracy of written solver data still bounds the precision of those measurements.
 
 ### Outlet pressure reference
