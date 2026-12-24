@@ -135,6 +135,42 @@ fn quadratic_elements(mesh: &VolumeMesh) -> Elements {
     )
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct TetrahedronQuality {
+    pub cell: usize,
+    pub centre_m: [f64; 3],
+    pub scaled_jacobian: f64,
+    pub aspect_ratio: f64,
+    pub distortion: f64,
+}
+
+impl crate::MeshResult {
+    pub fn worst_tetrahedron(&self) -> Option<TetrahedronQuality> {
+        if self.mesh.element() != Element::Tetrahedron10 {
+            return None;
+        }
+        let points = self.mesh.points();
+        let mut worst: Option<TetrahedronQuality> = None;
+        for (cell, nodes) in self.mesh.cells().enumerate() {
+            let indices = <&[u32; 10]>::try_from(nodes).ok()?.map(|id| id as usize);
+            let quality = calculix::cell_quality(points, &indices)?;
+            if worst.is_none_or(|old| quality.minimum_scaled_jacobian < old.scaled_jacobian) {
+                let centre_m = std::array::from_fn(|axis| {
+                    indices[..4].iter().map(|&i| points[i][axis] * 0.25).sum()
+                });
+                worst = Some(TetrahedronQuality {
+                    cell,
+                    centre_m,
+                    scaled_jacobian: quality.minimum_scaled_jacobian,
+                    aspect_ratio: quality.maximum_aspect_ratio,
+                    distortion: quality.maximum_distortion,
+                });
+            }
+        }
+        worst
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

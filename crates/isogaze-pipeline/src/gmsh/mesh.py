@@ -152,6 +152,19 @@ def rebuild_as_sweep(job, boundary_regions, volume_regions, tolerance):
         recombine=True,
     )
     gmsh.model.occ.synchronize()
+    if job.get("wall_spacing_m"):
+        curves = gmsh.model.getBoundary(section, oriented=False)
+        if not curves or any(dim != 1 for dim, tag in curves):
+            refuse("wall layers require closed section edges")
+        field = gmsh.model.mesh.field
+        layer = field.add("BoundaryLayer")
+        field.setNumbers(layer, "CurvesList", [tag for dim, tag in curves])
+        field.setNumber(layer, "Size", job["wall_spacing_m"])
+        field.setNumber(layer, "SizeFar", largest_edge)
+        field.setNumber(layer, "Ratio", 1.2)
+        field.setNumber(layer, "Thickness", min(largest_edge, 5 * job["wall_spacing_m"]))
+        field.setNumber(layer, "Quads", 0)
+        field.setAsBoundaryLayer(layer)
     volume = [tag for dimension, tag in swept if dimension == 3]
     if len(volume) != 1 or not same_shape(solid, record(3, volume[0]), tolerance):
         refuse("moving the first surface to the second does not reproduce it")
@@ -221,6 +234,17 @@ def main():
     if job["sweep"]:
         gmsh.model.mesh.generate(3)
     else:
+        if job.get("refinement_centre_m"):
+            x, y, z = job["refinement_centre_m"]
+            field = gmsh.model.mesh.field
+            ball = field.add("Ball")
+            for key, value in {
+                "XCenter": x, "YCenter": y, "ZCenter": z,
+                "Radius": largest_edge, "Thickness": 2 * largest_edge,
+                "VIn": largest_edge / 2, "VOut": largest_edge,
+            }.items():
+                field.setNumber(ball, key, value)
+            field.setAsBackgroundMesh(ball)
         gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
         gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
         gmsh.model.mesh.generate(3)

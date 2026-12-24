@@ -295,6 +295,15 @@ fn step_cantilever_bends_correctly_in_calculix() {
         panic!()
     };
     assert!(quality.minimum_scaled_jacobian > 0.);
+    let worst = result.worst_tetrahedron().unwrap();
+    assert_eq!(worst.scaled_jacobian, quality.minimum_scaled_jacobian);
+    assert!(worst.cell < mesh.cells().len());
+    let job = MeshJob::read(&fixtures().join("cantilever.json")).unwrap();
+    assert!(job.clone().refine_worst(&result, 1).is_err());
+    let retry = job.refine_worst(&result, 1000000).unwrap();
+    let refined = run(&docker, &retry).unwrap();
+    assert_eq!(refined.provenance.refinement_centre_m, Some(worst.centre_m));
+    assert_ne!(refined.provenance.mesh_sha256, result.provenance.mesh_sha256);
 
     let tip = mesh
         .boundaries()
@@ -853,5 +862,30 @@ fn container_exit_reasons_are_typed() {
     assert!(
         matches!(&failed, SolveError::Failed(message) if message.contains("broken shell")),
         "{failed}"
+    );
+}
+
+#[test]
+fn wall_spacing_changes_the_swept_section_and_cache_key() {
+    let job = MeshJob::read(&fixtures().join("pipe-swept.json")).unwrap();
+    let signature = job.stage().unwrap();
+    let wall = job.request().maximum_size_m / 8.;
+    let layered = job.with_wall_spacing(wall).unwrap();
+    assert_ne!(signature, layered.stage().unwrap());
+    let Some(docker) = gmsh_and(Solver::OpenFoam) else {
+        return;
+    };
+    let result = run(&docker, &layered).unwrap();
+    assert_eq!(result.mesh.element(), Element::Wedge6);
+    let nearest = result
+        .mesh
+        .points()
+        .iter()
+        .map(|p| 0.005 - p[1].hypot(p[2]))
+        .filter(|&d| d > 1e-8)
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        nearest <= 1.5 * wall,
+        "nearest interior node {nearest}, requested {wall}"
     );
 }

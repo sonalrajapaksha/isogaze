@@ -121,6 +121,12 @@ impl Connector for Statics {
         let force_scale_n = model.largest_region_force(step, reaction);
         let reactions = held.keys().map(|&node| (node, reaction(node))).collect();
         let evidence = StaticEvidence {
+            stress_peak: crate::StressPeak::locate(
+                &model.mesh,
+                &stress,
+                |node| held.contains_key(&node),
+                |node| applied.contains_key(&node),
+            ),
             moment_balance: model.moment_balance(
                 &model.mesh.points,
                 &applied,

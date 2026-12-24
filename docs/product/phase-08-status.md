@@ -179,7 +179,7 @@ A worker thread takes `ProjectLock`, writes through `ManifestUpdate` and release
 | Malformed input and unsupported schema versions | Met | Typed error and exit code 3 on unsupported schema version | `project::tests::round_trips_valid_project_json_and_rejects_bad_schema_or_paths`, `phase08_durability::safe_open_runs_no_external_tools_and_keeps_readable_parts_usable` |
 | Isolated adapter failure | Pre-existing | Covered in Phase 04 | `phase04_adapter_supervisor`, `phase04_formats_cli` |
 | GPU init fallback | Pre-existing | Covered in Phase 04 | `isogaze_core::gpu` unit tests |
-| 8-hour soak | **Not done** | Single-project 10-minute soak completed below; script supports `--duration 28800` | `tools/soak_b11.py` |
+| 8-hour soak | Met for the command line | 147,518 cycles in 8 hours without a failure or growth. The loop has no solver run, desktop or long-lived process | `tools/soak_b11.py` |
 
 ### Library API for desktop workbench (08B)
 
@@ -295,12 +295,15 @@ The review of `main...7b97b40` found these defects in the agent and the pipeline
 ### B11 soak run
 
 - **Script**: `python3 tools/soak_b11.py --binary <path-to-isogaze> --duration <seconds>` (default `28800` s for 8 hours).
-- **8-hour soak**: Not done.
+- **8-hour soak** at `a283400`, 24 to 25 December 2026, macOS arm64, release binary, one project for the whole run:
+  - 147,518 cycles in 28,800 s without a failure, with the same steps in each cycle as below.
+  - In 951 samples the project directory stayed between 64,557 and 64,811 bytes. The peak memory of the script (23.2 MB) and of the Isogaze processes (13.7 MB) did not rise after the first sample, and the script never held more than 5 open files.
+  - The same limits apply as for the short run: no solver runs inside the loop, no desktop, and no long-lived process.
 - **10-minute soak** at `b264b25` with `--duration 600`, macOS arm64, debug binary, one project for the whole run:
   - 3,201 cycles in 600.1 s without a failure. Each cycle makes a checkpoint, recovers a truncated journal, checks and discards an autosave, relinks a moved source and safe-opens the project twice.
   - In 20 samples the journal stayed between 44,445 and 44,563 bytes and the project directory between 64,557 and 64,679 bytes. No temporary file was left. The largest Isogaze process used 14.7 MB. Other test suites ran at the same time, so the cycle count is not a speed measurement.
   - Each command is its own process, so the run shows nothing about leaks in a long-lived process. The script counts only its own open files.
-  - Not covered: 8 hours, solver runs inside the loop, and the desktop.
+  - Not covered: solver runs inside the loop, and the desktop.
 
 ## 08D
 
@@ -323,4 +326,3 @@ Studies run and reproduced in a second environment; human engineer approval and 
 | macOS logout quit test and VoiceOver audio check | Must be run by a person without logging out the user or enabling VoiceOver automatically. |
 | 08E Windows confinement, process-tree supervision and Windows CLI proposal tests | Requires a native Windows machine. |
 | Power-failure durability and full-volume disk-full test | Requires physical power loss / dedicated volume. |
-| Full 8-hour B11 soak completion | Started at `a283400` release binary with `tools/soak_b11.py --duration 28800` (over 1 h elapsed with 9.4 MiB RSS and zero errors at push time; continues in background to 8 h). |
