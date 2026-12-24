@@ -381,7 +381,7 @@ impl Docker {
             self.assembly_task(cad, geometry, task, staging_root, limits, token)?;
         Ok(ContactReport {
             version: REPORT_VERSION,
-            source_sha256: geometry.source.sha256.clone(),
+            source_sha256: geometry.source.shape_sha256.clone(),
             search,
             contacts: found.contacts.into_iter().map(Into::into).collect(),
         })
@@ -450,7 +450,7 @@ impl Docker {
             step.ok_or_else(|| SolveError::Failed("gmsh returned no fluid volume".into()))?;
         let volume = FluidVolume {
             version: REPORT_VERSION,
-            source_sha256: geometry.source.sha256.clone(),
+            source_sha256: geometry.source.shape_sha256.clone(),
             geometry: FLUID_FILE.into(),
             geometry_sha256: sha256_bytes(&step),
             volume_m3,
@@ -493,7 +493,7 @@ impl Docker {
             return Err(SolveError::Unsupported("the CAD file must be STEP".into()));
         }
         let content = read_bounded(cad, GeometryFormat::Step.byte_limit())?;
-        if sha256_bytes(&content) != geometry.source.sha256 {
+        if sha256_bytes(&content) != geometry.source.shape_sha256 {
             return Err(SolveError::InvalidCase(
                 "the geometry document describes another version of the CAD file, so read the file again".into(),
             ));

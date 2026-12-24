@@ -368,7 +368,7 @@ impl RegionDocument {
             .extend(assigned.iter().map(|(region, faces)| Assignment {
                 region: region.clone(),
                 faces: faces.clone(),
-                geometry_sha256: document.geometry.source.sha256.clone(),
+                geometry_sha256: document.geometry.source.shape_sha256.clone(),
                 engineer: engineer.into(),
                 reason: reason.into(),
             }));
@@ -443,7 +443,7 @@ impl RegionInputs {
         let path = |path: &Path| crate::pipeline::resolve(path, directory);
         let record = RegionDocument::read(&path(&self.record)?)?;
         let geometry = GeometryDocument::read(&path(&self.geometry)?)?;
-        if geometry.source.sha256 != cad_sha256 {
+        if geometry.source.shape_sha256 != cad_sha256 {
             return Err(SolveError::InvalidCase(
                 "the geometry document describes another version of the CAD file, so read the file again".into(),
             ));

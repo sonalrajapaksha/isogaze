@@ -157,6 +157,7 @@ impl Plate {
             source: GeometrySource {
                 name: "plate.step".into(),
                 sha256: "0".repeat(64),
+                shape_sha256: "0".repeat(64),
                 format: SourceFormat::Step,
                 unit: LengthUnit::Millimetre,
                 metres_per_unit: 1e-3,
