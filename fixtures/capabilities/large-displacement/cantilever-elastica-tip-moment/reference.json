@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/tip_horizontal_displacement/value",
+    "unit": "m",
+    "value": -0.36338,
+    "relative_tolerance": 0.015,
+    "source": "Exact Euler elastica pure bending quarter-circle",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/tip_vertical_displacement/value",
+    "unit": "m",
+    "value": 0.63662,
+    "relative_tolerance": 0.015,
+    "source": "Exact Euler elastica pure bending quarter-circle",
+    "set": "known"
+  }
+]

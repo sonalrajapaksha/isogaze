@@ -1,0 +1,80 @@
+{
+  "version": 3,
+  "intent": "Find resonant relative tip displacement amplitude of a Ti-6Al-4V cantilever beam under harmonic base acceleration.",
+  "materials": [
+    {
+      "name": "ti6al4v",
+      "density_kg_m3": 4430.0,
+      "elastic": {
+        "young_modulus_pa": 113800000000.0,
+        "poisson_ratio": 0.34
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "ti6al4v"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 6,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        }
+      ]
+    },
+    {
+      "name": "harm",
+      "after": "modes",
+      "analysis": "harmonic",
+      "from_hz": 30.937332,
+      "to_hz": 50.937332,
+      "points": 21,
+      "damping_ratio": 0.03,
+      "damping_source": "Specified",
+      "base_acceleration": {
+        "vector_m_s2": [
+          0.0,
+          0.0,
+          10.0
+        ]
+      },
+      "conditions": []
+    }
+  ],
+  "outputs": [
+    {
+      "name": "resonant_tip_relative_displacement_amplitude",
+      "step": "harm",
+      "quantity": "response_amplitude",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "frequency_hz": 40.937332,
+      "relative_accuracy": 0.025,
+      "expected": {
+        "value": 0.00394491,
+        "relative_tolerance": 0.025,
+        "source": "Exact Euler-Bernoulli cantilever base excitation"
+      }
+    }
+  ]
+}

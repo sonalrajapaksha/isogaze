@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "annulus": {
+    "inner_radius_m": 0.01,
+    "outer_radius_m": 0.025,
+    "length_m": 0.5,
+    "divisions": [
+      12,
+      32,
+      8
+    ]
+  }
+}
