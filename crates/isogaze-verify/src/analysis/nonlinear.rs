@@ -1,3 +1,4 @@
+use super::shared::largest_or_nan;
 use crate::{
     CheckOutcome, FeaMeshLimits, FeaMeshQuality, ReportCheck, ReportError, Verdict, check_outcome,
     measurement, resultant,
@@ -26,16 +27,6 @@ impl StepBalance {
             self.applied_n[axis] + self.reaction_n[axis]
         }))
     }
-}
-
-fn largest_or_nan(values: impl Iterator<Item = f64>) -> f64 {
-    values.fold(0., |largest, value| {
-        if largest.is_nan() || value.is_nan() {
-            f64::NAN
-        } else {
-            largest.max(value)
-        }
-    })
 }
 
 pub fn step_force_balance(

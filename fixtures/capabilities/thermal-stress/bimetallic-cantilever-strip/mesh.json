@@ -8,21 +8,21 @@
     ],
     "size_m": [
       0.1,
-      0.01,
+      0.0004,
       0.002
     ],
     "divisions": [
-      28,
+      100,
       2
     ],
     "layers": [
       {
         "name": "brass_vol",
-        "divisions": 1
+        "divisions": 4
       },
       {
         "name": "invar_vol",
-        "divisions": 1
+        "divisions": 4
       }
     ],
     "element": "hexahedron20",

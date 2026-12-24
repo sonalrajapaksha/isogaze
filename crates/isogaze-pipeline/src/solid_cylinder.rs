@@ -13,6 +13,14 @@ use std::{
 };
 
 const CORE_HALF_WIDTH: f64 = 0.45;
+const CORE_BULGE: f64 = 0.14;
+
+fn core_position(u: f64, v: f64) -> [f64; 2] {
+    [
+        CORE_HALF_WIDTH * u * (1. + CORE_BULGE * (1. - v * v)),
+        CORE_HALF_WIDTH * v * (1. + CORE_BULGE * (1. - u * u)),
+    ]
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,10 +76,7 @@ impl Part {
     fn position(self, outward: Step, across: Step) -> [f64; 2] {
         let across = across.centred();
         match self {
-            Self::Core => [
-                CORE_HALF_WIDTH * outward.centred(),
-                CORE_HALF_WIDTH * across,
-            ],
+            Self::Core => core_position(outward.centred(), across),
             Self::Rim { quarter_turns } => {
                 let [cosine, sine] = if across.abs() == 1. {
                     [FRAC_1_SQRT_2, across * FRAC_1_SQRT_2]
@@ -80,7 +85,7 @@ impl Part {
                     [angle.cos(), angle.sin()]
                 };
                 let a = outward.fraction();
-                let start = [CORE_HALF_WIDTH, CORE_HALF_WIDTH * across];
+                let start = core_position(1., across);
                 let point = [
                     start[0] + a * (cosine - start[0]),
                     start[1] + a * (sine - start[1]),
@@ -226,6 +231,7 @@ impl SolidCylinder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::{dot, norm, subtract};
     use std::f64::consts::PI;
 
     #[test]
@@ -305,6 +311,43 @@ mod tests {
                     "{core} core and {rim} rim divisions"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn no_corner_of_the_section_opens_beyond_130_degrees() {
+        for divisions in 2..=12 {
+            let mesh = SolidCylinder {
+                radius_m: 0.025,
+                length_m: 0.1,
+                core_divisions: divisions,
+                rim_divisions: 2,
+                layers: vec![Layer {
+                    name: "bar".into(),
+                    divisions: 1,
+                }],
+                element: HexahedronOrder::Hexahedron20,
+                faces: BTreeMap::new(),
+            }
+            .solid(String::new())
+            .unwrap();
+            let largest = mesh
+                .elements
+                .iter()
+                .flat_map(|cell| {
+                    (0..4)
+                        .map(move |corner| [corner, (corner + 1) % 4, (corner + 3) % 4])
+                        .map(move |corners| corners.map(|corner| cell[corner]))
+                })
+                .map(|[corner, next, before]| {
+                    let from = |node: usize| subtract(mesh.points[node], mesh.points[corner]);
+                    let [one, other] = [from(next), from(before)];
+                    (dot(one, other) / (norm(one) * norm(other)))
+                        .acos()
+                        .to_degrees()
+                })
+                .fold(0., f64::max);
+            assert!((90. ..130.).contains(&largest), "{divisions} {largest}");
         }
     }
 }

@@ -8,8 +8,8 @@ pub mod statics;
 pub mod thermal;
 
 pub use shared::{
-    ExpectedValue, expected_values, finite_element_mesh, finite_volume_mesh, mode_resolution,
-    solver_finished,
+    ExpectedValue, MomentBalance, expected_values, finite_element_mesh, finite_volume_mesh,
+    mode_resolution, moment_balance, solver_finished,
 };
 
 use crate::{
@@ -30,6 +30,7 @@ impl Capability {
         match self {
             Self::LinearStaticSolid => &[
                 "statics.force-balance",
+                "statics.moment-balance",
                 "statics.small-displacement",
                 "statics.elastic-yield",
             ],
@@ -41,12 +42,14 @@ impl Capability {
             ],
             Self::LargeDisplacement => &[
                 "nonlinear.force-balance",
+                "nonlinear.moment-balance",
                 "nonlinear.element-distortion",
                 "nonlinear.mesh-resolution",
                 "large-displacement.small-strain",
             ],
             Self::MetalPlasticity => &[
                 "nonlinear.force-balance",
+                "nonlinear.moment-balance",
                 "nonlinear.element-distortion",
                 "nonlinear.mesh-resolution",
                 "plasticity.curve-range",
@@ -87,10 +90,13 @@ impl Capability {
                 "thermal.material-temperature",
                 "thermal.mechanical-balance",
             ],
-            Self::LaminarFlowGeneral => {
-                &["analysis.flow-mass-balance", "analysis.flow-convergence"]
-            }
+            Self::LaminarFlowGeneral => &[
+                "analysis.flow-mass-balance",
+                "analysis.flow-convergence",
+                "flow.mesh-resolution",
+            ],
             Self::NaturalConvection => &[
+                "flow.mesh-resolution",
                 "analysis.convection-heat-balance",
                 "analysis.convection-convergence",
             ],

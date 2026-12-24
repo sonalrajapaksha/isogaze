@@ -35,9 +35,7 @@
           "region": "root",
           "condition": "fixed",
           "axes": [
-            "x",
-            "y",
-            "z"
+            "x"
           ]
         },
         {
@@ -47,6 +45,20 @@
             -18.046875,
             0.0,
             31.25810442
+          ]
+        },
+        {
+          "region": "root_mid_height",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "root_mid_width",
+          "condition": "fixed",
+          "axes": [
+            "y"
           ]
         }
       ]

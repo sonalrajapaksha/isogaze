@@ -6,5 +6,13 @@
     "relative_tolerance": 0.025,
     "source": "Exact Timoshenko (1925) bimetallic strip theory",
     "set": "known"
+  },
+  {
+    "quantity": "outputs/outer_fiber_axial_stress/value",
+    "unit": "Pa",
+    "relative_tolerance": 0.03,
+    "source": "Laminate equilibrium for two bonded elastic layers",
+    "set": "known",
+    "value": -32969201.71322373
   }
 ]

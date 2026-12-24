@@ -5,13 +5,13 @@
     {
       "name": "cantilever-elastica-brass-inclined30",
       "set": "known",
-      "case_sha256": "2388ae3969515a9d1d982a9abc4e177da658875c34b320eb9cd1c7a441999db3",
+      "case_sha256": "2b53d2bc474abce43ec68d3d18091d4891b4aa159c5222cea68429144be110c3",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:40:05Z",
+      "recorded_at": "2026-12-24T08:53:44Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -21,7 +21,7 @@
           "loads": "force along no side",
           "shape": "block",
           "steps": "static with large displacement",
-          "supports": "clamped"
+          "supports": "guided"
         },
         "parameters": {
           "aspect_ratio": {
@@ -30,7 +30,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.7170218630572334,
+            "value": 0.7198731195360836,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -60,7 +60,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.006537175116735066,
+            "value": 0.005981089534141068,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -87,7 +87,7 @@
               "kind": "displacement",
               "place": "mean"
             },
-            "measured": -0.21662900000000004
+            "measured": -0.2179429166666667
           },
           {
             "reference": {
@@ -102,7 +102,7 @@
               "kind": "displacement",
               "place": "mean"
             },
-            "measured": 0.45253000000000015
+            "measured": 0.4541125000000001
           }
         ]
       }
@@ -110,13 +110,13 @@
     {
       "name": "cantilever-elastica-tip-force",
       "set": "known",
-      "case_sha256": "2440ef76218e25ce8ba2dfcca74d4e2f42e747f7109f0f493ce89b5ef82f5ab3",
+      "case_sha256": "ff8102f55e5e86ea54b59d9b413b19c8e7daf5a01b968b0b67fa01ae28b27576",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:40:13Z",
+      "recorded_at": "2026-12-24T08:54:10Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -126,7 +126,7 @@
           "loads": "force along the shortest side",
           "shape": "block",
           "steps": "static with large displacement",
-          "supports": "clamped"
+          "supports": "guided"
         },
         "parameters": {
           "aspect_ratio": {
@@ -135,7 +135,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.6520374411979896,
+            "value": 0.6538652785031862,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -165,7 +165,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.00756881044411787,
+            "value": 0.007065604642266887,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -192,7 +192,7 @@
               "kind": "displacement",
               "place": "mean"
             },
-            "measured": -0.12639908333333336
+            "measured": -0.126878
           },
           {
             "reference": {
@@ -207,7 +207,7 @@
               "kind": "displacement",
               "place": "mean"
             },
-            "measured": 0.30037100000000005
+            "measured": 0.301161
           }
         ]
       }
@@ -215,13 +215,13 @@
     {
       "name": "cantilever-elastica-titanium-alpha4",
       "set": "known",
-      "case_sha256": "5a83fb1f6f68d737e9b37e51e660a4459442393bd080718ec0321579d0cbf887",
+      "case_sha256": "3f603815c94e63dea9d028a486bbd1c0c576cea54f46513dde36a8445a0ab377",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:40:19Z",
+      "recorded_at": "2026-12-24T08:53:52Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -231,7 +231,7 @@
           "loads": "force along the shortest side",
           "shape": "block",
           "steps": "static with large displacement",
-          "supports": "clamped"
+          "supports": "guided"
         },
         "parameters": {
           "aspect_ratio": {
@@ -240,7 +240,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.7429411471850133,
+            "value": 0.7454716703630666,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -270,7 +270,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.0076010356518689875,
+            "value": 0.007025093496830152,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -297,7 +297,7 @@
               "kind": "displacement",
               "place": "mean"
             },
-            "measured": -0.19595750000000003
+            "measured": -0.1969078333333334
           },
           {
             "reference": {
@@ -312,7 +312,7 @@
               "kind": "displacement",
               "place": "mean"
             },
-            "measured": 0.40019600000000005
+            "measured": 0.40142058333333336
           }
         ]
       }
@@ -320,13 +320,13 @@
     {
       "name": "cantilever-inclined-tip-force",
       "set": "known",
-      "case_sha256": "b3958f8ada0d2801d722a3e68d6383a092ef0c8a377985f13b29c25db62f8822",
+      "case_sha256": "ae40d0e463768f763cc0754f290af8c4d6199b9e9923e2e551e5850cd380d4e5",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:40:36Z",
+      "recorded_at": "2026-12-24T08:54:01Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -336,7 +336,7 @@
           "loads": "force along no side",
           "shape": "block",
           "steps": "static with large displacement",
-          "supports": "clamped"
+          "supports": "guided"
         },
         "parameters": {
           "aspect_ratio": {
@@ -345,7 +345,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.6266176400911095,
+            "value": 0.6296063487360188,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -375,7 +375,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.00538348679034925,
+            "value": 0.004909232209432982,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -402,7 +402,7 @@
               "kind": "displacement",
               "place": "mean"
             },
-            "measured": -0.12080799999999998
+            "measured": -0.12173724999999999
           },
           {
             "reference": {
@@ -417,7 +417,7 @@
               "kind": "displacement",
               "place": "mean"
             },
-            "measured": 0.29437699999999994
+            "measured": 0.29563624999999993
           }
         ]
       }

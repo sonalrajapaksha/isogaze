@@ -43,6 +43,22 @@ impl Enclosure {
         self.upper[axis] - self.lower[axis]
     }
 
+    pub(crate) fn wall_cells(&self, mesh: &PolyMesh, axis: usize) -> f64 {
+        let centres = mesh.cell_centres();
+        let width = mesh
+            .patches
+            .iter()
+            .flat_map(|patch| patch.faces.clone())
+            .filter_map(|face| {
+                let (normal, side) = self.plane(mesh, face)?;
+                let (owner, _) = mesh.face_cells(face);
+                let wall = [self.lower[axis], self.upper[axis]][side];
+                (normal == axis).then(|| 2. * (centres[owner][axis] - wall).abs())
+            })
+            .fold(0., f64::max);
+        self.span(axis) / width
+    }
+
     pub(crate) fn one_layer(&self, mesh: &PolyMesh, axis: usize) -> bool {
         mesh.points().iter().all(|point| {
             (point[axis] - self.lower[axis]).abs() <= 1e-9 * self.span(axis)
@@ -66,4 +82,70 @@ pub(crate) fn separate(reason: &str) -> Conditions {
         not_comparable: Some(reason.into()),
         ..Conditions::default()
     }
+}
+
+pub(crate) fn resolved(mut conditions: Conditions, cells: f64) -> Conditions {
+    conditions.parameters.insert(
+        "effective_wall_cells".into(),
+        Parameter::new(cells, "1", Covered::AtLeastSmallest),
+    );
+    conditions
+}
+
+pub(crate) fn resolution_check(
+    conditions: Conditions,
+    accuracy: f64,
+) -> Result<isogaze_verify::ReportCheck, isogaze_verify::ReportError> {
+    use isogaze_verify::{CheckOutcome, ReportCheck, Verdict};
+    let outcome = if let Some(parameter) = conditions.parameters.get("effective_wall_cells") {
+        let cells = parameter.value;
+        let (coefficient, target) = if conditions.parameters.contains_key("rayleigh_number") {
+            (1., "both isothermal walls of the cavity")
+        } else {
+            (4.3, "both transverse directions of the duct")
+        };
+        let error = coefficient / cells.powi(2);
+        let required = (coefficient / accuracy).sqrt();
+        CheckOutcome {
+            verdict: if error > accuracy {
+                Verdict::Warn
+            } else {
+                Verdict::Pass
+            },
+            reason: if error > accuracy {
+                format!(
+                    "Estimated mesh error {:.2}% exceeds {:.2}%. Refine at {target} to at least {required:.2} effective wall cells and repeat the mesh study.",
+                    error * 100.,
+                    accuracy * 100.
+                )
+            } else {
+                format!(
+                    "Estimated wall discretization error {:.2}% is within {:.2}%.",
+                    error * 100.,
+                    accuracy * 100.
+                )
+            },
+            evidence: vec![
+                isogaze_verify::Evidence {
+                    quantity: "effective_wall_cells".into(),
+                    unit: "1".into(),
+                    value: Some(cells),
+                },
+                isogaze_verify::Evidence {
+                    quantity: "estimated_relative_error".into(),
+                    unit: "1".into(),
+                    value: Some(error),
+                },
+            ],
+        }
+    } else {
+        CheckOutcome { verdict:Verdict::NotApplicable, reason:"The mesh studies cover developed rectangular ducts and two-dimensional opposing isothermal walls. Verify this geometry by mesh refinement.".into(), evidence:vec![] }
+    };
+    ReportCheck::new(
+        "flow.mesh-resolution",
+        1,
+        "Compare the second-order wall spacing error estimate with the requested relative accuracy.",
+        accuracy,
+        outcome,
+    )
 }

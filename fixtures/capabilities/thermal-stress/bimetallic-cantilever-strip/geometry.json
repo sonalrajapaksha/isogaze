@@ -9,7 +9,7 @@
   },
   "dimensions": {
     "length_mm": 100.0,
-    "width_mm": 10.0,
+    "width_mm": 0.4,
     "layer1_thickness_mm": 1.0,
     "layer2_thickness_mm": 1.0
   },
@@ -31,14 +31,6 @@
   ],
   "thermal_load": {
     "delta_t_k": 50.0
-  },
-  "mesh_study": {
-    "axial_divisions": [
-      20,
-      40,
-      80
-    ],
-    "expected_order": 2
   },
   "kind": {
     "equations": "one-way-linear-thermoelasticity",
