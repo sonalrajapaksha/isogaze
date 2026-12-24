@@ -166,7 +166,7 @@ A `frequency` step gives the modes and the supports, and the `harmonic` step add
 | --- | --- |
 | `frequency.effective-mass` | The mass or the density is wrong, as for natural frequencies |
 | `harmonic.modes-cover-range` | The highest mode is below 1.5 times the highest frequency of the range |
-| `harmonic.missing-modes` | The part of the load that the computed modes miss is above 2 % of a requested response. A static step with the same load gives the exact sum of all modes at zero frequency |
+| `harmonic.missing-modes` | The part of the load that the computed modes miss is above 2 % of a requested response. A static step with the same load gives the exact sum of all modes at zero frequency. A response below a thousandth of the largest response of the body counts as that thousandth, because the direction hardly moves and its printed value is rounding noise |
 | `harmonic.mesh-resolution` | A mode that matters bends too much within one element |
 | `harmonic.damping-source` | Never fails. It warns when the case gives no source for the damping |
 | `harmonic.small-amplitude` | The amplitude is above 10 % of the size |
