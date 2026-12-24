@@ -84,6 +84,15 @@ def assign(dimension, kind, entities, names, requested, tolerance):
     for region in requested:
         if region["select"]["by"] == "remaining":
             continue
+        if region["select"]["by"] == "body":
+            wanted = (region["select"]["volume_m3"], region["select"]["centre_m"])
+            matches = [
+                tag for tag in entities if same_shape(wanted, record(dimension, tag), tolerance)
+            ]
+            if len(matches) != 1:
+                stop(INVALID_REQUEST, f"part {region['name']} fits {len(matches)} volumes")
+            claim(region["name"], matches[0])
+            continue
         if region["select"]["by"] == "faces":
             for tag in faces_at(region, entities, tolerance):
                 claim(region["name"], tag)
@@ -236,6 +245,10 @@ def main():
     gmsh.option.setString("Geometry.OCCTargetUnit", "M")
     gmsh.open("/input/" + job["geometry"])
 
+    if job["joins_bodies"]:
+        bodies = gmsh.model.getEntities(3)
+        gmsh.model.occ.fragment(bodies[:1], bodies[1:])
+        gmsh.model.occ.synchronize()
     volumes = [tag for _, tag in gmsh.model.getEntities(3)]
     if not volumes:
         stop(INVALID_REQUEST, "geometry has no solid volume")

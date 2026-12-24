@@ -1,5 +1,5 @@
 use crate::{CliError, EXIT_REFUSED, EXIT_RUNTIME_IO, USAGE, pipeline::runtime};
-use isogaze_agent::{ErrorCode, ToolError, modelling};
+use isogaze_agent::{ErrorCode, PartReadArgs, ToolError, modelling};
 use isogaze_core::graph::CancellationToken;
 use isogaze_pipeline::{SolveLimits, Submitter, draft::create_project};
 use serde_json::{Value, json};
@@ -38,7 +38,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         )
         .map_err(refused)?,
         ["read", project, draft] => {
-            let args = serde_json::from_value(json!({"draft": draft})).map_err(runtime)?;
+            let args = PartReadArgs {
+                draft: draft.into(),
+            };
             modelling::read(&found(project)?, &args).map_err(refused)?
         }
         ["look", project, request, "--out", picture] => {

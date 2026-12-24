@@ -371,6 +371,11 @@ impl Draft {
             Err(error) => return Err(error),
         };
         let index = self.iterations.len();
+        if read_all(&self.directory)?.len() != index {
+            return Err(refused(
+                "The engineer changed the draft while this change was built. Read the draft again.",
+            ));
+        }
         let directory = self.directory.join(index.to_string());
         if directory.symlink_metadata().is_ok() {
             fs::remove_dir_all(&directory)?;

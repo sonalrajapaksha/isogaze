@@ -1,0 +1,57 @@
+# Modelling a part with an agent
+
+An agent can design a part from a request in words. It builds a shape, looks at it, solves it, reads why it fails and changes the shape. At the end it makes one proposal. Only an engineer can approve it.
+
+The rules for parts, load cases and judged quantities are in [parametric parts](../pipeline/parametric-parts.md).
+
+## Set up a project
+
+1. Install the geometry packages. See [the geometry service](../pipeline/geometry.md).
+2. Make an empty project.
+
+   ```sh
+   isogaze part new bracket/project.json --name "Wall bracket"
+   ```
+
+3. Connect the agent. See [the agent interface](interface.md).
+
+   ```sh
+   isogaze agent serve --project bracket/project.json
+   ```
+
+The new project lets the agent use the part tools, propose requirements and read jobs. It gives the agent 4 GiB of memory, 2 GiB of disk and 10 minutes for each call. Change `agent_scope` in the project file to give it less.
+
+## Tools
+
+| Tool | Work |
+| --- | --- |
+| `product_propose` | Propose a requirement. The engineer confirms it later |
+| `part_start` | Start a draft with the request in words. For an empty project, it also takes the load case. Answers with the requirements and a short modelling guide |
+| `part_edit` | Change the part and build it. With `solve`, also mesh and solve it. Answers with a job, whose result is in `job_status` |
+| `part_look` | A picture of the shape or of its stress, with up to six views |
+| `part_read` | The source, all iterations with reason, mass and margin, and the budget that is left |
+| `part_finish` | One proposal from an iteration that meets every requirement |
+
+`part_edit` takes a `reason` and any of these changes: `part`, `source`, `parameters`, `values`, `features`, `remove`, `regions`, `sketch` and `undo`. They apply in the order undo or part, remove, source, parameters, values, features, regions, sketch.
+
+The result of an iteration holds the size, the volume, the mass, the regions and the features. For a solved shape it adds each requirement with value, limit and margin, the requirement with the smallest margin, and `worst`. `worst` says where the highest stress is, which features meet there, and what lowers it. This text comes from fixed rules on the shape and the stress. It is a hint and not a proof.
+
+A negative margin means that the requirement is not met. `meets_requirements` is true only when every margin is at least 0, every check of the result passed, and the highest stress is not on a sharp corner.
+
+The same functions work from the command line with JSON files: `isogaze part start`, `edit`, `read`, `look` and `finish`.
+
+## What an agent cannot do
+
+- Change a requirement, a limit or a safety factor. The draft stops when one of them changes in the project.
+- Change a load, a support, a material or the place where they act after the start.
+- Use a project's shape with another load case. A project with a shape always gives its own.
+- Change the budget, or an earlier iteration.
+- Change the design. `part_finish` only writes a proposal.
+- Finish with a shape that does not meet every requirement, or that was not solved.
+- Reach files, the network or other programs from the source of a part. The [geometry service](../pipeline/geometry.md#build-a-part-from-source) refuses it, and its container has no way out.
+
+An agent can propose a requirement that is easier than the request. It stays "proposed" until an engineer confirms it, and it counts as a requirement of the draft. Read the requirements before you approve a proposal.
+
+## Stop a draft
+
+Press **Stop** in the studio, or make a file named `stop` in the folder of the draft. A running solve ends within a second. The draft then takes no more changes.

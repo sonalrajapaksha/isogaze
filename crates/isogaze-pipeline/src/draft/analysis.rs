@@ -4,10 +4,10 @@ use super::{
     source::NamedFaces,
 };
 use crate::{
-    BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker, EdgeId,
-    EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, MeshJob, MeshRequest, PreparedCase,
-    SolveError, SolveLimits, SolveResult, Solver, Surface, VolumeSelection, VolumeSelector,
-    calculix,
+    Body, BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker,
+    EdgeId, EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, MeshJob, MeshRequest,
+    PreparedCase, SolveError, SolveLimits, SolveResult, Solver, Surface, VolumeSelection,
+    VolumeSelector, calculix,
     geometry::{Vector, dot, norm, subtract},
     solid_analysis::results::von_mises,
     solid_mesh::SolidMesh,
@@ -23,7 +23,8 @@ use std::{
 };
 
 const MOST_CELLS: f64 = 150_000.;
-const EDGES_PER_TURN: u32 = 16;
+const MESH_RETRIES: u32 = 3;
+const EDGES_PER_TURN: u32 = 24;
 const SIZES_PER_DIAGONAL: f64 = 30.;
 const STRESS_OUTSIDE_SUPPORTS: &str = "stress_outside_support_zone_pa";
 const MASS: &str = "mass_kg";
@@ -157,12 +158,12 @@ pub(super) fn mesh_request(
         _ => regions
             .iter()
             .map(|region| {
-                let bounds = part_bounds(document, region.as_str())?;
+                let body = body_of(document, region.as_str())?;
                 Ok(VolumeSelection {
                     name: region.to_string(),
-                    select: VolumeSelector::Box {
-                        minimum_m: bounds.minimum_m,
-                        maximum_m: bounds.maximum_m,
+                    select: VolumeSelector::Body {
+                        volume_m3: body.volume_m3.unwrap_or_default(),
+                        centre_m: body.centre_m,
                     },
                 })
             })
@@ -178,10 +179,11 @@ pub(super) fn mesh_request(
         volumes,
         sweep: None,
         edges_per_turn: Some(EDGES_PER_TURN),
+        joins_bodies: document.bodies.len() > 1,
     })
 }
 
-fn part_bounds(document: &GeometryDocument, name: &str) -> Result<Bounds, SolveError> {
+fn body_of<'a>(document: &'a GeometryDocument, name: &str) -> Result<&'a Body, SolveError> {
     let bodies: Vec<_> = document
         .bodies
         .iter()
@@ -192,7 +194,7 @@ fn part_bounds(document: &GeometryDocument, name: &str) -> Result<Bounds, SolveE
         })
         .collect();
     match bodies[..] {
-        [body] => Ok(body.bounds),
+        [body] => Ok(body),
         _ => Err(SolveError::Geometry(format!(
             "the load case uses part {name}, and the shape has {} solids with that label",
             bodies.len()
@@ -230,16 +232,23 @@ pub(super) fn analyse(
     let mesh_size_mm = request.maximum_size_m * 1e3;
     fs::write(directory.join("mesh.json"), json!(request).to_string())?;
     fs::write(directory.join("case.json"), setup.case.to_string())?;
-    let job = MeshJob::new(request, directory)?;
-    let mesh = docker.mesh(&job.stage()?, &job, directory, limits, token)?;
-    let failures = mesh.quality.failures(mesh.mesh.element());
-    if !failures.is_empty() {
-        let failures: Vec<_> = failures.iter().map(ToString::to_string).collect();
-        return Err(SolveError::InvalidMesh(format!(
-            "the mesh of this shape is too distorted to solve: {}",
-            failures.join("; ")
-        )));
-    }
+    let mut job = MeshJob::new(request, directory)?;
+    let mut retries = 0;
+    let mesh = loop {
+        let mesh = docker.mesh(&job.stage()?, &job, directory, limits, token)?;
+        let failures = mesh.quality.failures(mesh.mesh.element());
+        if failures.is_empty() {
+            break mesh;
+        }
+        if retries == MESH_RETRIES {
+            return Err(SolveError::InvalidMesh(format!(
+                "the mesh of this shape is too distorted to solve, also after {MESH_RETRIES} finer tries: {}. Remove very thin places and very short edges, or change mesh_size_mm",
+                crate::list(&failures)
+            )));
+        }
+        job = job.refine_worst(&mesh, 2 * MOST_CELLS as u64)?;
+        retries += 1;
+    };
     let export = directory.join("mesh");
     mesh.export(&export, &[])?;
     let path = export.join("mesh.inp");

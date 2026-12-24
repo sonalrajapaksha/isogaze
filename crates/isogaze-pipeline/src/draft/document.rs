@@ -193,6 +193,7 @@ pub fn create_project(path: &Path, name: &str, agent_scope: &Value) -> Result<()
         }],
         sweep: None,
         edges_per_turn: None,
+        joins_bodies: false,
     };
     fs::write(design.join("mesh.json"), json!(mesh).to_string() + "\n")?;
     fs::write(design.join("case.json"), "{}\n")?;
