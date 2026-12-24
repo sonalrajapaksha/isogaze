@@ -1,0 +1,83 @@
+{
+  "version": 3,
+  "intent": "Find the movement of the tip of a slender aluminium strip that an end moment bends into a quarter circle.",
+  "materials": [
+    {
+      "name": "mat",
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "large",
+      "increments": {
+        "first": 0.1,
+        "smallest": 0.001,
+        "largest": 0.2,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "moment",
+          "vector_n_m": [
+            0.0,
+            -7.30538102,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_horizontal_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": -0.1816901,
+        "relative_tolerance": 0.02,
+        "source": "Exact circular shape of a strip under an end moment"
+      }
+    },
+    {
+      "name": "tip_vertical_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 0.3183099,
+        "relative_tolerance": 0.02,
+        "source": "Exact circular shape of a strip under an end moment"
+      }
+    }
+  ]
+}

@@ -10,8 +10,8 @@ Rate-independent J2 (von Mises) elastoplasticity with elastic-perfectly-plastic 
 
 ## Not covered by these cases
 
-- **Shapes:** Solid circular shafts, notched specimens, and thin shells (pending `moment` condition for shaft torsion).
-- **Loads & physics:** Elastoplastic beam bending and shaft torsion (pending `moment` condition), cyclic kinematic/Bauschinger hardening, rate-dependent viscoplasticity, and ductile fracture/damage.
+- **Shapes:** Solid circular shafts, notched specimens, and thin shells.
+- **Loads & physics:** Elastoplastic beam bending and shaft torsion, cyclic kinematic/Bauschinger hardening, rate-dependent viscoplasticity, and ductile fracture/damage.
 - **Materials:** Anisotropic plasticity (Hill), pressure-dependent soils/concrete (Drucker-Prager), and metals outside $\sigma_y \in [140, 880]\text{ MPa}$.
 - **Ranges:** Finite plastic strains ($\bar{\varepsilon}^p > 0.02$), necking, and thermal softening.
 
@@ -22,10 +22,11 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-increment 
 
 ## Seeded mistakes that checks must flag
 
-1. **Engineering stress-strain curve used as true stress-strain:** Misinterpreting engineering strain as plastic strain shifts hardening stress beyond tolerance.
-2. **Strain beyond last measured curve point:** Plastic strain exceeding the declared material data range without raising a warning/refusal.
-3. **Purely elastic solve (plasticity disabled):** Stresses exceed yield without plastic strain or residual deformation on unloading.
-4. **Excessive load step causing plastic drift:** Single large increment misses yield onset and violates equilibrium/energy balance.
+1. **Plasticity switched off** (`mistake-plasticity-disabled-elastic-only`): the stress of an elastic step is above the declared strength in more than 1 % of the volume. `statics.elastic-yield` fails.
+2. **Strain beyond the material curve** (`mistake-strain-beyond-material-curve`): the plastic strain leaves the measured range. `plasticity.curve-range` fails.
+3. **Falling curve** (`mistake-negative-hardening-modulus`): the stress falls along the curve. The case is refused.
+
+No check finds an engineering curve that was entered as a true curve, because both look like valid data. The case format asks for `true_stress_pa` by name.
 
 ## Known reference cases
 
@@ -35,7 +36,7 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-increment 
 | `thick-walled-cylinder-internal-pressure-al` | Hollow cylinder (plane strain) | Al 6061-T6 | mm-MPa | Peak equivalent plastic strain |
 | `uniaxial-tension-hardening-titanium` | Prismatic bar | Ti-6Al-4V | mm-MPa-N | Peak axial stress, plastic strain |
 | `uniaxial-compression-brass` | Prismatic block | Cartridge brass | SI (m, Pa) | Peak axial stress, plastic strain |
-| `pressurized-hollow-sphere-copper` | Hollow sphere (`hollow_sphere`) | Copper C11000 | US customary -> SI | Yield, partial-yield & collapse pressure |
+| `pressurized-hollow-sphere-copper` | Hollow sphere (`hollow_sphere`) | Copper C11000 | US customary -> SI | Plastic strain at the inner wall |
 
 ## Declared kind
 

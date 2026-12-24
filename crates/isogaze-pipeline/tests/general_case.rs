@@ -206,7 +206,7 @@ fn steps_and_materials_decide_the_capability() {
 #[test]
 fn unsuitable_cases_are_refused_with_the_reason() {
     type Edit = fn(&mut Value);
-    let refusals: [(&str, Edit); 14] = [
+    let refusals: [(&str, Edit); 16] = [
         ("needs density_kg_m3", |d| {
             d["materials"][0]
                 .as_object_mut()
@@ -235,6 +235,22 @@ fn unsuitable_cases_are_refused_with_the_reason() {
             d["materials"][0]["plastic"] = json!({
                 "hardening": "isotropic",
                 "curve": [{"plastic_strain": 0.0, "true_stress_pa": 2.5e8}]
+            });
+        }),
+        ("true stress that never falls", |d| {
+            d["materials"][0]["plastic"] = json!({
+                "hardening": "isotropic",
+                "curve": [
+                    {"plastic_strain": 0.0, "true_stress_pa": 2.5e8},
+                    {"plastic_strain": 0.1, "true_stress_pa": 2.0e8}
+                ]
+            });
+        }),
+        ("a step has at least two of them", |d| {
+            d["steps"][0] = json!({
+                "name": "bend", "analysis": "static", "displacement": "large",
+                "increments": {"first": 1.0, "smallest": 0.1, "largest": 1.0, "limit": 5},
+                "conditions": []
             });
         }),
         ("does not give", |d| d["outputs"][0]["mode"] = 9.into()),
@@ -322,4 +338,49 @@ fn annulus_accepts_tangential_wall_motion_and_refuses_normal_motion() {
         PreparedCase::new(case, Some(&mesh), &Default::default()),
         Err(SolveError::Case(CaseError::UnsuitableRegion { detail, .. })) if detail.contains("tangent")
     ));
+}
+
+fn capability_case(case: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/capabilities")
+        .join(case)
+}
+
+fn deck_of(case: &str) -> String {
+    let folder = capability_case(case);
+    let document = CaseDocument::parse(&fs::read(folder.join("case.json")).unwrap()).unwrap();
+    let files = solver_input(document, Some(&folder.join("mesh.json")));
+    String::from_utf8(files[Path::new("beam.inp")].clone()).unwrap()
+}
+
+#[test]
+fn a_shaking_base_pushes_the_whole_body_the_other_way() {
+    let deck = deck_of("harmonic-response/axial-bar-base-acceleration-steel");
+    let push = "SECTION0,GRAV,5.0000000000e1,-1.0000000000e0,-0.0000000000e0,-0.0000000000e0";
+    assert!(deck.contains(push), "{deck}");
+}
+
+#[test]
+fn a_single_row_of_elements_is_refused_in_a_nonlinear_step() {
+    let folder = capability_case("large-displacement/cantilever-elastica-steel-alpha1p5");
+    let mut mesh: Value =
+        serde_json::from_slice(&fs::read(folder.join("mesh.json")).unwrap()).unwrap();
+    mesh["block"]["divisions"] = json!([20, 1]);
+    mesh["block"]["layers"][0]["divisions"] = 1.into();
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("mesh.json");
+    fs::write(&path, mesh.to_string()).unwrap();
+    let document = CaseDocument::parse(&fs::read(folder.join("case.json")).unwrap()).unwrap();
+    let error = PreparedCase::new(document, Some(&path), &Default::default())
+        .and_then(|case| case.write_input(&root.path().join("input")))
+        .expect_err("a single row");
+    assert!(error.to_string().contains("single row"), "{error}");
+}
+
+#[test]
+fn a_plastic_part_moves_back_slightly_before_its_release() {
+    let deck = deck_of("metal-plasticity/uniaxial-tension-unload-steel");
+    assert_eq!(deck.matches("*STEP").count(), 3);
+    assert!(deck.contains(",1,1,2.0000000000e-3"));
+    assert!(deck.contains(",1,1,1.9980000000e-3"));
 }

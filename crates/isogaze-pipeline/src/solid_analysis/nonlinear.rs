@@ -12,6 +12,7 @@ use crate::{
     },
     general_evidence::{AnalysisEvidence, GeneralEvidence, NonlinearEvidence, StepEvidence},
     geometry::*,
+    solid::Elements,
     solid_mesh::{SolidMesh, SolidSurface, side_nodes},
     verification::ResultSources,
 };
@@ -46,6 +47,8 @@ const DEFAULT_INCREMENTS: Increments = Increments {
     limit: 200,
 };
 const PURE_BENDING: f64 = 1e-9;
+const BACK_BEFORE_RELEASE: f64 = 0.999;
+const HEXAHEDRON_SIDE_COUNT: usize = 6;
 
 struct SidePressure {
     element: usize,
@@ -76,6 +79,7 @@ impl Nonlinear {
             connector.bending_pressures(step)?;
         }
         connector.model.require_places()?;
+        connector.require_more_than_a_single_row()?;
         Ok(connector)
     }
 
@@ -252,6 +256,38 @@ impl Nonlinear {
             })
             .map(|pressure| pressure.element)
             .collect()
+    }
+
+    fn require_more_than_a_single_row(&self) -> Result<(), CaseError> {
+        let mesh = &self.model.mesh;
+        if !matches!(mesh.elements, Elements::QuadraticHexahedra(_)) {
+            return Ok(());
+        }
+        let mut owners: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+        for element in 0..mesh.elements.len() {
+            for side in 0..HEXAHEDRON_SIDE_COUNT {
+                let mut corners = side_nodes(&mesh.elements, element, side)[..4].to_vec();
+                corners.sort_unstable();
+                owners.entry(corners).or_default().push(element);
+            }
+        }
+        let mut shared: Vec<Vec<&[usize]>> = vec![Vec::new(); mesh.elements.len()];
+        for (corners, elements) in owners.iter().filter(|(_, elements)| elements.len() > 1) {
+            for &element in elements {
+                shared[element].push(corners);
+            }
+        }
+        let is_in_a_single_row = |sides: &Vec<&[usize]>| match sides[..] {
+            [] | [_] => true,
+            [one, other] => one.iter().all(|corner| !other.contains(corner)),
+            _ => false,
+        };
+        if shared.iter().any(is_in_a_single_row) {
+            return Err(CaseError::UnsupportedAnalysis(
+                "a nonlinear step on a single row of hexahedra. Such a row can deform without resistance. Use at least two elements across the section in one direction. The step on a single row".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn applied(&self, step: &Step, shape: &[Vector]) -> BTreeMap<usize, Vector> {
@@ -491,13 +527,14 @@ impl Connector for Nonlinear {
             model,
             &supports.into_values().collect::<Vec<_>>(),
         );
-        for (index, (is_hold, step)) in self.solver_steps().into_iter().enumerate() {
-            if is_hold {
+        for (index, (steps_back, step)) in self.solver_steps().into_iter().enumerate() {
+            if steps_back {
                 text.push_str(&format!(
                     "*STEP{}\n*STATIC{}\n1.,1.\n",
                     if self.is_large() { ",NLGEOM" } else { "" },
                     deck::equation_solver(model)
                 ));
+                deck::part_of_displacements(&mut text, model, step, BACK_BEFORE_RELEASE);
                 text.push_str(self.requests());
                 continue;
             }
@@ -539,7 +576,7 @@ impl Connector for Nonlinear {
             .solver_steps()
             .into_iter()
             .enumerate()
-            .filter(|(_, (is_hold, _))| !is_hold)
+            .filter(|(_, (steps_back, _))| !steps_back)
             .map(|(index, (_, step))| {
                 let count = increments.get(&(index as u32 + 1)).copied().unwrap_or(0);
                 self.state(step, index, &blocks, count)

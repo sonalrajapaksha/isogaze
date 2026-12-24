@@ -234,6 +234,15 @@ fn plastic(value: Value) -> Result<Plastic, CaseError> {
                 expected: "a curve that starts at zero plastic strain and has rising strains",
             });
         }
+        if curve
+            .windows(2)
+            .any(|pair| pair[1].true_stress_pa < pair[0].true_stress_pa)
+        {
+            return Err(CaseError::WrongType {
+                field,
+                expected: "a curve of true stress that never falls, because a softening material needs a method that Isogaze does not have",
+            });
+        }
         Ok(Plastic { hardening, curve })
     })
 }
@@ -399,6 +408,8 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
     )
 }
 
+const LARGEST_INCREMENT: f64 = 0.5;
+
 fn increments(value: Value) -> Result<Increments, CaseError> {
     let field = value.path().to_owned();
     let found = object(value, |fields| {
@@ -413,6 +424,12 @@ fn increments(value: Value) -> Result<Increments, CaseError> {
         return Err(CaseError::WrongType {
             field,
             expected: "increments with smallest at most first and first at most largest",
+        });
+    }
+    if found.largest > LARGEST_INCREMENT || found.largest * f64::from(found.limit) < 1. {
+        return Err(CaseError::WrongType {
+            field,
+            expected: "increments with largest at most 0.5, so that a step has at least two of them, and a limit that is high enough to reach the full load",
         });
     }
     Ok(found)

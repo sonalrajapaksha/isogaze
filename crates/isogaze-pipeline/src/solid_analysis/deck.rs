@@ -101,6 +101,10 @@ pub(crate) fn equation_solver(model: &SolidModel) -> &'static str {
 }
 
 pub(crate) fn displacements(deck: &mut String, model: &SolidModel, step: &Step) {
+    part_of_displacements(deck, model, step, 1.);
+}
+
+pub(crate) fn part_of_displacements(deck: &mut String, model: &SolidModel, step: &Step, part: f64) {
     let moved: Vec<_> = model
         .on_surfaces(step)
         .filter_map(|(surface, condition)| match condition.kind {
@@ -116,7 +120,15 @@ pub(crate) fn displacements(deck: &mut String, model: &SolidModel, step: &Step) 
         for (axis, value) in displacement.into_iter().enumerate() {
             if let Some(value) = value {
                 for node in &surface.measure.nodes {
-                    writeln!(deck, "{},{},{},{value:.10e}", node + 1, axis + 1, axis + 1).unwrap();
+                    writeln!(
+                        deck,
+                        "{},{},{},{:.10e}",
+                        node + 1,
+                        axis + 1,
+                        axis + 1,
+                        part * value
+                    )
+                    .unwrap();
                 }
             }
         }

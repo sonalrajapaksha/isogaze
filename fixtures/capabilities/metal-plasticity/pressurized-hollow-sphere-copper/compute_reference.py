@@ -21,11 +21,27 @@ def main():
     sr_c_elastic = -(2.0 * sy / 3.0) * (1.0 - (c / ro) ** 3)
     assert abs((dp_plastic - sr_c_elastic) - pc) / pc < 1e-9
 
+    young, poisson = 117e9, 0.34
+
+    def radial(r):
+        return -(2.0 * sy / 3.0) * (1.0 - (c / ro) ** 3) - 2.0 * sy * math.log(c / r)
+
+    def elastic_hoop_strain(r):
+        return ((1.0 - poisson) * (radial(r) + sy) - poisson * radial(r)) / young
+
+    volume = simpson(lambda r: r * r * (1.0 - 2.0 * poisson) / young * (3.0 * radial(r) + 2.0 * sy), ri, c, 2000)
+    inner_movement = (elastic_hoop_strain(c) * c**3 - volume) / ri**2
+    integrated = 2.0 * (inner_movement / ri - elastic_hoop_strain(ri))
+    formula = 2.0 * (1.0 - poisson) * sy / young * ((c / ri) ** 3 - 1.0)
+    assert abs(integrated / formula - 1.0) < 1e-9
+
+    case = json.loads((Path(__file__).parent / "case.json").read_text(encoding="utf-8"))
+    loads = [item for item in case["steps"][0]["conditions"] if item["condition"] == "pressure"]
+    assert abs(loads[0]["pressure_pa"] / pc - 1.0) < 1e-8
+
     refs = json.loads((Path(__file__).parent / "reference.json").read_text(encoding="utf-8"))
-    assert abs(refs[0]["value"] - py) / py < 1e-5
-    assert abs(refs[1]["value"] - pc) / pc < 1e-5
-    assert abs(refs[2]["value"] - pcol) / pcol < 1e-5
-    print("OK", round(py, 2), round(pc, 2), round(pcol, 2))
+    assert abs(refs[0]["value"] / formula - 1.0) < 1e-5
+    print("OK", round(py, 2), round(pc, 2), round(pcol, 2), formula)
 
 
 if __name__ == "__main__":

@@ -85,9 +85,9 @@
       "statistic": "maximum",
       "relative_accuracy": 0.05,
       "expected": {
-        "value": 0.0031,
+        "value": 0.003751282,
         "relative_tolerance": 0.05,
-        "source": "Hill (1950) hollow sphere elastoplasticity"
+        "source": "Exact plastic strain in a hollow sphere with a plastic front at the middle of the wall"
       }
     }
   ]
