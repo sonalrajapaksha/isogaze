@@ -81,6 +81,7 @@ pub struct StudioState {
     pub tab: StudioTab,
     pub picked: Vec<Picked>,
     shows_draft: bool,
+    pick_context: (bool, Option<PathBuf>),
     shown_change: Option<ChangeId>,
     shown_region: Option<String>,
     region_name: String,
@@ -225,6 +226,11 @@ impl StudioState {
             self.design.look_again();
             drafted
         };
+        let context = (self.tab == StudioTab::Design, drafted.clone());
+        if self.pick_context != context {
+            self.forget_selection();
+            self.pick_context = context;
+        }
         if let Some(path) = &drafted
             && self.tab != StudioTab::Design
             && self.draft_regions.as_ref().is_none_or(|(of, _)| of != path)
@@ -435,7 +441,13 @@ impl StudioState {
         palette: Palette,
         drafted: Option<&Path>,
     ) -> Option<StudioAction> {
+        let was_design = self.tab == StudioTab::Design;
         segmented_control(ui, palette, &mut self.tab, &StudioTab::ALL);
+        if was_design != (self.tab == StudioTab::Design) {
+            self.forget_selection();
+            ui.ctx().request_repaint();
+            return None;
+        }
         let mut action = None;
         let mut candidate = None;
         egui::ScrollArea::vertical()
