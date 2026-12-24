@@ -478,7 +478,11 @@ fn a_peak_between_the_nodes_has_the_end_color_unless_the_user_chose_the_range() 
         .map(|node| if node < element.corners { 1.0 } else { 2.0 })
         .collect();
     let mut dataset = Arc::unwrap_or_clone(cell);
-    dataset.fields[0].values = NumericBuffer::F64(values.into());
+    dataset.fields = vec![Field {
+        values: NumericBuffer::F64(values.into()),
+        ..dataset.fields[0].clone()
+    }]
+    .into();
     let dataset = Arc::new(dataset);
     let colored = |range_mode: crate::RangeMode| {
         let colors = crate::ColorTransfer {
