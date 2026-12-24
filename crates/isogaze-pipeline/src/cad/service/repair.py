@@ -37,6 +37,8 @@ import step
 from outcome import refuse
 
 WORK = Path("/work")
+ROUND_TRIPS = 4
+SETTLED = 1e-9
 WRITTEN_DIFFERENCE = 1e-6
 FULL_TURN = 2 * math.pi - 1e-3
 LARGEST_LIKELY = 10_000.0
@@ -495,17 +497,59 @@ def apply(model, proposed, decisions, allowed):
             "area_after_m2": last[1] * METRES**2,
             "joined_faces": sorted(joined),
         }
-        for index, name in enumerate(("volume", "area")):
-            start = baseline[index]
-            if start is None:
-                continue
-            moved = abs((last[index] or 0.0) - start) / start
-            if moved > allowed[name]:
-                refuse(
-                    f"{change['id']} changes the {name} of {body.id} by {moved:.3%} in total, "
-                    f"more than the declared {allowed[name]:.3%}. Nothing was changed"
-                )
+        check_deviation(change["id"], body, baseline, last, allowed)
+    for body in model.bodies:
+        before.setdefault(body.id, measures(body))
+    settle(model)
+    for body in model.bodies:
+        baseline, last = before[body.id], measures(body)
+        check_deviation("writing the STEP file", body, baseline, last, allowed)
+        made = [item for item in proposed if item["effect"] and item["bodies"][0] == body.id]
+        if made:
+            made[-1]["effect"]["volume_after_m3"] = last[0] and last[0] * METRES**3
+            made[-1]["effect"]["area_after_m2"] = last[1] * METRES**2
     return proposed
+
+
+def check_deviation(cause, body, baseline, last, allowed):
+    for name, start, end in zip(("volume", "area"), baseline, last):
+        moved = abs((end or 0.0) - start) / start if start else 0.0
+        if moved > allowed[name]:
+            refuse(
+                f"{cause} changes the {name} of {body.id} by {moved:.3%} in total, "
+                f"more than the declared {allowed[name]:.3%}. Nothing was changed"
+            )
+
+
+def settle(model):
+    path = WORK / "settled.step"
+    for _ in range(ROUND_TRIPS):
+        before = [measures(body) for body in model.bodies]
+        step.write(model, path)
+        shapes = step.reread(path)
+        path.unlink()
+        if len(shapes) != len(model.bodies):
+            refuse("writing the STEP file changes the number of bodies. Nothing was changed")
+        for body, written in zip(model.bodies, shapes):
+            take_written(model, body, written)
+        if all(
+            abs((new or 0.0) - (old or 0.0)) <= SETTLED * (old or 1.0)
+            for body, first in zip(model.bodies, before)
+            for old, new in zip(first, measures(body))
+        ):
+            return
+
+
+def take_written(model, body, written):
+    solids = list(explore(written, TopAbs_SOLID))
+    written = solids[0] if len(solids) == 1 else written
+    pairs = {}
+    for list_of in (faces_of, edges_of):
+        first, last = list_of(body.shape), list_of(written)
+        if len(first) != len(last) or body.solid != (len(solids) == 1):
+            refuse(f"writing {body.id} as a STEP file changes its faces. Nothing was changed")
+        pairs.update((hash(old), new) for old, new in zip(first, last))
+    model.replace(body, written, lambda old: [pairs[hash(old)]])
 
 
 def targets(change):
@@ -537,7 +581,7 @@ def check_written(model, path):
         ("area", area, model.bodies),
     ):
         expected = sum(measure(body.shape)[0] for body in bodies)
-        found = measure(written)[0] if bodies else 0.0
+        found = sum(measure(shape)[0] for shape in written) if bodies else 0.0
         if abs(found - expected) > WRITTEN_DIFFERENCE * expected:
             refuse(f"the changed STEP file has another {name} than the shape. Nothing was changed")
 
@@ -624,20 +668,10 @@ def sew(shape, tolerance):
     tool.Perform()
 
     sewn = as_solid(tool.SewedShape())
-    settled = step.as_written(sewn, WORK)
-    solids = list(explore(settled, TopAbs_SOLID))
-    settled = solids[0] if len(solids) == 1 else settled
-    pairs = {}
-    for list_of in (faces_of, edges_of):
-        first, last = list_of(sewn), list_of(settled)
-        if len(first) == len(last):
-            pairs.update((hash(old), new) for old, new in zip(first, last))
-
     def follow(old):
-        new = tool.ModifiedSubShape(old) if tool.IsModifiedSubShape(old) else old
-        return [pairs[hash(new)]] if hash(new) in pairs else []
+        return [tool.ModifiedSubShape(old) if tool.IsModifiedSubShape(old) else old]
 
-    return settled, follow
+    return sewn, follow
 
 
 def drop(body, names):

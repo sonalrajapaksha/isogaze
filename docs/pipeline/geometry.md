@@ -98,7 +98,7 @@ Some methods of the kernel work on the whole body and take away more than they w
 
 A repair can also join a face with its neighbour. The surface stays, but one of the two ids ends. `joined_faces` in the effect of the change lists these ids, so check the regions that use them.
 
-A job is also refused when the kernel cannot make a change, when a change breaks a solid into pieces, or when the result is not valid. After a change, the service reads the written STEP file again and refuses it when its volume or area differs from the document.
+A job is also refused when the kernel cannot make a change, when a change breaks a solid into pieces, or when the result is not valid. Writing a STEP file can change a free-form shape a little. On two of the sample files, the volume of a body changed by up to 0.01%, and the centre of a face moved by up to 8 micrometres. So the service writes the changed shape, reads it again, and describes what it read. The declared deviation covers this difference too, also for bodies without a change. The last accepted change of a body carries it in its measures after the change. A final comparison refuses a file whose volume or area differs from the document by more than one part in a million.
 
 ## Limits
 

@@ -504,7 +504,7 @@ impl Docker {
                 }
                 for change in &read.document.changes {
                     if change.state == ChangeState::Accepted {
-                        let effect = change.effect.ok_or_else(|| {
+                        let effect = change.effect.as_ref().ok_or_else(|| {
                             SolveError::Geometry("Missing repair measurements".into())
                         })?;
                         simplifications.push(B29Simplification {
