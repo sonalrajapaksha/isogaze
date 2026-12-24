@@ -48,3 +48,11 @@ Native execution uses the existing filesystem and process supervisor with a one-
 On case-insensitive macOS filesystems, set `TMPDIR` to a case-sensitive build volume before rebuilding OpenFOAM. The source includes headers whose names differ from system headers only by case.
 
 Use `rebuild <release> --container <image@sha256:digest>` to run a Linux build through a pinned local toolchain with networking disabled. An optional OpenFOAM bootstrap rebuilds the selected executables against the pinned OpenCFD image's prebuilt release libraries. Set `ISOGAZE_OPENFOAM_ABI_BASE=/usr/lib/openfoam/openfoam2412` and use the image from the solver ADR. The bootstrap keeps the release library dependency closure with the rebuilt programs and records the base image. It is a source rebuild of the selected programs, with the base providing the libraries.
+
+## Project reroute evidence
+
+On macOS Arm64, `isogaze solve fixtures/phase06/cantilever.json --engine-sha256 92c97ce942e44cf96f985e44c6713c241c57757e9e32a9ea1990da7e946fc11b` passed through the native supervisor. The structured case reported a tip displacement of −0.000740593 m.
+
+A version 2 cantilever project then passed with the same stored engine and again after removing `engine_sha256` to select the pinned CalculiX Docker image. Both routes reported 0.000742379916666666 m for the project tip displacement magnitude. This migration changed the execution route for CalculiX. The cross-engine Elmer comparison has its own fixture.
+
+The macOS OpenFOAM build passed source extraction and reached compilation of the core OpenFOAM library on a case-sensitive scratch volume. The full selected tool bundle has no macOS receipt yet.
