@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/cube_temperature_at_300s/value",
+    "unit": "K",
+    "value": 418.690319,
+    "relative_tolerance": 0.005,
+    "source": "Exact lumped capacitance cooling",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/cube_temperature_at_900s/value",
+    "unit": "K",
+    "value": 341.800925,
+    "relative_tolerance": 0.005,
+    "source": "Exact lumped capacitance cooling",
+    "set": "known"
+  }
+]
