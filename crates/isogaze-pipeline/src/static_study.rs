@@ -59,8 +59,11 @@ impl StaticStudy {
                 "A failed solve cannot establish accuracy".into(),
             ));
         }
-        if let Evidence::Cantilever{tip_displacement_m,..}=&result.solution.evidence{
-            return self.compare(tip_displacement_m.abs(),size_m,cells,None)
+        if let Evidence::Cantilever {
+            tip_displacement_m, ..
+        } = &result.solution.evidence
+        {
+            return self.compare(tip_displacement_m.abs(), size_m, cells, None);
         }
         let Evidence::General(evidence) = &result.solution.evidence else {
             return Err(SolveError::Unsupported(

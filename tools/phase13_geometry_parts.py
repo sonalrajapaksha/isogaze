@@ -173,6 +173,9 @@ def faults():
     faces[1] = polygon((0, 0, z), (x, 0, z), (x, y - strip, z), (0, y - strip, z))
     faces.append(polygon((0, y - strip, z), (x, y - strip, z), (x, y, z), (0, y, z)))
     save("faults/sliver", closed(faces), "Sliver")
+    faces[1] = polygon((0, strip / 2, z), (x, strip / 2, z), (x, y - strip, z), (0, y - strip, z))
+    faces.append(polygon((0, 0, z), (x, 0, z), (x, strip / 2, z), (0, strip / 2, z)))
+    save("faults/two_slivers", closed(faces), "Two slivers")
     short = 0.02
     faces = block()
     faces[1] = polygon((0, 0, z), (short, 0, z), (x, 0, z), (x, y, z), (0, y, z))
