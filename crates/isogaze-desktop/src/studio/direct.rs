@@ -102,6 +102,34 @@ impl DirectEdit {
     }
 }
 
+fn same_plane(a: &Face, b: &Face) -> bool {
+    let along = |vector: [f64; 3]| (0..3).map(|at| vector[at] * a.normal[at]).sum::<f64>();
+    is_flat(a)
+        && is_flat(b)
+        && along(b.normal) > 1. - 1e-9
+        && (along(b.centre_m) - along(a.centre_m)).abs() < 1e-6
+}
+
+pub fn region(faces: &[&Face], all: &[Face]) -> String {
+    if let [face] = faces
+        && all.iter().filter(|other| same_plane(face, other)).count() == 1
+    {
+        let normal = vector(face.normal);
+        let centre = vector(face.centre_m.map(|value| 1e3 * value));
+        return format!(
+            "(lambda found: found if len(found) == 1 else [])([face for face in part.faces().filter_by(GeomType.PLANE) if face.normal_at().dot({normal}) > 0.999999 and abs((face.center(CenterOf.MASS) - {centre}).dot({normal})) < 0.001])"
+        );
+    }
+    let centres: Vec<_> = faces
+        .iter()
+        .map(|face| vector(face.centre_m.map(|value| 1e3 * value)))
+        .collect();
+    format!(
+        "[face for face in part.faces() if any((face.center(CenterOf.MASS) - centre).length < 0.001 for centre in [{}])]",
+        centres.join(", ")
+    )
+}
+
 fn vector([x, y, z]: [f64; 3]) -> String {
     format!("Vector({x}, {y}, {z})")
 }

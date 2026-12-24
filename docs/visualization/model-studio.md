@@ -30,7 +30,7 @@ Pick one or more faces, enter a name and select **Save name**. The names are sto
 
 When the shape changes, the studio finds the regions again. If one is lost or ambiguous, none is used and **Properties** lists what has to be done. For each of them, pick the faces and select **Assign picked faces**, or select **Remove region**. Then enter your name and a reason and select **Save assignments**. The studio never chooses the faces for you.
 
-The regions of a draft belong to its part and cannot be named here.
+The regions of a draft belong to its part. See [Change a draft by hand](#change-a-draft-by-hand).
 
 ## Decide on repairs
 
@@ -46,13 +46,25 @@ The size below which a feature counts as small follows from the size of the larg
 
 A draft is a folder `<project file name>.drafts/<draft>/`. The studio reads it every second. Each iteration shows its change, reason and result. Select two iterations to compare their shapes side by side with one camera. **Stop draft** writes a `stop` file, and no iteration is added after it.
 
-Only an iteration that has its own `geometry.json` and `view.json` has a shape to show. The studio does not draw a shape for the others.
+Only an iteration that has its own `geometry.json` and `view.json` has a shape to show. The studio does not draw a shape for the others. "Margin found, but the result is not reliable yet" means that the numbers meet the requirement but a check of the solution failed or the worst place is a sharp corner.
 
-Approval of a finished draft goes through the [proposal review](../agent/proposals.md). A draft never changes the design.
+When a draft is finished, its proposal waits in the [proposal review](../agent/proposals.md). An engineer approves or refuses it there. A draft never changes the design by itself.
 
-## Change parameters
+## Change a draft by hand
 
-**Parameters** shows each parameter of the last iteration with its unit and range. A changed value appears in a table with the value before and after. Enter a reason and select **Add to draft** to record it as the next iteration. The table is the only preview: the studio does not build the new shape.
+The engineer and the agent edit the same draft. Each change of the engineer is built first and shown beside the iteration it starts from, with the volume and the area before and after. Enter a reason and select **Add to draft** to make it the next iteration, or select **Discard**. A change that cannot be built cannot be added.
+
+| Change | Where |
+| --- | --- |
+| Values of parameters, inside their ranges | **Parameters** |
+| Move a flat face outwards or inwards | Pick the face in a draft, then **Move face** |
+| Another diameter for a round hole | Pick the inner face, then **Change hole** |
+| Name faces as a region of the draft | Pick the faces, then **Preview region** |
+| A sketch that is extruded, revolved or cut | **Sketch** |
+
+A moved face or a changed hole becomes a feature of the part. The feature finds the face by its measured centre and stops with an error if the face is no longer there. A region on one flat face is found by its plane, and other regions by the centres of their faces. If the match is not exact, the build stops.
+
+A hole can be changed when it is a full round hole with flat ends that are square to its axis. The studio refuses other holes. A shape from a STEP file cannot be edited by hand, because it has no part source.
 
 ## Draw a sketch
 
@@ -62,11 +74,11 @@ Approval of a finished draft goes through the [proposal review](../agent/proposa
 2. Select a tool and click in the drawing.
 3. Select a line, a circle or two points, and set a size or add a constraint.
 4. Select **Extrude**, **Cut** or **Revolve** and enter the depth or the angle.
-5. Enter a reason and select **Add to draft**.
+5. Select **Preview**, then enter a reason and select **Add to draft**.
 
 The studio says in how many directions the points can still move, which constraints repeat others, and which constraint contradicts the others. It does not save a sketch with an open outline, a contradiction, or a revolved outline that crosses the vertical axis of the sketch.
 
-A saved sketch is not built by the studio. The drawing shows the outline and not a solid.
+A part has one sketch. A new sketch takes the place of the earlier one.
 
 ### Limits of a sketch
 
