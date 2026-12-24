@@ -26,8 +26,11 @@ const MOST_CELLS: f64 = 150_000.;
 const MESH_RETRIES: u32 = 3;
 const FINER: f64 = 0.75;
 const MOST_SOLVES: u32 = 3;
-const EDGES_PER_TURN: u32 = 24;
+const EDGES_PER_TURN: u32 = 16;
 const SIZES_PER_DIAGONAL: f64 = 30.;
+const SIZES_PER_WALL: f64 = 2.;
+const USUAL_CELLS: f64 = 30_000.;
+const CELLS_PER_CUBE: f64 = 6. * std::f64::consts::SQRT_2;
 const STRESS_OUTSIDE_SUPPORTS: &str = "stress_outside_support_zone_pa";
 const MASS: &str = "mass_kg";
 const SURFACE_TOLERANCE: f64 = 0.02;
@@ -126,14 +129,14 @@ pub(super) fn mesh_request(
                 "a mesh size of {size} mm is not possible"
             )));
         }
-        None => diagonal(document) / SIZES_PER_DIAGONAL,
+        None => usual_size(document),
     };
     let volume: f64 = document
         .bodies
         .iter()
         .filter_map(|body| body.volume_m3)
         .sum();
-    let cells = volume * 6. * 2f64.sqrt() / size_m.powi(3);
+    let cells = volume * CELLS_PER_CUBE / size_m.powi(3);
     if cells > MOST_CELLS {
         return Err(SolveError::InvalidMesh(format!(
             "a mesh size of {:.2} mm would give about {cells:.0} cells, and a draft may use {MOST_CELLS}. Choose a larger mesh_size_mm",
@@ -212,6 +215,23 @@ fn body_of<'a>(document: &'a GeometryDocument, name: &str) -> Result<&'a Body, S
             bodies.len()
         ))),
     }
+}
+
+fn usual_size(document: &GeometryDocument) -> f64 {
+    let thinnest = document
+        .bodies
+        .iter()
+        .filter_map(|body| Some(2. * body.volume_m3? / body.area_m2))
+        .fold(f64::INFINITY, f64::min);
+    let volume: f64 = document
+        .bodies
+        .iter()
+        .filter_map(|body| body.volume_m3)
+        .sum();
+    let affordable = (volume * CELLS_PER_CUBE / USUAL_CELLS).cbrt();
+    (diagonal(document) / SIZES_PER_DIAGONAL)
+        .min(SIZES_PER_WALL * thinnest)
+        .max(affordable)
 }
 
 fn diagonal(document: &GeometryDocument) -> f64 {
@@ -323,8 +343,11 @@ impl Analysis<'_> {
                 Ok(finer) if retries < MESH_RETRIES => request = finer,
                 _ => {
                     return Err(SolveError::InvalidMesh(format!(
-                        "the mesh of this shape is too distorted to solve, also with a mesh size of {size_mm:.2} mm: {}. Remove very thin places and very short edges, or change mesh_size_mm",
-                        crate::list(&failures)
+                        "the mesh of this shape is too distorted to solve, also with a mesh size of {size_mm:.2} mm: {}. {}Remove very thin places and very short edges there, or change mesh_size_mm",
+                        crate::list(&failures),
+                        mesh.worst_tetrahedron()
+                            .map(|worst| place_of(built, worst.centre_m, request.maximum_size_m))
+                            .unwrap_or_default()
                     )));
                 }
             }
@@ -339,7 +362,8 @@ impl Analysis<'_> {
         let stage = prepared.stage()?;
         let admitted = prepared.admit()?;
         let result = docker
-            .solve(&stage, &admitted, directory, limits, token, |_| {})?
+            .solve(&stage, &admitted, directory, limits, token, |_| {})
+            .map_err(|error| too_large(error, mesh.mesh.cells().len(), mesh_size_mm, limits))?
             .verify(&admitted)?;
         let solid = SolidMesh::read(&path, token)?;
         let stress = node_stress(&result.solution.dataset)?;
@@ -523,9 +547,8 @@ fn find_worst(
     Ok(explain(built, mesh.points[node], stress[node]))
 }
 
-fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
+fn around(built: &BuiltPart, point: Vector, tolerance: f64) -> (Vec<FaceId>, Vec<String>) {
     let document = &built.geometry.document;
-    let tolerance = diagonal(document) * 1e-3 * SURFACE_TOLERANCE;
     let faces: Vec<FaceId> = document
         .faces
         .iter()
@@ -546,7 +569,39 @@ fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
         .filter_map(|face| built.origins.get(face))
         .map(|origin| origin.split('/').next().unwrap_or(origin).to_owned())
         .collect();
-    let features: Vec<_> = features.into_iter().collect();
+    (faces, features.into_iter().collect())
+}
+
+fn too_large(error: SolveError, cells: usize, size_mm: f64, limits: SolveLimits) -> SolveError {
+    let what = match error {
+        SolveError::Budget(what) => what,
+        SolveError::Failed(log) if log.contains("Killed") => {
+            "the memory of Docker, which stopped the solver".into()
+        }
+        other => return other,
+    };
+    SolveError::Budget(format!(
+        "{what}. The mesh with a size of {size_mm:.2} mm has {cells} cells, and a solve may use at most {} MiB. Choose a larger mesh_size_mm, or remove small holes and fillets",
+        limits.memory_bytes.get() >> 20
+    ))
+}
+
+fn place_of(built: &BuiltPart, point: Vector, size_m: f64) -> String {
+    let (_, features) = around(built, point, size_m);
+    let near = match &features[..] {
+        [] => String::new(),
+        names => format!(", near {}", names.join(" and ")),
+    };
+    format!(
+        "The worst cell is at {}{near}. ",
+        shown(point.map(|value| value * 1e3))
+    )
+}
+
+fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
+    let document = &built.geometry.document;
+    let tolerance = diagonal(document) * 1e-3 * SURFACE_TOLERANCE;
+    let (faces, features) = around(built, point, tolerance);
     let edge = document
         .edges
         .iter()

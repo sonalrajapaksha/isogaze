@@ -155,3 +155,72 @@ fn a_scripted_loop_takes_a_failing_bracket_to_one_proposal() {
     assert!(start.from_design);
     assert_eq!(start.part.features.len(), 5);
 }
+
+#[test]
+fn two_mated_parts_share_the_load_like_the_hand_calculation() {
+    let Some(docker) = docker() else { return };
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().canonicalize().unwrap().join("project.json");
+    create_project(&project, "Column", &json!({})).unwrap();
+    require(&project, "maximum_displacement_m", "m", 1e-5, 1.0);
+    let material = |name: &str, density: f64, modulus: f64| {
+        json!({
+            "name": name,
+            "density_kg_m3": density,
+            "elastic": {"young_modulus_pa": modulus, "poisson_ratio": 0.0},
+        })
+    };
+    let setup = serde_json::from_value(json!({
+        "case": {
+            "version": 3,
+            "intent": "A force of 4 kN presses a steel block with an aluminium block on it",
+            "materials": [material("steel", 7850., 210e9), material("aluminium", 2700., 70e9)],
+            "bodies": [
+                {"name": "lower", "regions": ["lower"], "material": "steel"},
+                {"name": "upper", "regions": ["upper"], "material": "aluminium"},
+            ],
+            "interactions": [{"kind": "bonded", "bodies": ["lower", "upper"]}],
+            "steps": [{
+                "name": "press",
+                "analysis": "static",
+                "displacement": "small",
+                "conditions": [
+                    {"region": "foot", "condition": "fixed", "axes": ["x", "y", "z"]},
+                    {"region": "head", "condition": "surface_force", "force_n": [0.0, 0.0, -4000.0]},
+                ],
+            }],
+        },
+        "interfaces": {
+            "foot": [{"centre_mm": [0.0, 0.0, 0.0], "direction": [0.0, 0.0, -1.0]}],
+            "head": [{"centre_mm": [0.0, 0.0, 60.0], "direction": [0.0, 0.0, 1.0]}],
+        },
+        "support_zone_mm": 2.0,
+    }))
+    .unwrap();
+    let token = CancellationToken::default();
+    let budget = DraftBudget::default();
+    let mut draft = Draft::start(&project, "column", "A column", Some(setup), budget).unwrap();
+    let source = "lower = Pos(0, 0, 15) * Box(20, 20, 30)\nupper = Box(20, 20, 30)\nassembly = Assembly()\nassembly.add('lower', lower)\nassembly.add('upper', upper)\nassembly.face_to_face('upper', upper.faces().sort_by(Axis.Z)[0], 'lower', lower.faces().sort_by(Axis.Z)[-1])\npart = assembly.compound()";
+    let built = draft.edit(
+        &change(json!({"reason": "Stack two blocks", "source": source, "solve": true})),
+        &docker,
+        SolveLimits::DEFAULT,
+        &token,
+    );
+    let result = match built {
+        Err(SolveError::Unavailable(error)) => {
+            isogaze_test_support::skip(format!("column: {error}"));
+            return;
+        }
+        built => built.unwrap().iteration.result,
+    };
+    let shortening = 10e6 * 0.03 * (1. / 210e9 + 1. / 70e9);
+    let value = result["value"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("{result:#}"));
+    assert!((value - shortening).abs() < 1e-4 * shortening, "{result:#}");
+    let stress = result["worst"]["von_mises_pa"].as_f64().unwrap();
+    assert!((stress - 10e6).abs() < 1e4, "{result:#}");
+    let mass = result["mass"].as_f64().unwrap();
+    assert!((mass - 12e-6 * (7850. + 2700.)).abs() < 1e-9, "{result:#}");
+}
