@@ -69,7 +69,7 @@ fn sketch_notes(sketch: &Sketch) -> Vec<String> {
 }
 
 pub fn read(project: &Path, args: &PartReadArgs) -> Result<Value, ToolError> {
-    let draft = Draft::open(project, &args.draft).map_err(ToolError::solve)?;
+    let draft = Draft::read(project, &args.draft).map_err(ToolError::solve)?;
     Ok(state(&draft))
 }
 
@@ -78,7 +78,7 @@ pub fn look(
     args: &PartLookArgs,
     token: &CancellationToken,
 ) -> Result<(Value, Vec<u8>), ToolError> {
-    let draft = Draft::open(project, &args.draft).map_err(ToolError::solve)?;
+    let draft = Draft::read(project, &args.draft).map_err(ToolError::solve)?;
     let last = draft.iterations.len().checked_sub(1);
     let index = args
         .iteration

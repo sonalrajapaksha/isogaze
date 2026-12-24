@@ -49,6 +49,16 @@ fn hostile_sources_are_refused_in_plain_words() {
             "opens the file",
         ),
         (
+            "part = Box(1, 1, 1)\nopen('/input/../etc/os-release').read()",
+            "line 2 of feature attack",
+            "opens the file",
+        ),
+        (
+            "class Sheet(Box):\n    def solids(self):\n        open('/etc/os-release').read()\n        return super().solids()\npart = Sheet(1, 1, 1)",
+            "line 3 of feature attack",
+            "opens the file",
+        ),
+        (
             "import socket\npart = Box(1, 1, 1)",
             "line 1 of feature attack",
             "imports socket",

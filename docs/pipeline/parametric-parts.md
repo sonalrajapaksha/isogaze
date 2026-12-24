@@ -104,7 +104,7 @@ Without `accuracy`, a solve uses one mesh and says nothing about its error. With
 | `stop` | An engineer made this file to stop the draft |
 | `lock` | Held while a change runs, so that two agents cannot change one draft at the same time |
 
-Isogaze builds each iteration in a hidden folder and renames it when it is complete. The record `N.json` comes last. After a crash, the draft continues from the last record, and the unfinished folder is removed. The time of a run that crashed is not counted.
+Isogaze builds each iteration in a hidden folder and renames it when it is complete. The record `N.json` comes last. After a crash, the draft continues from the last record, and the next change removes the unfinished folder. Reading a draft changes nothing in its folder. A draft with a link in it is refused. The time of a run that crashed is not counted.
 
 A draft has 32 iterations and 1,800 s of solve time. A shape that cannot be built or solved also uses one iteration, and its error stays in the record.
 

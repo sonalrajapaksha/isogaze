@@ -84,7 +84,7 @@ pub struct Draft {
     pub(super) directory: PathBuf,
     pub record: DraftRecord,
     pub iterations: Vec<Iteration>,
-    _lock: File,
+    lock: Option<File>,
 }
 
 #[derive(Debug)]
@@ -105,16 +105,45 @@ fn folder(project: &Path) -> PathBuf {
     root.into()
 }
 
-fn plain_directory(path: &Path) -> io::Result<()> {
+fn plain_directory(path: &Path) -> Result<(), SolveError> {
     match fs::create_dir(path) {
-        Err(error)
-            if error.kind() == io::ErrorKind::AlreadyExists
-                && fs::symlink_metadata(path)?.is_dir() =>
-        {
-            Ok(())
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            if fs::symlink_metadata(path)?.is_dir() {
+                Ok(())
+            } else {
+                Err(linked(path))
+            }
         }
-        result => result,
+        result => Ok(result?),
     }
+}
+
+fn refuse_links(directory: &Path) -> Result<(), SolveError> {
+    if !fs::symlink_metadata(directory)?.is_dir() {
+        return Err(linked(directory));
+    }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(linked(&entry.path()));
+        }
+        if kind.is_dir() && !is_unfinished(&entry) {
+            refuse_links(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn linked(path: &Path) -> SolveError {
+    refused(format!(
+        "{} is a link or not a folder. A draft must lie beside its project without links.",
+        path.display()
+    ))
+}
+
+fn is_unfinished(entry: &fs::DirEntry) -> bool {
+    entry.file_name().to_string_lossy().starts_with(WORK_PREFIX)
 }
 
 pub(super) fn requirements(project: &Path) -> Result<Vec<NamedRequirement>, SolveError> {
@@ -150,12 +179,28 @@ impl Draft {
         Ok(folder(project).join(id))
     }
 
-    pub fn open(project: &Path, id: &str) -> Result<Self, SolveError> {
+    fn existing(project: &Path, id: &str) -> Result<PathBuf, SolveError> {
         let directory = Self::directory(project, id)?;
-        if !fs::symlink_metadata(&directory).is_ok_and(|entry| entry.is_dir()) {
-            return Err(refused(format!("There is no draft named {id}.")));
+        for path in [&folder(project), &directory] {
+            match fs::symlink_metadata(path) {
+                Ok(entry) if entry.is_dir() => {}
+                Ok(_) => return Err(linked(path)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Err(refused(format!("There is no draft named {id}.")));
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
-        Self::locked(project, directory, "")
+        refuse_links(&directory)?;
+        Ok(directory)
+    }
+
+    pub fn read(project: &Path, id: &str) -> Result<Self, SolveError> {
+        Self::load(project, Self::existing(project, id)?, "", None)
+    }
+
+    pub fn open(project: &Path, id: &str) -> Result<Self, SolveError> {
+        Self::locked(project, Self::existing(project, id)?, "")
     }
 
     fn locked(project: &Path, directory: PathBuf, request: &str) -> Result<Self, SolveError> {
@@ -168,12 +213,19 @@ impl Draft {
             .map_err(|_| refused("Another change to this draft is still running."))?;
         for entry in fs::read_dir(&directory)? {
             let entry = entry?;
-            if entry.file_name().to_string_lossy().starts_with(WORK_PREFIX)
-                && entry.file_type()?.is_dir()
-            {
+            if is_unfinished(&entry) && entry.file_type()?.is_dir() {
                 fs::remove_dir_all(entry.path())?;
             }
         }
+        Self::load(project, directory, request, Some(lock))
+    }
+
+    fn load(
+        project: &Path,
+        directory: PathBuf,
+        request: &str,
+        lock: Option<File>,
+    ) -> Result<Self, SolveError> {
         let record = match fs::read(directory.join(RECORD)) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|error| refused(format!("The draft record is damaged: {error}")))?,
@@ -192,7 +244,7 @@ impl Draft {
             iterations: read_all(&directory)?,
             directory,
             record,
-            _lock: lock,
+            lock,
         })
     }
 
@@ -209,6 +261,7 @@ impl Draft {
         let directory = Self::directory(project, id)?;
         plain_directory(&folder(project))?;
         plain_directory(&directory)?;
+        refuse_links(&directory)?;
         let mut draft = Self::locked(project, directory, request.trim())?;
         draft.require_running()?;
         let mut start = match draft.record.start.take() {
@@ -269,6 +322,9 @@ impl Draft {
     }
 
     pub(super) fn require_running(&mut self) -> Result<(), SolveError> {
+        if self.lock.is_none() {
+            return Err(refused("This draft was opened only to read it."));
+        }
         if self.record.state == DraftState::Running && self.stop_requested() {
             self.record.state = DraftState::Stopped;
             self.save()?;
