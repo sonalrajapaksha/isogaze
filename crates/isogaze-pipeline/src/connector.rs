@@ -1,0 +1,105 @@
+use crate::{
+    BuiltMesh, CaseError, GeneralCase, MeshQuality, Solution, SolveError, SolvedDataset, Solver,
+    flow::FlowSetup,
+    general_evidence::GeneralEvidence,
+    mesh_budget::MeshBudget,
+    polymesh::PolyMesh,
+    prepared::Setup,
+    solid_analysis,
+    solid_mesh::SolidMesh,
+    verification::{FLOW_MESH_LIMITS, ResultSources},
+};
+use isogaze_core::graph::CancellationToken;
+use isogaze_verify::{Capability, MeshFailure, ReportCheck};
+use std::{fmt::Debug, path::Path, sync::Arc};
+
+pub(crate) struct ConnectorResult {
+    pub(crate) dataset: SolvedDataset,
+    pub(crate) evidence: GeneralEvidence,
+    pub(crate) sources: ResultSources,
+}
+
+pub(crate) trait Connector: Debug + Send + Sync {
+    fn write(&self, directory: &Path) -> Result<&'static str, SolveError>;
+
+    fn read(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError>;
+
+    fn checks(
+        &self,
+        solution: &Solution,
+        evidence: &GeneralEvidence,
+    ) -> Result<Vec<ReportCheck>, SolveError>;
+
+    fn limits(&self) -> serde_json::Value;
+
+    fn limitations(&self) -> Vec<String>;
+
+    fn mesh_quality(&self) -> Option<MeshQuality>;
+
+    fn mesh_failures(&self) -> Vec<MeshFailure>;
+}
+
+pub(crate) fn connect(
+    case: &GeneralCase,
+    mesh: &Path,
+    token: &CancellationToken,
+) -> Result<(Setup, String), SolveError> {
+    match case.solver() {
+        Solver::Calculix => {
+            let mesh = SolidMesh::read(mesh, token)?;
+            case.check_regions(&mesh.regions())?;
+            let sha256 = mesh.sha256.clone();
+            let connector: Arc<dyn Connector> = match case.capability() {
+                Capability::LinearStaticSolid => {
+                    Arc::new(solid_analysis::Statics::new(case, mesh)?)
+                }
+                other => return Err(without_connector(other)),
+            };
+            Ok((Setup::General(connector), sha256))
+        }
+        Solver::OpenFoam => {
+            if BuiltMesh::is_document(mesh) {
+                let (built, sha256) = BuiltMesh::read_hashed(mesh)?;
+                let pipe = built.pipe_wedge.ok_or(CaseError::MeshArgument(
+                    "a flow needs a polyMesh folder or a pipe wedge, and this mesh is a solid",
+                ))?;
+                let wedge = case.as_wedge_flow(&pipe)?;
+                let setup = FlowSetup::structured(&wedge).expect("a wedge flow is a pipe case");
+                return Ok((Setup::Flow(setup), sha256));
+            }
+            let mut budget = MeshBudget::new(token);
+            let mesh = PolyMesh::read(mesh, &mut budget)?;
+            case.check_regions(&mesh.regions())?;
+            let sha256 = mesh.sha256.clone();
+            if mesh.is_tetrahedral() {
+                let failures = FLOW_MESH_LIMITS.failures(&mesh.quality());
+                if !failures.is_empty() {
+                    return Err(SolveError::MeshQuality {
+                        mesh_sha256: sha256,
+                        failures,
+                    });
+                }
+            }
+            match case.capability() {
+                Capability::LaminarFlowGeneral => {
+                    let flow = case.as_duct_flow()?;
+                    let setup = FlowSetup::external(&flow, mesh, &mut budget)?;
+                    Ok((Setup::Flow(setup), sha256))
+                }
+                other => Err(without_connector(other)),
+            }
+        }
+    }
+}
+
+fn without_connector(capability: Capability) -> SolveError {
+    SolveError::Unsupported(format!(
+        "the analysis {} is defined, but no engine is connected to it yet",
+        capability.id()
+    ))
+}

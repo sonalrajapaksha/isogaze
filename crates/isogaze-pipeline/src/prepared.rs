@@ -1,16 +1,21 @@
 use crate::{
     Case, CaseDocument, CaseError, ExternalCase, Problem, SolveError, Solver, calculix,
+    connector::{Connector, connect},
     docker::platform, flow::FlowSetup, mesh_budget::MeshBudget, openfoam, polymesh::PolyMesh,
     publish_directory, solid::SolidSetup, tetmesh::TetMesh, verification::FLOW_MESH_LIMITS,
 };
 use isogaze_core::graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Debug, Clone)]
 pub(crate) enum Setup {
     Flow(FlowSetup),
     Solid(SolidSetup),
+    General(Arc<dyn Connector>),
 }
 
 #[derive(Debug, Clone)]
@@ -38,12 +43,24 @@ impl PreparedCase {
         match (document, mesh) {
             (CaseDocument::Structured(case), None) => Self::structured(case),
             (CaseDocument::External(case), Some(mesh)) => Self::external(case, mesh, token),
+            (CaseDocument::General(case), Some(mesh)) => {
+                let (setup, sha256) = connect(&case, mesh, token)?;
+                Ok(Self {
+                    document: CaseDocument::General(case),
+                    setup,
+                    mesh_sha256: Some(sha256),
+                })
+            }
             (CaseDocument::Structured(_), Some(_)) => Err(CaseError::MeshArgument(
                 "a version 1 case builds its own mesh and accepts no mesh path",
             )
             .into()),
             (CaseDocument::External(_), None) => Err(CaseError::MeshArgument(
                 "a version 2 case needs the path of an exported mesh",
+            )
+            .into()),
+            (CaseDocument::General(_), None) => Err(CaseError::MeshArgument(
+                "a version 3 case needs the path of a mesh, either exported or built in",
             )
             .into()),
         }
@@ -146,6 +163,7 @@ impl PreparedCase {
         match &self.setup {
             Setup::Flow(setup) => openfoam::write(setup, directory),
             Setup::Solid(setup) => calculix::write(setup, directory),
+            Setup::General(connector) => connector.write(directory),
         }
     }
 
