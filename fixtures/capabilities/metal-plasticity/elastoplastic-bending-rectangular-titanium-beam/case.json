@@ -234,8 +234,24 @@
       "point_m": [
         0.1,
         0.01,
-        0.04
+        0.0
       ]
+    },
+    {
+      "name": "outer_fiber_yield_stress",
+      "quantity": "stress",
+      "component": "xx",
+      "point_m": [
+        0.1,
+        0.01,
+        0.0
+      ],
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 880000000.0,
+        "relative_tolerance": 0.03,
+        "source": "Half-depth plastic front in uniaxial pure bending"
+      }
     }
   ]
 }
