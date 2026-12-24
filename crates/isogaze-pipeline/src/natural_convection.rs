@@ -183,12 +183,7 @@ impl NaturalConvection {
             .reduce(f64::max);
         let factor = match nusselt {
             Some(nu) => (1.3 + 2.4 * (nu.powi(2) - 1.).max(0.)).sqrt(),
-            None => {
-                10.4_f64.sqrt()
-                    * (rayleigh.value / 1e4)
-                        .max(1.)
-                        .powf(0.25)
-            }
+            None => 10.4_f64.sqrt() * (rayleigh.value / 1e4).max(1.).powf(0.25),
         };
         if let Some(cells) = conditions.parameters.get_mut("effective_wall_cells") {
             cells.value /= factor;
