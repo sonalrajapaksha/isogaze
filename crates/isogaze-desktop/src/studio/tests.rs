@@ -422,6 +422,7 @@ fn a_drawn_rectangle_is_sized_and_saved_in_the_draft_and_an_open_line_is_not() {
     let sketch = editor.finished().unwrap();
     let length = sketch.points_mm[1][0] - sketch.points_mm[0][0];
     assert!((length.abs() - 32.).abs() < 1e-6);
+    assert!(sketch.points_mm[0][0].abs() < 1e-9);
     editor.selected = vec![Item::Curve(2)];
     editor.delete_selected();
     assert!(editor.finished().is_err());

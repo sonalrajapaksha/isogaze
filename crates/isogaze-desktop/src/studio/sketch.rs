@@ -136,6 +136,7 @@ impl SketchEditor {
         }
         let clicked = std::mem::take(&mut self.pending);
         let tool = self.tool;
+        let is_first = self.sketch.points_mm.is_empty();
         self.change(|sketch| match tool {
             Tool::Select => {}
             Tool::Line => {
@@ -172,6 +173,10 @@ impl SketchEditor {
                 sketch.curves.push(Curve::Arc(points));
             }
         });
+        if is_first && !self.sketch.points_mm.is_empty() {
+            self.sketch.constraints.push(Constraint::Fixed(0));
+            self.settle();
+        }
         if tool == Tool::Line {
             self.pending.push(clicked[1]);
         }

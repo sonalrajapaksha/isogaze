@@ -91,7 +91,7 @@ pub struct StudioState {
     pub agent: AgentState,
     pub sketch: SketchEditor,
     preview: Option<Preview>,
-    previewed: Option<String>,
+    framed: Option<String>,
     edit: DirectForm,
 }
 
@@ -106,7 +106,6 @@ impl StudioState {
     }
 
     pub fn show_model(&mut self, model: CadModel) {
-        self.view.camera.fit(&model);
         self.model = Some(model);
         self.as_read = None;
         self.shows_draft = false;
@@ -477,10 +476,8 @@ impl StudioState {
                     "This change gives no shape. See the reason on the right.",
                 ),
                 Some(Ok(after)) => {
-                    if self.previewed.as_ref() != Some(&after.key) {
-                        self.previewed = Some(after.key.clone());
-                        self.view.camera.fit(after);
-                    }
+                    let draft = self.agent.current().map(|draft| &draft.id);
+                    frame(&mut self.framed, &mut self.view, draft, after);
                     side_by_side(
                         ui,
                         [&mut self.other_view, &mut self.view],
@@ -522,6 +519,8 @@ impl StudioState {
                 Some(Ok(model)) => model,
             };
             let marks = marks(model, &self.picked, &self.shown_region, &self.shown_change);
+            let draft = self.agent.current().map(|draft| &draft.id);
+            frame(&mut self.framed, &mut self.view, draft, model);
             let before = before.and_then(|(at, before)| Some((at, before.as_ref().ok()?)));
             let title = if before.is_some() { "After" } else { "Draft" };
             let chosen = side_by_side(
@@ -541,6 +540,7 @@ impl StudioState {
             self.empty(ui);
             return;
         };
+        frame(&mut self.framed, &mut self.view, Some(&model.key), model);
         let marks = marks(model, &self.picked, &self.shown_region, &self.shown_change);
         let chosen = self.view.ui(
             ui,
@@ -581,6 +581,13 @@ impl StudioState {
 
     fn empty(&mut self, ui: &mut egui::Ui) {
         centred(ui, "Open a shape, or ask the agent for one on the right.");
+    }
+}
+
+fn frame(framed: &mut Option<String>, view: &mut CadView, of: Option<&String>, model: &CadModel) {
+    if framed.as_ref() != of {
+        *framed = of.cloned();
+        view.camera.fit(model);
     }
 }
 
