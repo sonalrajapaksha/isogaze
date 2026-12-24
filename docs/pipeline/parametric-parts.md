@@ -65,6 +65,8 @@ A load or a support acts on a region. `interfaces` says where each of these regi
 
 Each new shape must have exactly one face at each place, within 0.01 mm. If a change removes or moves such a face, the build stops and says which region is lost. The draft never guesses another face.
 
+A pressure region needs one place for every face that the fluid touches. Isogaze does not notice a missing one, because it cannot know which faces are wet. Read the faces of each region in the result, and compare them with the request before you approve.
+
 Only a case with one static step is supported. Other cases are refused.
 
 ## How a shape is judged
@@ -80,7 +82,7 @@ The requirements come from the [product model](product-model.md). The draft copi
 
 The stress beside a rigid support grows without limit when the mesh gets finer, so its value has no meaning. That is why `support_zone_mm` leaves this part out. It is fixed with the load case. The engineer must check the bolts and the material beside them in another way. No capability covers this quantity, so it cannot back a [claim](product-model.md).
 
-The same is true for a sharp inner corner. When the highest stress lies on one, the shape does not meet the requirements, whatever the number is.
+The same is true for a sharp inner corner. When the highest stress lies on one, or within a third of the mesh size of one, the shape does not meet the requirements, whatever the number is. Isogaze looks only at the highest stress. A lower stress at another sharp corner is not reported.
 
 Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the longest diagonal or twice the mean wall thickness of the thinnest part, whichever is smaller. A large part with thin walls gets a larger size, so that the mesh stays near 30,000 cells. A full circle gets 16 cells, or as many as `edges_per_turn` says, from 8 to 64. If the mesh has distorted cells, Isogaze tries up to three times again, each time with three quarters of the size, as long as the last mesh had fewer than 30,000 cells. If it stays distorted, the shape is not solved, and the error names the place and the feature of the worst cell.
 
