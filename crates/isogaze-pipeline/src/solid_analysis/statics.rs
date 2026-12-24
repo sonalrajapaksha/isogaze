@@ -136,7 +136,9 @@ impl Connector for Statics {
         evidence: &GeneralEvidence,
     ) -> Result<Vec<ReportCheck>, SolveError> {
         let AnalysisEvidence::Static(found) = &evidence.details else {
-            return Err(SolveError::Failed("missing static analysis evidence".into()));
+            return Err(SolveError::Failed(
+                "missing static analysis evidence".into(),
+            ));
         };
         Ok(vec![
             solver_finished(

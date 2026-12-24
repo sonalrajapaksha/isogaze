@@ -68,3 +68,31 @@ pub fn convergence(
         ),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Verdict;
+
+    #[test]
+    fn flow_checks_flag_seeded_boundary_and_convergence_errors() {
+        let bad_flux = mass_balance(0.01, 0., false).unwrap();
+        let reversed = mass_balance(0., 0., true).unwrap();
+        let wrong_inflow = mass_balance(0., 0.01, false).unwrap();
+        let bad_heat = heat_balance(0.01).unwrap();
+        let bad_residual = convergence(
+            "analysis.convection-convergence",
+            [("T", Some(0.01)), ("p_rgh", Some(0.))],
+        )
+        .unwrap();
+
+        for check in [bad_flux, reversed, wrong_inflow, bad_heat, bad_residual] {
+            assert_eq!(check.outcome.verdict, Verdict::Fail, "{}", check.id);
+        }
+        assert_eq!(
+            mass_balance(0., 0., false).unwrap().outcome.verdict,
+            Verdict::Pass,
+        );
+        assert_eq!(heat_balance(0.).unwrap().outcome.verdict, Verdict::Pass);
+    }
+}

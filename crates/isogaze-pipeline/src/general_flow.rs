@@ -17,12 +17,12 @@ use crate::{
 use isogaze_verify::{
     MeshFailure, ReportCheck,
     analysis::{
-        ExpectedValue, expected_values, finite_volume_mesh,
+        expected_values, finite_volume_mesh,
         flow::{MASS_IMBALANCE_LIMIT, RESIDUAL_LIMIT, convergence, mass_balance},
         solver_finished,
     },
 };
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 #[derive(Debug)]
 pub(crate) struct GeneralFlow {
@@ -216,14 +216,16 @@ impl Connector for GeneralFlow {
                 .ok_or_else(|| {
                     SolveError::Failed(format!("missing OpenFOAM output {}", output.name))
                 })?;
-                Ok(OutputValue {
-                    name: output.name.to_string(),
-                    unit: output.quantity.unit().into(),
-                    value,
-                    relative_accuracy: output.relative_accuracy,
-                })
+                Ok((
+                    output.name.to_string(),
+                    OutputValue {
+                        unit: output.quantity.unit().into(),
+                        value,
+                        relative_accuracy: output.relative_accuracy,
+                    },
+                ))
             })
-            .collect::<Result<Vec<_>, SolveError>>()?;
+            .collect::<Result<BTreeMap<_, _>, SolveError>>()?;
         Ok(ConnectorResult {
             dataset,
             evidence: GeneralEvidence {
@@ -289,22 +291,7 @@ impl Connector for GeneralFlow {
                     _ => None,
                 })
         });
-        let outputs = self
-            .case
-            .outputs()
-            .iter()
-            .zip(&evidence.outputs)
-            .map(|(spec, value)| ExpectedValue {
-                name: value.name.clone(),
-                unit: value.unit.clone(),
-                measured: value.value,
-                expected: spec.expected.as_ref().map(|item| item.value),
-                relative_tolerance: spec
-                    .expected
-                    .as_ref()
-                    .map_or(spec.relative_accuracy, |item| item.relative_tolerance),
-            })
-            .collect::<Vec<_>>();
+        let outputs = self.case.expected_values(&evidence.outputs);
         Ok(vec![
             solver_finished(
                 solution.log.lines().any(|line| line.trim() == "End"),

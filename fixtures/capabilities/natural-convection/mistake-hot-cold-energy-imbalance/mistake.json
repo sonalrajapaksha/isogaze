@@ -1,4 +1,4 @@
 {
   "mistake": "Unconverged buoyancy run fails hot-wall to cold-wall heat balance and residual thresholds.",
-  "flagged_by": "cfd.residuals"
+  "flagged_by": "analysis.convection-heat-balance"
 }

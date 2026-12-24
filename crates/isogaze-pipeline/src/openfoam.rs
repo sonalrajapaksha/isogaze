@@ -52,7 +52,12 @@ else
 fi
 "#;
 
-pub(crate) fn dictionary(root: &Path, file: &str, class: &str, body: &str) -> Result<(), SolveError> {
+pub(crate) fn dictionary(
+    root: &Path,
+    file: &str,
+    class: &str,
+    body: &str,
+) -> Result<(), SolveError> {
     let object = file.rsplit('/').next().unwrap();
     fs::write(
         root.join(file),

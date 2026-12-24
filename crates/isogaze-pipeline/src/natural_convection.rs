@@ -13,7 +13,7 @@ use isogaze_core::project::{sha256_bytes, sha256_file};
 use isogaze_verify::{
     MeshFailure, ReportCheck,
     analysis::{
-        ExpectedValue, expected_values, finite_volume_mesh,
+        expected_values, finite_volume_mesh,
         flow::{HEAT_IMBALANCE_LIMIT, RESIDUAL_LIMIT, convergence, heat_balance},
         solver_finished,
     },
@@ -326,9 +326,11 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             let file = work.join("cell_fields").join(name);
             let text = fs::read_to_string(&file)?;
             hashes.push_str(&sha256_file(file)?);
-            let values = internal_field(&text).ok_or_else(|| {
-                SolveError::Failed(format!("could not read OpenFOAM field {name}"))
-            })?;
+            let values = internal_field(&text)
+                .or_else(|| uniform_field(&text, components, self.mesh.cell_count()))
+                .ok_or_else(|| {
+                    SolveError::Failed(format!("could not read OpenFOAM field {name}"))
+                })?;
             if values.len() != components * self.mesh.cell_count()
                 || values.iter().any(|value| !value.is_finite())
             {
@@ -361,12 +363,14 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
                     }
                     _ => unreachable!("unsupported outputs were refused before solve"),
                 };
-                OutputValue {
-                    name: output.name.to_string(),
-                    unit: output.quantity.unit().into(),
-                    value,
-                    relative_accuracy: output.relative_accuracy,
-                }
+                (
+                    output.name.to_string(),
+                    OutputValue {
+                        unit: output.quantity.unit().into(),
+                        value,
+                        relative_accuracy: output.relative_accuracy,
+                    },
+                )
             })
             .collect();
         let total: f64 = flux.values().map(|entry| entry.0.abs()).sum();
@@ -420,22 +424,7 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
                     _ => None,
                 })
         });
-        let outputs = self
-            .case
-            .outputs()
-            .iter()
-            .zip(&evidence.outputs)
-            .map(|(spec, value)| ExpectedValue {
-                name: value.name.clone(),
-                unit: value.unit.clone(),
-                measured: value.value,
-                expected: spec.expected.as_ref().map(|item| item.value),
-                relative_tolerance: spec
-                    .expected
-                    .as_ref()
-                    .map_or(spec.relative_accuracy, |item| item.relative_tolerance),
-            })
-            .collect::<Vec<_>>();
+        let outputs = self.case.expected_values(&evidence.outputs);
         Ok(vec![
             solver_finished(
                 solution.log.lines().any(|line| line.trim() == "End"),
@@ -466,4 +455,20 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
     fn mesh_failures(&self) -> Vec<MeshFailure> {
         FLOW_MESH_LIMITS.failures(&self.mesh.quality())
     }
+}
+
+fn uniform_field(text: &str, components: usize, cells: usize) -> Option<Vec<f32>> {
+    let (_, field) = text.split_once("internalField")?;
+    let field = field
+        .trim_start()
+        .strip_prefix("uniform")?
+        .split_once(';')?
+        .0;
+    let tuple = field.trim().trim_start_matches('(').trim_end_matches(')');
+    let values = tuple
+        .split_whitespace()
+        .map(str::parse)
+        .collect::<Result<Vec<f32>, _>>()
+        .ok()?;
+    (values.len() == components).then(|| values.repeat(cells))
 }
