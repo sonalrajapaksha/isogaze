@@ -463,7 +463,7 @@ def accept_with_straight_edges(job):
     quality = job.get("solid_quality")
     if not quality or job["element_order"] == 1 or mesh_accepted(job):
         return None
-    if not gmsh.model.occ.getEntities(3):
+    if not job.get("size_floor_m") or not gmsh.model.occ.getEntities(3):
         return straighten_edges(gmsh.model, quality[0])
     started = time.monotonic()
     settled = settle_curved_cells(gmsh.model, (quality[0], ANY_SKEW), deadline=time.monotonic() + 0.5)
