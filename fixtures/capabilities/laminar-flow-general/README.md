@@ -42,7 +42,7 @@ The translating-wall case matches both analytical values. The flow-convergence c
 - **Equations:** `steady-incompressible-laminar-navier-stokes`
 - **Step type:** `steady-laminar-flow`
 - **Element family:** `fv-hexahedra-2nd-order`
-- **Mesh study cases:** `circular-pipe-water` and `developed-rectangular-duct-aspect2`.
+- **Mesh study cases:** `developed-rectangular-duct-aspect2`. The study of `circular-pipe-water` fails, because its [reference is wrong for its inlet](circular-pipe-water/README.md#known-problem-with-the-reference).
 - **Seeded mistake folders:** `mistake-turbulent-reynolds-laminar-model`, `mistake-viscosity-dynamic-vs-kinematic`, `mistake-mass-imbalance-outlet`, `mistake-wall-flow-normal`
 
 

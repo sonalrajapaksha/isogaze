@@ -513,7 +513,7 @@ fn generated_sets_share_one_entry_budget() {
 fn a_face_with_many_points_is_checked_in_linear_time() {
     let root = tempfile::tempdir().unwrap();
     let count = 200_000;
-    let points = "(0 0 0)".repeat(count);
+    let points: String = (0..count).map(|x| format!("({x} 0 0)")).collect();
     let labels: String = (0..count).map(|point| format!("{point} ")).collect();
     let face = format!("1({count}({labels}))");
     write_box(root.path(), &face, "1{0}", BOX_ZONE);

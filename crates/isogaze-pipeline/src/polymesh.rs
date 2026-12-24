@@ -143,6 +143,17 @@ impl PolyMesh {
                     format!("face {index} needs three or more distinct existing points"),
                 ));
             }
+            let next = face.iter().cycle().skip(1);
+            if face
+                .iter()
+                .zip(next)
+                .any(|(&from, &to)| self.points[from] == self.points[to])
+            {
+                return Err(invalid(
+                    "points",
+                    format!("face {index} has an edge without length"),
+                ));
+            }
         }
         if self.owner.len() != self.faces.len() || self.neighbour.len() > self.owner.len() {
             return Err(invalid(

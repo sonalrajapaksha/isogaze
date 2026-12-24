@@ -16,8 +16,8 @@ This is the list of what "all fronts" means. Each row is a kind of work, not a m
 
 | State today | Rows |
 | --- | ---: |
-| Verified within a tested range (level 2) | 9 |
-| Runs, with less proof (level 1) | 16 |
+| Verified within a tested range (level 2) | 10 |
+| Runs, with less proof (level 1) | 15 |
 | Can be shown, not solved (`V`) | 1 |
 | Absent (level 0) | 81 |
 | **Total** | **107** |
@@ -50,7 +50,7 @@ What the two solver capabilities do not show:
 
 ### Rows raised by the registry
 
-On the evening of 24 December 2026 the registry computed level 2 for eight more rows and level 1 for one. All of them come from stored version 3 cases. The level holds for one type of quantity and for the shapes, loads and supports of the cases, and not for the whole row.
+On the evening of 24 December 2026 the registry computed level 2 for nine more rows. All of them come from stored version 3 cases. The level holds for one type of quantity and for the shapes, loads and supports of the cases, and not for the whole row.
 
 | Row | Now | Proven quantity | Not proven |
 | --- | :---: | --- | --- |
@@ -62,7 +62,7 @@ On the evening of 24 December 2026 the registry computed level 2 for eight more 
 | Conduction, steady and transient | 2 | Temperature in both, and heat flow in steady conduction | Heat flux |
 | Thermal stress, one way and two way | 2 | Stress, one way | Two way, displacement (three cases) |
 | Natural convection | 2 | Mean Nusselt number of square air cavities at Rayleigh numbers of 1000 to 1,000,000 | Tall slots, water |
-| Laminar flow, general inlets and outlets | 1 | None at level 2 | The cases that fail are in the [registry](../../pipeline/capabilities.md) |
+| Laminar flow, general inlets and outlets | 2 | Pressure drop in straight rectangular ducts with a developed inlet | Round pipes on a wedge mesh, whose only case fails on its reference. Annuli, moving walls and crosses each pass one case |
 
 The range of a capability is shared by all its cases, so it admits some combinations that no case resembles. The registry page describes this [known limit](../../pipeline/capabilities.md#known-limit-one-range-for-all-shapes).
 
@@ -131,7 +131,7 @@ The range of a capability is shared by all its cases, so it admits some combinat
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
 | Laminar flow in ducts | Ansys | 1 | OpenFOAM | SU2 | 15 |
-| Laminar flow, general inlets and outlets | Ansys | 1 | OpenFOAM | SU2 | 15 |
+| Laminar flow, general inlets and outlets | Ansys | 2 | OpenFOAM | SU2 | 15 |
 | Steady turbulence (RANS) | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Laminar to turbulent transition | Ansys | 0 | SU2 | OpenFOAM | 15 |
 | Transient turbulence (DES, LES) | Ansys | 0 | OpenFOAM | SU2 | 15 |
