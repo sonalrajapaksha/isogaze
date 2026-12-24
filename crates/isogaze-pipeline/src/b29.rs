@@ -470,6 +470,7 @@ impl Docker {
                 script: SCRIPT,
                 staging: &staging,
                 runtime: None,
+                packages: None,
                 started,
                 limits: solve_limits,
             },

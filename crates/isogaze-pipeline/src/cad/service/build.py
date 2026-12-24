@@ -1,7 +1,6 @@
 import ast
 import json
 import os
-import resource
 import sys
 import traceback
 import types
@@ -97,7 +96,6 @@ def execute(text, parameters):
         refuse(f"{f'line {line}: ' if line else ''}{getattr(error, 'msg', None) or error}")
     check_imports(tree)
     space = {"__name__": "part", "parameters": parameters}
-    resource.setrlimit(resource.RLIMIT_NPROC, (1, 1))
     guarding = [True]
     sys.addaudithook(lambda event, arguments: guarding[0] and guard(event, arguments))
     problem = None

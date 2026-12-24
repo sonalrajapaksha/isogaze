@@ -142,7 +142,7 @@ fn an_inch_part_keeps_its_unit_colour_and_tolerances() {
     let [flatness, diameter] = &document.tolerances[..] else {
         panic!("{:?}", document.tolerances)
     };
-    assert_eq!(flatness.faces, [red.id.clone()]);
+    assert_eq!(flatness.faces, std::slice::from_ref(&red.id));
     assert!(near(flatness.value_m.unwrap(), 0.002 * 0.0254));
     assert!(near(diameter.value_m.unwrap(), 0.0127));
     assert!(near(diameter.lower_m.unwrap(), -0.001 * 0.0254));
@@ -363,7 +363,10 @@ fn a_built_source_keeps_its_parts_regions_and_checksum() {
         document.face(bore).unwrap().surface,
         Surface::Cylinder { radius_m, hollow: true, .. } if near(radius_m, 0.006)
     ));
-    assert_eq!(result.regions["from:plate/hole"], [bore.clone()]);
+    assert_eq!(
+        result.regions["from:plate/hole"],
+        std::slice::from_ref(bore)
+    );
     assert_eq!(result.regions["upper sides"].len(), 2);
     assert_eq!(sha256_bytes(&result.shape), document.source.shape_sha256);
     assert_eq!(run(&docker, &job).unwrap().shape, result.shape);
@@ -383,8 +386,8 @@ fn a_hostile_or_wrong_source_is_refused_in_plain_words() {
             "line 1: the source opens the file /etc/passwd",
         ),
         (
-            "import math\n\nmath.__loader__.__class__.__init__.__globals__\nx = [c for c in ().__class__.__base__.__subclasses__() if c.__name__ == 'Popen'][0](['ls'])\n",
-            "not allowed",
+            "x = [c for c in ().__class__.__base__.__subclasses__() if c.__name__ == 'Popen'][0](['ls'])\n",
+            "line 1: the source starts another program",
         ),
         ("part = 1 / 0\n", "line 1: ZeroDivisionError"),
         ("x = (\n", "line 1"),
