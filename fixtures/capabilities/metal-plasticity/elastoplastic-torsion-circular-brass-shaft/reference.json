@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/midspan_tangential_displacement/value",
+    "unit": "m",
+    "value": 0.0010820270779218163,
+    "relative_tolerance": 0.03,
+    "source": "Elastic-perfectly-plastic circular shaft torsion",
+    "set": "known"
+  }
+]

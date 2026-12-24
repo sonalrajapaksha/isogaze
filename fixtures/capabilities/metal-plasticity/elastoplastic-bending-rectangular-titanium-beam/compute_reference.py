@@ -1,0 +1,21 @@
+import json
+import math
+from pathlib import Path
+
+
+young, yield_stress = 113.8e9, 880e6
+width, height = .02, .04
+core = height / 4
+curvature = yield_stress / (young * core)
+response = curvature * height / 2 - yield_stress / young
+assert math.isclose(response, yield_stress / young)
+step = height / 2 / 4000
+moment = 2 * width * step * sum(
+    y * min(young * curvature * y, yield_stress)
+    for i in range(4000) for y in [(i + .5) * step]
+)
+assert math.isclose(moment, 6453.333333, rel_tol=1e-7)
+
+reference = json.loads(Path(__file__).with_name("reference.json").read_text())[0]
+assert math.isclose(reference["value"], response, rel_tol=1e-9)
+print(f"OK {response:.10g}")
