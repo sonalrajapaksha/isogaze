@@ -30,6 +30,8 @@ pub struct Change {
     pub solve: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mesh_size_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accuracy: Option<f64>,
 }
 
 fn refused(message: String) -> SolveError {

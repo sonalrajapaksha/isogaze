@@ -1,6 +1,6 @@
 use super::{
     Analysed, Change, Iteration, Part, Setup,
-    analysis::{self, Judged},
+    analysis::{self, Analysis, Judged},
     finish::{BuiltNames, design_of},
     journal::read_all,
     record,
@@ -501,17 +501,17 @@ fn make(
         );
         return Ok((result, None));
     }
-    let solved = analysis::analyse(
+    let solved = Analysis {
         docker,
-        work,
-        &built,
-        &faces,
+        directory: work,
+        built: &built,
+        faces: &faces,
         setup,
-        &start.requirements,
-        change.mesh_size_mm,
+        requirements: &start.requirements,
         limits,
         token,
-    )?;
+    }
+    .run(change.mesh_size_mm, change.accuracy)?;
     fs::write(
         work.join("evidence.json"),
         json!({
@@ -520,11 +520,13 @@ fn make(
         })
         .to_string(),
     )?;
-    fs::remove_dir_all(work.join("mesh"))?;
     result["solved"] = json!(true);
     result["worst"] = json!(solved.worst);
     result["place"] = json!(solved.worst.at_mm);
     result["mesh"] = json!({"size_mm": solved.mesh_size_mm, "cells": solved.cells});
+    if let Some(check) = &solved.mesh_check {
+        result["mesh"]["check"] = json!(check);
+    }
     result["failed_checks"] = json!(solved.failed_checks);
     describe(&mut result, &solved.judged, start);
     let reliable = solved.failed_checks.is_empty() && solved.worst.sharp_corner.is_none();

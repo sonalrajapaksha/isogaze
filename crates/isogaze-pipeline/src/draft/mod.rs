@@ -7,7 +7,7 @@ mod session;
 mod setup;
 mod source;
 
-pub use analysis::{Analysed, Judged, Worst};
+pub use analysis::{Analysed, Judged, MeshCheck, Worst};
 pub use change::Change;
 pub use document::{BuiltShape, PartDocument, create_project};
 pub use journal::{Iteration, record};

@@ -82,7 +82,9 @@ The stress beside a rigid support grows without limit when the mesh gets finer, 
 
 The same is true for a sharp inner corner. When the highest stress lies on one, the shape does not meet the requirements, whatever the number is.
 
-The mesh size is a thirtieth of the longest diagonal unless the change gives `mesh_size_mm`. One solve uses one mesh. The draft does not estimate the mesh error.
+The mesh size is a thirtieth of the longest diagonal unless the change gives `mesh_size_mm`. A mesh with distorted cells is refined there up to three times. If it stays distorted, the shape is not solved.
+
+Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze halves the mesh size until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. The proposal repeats both changes, or says that the mesh was not checked.
 
 ## The draft folder
 

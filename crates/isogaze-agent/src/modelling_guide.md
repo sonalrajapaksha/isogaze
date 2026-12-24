@@ -20,6 +20,6 @@ Work in this order.
 3. Change the shape, not only a number. Use a rib, a fillet, more height, a shorter lever, a hole where the stress is low. Give the reason.
 4. When a sharp corner is the worst place, its stress is not reliable. Add a fillet first.
 5. Compare the mass. Take material away where the stress is low, and solve again.
-6. Before you finish, solve the chosen shape again with a smaller `mesh_size_mm`. If the stress still grows a lot, the mesh was too coarse.
+6. Before you finish, solve the chosen shape again with `accuracy`, for example 0.05. Isogaze then halves the mesh size until the largest displacement changes by less than 5%. Read `mesh.check`. If the stress still changes a lot, do not trust it yet. Begin with a larger `mesh_size_mm`, because each halving gives eight times the cells.
 
 `part_finish` makes one proposal for the engineer. It needs an iteration that meets every requirement. Nothing changes the real design until the engineer approves it.

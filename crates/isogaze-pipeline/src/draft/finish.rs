@@ -205,6 +205,17 @@ fn summary(request: &str, result: &Value, requirements: &[NamedRequirement]) -> 
             100. * judged["margin"].as_f64().unwrap_or_default(),
         );
     }
+    let check = &result["mesh"]["check"];
+    let percent = |key: &str| check[key].as_f64().map(|change| 100. * change);
+    match (percent("displacement_change"), percent("stress_change")) {
+        (Some(displacement), Some(stress)) => {
+            let _ = writeln!(
+                text,
+                "Halving the mesh size changed the largest displacement by {displacement:.1}% and the judged stress by {stress:.1}%."
+            );
+        }
+        _ => text.push_str("The effect of the mesh size was not checked.\n"),
+    }
     if let Some(why) = result["worst"]["why"].as_str() {
         text.push_str(why);
     }
