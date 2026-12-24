@@ -592,6 +592,7 @@ fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
     agent.set_project(Some(&project));
     agent.poll(&egui::Context::default());
     let shown = wait(Task::open(agent.shape(0).unwrap())).unwrap();
+    assert!(shown.regions().is_empty());
     let top = shown
         .document
         .faces
@@ -623,6 +624,7 @@ fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
         ..on_top.part
     };
     let raised = wait(Task::build(with_boss)).unwrap();
+    assert_eq!(raised.region_faces("top").len(), 1);
     let added = 1e9 * (raised.volume_m3().unwrap() - shown.volume_m3().unwrap());
     assert!((added - 300.).abs() < 1e-3, "{added}");
     let mut gone = candidate.part.clone();

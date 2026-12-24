@@ -357,6 +357,7 @@ pub fn regions(
     ui: &mut egui::Ui,
     model: &mut CadModel,
     shown: &mut Option<String>,
+    is_draft: bool,
 ) -> Option<Result<String, String>> {
     let palette = Palette::for_ui(ui);
     heading(ui, "Regions");
@@ -379,7 +380,7 @@ pub fn regions(
             let label = format!("{} ({})", region.name, region.faces.len());
             region_row(ui, palette, &region.name, &label, shown);
             let name = format!("Remove the name {}", region.name);
-            if icon_button(ui, Icon::Trash, &name, palette, false).clicked() {
+            if !is_draft && icon_button(ui, Icon::Trash, &name, palette, false).clicked() {
                 removed = Some(region.name.clone());
             }
         });

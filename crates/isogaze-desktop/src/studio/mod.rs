@@ -194,6 +194,7 @@ impl StudioState {
         let palette = Palette::for_ui(ui);
         self.agent.set_project(project);
         self.agent.poll(&ctx);
+        self.shows_draft |= self.model.is_none() && self.agent.iteration.is_some();
         self.poll(&ctx);
         let mut action = None;
         self.top_bar(ui, palette);
@@ -278,7 +279,9 @@ impl StudioState {
                         ));
                     }
                     if self.shows_draft && self.agent.iteration.is_some() {
-                        if button(ui, "Back to the design", ControlKind::Secondary, true) {
+                        if self.model.is_some()
+                            && button(ui, "Back to the design", ControlKind::Secondary, true)
+                        {
                             self.shows_draft = false;
                             self.forget_selection();
                         }
@@ -349,7 +352,8 @@ impl StudioState {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let changed = panels::regions(ui, model, &mut self.shown_region);
+                        let changed =
+                            panels::regions(ui, model, &mut self.shown_region, drafted.is_some());
                         if changed.is_some() {
                             self.notice = changed;
                         }
@@ -498,7 +502,12 @@ impl StudioState {
             && let Some(at) = self.agent.iteration
         {
             let Some(path) = drafted else {
-                centred(ui, &format!("Iteration {at} has no shape."));
+                let why = self
+                    .agent
+                    .current()
+                    .and_then(|draft| drafts::outcome(&draft.iterations.get(at)?.result).error)
+                    .unwrap_or_else(|| "It was recorded without one.".into());
+                centred(ui, &format!("Iteration {at} has no shape. {why}"));
                 return;
             };
             let after = self.shapes.ready.get(path);
@@ -542,6 +551,7 @@ impl StudioState {
         };
         frame(&mut self.framed, &mut self.view, Some(&model.key), model);
         let marks = marks(model, &self.picked, &self.shown_region, &self.shown_change);
+        mouse_help(ui);
         let chosen = self.view.ui(
             ui,
             "cad-model",
@@ -584,6 +594,10 @@ impl StudioState {
     }
 }
 
+fn mouse_help(ui: &mut egui::Ui) {
+    help(ui, "Drag to turn, Shift-drag to move, scroll to zoom.");
+}
+
 fn frame(framed: &mut Option<String>, view: &mut CadView, of: Option<&String>, model: &CadModel) {
     if framed.as_ref() != of {
         *framed = of.cloned();
@@ -599,6 +613,7 @@ fn side_by_side(
     marks: Marks,
     background: ViewportBackground,
 ) -> Option<ViewAction> {
+    mouse_help(ui);
     let after = Shown {
         model: after,
         marks,

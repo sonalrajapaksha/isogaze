@@ -44,7 +44,7 @@ The size below which a feature counts as small follows from the size of the larg
 
 **Agent** shows the drafts of the open project. Enter a request and select **Start draft**. Isogaze does not start an agent by itself. A connected agent finds the draft and continues it with the `part_edit` tool.
 
-A draft is a folder `<project file name>.drafts/<draft>/`. The studio reads it every second. Each iteration shows its change, reason and result. Select two iterations to compare their shapes side by side with one camera. **Stop draft** writes a `stop` file, and no iteration is added after it.
+A draft is a folder `<project file name>.drafts/<draft>/`. The studio reads it every second. Each iteration shows its change, reason and result. Without an open design, the newest iteration appears in the view. Compare an iteration with another one, or with the design that the draft started from, side by side with one camera. **Stop draft** writes a `stop` file, and no iteration is added after it.
 
 Only an iteration that has its own `geometry.json` and `view.json` has a shape to show. The studio does not draw a shape for the others. "Margin found, but the result is not reliable yet" means that the numbers meet the requirement but a check of the solution failed or the worst place is a sharp corner.
 

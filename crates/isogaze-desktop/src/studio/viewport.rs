@@ -207,6 +207,25 @@ impl CadView {
                 StrokeKind::Inside,
             );
         }
+        let is_empty = |faces: &[isogaze_pipeline::FaceView]| {
+            faces.iter().all(|face| face.triangles.is_empty())
+        };
+        let why = if is_empty(&shown.model.view.faces) {
+            Some("This shape has no faces to draw.")
+        } else if shown.model.shows_nothing() {
+            Some("All parts are hidden. Show them with the eye in the tree of parts.")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                why,
+                egui::FontId::proportional(Metrics::BODY),
+                palette.ink,
+            );
+        }
         if let Some(notice) = shown.notice {
             paint_note(
                 &painter,
@@ -256,11 +275,6 @@ impl CadView {
                     self.camera.pitch = pitch;
                 }
             }
-            ui.label(
-                egui::RichText::new("Drag to turn, Shift-drag to move, scroll to zoom")
-                    .size(Metrics::CAPTION)
-                    .color(palette.secondary),
-            );
         });
     }
 

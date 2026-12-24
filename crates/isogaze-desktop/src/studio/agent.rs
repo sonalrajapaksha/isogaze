@@ -9,7 +9,7 @@ use isogaze_pipeline::sketch::Sketch;
 use crate::design::{Control, ControlKind, ControlState, Icon, Metrics, Palette, emphasis_label};
 
 use super::drafts::{self, Draft, Outcome, Progress, Verdict, differences, outcome};
-use super::model::number;
+use super::model::{number, words};
 use super::panels::{button, card, fact, heading, help, status};
 use super::preview::{Candidate, Preview};
 
@@ -488,7 +488,7 @@ fn parameter_field(
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_width(130.);
-                ui.add(egui::Label::new(name).truncate());
+                ui.add(egui::Label::new(words(name)).truncate());
             },
         );
         let field = ui.add_sized(
@@ -504,7 +504,8 @@ fn parameter_field(
                 egui::Role::SpinButton,
                 true,
                 format!(
-                    "{name}, {} {}, range {range}",
+                    "{}, {} {}, range {range}",
+                    words(name),
                     number(value),
                     parameter.unit
                 ),
