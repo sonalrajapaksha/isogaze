@@ -568,7 +568,7 @@ fn a_solve_past_its_wall_time_says_so() {
     let message = String::from_utf8_lossy(&output.stderr);
     println!("{message}");
     assert!(message.contains("wall time limit of 4 s"), "{message}");
-    for seconds in ["0", "3601", "soon"] {
+    for seconds in ["0", "18446744073709552", "soon"] {
         assert_eq!(solve(seconds).status.code(), Some(2));
     }
 }

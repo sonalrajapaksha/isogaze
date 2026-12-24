@@ -1,6 +1,6 @@
 use crate::{
     AdmittedCase, CaseDocument, Docker, GMSH_IMAGE, MeshJob, MeshProgress, PreparedCase, Progress,
-    Solution, SolveError, SolveLimits, SolveResult, Solver, WallTime,
+    Solution, SolveError, SolveGrant, SolveLimits, SolveResult, Solver, WallTime,
     case::read_document,
     docker::{native_platform, platform},
     list,
@@ -41,6 +41,8 @@ pub struct PipelineDocument {
     pub case: PathBuf,
     #[serde(default)]
     pub wall_time_s: WallTime,
+    #[serde(default)]
+    pub solve_resources: SolveGrant,
 }
 
 #[derive(Debug, Clone)]
@@ -139,8 +141,12 @@ impl Pipeline {
             mesh_request: resolve(&document.mesh, directory)?,
             case,
             case_sha256: sha256_bytes(&case_bytes),
-            limits: document.wall_time_s.into(),
+            limits: document.solve_resources.limits(document.wall_time_s),
         })
+    }
+
+    pub fn limits(&self) -> SolveLimits {
+        self.limits
     }
 
     pub(crate) fn case(&self) -> &CaseDocument {
@@ -193,7 +199,10 @@ impl Pipeline {
                         &job.stage()?,
                         &job,
                         directory,
-                        self.limits,
+                        SolveLimits {
+                            wall_time: self.limits.wall_time,
+                            ..SolveLimits::DEFAULT
+                        },
                         token,
                         |event| report(PipelineProgress::Mesh(event)),
                     )
