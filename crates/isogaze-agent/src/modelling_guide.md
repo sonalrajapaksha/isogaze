@@ -28,7 +28,7 @@ The part may use `build123d`, `math`, `numpy` and a few standard modules. It can
 
 Some round faces have no `radius` in build123d. Write `(face.radius or 0)` when you search for a hole by its radius.
 
-The load case is locked at the start. Every load and support has a place: a centre, a direction and, for a hole, a radius. Each shape must have exactly one matching face at each place. You cannot move them.
+The load case is locked at the start. Every load and support has a place: a centre, a direction and, for a hole, a radius. Each shape must have exactly one matching face at each place. You cannot move them. Give a pressure one place for every face that the fluid touches, end walls included. Isogaze cannot know that one is missing.
 
 A solve of 15,000 cells needs about 500 MiB. Holes and roundings take most cells. `edges_per_turn` sets the cells around a full circle, 16 unless you give another number. Use 10 to 12 when the memory is short, and 24 for an exact rounding.
 

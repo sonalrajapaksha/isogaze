@@ -65,6 +65,8 @@ A load or a support acts on a region. `interfaces` says where each of these regi
 
 Each new shape must have exactly one face at each place, within 0.01 mm. If a change removes or moves such a face, the build stops and says which region is lost. The draft never guesses another face.
 
+A pressure region needs one place for every face that the fluid touches. Isogaze does not notice a missing one, because it cannot know which faces are wet. Read the faces of each region in the result, and compare them with the request before you approve.
+
 Only a case with one static step is supported. Other cases are refused.
 
 ## How a shape is judged
