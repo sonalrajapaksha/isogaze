@@ -314,6 +314,17 @@ pub fn outcome(result: &Value) -> Outcome {
     if let Some(why) = result.pointer("/worst/why").and_then(Value::as_str) {
         facts.push(("Why there", why.to_owned()));
     }
+    let moved: Vec<_> = result
+        .get("region_state")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, state)| *state != "kept")
+        .map(|(name, state)| format!("{name}: {}", text(state)))
+        .collect();
+    if !moved.is_empty() {
+        facts.push(("Regions", moved.join(", ")));
+    }
     let is_unreliable = result.get("meets_requirements") == Some(&Value::Bool(false));
     Outcome {
         verdict: match (&error, margin) {

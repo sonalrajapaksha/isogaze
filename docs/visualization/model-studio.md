@@ -91,6 +91,8 @@ A part has one sketch. A new sketch takes the place of the earlier one.
 
 The view says why it is empty: the shape has no faces, all parts are hidden, or the iteration was refused, with the reason that was recorded. A part that the modelling kernel did not name appears as "Unnamed part".
 
+An iteration names each region that was not simply kept: split, assigned again or new. A region that is lost or ambiguous stops the iteration, and its card shows the reason.
+
 ## Dependency
 
 The desktop uses `tempfile` (MIT or Apache-2.0) for the working folder of a preview build. The pipeline already depends on it. The folder is removed when the build ends or is cancelled.
