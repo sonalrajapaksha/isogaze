@@ -1,14 +1,14 @@
 use super::{
-    Draft, DraftState, NamedFaces, NamedRequirement, Part, PartDocument, Setup,
-    document::BuiltShape,
+    Draft, DraftState, Iteration, NamedFaces, NamedRequirement, Part, PartDocument, Place, Setup,
+    Start, document::BuiltShape,
 };
 use crate::{
     DesignDocument, EngineDigest, FaceOrigins, GeometryFormat, MeshRequest, Proposal,
     ProposalStore, SolveError, Submitter, proposal::Replacement,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::{fmt::Write, fs, path::Path};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 const RATIONALE_CHARACTERS: usize = 1500;
 
@@ -31,7 +31,91 @@ fn proposal_error(error: crate::ProposalError) -> SolveError {
     }
 }
 
-pub(super) fn design_of(project: &Path) -> Result<Option<(Part, Setup)>, SolveError> {
+#[derive(Debug)]
+pub(super) struct ProjectDesign {
+    pub has_shape: bool,
+    pub part: Part,
+    pub case: Option<Value>,
+    interfaces: BTreeMap<String, Vec<Place>>,
+    support_zone_mm: f64,
+}
+
+impl ProjectDesign {
+    pub fn setup(&self) -> Option<Setup> {
+        self.has_shape.then(|| Setup {
+            case: self.case.clone().unwrap_or_else(|| json!({})),
+            interfaces: self.interfaces.clone(),
+            support_zone_mm: self.support_zone_mm,
+        })
+    }
+
+    fn is_unchanged_since(&self, start: &Start) -> bool {
+        self.has_shape == start.from_design
+            && self.part == start.part
+            && if self.has_shape {
+                self.setup() == start.setup
+            } else {
+                self.case == start.project_case
+            }
+    }
+}
+
+pub(super) fn obstacle(result: &Value) -> Option<String> {
+    if result["solved"] != true {
+        return Some("The shape was not solved.".into());
+    }
+    if let Some([first, ..]) = result["failed_checks"].as_array().map(Vec::as_slice) {
+        return Some(format!(
+            "A check of the result failed: {}",
+            first.as_str().unwrap_or_default()
+        ));
+    }
+    if !result["worst"]["sharp_corner"].is_null() {
+        return Some("The highest stress is on or beside a sharp inner corner.".into());
+    }
+    let check = &result["mesh"]["check"];
+    (!check.is_null() && check["reached"] != true).then(|| {
+        format!(
+            "The accuracy that this iteration asked for was not reached. {}",
+            check["reason"].as_str().unwrap_or_default()
+        )
+    })
+}
+
+fn contradiction(iterations: &[Iteration], index: usize) -> Option<String> {
+    let chosen = &iterations[index];
+    let mesh = &chosen.result["mesh"];
+    let has_checked_accuracy = mesh["check"]["reached"] == true;
+    iterations.iter().enumerate().find_map(|(other, iteration)| {
+        let result = &iteration.result;
+        if other == index
+            || iteration.solve_ms == 0
+            || iteration.part != chosen.part
+            || result["meets_requirements"] == true
+        {
+            return None;
+        }
+        let why = if result["solved"] == true {
+            (result["mesh"]["cells"].as_u64() > mesh["cells"].as_u64()).then(|| {
+                obstacle(result).unwrap_or_else(|| "It does not meet every requirement.".into())
+            })?
+        } else {
+            let asked = &result["asked"];
+            let asked_for_more = asked["accuracy"].is_number()
+                || asked["mesh_size_mm"]
+                    .as_f64()
+                    .zip(mesh["size_mm"].as_f64())
+                    .is_some_and(|(asked, used)| asked < used);
+            (asked_for_more && !has_checked_accuracy)
+                .then(|| result["error"].as_str().unwrap_or_default().to_owned())?
+        };
+        Some(format!(
+            "Iteration {other} solved the same shape on a finer mesh, and that did not work. {why}"
+        ))
+    })
+}
+
+pub(super) fn design_of(project: &Path) -> Result<ProjectDesign, SolveError> {
     let store = ProposalStore::new(project).map_err(proposal_error)?;
     let [geometry, mesh, case] = store.documents().map_err(proposal_error)?;
     let request: MeshRequest =
@@ -42,19 +126,15 @@ pub(super) fn design_of(project: &Path) -> Result<Option<(Part, Setup)>, SolveEr
         ));
     }
     let document = PartDocument::parse(geometry.as_bytes())?;
-    if document.built.is_none() {
-        return Ok(None);
-    }
-    let case =
+    let case: Value =
         serde_json::from_str(&case).map_err(|error| SolveError::InvalidCase(error.to_string()))?;
-    Ok(Some((
-        document.part,
-        Setup {
-            case,
-            interfaces: document.interfaces,
-            support_zone_mm: document.support_zone_mm,
-        },
-    )))
+    Ok(ProjectDesign {
+        has_shape: document.built.is_some(),
+        part: document.part,
+        case: Some(case).filter(|case| *case != json!({})),
+        interfaces: document.interfaces,
+        support_zone_mm: document.support_zone_mm,
+    })
 }
 
 impl Draft {
@@ -71,11 +151,7 @@ impl Draft {
             .setup
             .clone()
             .ok_or_else(|| refused("This draft has no load case yet."))?;
-        if design_of(&self.project)?
-            != start
-                .from_design
-                .then(|| (start.part.clone(), setup.clone()))
-        {
+        if !design_of(&self.project)?.is_unchanged_since(start) {
             return Err(refused(
                 "The design of the project changed after this draft started. Start a new draft.",
             ));
@@ -84,6 +160,16 @@ impl Draft {
             .iterations
             .get(index)
             .ok_or_else(|| refused(format!("The draft has no iteration {index}.")))?;
+        if let Some(why) = obstacle(&iteration.result) {
+            return Err(refused(format!(
+                "Iteration {index} does not meet every requirement of the project with a solved result, so it cannot become a proposal. {why}"
+            )));
+        }
+        if let Some(why) = contradiction(&self.iterations, index) {
+            return Err(refused(format!(
+                "Iteration {index} cannot become a proposal. {why}"
+            )));
+        }
         if iteration.result["meets_requirements"] != Value::Bool(true)
             || iteration.result["requirements"].as_array().map(Vec::len)
                 != Some(start.requirements.len())
@@ -121,7 +207,7 @@ impl Draft {
                 );
                 let files = self.directory.join(index.to_string());
                 let mut documents = documents(&files, iteration.part.clone(), &setup)?;
-                if start.from_design {
+                if start.from_design || start.project_case.is_some() {
                     documents.retain(|document| document.document != DesignDocument::Case);
                 }
                 store
@@ -211,10 +297,13 @@ fn summary(request: &str, result: &Value, requirements: &[NamedRequirement]) -> 
         (Some(displacement), Some(stress)) => {
             let _ = writeln!(
                 text,
-                "Halving the mesh size changed the largest displacement by {displacement:.1}% and the judged stress by {stress:.1}%."
+                "The last finer mesh changed the largest displacement by {displacement:.1}% and the judged stress by {stress:.1}%. {}",
+                check["reason"].as_str().unwrap_or_default()
             );
         }
-        _ => text.push_str("The effect of the mesh size was not checked.\n"),
+        _ => text.push_str(
+            "No accuracy was asked for, so the effect of the mesh size was not checked.\n",
+        ),
     }
     if let Some(why) = result["worst"]["why"].as_str() {
         text.push_str(why);

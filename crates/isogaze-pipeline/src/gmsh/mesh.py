@@ -331,6 +331,8 @@ def mesh_with(surface_algorithm, volumes, job):
         return
     gmsh.model.mesh.setOrder(1)
     quality = job.get("solid_quality")
+    if not quality:
+        gmsh.model.mesh.optimize("Netgen")
     limits = (quality[0] * np.sqrt(2), ANY_SKEW) if quality else SOLVER_LIMITS
     moved = improve_cells(gmsh.model, limits)
     print(f"isogaze_relocated {moved}", flush=True)

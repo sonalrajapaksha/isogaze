@@ -6,12 +6,14 @@ use crate::{
     DISK_BYTES, Docker, EngineDigest, GMSH_IMAGE, SolveError, SolveGrant, SolveLimits,
     docker::{ContainerJob, MESH_STAGING_PREFIX, Staging, native_platform},
     gmsh::read_bounded,
+    publish_artifact, publish_directory,
 };
 use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
+    io::Write,
     num::{NonZeroU32, NonZeroU64},
     path::Path,
     time::Instant,
@@ -122,6 +124,22 @@ pub struct GeometryResult {
     pub packages: EngineDigest,
     pub container_peak_bytes: Option<u64>,
     pub solids: Vec<SolidFile>,
+}
+
+impl GeometryResult {
+    pub fn publish(&self, destination: &Path, token: &CancellationToken) -> Result<(), SolveError> {
+        publish_directory(destination, |files| {
+            publish_artifact(&self.document, &files.join("geometry.json"), token)?;
+            publish_artifact(&self.view, &files.join("view.json"), token)?;
+            let mut step = fs::File::create_new(files.join("shape.step"))?;
+            step.write_all(&self.shape)?;
+            step.sync_all()?;
+            if token.is_cancelled() {
+                return Err(SolveError::Cancelled);
+            }
+            Ok(())
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

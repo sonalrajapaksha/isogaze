@@ -42,4 +42,6 @@ Work in this order.
 5. Compare the mass. Take material away where the stress is low, and solve again.
 6. Before you finish, solve the chosen shape again with `accuracy`, for example 0.05. Isogaze then makes the mesh size a quarter smaller until the largest displacement changes by less than 5%. Each step gives about 2.4 times the cells, so begin with a larger `mesh_size_mm`. Read `mesh.check`. If the finer solve runs out of memory, solve once more with another `mesh_size_mm` or `edges_per_turn` that fits, and compare yourself. The displacement can agree while the stress beside an inner edge rises above its limit. A shape that fails on the finer mesh fails.
 
-`part_finish` makes one proposal for the engineer. It needs an iteration that meets every requirement. Nothing changes the real design until the engineer approves it.
+When you ask for an `accuracy` and the solves do not reach it, the shape cannot become a proposal. `not_ready` says why. Choose a mesh that fits, or a simpler shape. A finer mesh that failed also blocks every earlier iteration of the same shape.
+
+`part_finish` makes one proposal for the engineer. It needs a solved iteration that meets every requirement. Nothing changes the real design until the engineer approves it.

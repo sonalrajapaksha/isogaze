@@ -1,7 +1,7 @@
 use super::{
     Analysed, Change, Iteration, Part, Setup,
     analysis::{self, Analysis, Judged},
-    finish::{BuiltNames, design_of},
+    finish::{BuiltNames, design_of, obstacle},
     journal::read_all,
     keep::Base,
     record,
@@ -60,6 +60,8 @@ impl Default for DraftBudget {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Start {
     pub from_design: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_case: Option<Value>,
     pub part: Part,
     pub setup: Option<Setup>,
     pub requirements: Vec<NamedRequirement>,
@@ -266,13 +268,11 @@ impl Draft {
             Some(start) => start,
             None => {
                 let design = design_of(project)?;
-                let from_design = design.is_some();
-                let (part, setup) =
-                    design.map_or((Part::default(), None), |(part, setup)| (part, Some(setup)));
                 Start {
-                    from_design,
-                    part,
-                    setup,
+                    from_design: design.has_shape,
+                    setup: design.setup(),
+                    project_case: design.case,
+                    part: design.part,
                     requirements: requirements(project)?,
                     budget,
                 }
@@ -292,6 +292,15 @@ impl Draft {
                     ));
                 }
                 None => {
+                    if let Some(case) = start
+                        .project_case
+                        .as_ref()
+                        .filter(|case| **case != setup.case)
+                    {
+                        return Err(refused(format!(
+                            "The project already has a load case, and this one is different. Give the case of the project without a change, and say where its loads and supports act: {case}"
+                        )));
+                    }
                     setup.parsed()?;
                     start.setup = Some(setup);
                 }
@@ -401,7 +410,11 @@ impl Draft {
             .prefix(WORK_PREFIX)
             .tempdir_in(&self.directory)?;
         let limits = SolveLimits {
-            wall_time: limits.wall_time.min(remaining),
+            wall_time: if change.solve {
+                limits.wall_time.min(remaining)
+            } else {
+                limits.wall_time
+            },
             ..limits
         };
         let base = Base::of(&self.directory, &self.iterations, change.undo)?;
@@ -424,7 +437,7 @@ impl Draft {
             0
         };
         self.require_running()?;
-        let (result, solved) = match made {
+        let (mut result, solved) = match made {
             Ok(made) => made,
             Err(error) if belongs_to_the_part(&error) => (
                 json!({
@@ -437,6 +450,10 @@ impl Draft {
             ),
             Err(error) => return Err(error),
         };
+        if change.solve {
+            result["asked"] =
+                json!({"mesh_size_mm": change.mesh_size_mm, "accuracy": change.accuracy});
+        }
         let index = self.iterations.len();
         if read_all(&self.directory)?.len() != index {
             return Err(refused(
@@ -520,12 +537,7 @@ fn make(
     limits: SolveLimits,
     token: &CancellationToken,
 ) -> Result<(Value, Option<Analysed>), SolveError> {
-    let built = part.build(
-        docker,
-        work,
-        GEOMETRY_GRANT.limits(WallTime::DEFAULT),
-        token,
-    )?;
+    let built = part.build(docker, work, build_limits(limits), token)?;
     let document = &built.geometry.document;
     fs::write(work.join("geometry.json"), json!(document).to_string())?;
     fs::write(
@@ -621,20 +633,21 @@ fn make(
     }
     result["failed_checks"] = json!(solved.failed_checks);
     describe(&mut result, &solved.judged, start);
-    let reliable = solved.failed_checks.is_empty() && solved.worst.sharp_corner.is_none();
-    if !reliable {
-        result["meets_requirements"] = json!(false);
-    }
     Ok((result, Some(solved)))
 }
 
 fn describe(result: &mut Value, judged: &[Judged], start: &Start) {
     result["requirements"] = json!(judged);
+    let obstacle = obstacle(result);
     result["meets_requirements"] = json!(
-        !judged.is_empty()
+        obstacle.is_none()
+            && !judged.is_empty()
             && judged.len() == start.requirements.len()
             && judged.iter().all(|judged| judged.margin >= 0.)
     );
+    if let Some(obstacle) = obstacle {
+        result["not_ready"] = json!(obstacle);
+    }
     if let Some(worst) = judged.iter().min_by(|a, b| a.margin.total_cmp(&b.margin)) {
         result["requirement"] = json!(worst.id);
         result["value"] = json!(worst.value);
@@ -653,4 +666,42 @@ fn size_mm(document: &crate::GeometryDocument) -> [f64; 3] {
         }
     }
     std::array::from_fn(|axis| (high[axis] - low[axis]) * 1e3)
+}
+
+fn build_limits(admitted: SolveLimits) -> SolveLimits {
+    let geometry = GEOMETRY_GRANT.limits(WallTime::DEFAULT);
+    SolveLimits {
+        wall_time: admitted.wall_time.min(geometry.wall_time),
+        cores: admitted.cores.min(geometry.cores),
+        memory_bytes: admitted.memory_bytes.min(geometry.memory_bytes),
+        disk_bytes: admitted.disk_bytes.min(geometry.disk_bytes),
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use std::num::NonZeroU64;
+
+    #[test]
+    fn build_stays_inside_the_reserved_solve_grant() {
+        let admitted = SolveLimits {
+            wall_time: Duration::from_secs(3),
+            memory_bytes: NonZeroU64::new(128 << 20).unwrap(),
+            disk_bytes: NonZeroU64::new(64 << 20).unwrap(),
+            ..SolveLimits::DEFAULT
+        };
+        let build = build_limits(admitted);
+        assert!(build.disk_bytes <= admitted.disk_bytes);
+        assert!(build.memory_bytes <= admitted.memory_bytes);
+        assert!(build.wall_time <= admitted.wall_time);
+        assert!(build.cores <= admitted.cores);
+        let generous = build_limits(SolveLimits {
+            memory_bytes: NonZeroU64::MAX,
+            disk_bytes: NonZeroU64::MAX,
+            ..SolveLimits::DEFAULT
+        });
+        assert_eq!(generous.memory_bytes, GEOMETRY_GRANT.memory_bytes);
+        assert_eq!(generous.disk_bytes, GEOMETRY_GRANT.disk_bytes);
+    }
 }

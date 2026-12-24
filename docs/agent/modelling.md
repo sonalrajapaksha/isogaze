@@ -40,7 +40,14 @@ Loads and supports stay at the places of the load case. If a shape has no face t
 
 The result of an iteration holds the size, the volume, the mass, the shortest edge, the regions and the features. For a part with a sketch the answer also says in how many directions its points can still move, and which constraints repeat others. For a solved shape it adds each requirement with value, limit and margin, the requirement with the smallest margin, and `worst`. `worst` says where the highest stress is, which features meet there, and what lowers it. This text comes from fixed rules on the shape and the stress. It is a hint and not a proof.
 
-A negative margin means that the requirement is not met. `meets_requirements` is true only when every margin is at least 0, every check of the result passed, and the highest stress is not on a sharp corner.
+A negative margin means that the requirement is not met. `meets_requirements` is true only when all of these hold:
+
+- The shape was solved. The mass of an unsolved shape is judged, but the shape is not ready.
+- Every margin is at least 0, and every check of the result passed.
+- The highest stress is not on or beside a sharp corner.
+- If the change asked for an `accuracy`, the solves reached it.
+
+If one of the last three or the solve is missing, `not_ready` says why. The result of the coarser mesh stays in the record, so that you can look at it.
 
 The same functions work from the command line with JSON files: `isogaze part start`, `edit`, `read`, `look` and `finish`.
 
@@ -48,10 +55,11 @@ The same functions work from the command line with JSON files: `isogaze part sta
 
 - Change a requirement, a limit or a safety factor. The draft stops when one of them changes in the project.
 - Change a load, a support, a material or the place where they act after the start.
-- Use a project's shape with another load case. A project with a shape always gives its own.
+- Use another load case than the one of the project. A project with a shape gives its own. If the engineer wrote a case before there is a shape, `part_start` must give the same case and say where the loads and supports act. The proposal then leaves the case alone.
 - Change the budget, or an earlier iteration.
 - Change the design. `part_finish` only writes a proposal.
 - Finish with a shape that does not meet every requirement, or that was not solved.
+- Finish with a shape that failed on a finer mesh in another iteration. The same is true when a finer solve of this shape was asked for and did not finish. An iteration that reached its `accuracy` clears an unfinished one, but not a failed one.
 - Reach files, the network or other programs from the source of a part. The [geometry service](../pipeline/geometry.md#build-a-part-from-source) refuses it, and its container has no way out.
 
 An agent can propose a requirement that is easier than the request. It stays "proposed" until an engineer confirms it, and it counts as a requirement of the draft. Read the requirements before you approve a proposal.
