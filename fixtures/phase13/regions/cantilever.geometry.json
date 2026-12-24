@@ -1,0 +1,722 @@
+{
+ "version": 1,
+ "source": {
+  "name": "cantilever.step",
+  "sha256": "258b1f1ccbd235fa488f0353faf483aaf668277b7f7c84c886d90eecc38e2096",
+  "shape_sha256": "258b1f1ccbd235fa488f0353faf483aaf668277b7f7c84c886d90eecc38e2096",
+  "format": "step",
+  "unit": "millimetre",
+  "metres_per_unit": 0.001,
+  "schema": null,
+  "kernel": "OpenCASCADE 7.9.3"
+ },
+ "parts": [
+  {
+   "id": "part-1",
+   "parent": null,
+   "name": "Open CASCADE STEP translator 7.9 2",
+   "colour": null,
+   "placement": {
+    "rotation": [
+     [
+      1.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      1.0
+     ]
+    ],
+    "translation_m": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  }
+ ],
+ "bodies": [
+  {
+   "id": "body-1",
+   "part": "part-1",
+   "kind": "solid",
+   "volume_m3": 0.0015999999999999996,
+   "area_m2": 0.16319999999999996,
+   "centre_m": [
+    0.5000000000000002,
+    -2.2689998028605877e-19,
+    -3.537555433770954e-19
+   ],
+   "bounds": {
+    "minimum_m": [
+     0.0,
+     -0.02,
+     -0.02
+    ],
+    "maximum_m": [
+     1.0,
+     0.02,
+     0.02
+    ]
+   },
+   "tolerance_m": 1e-10
+  }
+ ],
+ "faces": [
+  {
+   "id": "face-1",
+   "body": "body-1",
+   "surface": {
+    "type": "plane"
+   },
+   "area_m2": 0.0015999999999999996,
+   "centre_m": [
+    0.0,
+    -6.217248937900879e-19,
+    -2.775557561562892e-20
+   ],
+   "normal": [
+    -1.0,
+    -0.0,
+    0.0
+   ],
+   "bounds": {
+    "minimum_m": [
+     0.0,
+     -0.02,
+     -0.02
+    ],
+    "maximum_m": [
+     0.0,
+     0.02,
+     0.02
+    ]
+   },
+   "colour": null,
+   "neighbours": [
+    "face-3",
+    "face-5",
+    "face-4",
+    "face-6"
+   ]
+  },
+  {
+   "id": "face-2",
+   "body": "body-1",
+   "surface": {
+    "type": "plane"
+   },
+   "area_m2": 0.0015999999999999996,
+   "centre_m": [
+    1.0,
+    -6.217248937900879e-19,
+    -2.775557561562892e-20
+   ],
+   "normal": [
+    1.0,
+    0.0,
+    -0.0
+   ],
+   "bounds": {
+    "minimum_m": [
+     1.0,
+     -0.02,
+     -0.02
+    ],
+    "maximum_m": [
+     1.0,
+     0.02,
+     0.02
+    ]
+   },
+   "colour": null,
+   "neighbours": [
+    "face-3",
+    "face-5",
+    "face-4",
+    "face-6"
+   ]
+  },
+  {
+   "id": "face-3",
+   "body": "body-1",
+   "surface": {
+    "type": "plane"
+   },
+   "area_m2": 0.039999999999999994,
+   "centre_m": [
+    0.5,
+    -0.02,
+    -2.775557561562892e-20
+   ],
+   "normal": [
+    0.0,
+    -1.0,
+    -0.0
+   ],
+   "bounds": {
+    "minimum_m": [
+     0.0,
+     -0.02,
+     -0.02
+    ],
+    "maximum_m": [
+     1.0,
+     -0.02,
+     0.02
+    ]
+   },
+   "colour": null,
+   "neighbours": [
+    "face-1",
+    "face-2",
+    "face-5",
+    "face-6"
+   ]
+  },
+  {
+   "id": "face-4",
+   "body": "body-1",
+   "surface": {
+    "type": "plane"
+   },
+   "area_m2": 0.039999999999999994,
+   "centre_m": [
+    0.5,
+    0.02,
+    -2.775557561562892e-20
+   ],
+   "normal": [
+    -0.0,
+    1.0,
+    0.0
+   ],
+   "bounds": {
+    "minimum_m": [
+     0.0,
+     0.02,
+     -0.02
+    ],
+    "maximum_m": [
+     1.0,
+     0.02,
+     0.02
+    ]
+   },
+   "colour": null,
+   "neighbours": [
+    "face-1",
+    "face-2",
+    "face-5",
+    "face-6"
+   ]
+  },
+  {
+   "id": "face-5",
+   "body": "body-1",
+   "surface": {
+    "type": "plane"
+   },
+   "area_m2": 0.039999999999999994,
+   "centre_m": [
+    0.5,
+    1.1368683772161605e-19,
+    -0.02
+   ],
+   "normal": [
+    -0.0,
+    -0.0,
+    -1.0
+   ],
+   "bounds": {
+    "minimum_m": [
+     0.0,
+     -0.02,
+     -0.02
+    ],
+    "maximum_m": [
+     1.0,
+     0.02,
+     -0.02
+    ]
+   },
+   "colour": null,
+   "neighbours": [
+    "face-1",
+    "face-2",
+    "face-3",
+    "face-4"
+   ]
+  },
+  {
+   "id": "face-6",
+   "body": "body-1",
+   "surface": {
+    "type": "plane"
+   },
+   "area_m2": 0.039999999999999994,
+   "centre_m": [
+    0.5,
+    1.1368683772161605e-19,
+    0.02
+   ],
+   "normal": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "bounds": {
+    "minimum_m": [
+     0.0,
+     -0.02,
+     0.02
+    ],
+    "maximum_m": [
+     1.0,
+     0.02,
+     0.02
+    ]
+   },
+   "colour": null,
+   "neighbours": [
+    "face-1",
+    "face-2",
+    "face-3",
+    "face-4"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "id": "edge-1",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "length_m": 0.04,
+   "ends_m": [
+    [
+     0.0,
+     -0.02,
+     -0.02
+    ],
+    [
+     0.0,
+     -0.02,
+     0.02
+    ]
+   ],
+   "centre_m": [
+    0.0,
+    -0.02,
+    8.881784197001253e-19
+   ],
+   "join": "convex",
+   "faces": [
+    "face-1",
+    "face-3"
+   ]
+  },
+  {
+   "id": "edge-2",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     -0.0,
+     1.0,
+     0.0
+    ]
+   },
+   "length_m": 0.04,
+   "ends_m": [
+    [
+     0.0,
+     -0.02,
+     -0.02
+    ],
+    [
+     0.0,
+     0.02,
+     -0.02
+    ]
+   ],
+   "centre_m": [
+    0.0,
+    8.881784197001253e-19,
+    -0.02
+   ],
+   "join": "convex",
+   "faces": [
+    "face-1",
+    "face-5"
+   ]
+  },
+  {
+   "id": "edge-3",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "length_m": 0.04,
+   "ends_m": [
+    [
+     0.0,
+     0.02,
+     -0.02
+    ],
+    [
+     0.0,
+     0.02,
+     0.02
+    ]
+   ],
+   "centre_m": [
+    0.0,
+    0.02,
+    8.881784197001253e-19
+   ],
+   "join": "convex",
+   "faces": [
+    "face-1",
+    "face-4"
+   ]
+  },
+  {
+   "id": "edge-4",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     -0.0,
+     1.0,
+     0.0
+    ]
+   },
+   "length_m": 0.04,
+   "ends_m": [
+    [
+     0.0,
+     -0.02,
+     0.02
+    ],
+    [
+     0.0,
+     0.02,
+     0.02
+    ]
+   ],
+   "centre_m": [
+    0.0,
+    8.881784197001253e-19,
+    0.02
+   ],
+   "join": "convex",
+   "faces": [
+    "face-1",
+    "face-6"
+   ]
+  },
+  {
+   "id": "edge-5",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "length_m": 0.04,
+   "ends_m": [
+    [
+     1.0,
+     -0.02,
+     -0.02
+    ],
+    [
+     1.0,
+     -0.02,
+     0.02
+    ]
+   ],
+   "centre_m": [
+    1.0,
+    -0.02,
+    8.881784197001253e-19
+   ],
+   "join": "convex",
+   "faces": [
+    "face-2",
+    "face-3"
+   ]
+  },
+  {
+   "id": "edge-6",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     -0.0,
+     1.0,
+     0.0
+    ]
+   },
+   "length_m": 0.04,
+   "ends_m": [
+    [
+     1.0,
+     -0.02,
+     -0.02
+    ],
+    [
+     1.0,
+     0.02,
+     -0.02
+    ]
+   ],
+   "centre_m": [
+    1.0,
+    8.881784197001253e-19,
+    -0.02
+   ],
+   "join": "convex",
+   "faces": [
+    "face-2",
+    "face-5"
+   ]
+  },
+  {
+   "id": "edge-7",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "length_m": 0.04,
+   "ends_m": [
+    [
+     1.0,
+     0.02,
+     -0.02
+    ],
+    [
+     1.0,
+     0.02,
+     0.02
+    ]
+   ],
+   "centre_m": [
+    1.0,
+    0.02,
+    8.881784197001253e-19
+   ],
+   "join": "convex",
+   "faces": [
+    "face-2",
+    "face-4"
+   ]
+  },
+  {
+   "id": "edge-8",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     -0.0,
+     1.0,
+     0.0
+    ]
+   },
+   "length_m": 0.04,
+   "ends_m": [
+    [
+     1.0,
+     -0.02,
+     0.02
+    ],
+    [
+     1.0,
+     0.02,
+     0.02
+    ]
+   ],
+   "centre_m": [
+    1.0,
+    8.881784197001253e-19,
+    0.02
+   ],
+   "join": "convex",
+   "faces": [
+    "face-2",
+    "face-6"
+   ]
+  },
+  {
+   "id": "edge-9",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     1.0,
+     0.0,
+     -0.0
+    ]
+   },
+   "length_m": 1.0,
+   "ends_m": [
+    [
+     0.0,
+     -0.02,
+     -0.02
+    ],
+    [
+     1.0,
+     -0.02,
+     -0.02
+    ]
+   ],
+   "centre_m": [
+    0.5,
+    -0.02,
+    -0.02
+   ],
+   "join": "convex",
+   "faces": [
+    "face-3",
+    "face-5"
+   ]
+  },
+  {
+   "id": "edge-10",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     1.0,
+     0.0,
+     -0.0
+    ]
+   },
+   "length_m": 1.0,
+   "ends_m": [
+    [
+     0.0,
+     -0.02,
+     0.02
+    ],
+    [
+     1.0,
+     -0.02,
+     0.02
+    ]
+   ],
+   "centre_m": [
+    0.5,
+    -0.02,
+    0.02
+   ],
+   "join": "convex",
+   "faces": [
+    "face-3",
+    "face-6"
+   ]
+  },
+  {
+   "id": "edge-11",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     1.0,
+     0.0,
+     -0.0
+    ]
+   },
+   "length_m": 1.0,
+   "ends_m": [
+    [
+     0.0,
+     0.02,
+     -0.02
+    ],
+    [
+     1.0,
+     0.02,
+     -0.02
+    ]
+   ],
+   "centre_m": [
+    0.5,
+    0.02,
+    -0.02
+   ],
+   "join": "convex",
+   "faces": [
+    "face-4",
+    "face-5"
+   ]
+  },
+  {
+   "id": "edge-12",
+   "body": "body-1",
+   "curve": {
+    "type": "line",
+    "direction": [
+     1.0,
+     0.0,
+     -0.0
+    ]
+   },
+   "length_m": 1.0,
+   "ends_m": [
+    [
+     0.0,
+     0.02,
+     0.02
+    ],
+    [
+     1.0,
+     0.02,
+     0.02
+    ]
+   ],
+   "centre_m": [
+    0.5,
+    0.02,
+    0.02
+   ],
+   "join": "convex",
+   "faces": [
+    "face-4",
+    "face-6"
+   ]
+  }
+ ],
+ "tolerances": [],
+ "findings": [],
+ "changes": [],
+ "not_read": []
+}

@@ -28,8 +28,8 @@ pub const GMSH_IMAGE: &str =
     "dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436";
 pub const GMSH_VERSION: &str = "4.15.2";
 pub const GMSH_KERNEL: &str = "OpenCASCADE 7.9.3";
-const REPORTED_GMSH_VERSION: &str = "4.15.2-git";
-const REPORTED_OCC_VERSION: &str = "7.9.3";
+pub(crate) const REPORTED_GMSH_VERSION: &str = "4.15.2-git";
+pub(crate) const REPORTED_OCC_VERSION: &str = "7.9.3";
 
 const ARTIFACT_VERSION: u32 = 1;
 const REQUEST_VERSION: u32 = 1;
@@ -41,7 +41,7 @@ const MAX_REGIONS: usize = 4096;
 const MAX_SWEEP_LAYERS: u32 = 10_000;
 const EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 6..=10_000;
 const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;
-const INVALID_REQUEST_EXIT: i32 = 65;
+pub(crate) const INVALID_REQUEST_EXIT: i32 = 65;
 const MESHER: &str = include_str!("gmsh/mesh.py");
 const SCRIPT: &str = r#"
 TIMEFORMAT="isogaze_compute_seconds %R"
@@ -95,6 +95,13 @@ pub struct VolumeSelection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FacePlace {
+    pub area_m2: f64,
+    pub centre_m: [f64; 3],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoundarySelector {
     Plane {
@@ -104,6 +111,10 @@ pub enum BoundarySelector {
     Box {
         minimum_m: [f64; 3],
         maximum_m: [f64; 3],
+    },
+    Region {},
+    Faces {
+        faces: Vec<FacePlace>,
     },
     Remaining {},
 }
@@ -407,6 +418,17 @@ impl MeshJob {
     }
 
     fn write(&self, input: &Path) -> Result<(), SolveError> {
+        if let Some(region) = self
+            .request
+            .boundaries
+            .iter()
+            .find(|region| region.select == BoundarySelector::Region {})
+        {
+            return Err(SolveError::InvalidMesh(format!(
+                "{} is a recorded region, which only a project with a regions entry can find",
+                region.name
+            )));
+        }
         #[derive(Serialize)]
         struct StagedJob<'a> {
             gmsh_version: &'a str,
