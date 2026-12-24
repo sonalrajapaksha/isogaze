@@ -210,6 +210,32 @@ fn contacts_wait_for_the_engineer_and_accepted_contact_stops_the_solve() {
     assert_eq!(solvable(), Ok(()));
     store.confirm(&entry(0), "A. Engineer").unwrap();
     assert!(solvable().unwrap_err().contains("no bonded interaction"));
+    let glued = &found["contacts"]["contacts"][0]["contact"];
+    let bodies = json!([glued["first_body"], glued["second_body"]]);
+    let case = json!({
+        "version": 3,
+        "intent": "Two glued blocks",
+        "materials": [{"name": "steel", "elastic": {"young_modulus_pa": 210e9, "poisson_ratio": 0.3}}],
+        "bodies": [
+            {"name": bodies[0], "regions": ["one"], "material": "steel"},
+            {"name": bodies[1], "regions": ["two"], "material": "steel"},
+        ],
+        "interactions": [{"kind": "bonded", "bodies": bodies}],
+        "steps": [{
+            "name": "press", "analysis": "static", "displacement": "small",
+            "conditions": [
+                {"region": "foot", "condition": "fixed", "axes": ["x", "y", "z"]},
+                {"region": "head", "condition": "surface_force", "force_n": [0.0, 0.0, -10.0]},
+            ],
+        }],
+    });
+    fs::write(design.folder.path().join("case.json"), case.to_string()).unwrap();
+    assert!(solvable().unwrap_err().contains("does not join the bodies"));
+    let mesh = design.folder.path().join("mesh.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&mesh).unwrap()).unwrap();
+    request["joins_bodies"] = json!(true);
+    fs::write(&mesh, request.to_string()).unwrap();
+    assert_eq!(solvable(), Ok(()));
 
     let agent = Agent::open(&design.project).unwrap();
     let seen = wait(async { agent.call("contact_read", json!({})).await.unwrap().data });

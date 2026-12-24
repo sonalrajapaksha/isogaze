@@ -171,6 +171,7 @@ pub fn require_solvable_contacts(
     project: &PreviewProject,
     shape_sha256: &str,
     case: &CaseDocument,
+    mesh_joins_bodies: bool,
 ) -> Result<(), SolveError> {
     let model = ProductModel::of_project(project)
         .map_err(|error| SolveError::InvalidCase(error.to_string()))?;
@@ -197,6 +198,13 @@ pub fn require_solvable_contacts(
             ContactModel::Bonded if !is_bonded(case, contact) => {
                 return Err(SolveError::InvalidCase(format!(
                     "{} accepts {} as bonded, but the case has no bonded interaction that names both bodies. Add it to the case",
+                    entry.id,
+                    contact.describe()
+                )));
+            }
+            ContactModel::Bonded if !mesh_joins_bodies => {
+                return Err(SolveError::InvalidMesh(format!(
+                    "{} accepts {} as bonded, but the mesh request does not join the bodies. Set `joins_bodies` to true, so that they share their cells at the common face",
                     entry.id,
                     contact.describe()
                 )));
