@@ -91,6 +91,25 @@ fn compressed(bytes: &[u8], promised: usize) -> Vec<u8> {
     tagged
 }
 
+fn repeated_zero_blocks(total: usize, block: usize) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&vec![0; block]).unwrap();
+    let encoded = encoder.finish().unwrap();
+    assert_eq!(total % block, 0);
+    let count = total / block;
+    let mut result = [count as u32, block as u32, block as u32]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    for _ in 0..count {
+        result.extend((encoded.len() as u32).to_le_bytes());
+    }
+    for _ in 0..count {
+        result.extend(&encoded);
+    }
+    result
+}
+
 #[test]
 fn streamed_binary_matches_bounded_reference_and_reports_progress() {
     let folder = tempdir().unwrap();
@@ -231,6 +250,43 @@ fn reserved_memory_is_refused_or_released_on_cancellation() {
         error,
         FormatError::Admission(AdmissionError::Cancelled)
     ));
+    assert_eq!(budgets.held().memory, 0);
+}
+
+#[test]
+fn cancellation_during_a_streamed_array_releases_the_admission() {
+    let folder = tempdir().unwrap();
+    let path = folder.path().join("interrupt.vtu");
+    let points = 512 * 1024;
+    let mut packed = arrays()
+        .iter()
+        .map(|bytes| compressed(bytes, bytes.len()))
+        .collect::<Vec<_>>();
+    packed[0] = repeated_zero_blocks(points * 12, 2 * 1024 * 1024);
+    packed[4] = repeated_zero_blocks(points * 4, 2 * 1024 * 1024);
+    write_vtu(
+        &path,
+        &packed,
+        r#" compressor="vtkZLibDataCompressor""#,
+        points,
+        false,
+    );
+    assert!(fs::metadata(&path).unwrap().len() < 128 * 1024);
+    let token = CancellationToken::default();
+    let budgets = budgets(512 << 20);
+    let mut cancelled_at = None;
+    let error = read_vtk_file_admitted(&path, Format::Vtu, 1, &budgets, &token, &mut |progress| {
+        if progress.completed > 0 && progress.completed < progress.total {
+            cancelled_at = Some(progress.completed);
+            token.cancel();
+        }
+    })
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        FormatError::Admission(AdmissionError::Cancelled)
+    ));
+    assert_eq!(cancelled_at, Some(4 * 1024 * 1024));
     assert_eq!(budgets.held().memory, 0);
 }
 
