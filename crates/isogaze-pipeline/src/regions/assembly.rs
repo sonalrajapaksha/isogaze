@@ -144,12 +144,19 @@ pub struct FluidVolume {
     pub boundaries: Vec<BoundarySelection>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Leak {
+    pub place_m: [f64; 3],
+    pub width_m: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum FluidRefusal {
     Leak {
         openings: Vec<String>,
-        place_m: Option<[f64; 3]>,
-        width_m: Option<f64>,
+        leaks: Vec<Leak>,
+        is_complete: bool,
     },
     Separate(Vec<Vec<String>>),
 }
@@ -159,21 +166,27 @@ impl fmt::Display for FluidRefusal {
         match self {
             Self::Leak {
                 openings,
-                place_m,
-                width_m,
+                leaks,
+                is_complete,
             } => {
                 write!(
                     formatter,
                     "the space behind {} is not closed",
                     openings.join(", ")
                 )?;
-                if let (Some([x, y, z]), Some(width)) = (place_m, width_m) {
+                for (index, leak) in leaks.iter().enumerate() {
+                    let [x, y, z] = leak.place_m;
+                    formatter.write_str(if index == 0 { ". It leaks" } else { ", and" })?;
                     write!(
                         formatter,
-                        ". It leaks near x {x:.5}, y {y:.5}, z {z:.5} m through a passage at least {width:.2e} m wide"
+                        " near x {x:.5}, y {y:.5}, z {z:.5} m through a passage at least {:.2e} m wide",
+                        leak.width_m
                     )?;
                 }
-                formatter.write_str(". Close it, or choose it as an opening")
+                if !is_complete {
+                    formatter.write_str(". There may be more leaks")?;
+                }
+                formatter.write_str(". Close each leak, or choose it as an opening")
             }
             Self::Separate(volumes) => {
                 formatter.write_str("the openings do not lead to one volume: ")?;
@@ -252,8 +265,8 @@ enum FoundFluid {
     },
     Leak {
         openings: Vec<String>,
-        place_m: Option<[f64; 3]>,
-        width_m: Option<f64>,
+        leaks: Vec<Leak>,
+        is_complete: bool,
     },
     Separate {
         volumes: Vec<Vec<String>>,
@@ -433,13 +446,13 @@ impl Docker {
             FoundFluid::Closed { volume_m3, regions } => (volume_m3, regions),
             FoundFluid::Leak {
                 openings,
-                place_m,
-                width_m,
+                leaks,
+                is_complete,
             } => {
                 return Err(SolveError::Fluid(FluidRefusal::Leak {
                     openings,
-                    place_m,
-                    width_m,
+                    leaks,
+                    is_complete,
                 }));
             }
             FoundFluid::Separate { volumes } => {

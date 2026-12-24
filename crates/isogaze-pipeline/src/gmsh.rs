@@ -42,7 +42,11 @@ const MAX_SWEEP_LAYERS: u32 = 10_000;
 const EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 6..=10_000;
 const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;
 pub(crate) const INVALID_REQUEST_EXIT: i32 = 65;
-const MESHER: &str = concat!(include_str!("gmsh/relocate.py"), "\n", include_str!("gmsh/mesh.py"));
+const MESHER: &str = concat!(
+    include_str!("gmsh/relocate.py"),
+    "\n",
+    include_str!("gmsh/mesh.py")
+);
 const SCRIPT: &str = r#"
 TIMEFORMAT="isogaze_compute_seconds %R"
 time python3 -I /input/mesh.py

@@ -394,6 +394,122 @@ fn a_lost_region_stops_until_an_engineer_assigns_it() {
     );
 }
 
+fn turn_all(document: &GeometryDocument, angle: f64, shift: [f64; 3]) -> GeometryDocument {
+    let tilt = 0.4_f64;
+    let turn = |[x, y, z]: [f64; 3]| {
+        let (x, y) = (
+            x * angle.cos() - y * angle.sin(),
+            x * angle.sin() + y * angle.cos(),
+        );
+        [
+            x,
+            y * tilt.cos() - z * tilt.sin(),
+            y * tilt.sin() + z * tilt.cos(),
+        ]
+    };
+    let place = |point| crate::geometry::add(turn(point), shift);
+    let mut document = document.clone();
+    for face in &mut document.faces {
+        let corners: Vec<[f64; 3]> = (0..8)
+            .map(|corner| {
+                place(std::array::from_fn(|axis| {
+                    if corner >> axis & 1 == 0 {
+                        face.bounds.minimum_m[axis]
+                    } else {
+                        face.bounds.maximum_m[axis]
+                    }
+                }))
+            })
+            .collect();
+        let (minimum_m, maximum_m) = crate::geometry::bounds(&corners).unwrap();
+        face.bounds = Bounds {
+            minimum_m,
+            maximum_m,
+        };
+        face.centre_m = place(face.centre_m);
+        face.normal = turn(face.normal);
+        if let Surface::Cylinder { axis, origin_m, .. } = &mut face.surface {
+            *axis = turn(*axis);
+            *origin_m = place(*origin_m);
+        }
+    }
+    document.faces.rotate_left(2);
+    document
+}
+
+fn outcome_of(old: GeometryDocument, new: &GeometryDocument, name: &str) -> RegionOutcome {
+    RegionDocument::record(
+        old,
+        FaceOrigins::new(),
+        vec![Region {
+            name: name.into(),
+            faces: vec![FaceId(name.into())],
+        }],
+    )
+    .unwrap()
+    .match_with(new, &FaceOrigins::new())
+    .regions
+    .remove(0)
+    .outcome
+}
+
+#[test]
+fn a_part_turned_as_a_whole_is_found_again() {
+    let part = plate(
+        SIZE,
+        vec![hole("a", 0.03, 0.02, 0.003), hole("b", 0.06, 0.02, 0.003)],
+    )
+    .build();
+    for angle in [0.3, 1.9, 4.] {
+        let turned = turn_all(&part, angle, [0.2, -0.1, 0.05]);
+        for name in ["left", "right", "front", "back", "top", "bottom", "a", "b"] {
+            assert_eq!(
+                outcome_of(part.clone(), &turned, name),
+                kept(&[name]),
+                "{name} after {angle}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_turned_part_that_fits_itself_in_two_ways_keeps_only_what_both_agree_on() {
+    let part = plate(SIZE, vec![hole("middle", 0.05, 0.025, 0.004)]).build();
+    let turned = turn_all(&part, 0.7, [0.; 3]);
+    assert_eq!(
+        outcome_of(part.clone(), &turned, "middle"),
+        kept(&["middle"])
+    );
+    assert!(matches!(
+        outcome_of(part, &turned, "left"),
+        RegionOutcome::Ambiguous { .. }
+    ));
+}
+
+#[test]
+fn a_change_that_looks_like_a_turn_is_refused() {
+    let row = |start: f64| {
+        plate(
+            SIZE,
+            vec![
+                hole("a", start, 0.025, 0.003),
+                hole("b", start + 0.02, 0.025, 0.003),
+                hole("c", start + 0.04, 0.025, 0.003),
+            ],
+        )
+        .build()
+    };
+    for name in ["a", "b", "c", "left", "right"] {
+        assert!(
+            matches!(
+                outcome_of(row(0.02), &row(0.04), name),
+                RegionOutcome::Ambiguous { .. }
+            ),
+            "{name}"
+        );
+    }
+}
+
 struct Random(u64);
 
 impl Random {
