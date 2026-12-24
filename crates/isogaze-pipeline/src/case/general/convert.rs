@@ -247,6 +247,7 @@ fn structured(case: &Case) -> (GeneralCase, BuiltMesh) {
                     (BlockFace::XMax, tip.to_string()),
                 ]
                 .into(),
+                lines: Vec::new(),
             });
             let output = tip_deflection(
                 &tip,

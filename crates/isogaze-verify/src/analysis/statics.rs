@@ -1,10 +1,13 @@
-use crate::{ReportCheck, ReportError, check_outcome, measurement, resultant};
+use crate::{
+    CheckOutcome, ReportCheck, ReportError, Verdict, check_outcome, measurement, resultant,
+};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct StaticLimits {
     pub force_balance_relative: f64,
     pub displacement_to_size: f64,
+    pub volume_above_strength: f64,
 }
 
 pub fn force_balance(
@@ -58,6 +61,33 @@ pub fn small_displacement(
     )
 }
 
+pub fn elastic_yield(
+    volume_above: Option<f64>,
+    limits: &StaticLimits,
+) -> Result<ReportCheck, ReportError> {
+    let outcome = match volume_above {
+        None => CheckOutcome {
+            verdict: Verdict::NotApplicable,
+            reason: "The case gives no strength for the material, so yielding was not checked."
+                .into(),
+            evidence: Vec::new(),
+        },
+        Some(fraction) => check_outcome(
+            fraction.is_finite() && fraction <= limits.volume_above_strength,
+            "The stress stays below the strength of the material, apart from at most a small spot.",
+            "The stress is above the strength of the material in a large part of the body, so an elastic result is wrong. Give the material a plastic curve.",
+            vec![measurement("volume_above_strength", "1", fraction)],
+        ),
+    };
+    ReportCheck::new(
+        "statics.elastic-yield",
+        1,
+        "Compare the mean von Mises stress of each element with the strength of its material, and add the volume of the elements above it.",
+        limits.volume_above_strength,
+        outcome,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,6 +96,7 @@ mod tests {
     const LIMITS: StaticLimits = StaticLimits {
         force_balance_relative: 1e-4,
         displacement_to_size: 0.1,
+        volume_above_strength: 0.01,
     };
 
     #[test]
@@ -79,6 +110,15 @@ mod tests {
         assert_eq!(balance(100.), Verdict::Pass);
         assert_eq!(balance(99.5), Verdict::Fail);
         assert_eq!(balance(f64::NAN), Verdict::Fail);
+    }
+
+    #[test]
+    fn an_elastic_result_above_the_strength_is_flagged() {
+        let verdict = |fraction| elastic_yield(fraction, &LIMITS).unwrap().outcome.verdict;
+        assert_eq!(verdict(None), Verdict::NotApplicable);
+        assert_eq!(verdict(Some(0.001)), Verdict::Pass);
+        assert_eq!(verdict(Some(0.4)), Verdict::Fail);
+        assert_eq!(verdict(Some(f64::NAN)), Verdict::Fail);
     }
 
     #[test]

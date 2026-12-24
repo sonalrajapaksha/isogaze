@@ -2,5 +2,5 @@
 
 - **Capability:** `natural-frequencies`
 - **Kind:** `linear-elastodynamics-modal` / `frequency` / `C3D20`
-- **Mistake:** All displacement constraints removed on a clamped cantilever, producing six near-zero rigid-body modes.
-- **Expected check:** `fea.boundary-consistency`
+- **Mistake:** All supports removed on a clamped cantilever, which leaves six free motions that the case does not declare.
+- **Expected check:** `refusal`

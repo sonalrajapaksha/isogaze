@@ -1,4 +1,4 @@
 {
-  "mistake": "All displacement constraints removed on a clamped cantilever, producing unexpected rigid-body modes compared with rigid_body_modes=0.",
-  "flagged_by": "frequency.rigid-body-modes"
+  "mistake": "All supports removed on a clamped cantilever, which leaves six free motions that the case does not declare.",
+  "flagged_by": "refusal"
 }

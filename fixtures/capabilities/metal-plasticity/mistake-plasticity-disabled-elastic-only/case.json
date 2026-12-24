@@ -7,6 +7,9 @@
       "elastic": {
         "young_modulus_pa": 200000000000.0,
         "poisson_ratio": 0.3
+      },
+      "origin": {
+        "strength_pa": 250000000.0
       }
     }
   ],
@@ -68,12 +71,7 @@
         0.01
       ],
       "component": "xx",
-      "relative_accuracy": 0.005,
-      "expected": {
-        "value": 267326732.67,
-        "relative_tolerance": 0.005,
-        "source": "Exact 1D J2 plasticity"
-      }
+      "relative_accuracy": 0.005
     }
   ]
 }

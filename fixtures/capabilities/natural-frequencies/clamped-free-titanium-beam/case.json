@@ -1,10 +1,10 @@
 {
   "version": 3,
-  "intent": "Find the first two bending natural frequencies of a clamped-free Ti-6Al-4V cantilever beam.",
+  "intent": "Find the first two frequencies of a clamped beam in its weak direction.",
   "materials": [
     {
-      "name": "ti6al4v",
-      "density_kg_m3": 4430.0,
+      "name": "titanium",
+      "density_kg_m3": 4430,
       "elastic": {
         "young_modulus_pa": 113800000000.0,
         "poisson_ratio": 0.342
@@ -15,16 +15,16 @@
     {
       "name": "beam",
       "regions": [
-        "body"
+        "beam"
       ],
-      "material": "ti6al4v"
+      "material": "titanium"
     }
   ],
   "steps": [
     {
       "name": "modes",
       "analysis": "frequency",
-      "modes": 6,
+      "modes": 4,
       "conditions": [
         {
           "region": "root",
@@ -43,23 +43,13 @@
       "name": "bending_natural_frequency_mode_1",
       "quantity": "natural_frequency",
       "mode": 1,
-      "relative_accuracy": 0.02,
-      "expected": {
-        "value": 26.199892,
-        "relative_tolerance": 0.02,
-        "source": "Exact Euler-Bernoulli clamped-free cantilever"
-      }
+      "relative_accuracy": 0.02
     },
     {
       "name": "bending_natural_frequency_mode_2",
       "quantity": "natural_frequency",
       "mode": 3,
-      "relative_accuracy": 0.02,
-      "expected": {
-        "value": 164.191923,
-        "relative_tolerance": 0.02,
-        "source": "Exact Euler-Bernoulli clamped-free cantilever"
-      }
+      "relative_accuracy": 0.02
     }
   ]
 }

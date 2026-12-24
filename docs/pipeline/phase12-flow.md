@@ -49,3 +49,7 @@ For the side-heated cavity at Rayleigh number 1,000, use the same block dictiona
 The 80 × 80 resolution run reached the 30-second limit. The excessive temperature range, zero gravity and missing wall heat condition cases were all refused.
 
 For Rayleigh numbers 100,000 and 1,000,000, the original 80 × 80 and 120 × 120 runs reached the 30-second limit. Runs on 40 × 40 completed with Nusselt numbers 4.610450 and 9.388375, outside the 2% reference tolerances. Shorter runs on meshes of 48 × 48 and 80 × 80 met the reference tolerances with Nusselt numbers 4.579411 and 8.671259, and failed the convergence checks. The stably stratified solution gave Nusselt number 0.999756 against 1 and also failed the convergence check. Its peak speed component was 2.76 × 10⁻¹⁰ m/s.
+
+## Rotating annulus
+
+The pinned Docker route passed the [rotating annular Couette case](../../fixtures/capabilities/laminar-flow-general/rotating-annular-couette/README.md). The radial pressure rise was 0.082070 Pa against 0.086881 Pa from the analytic velocity profile, a 5.54% difference against the fixed 10% tolerance. The one-layer mesh had slip end faces. The connector checks the pressure and in-plane velocity residuals. It exempts the transverse residual only with zero prescribed transverse velocity and a measured component within 64 times double-precision machine epsilon of the peak velocity. The seeded wall motion across its fixed mesh faces was refused before launching OpenFOAM.

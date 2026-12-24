@@ -2,14 +2,14 @@
   "version": 1,
   "block": {
     "origin_m": [
-      0.0,
-      0.0,
-      0.0
+      0,
+      0,
+      0
     ],
     "size_m": [
-      1.2,
-      0.04,
-      0.04
+      0.8,
+      0.02,
+      0.01
     ],
     "divisions": [
       10,
@@ -17,18 +17,14 @@
     ],
     "layers": [
       {
-        "name": "body",
-        "divisions": 2
+        "name": "beam",
+        "divisions": 1
       }
     ],
     "element": "hexahedron20",
     "faces": {
-      "x_min": "root",
-      "x_max": "tip",
-      "y_min": "ymin",
-      "y_max": "ymax",
-      "z_min": "zmin",
-      "z_max": "zmax"
+      "x_min": "start",
+      "x_max": "end"
     }
   }
 }

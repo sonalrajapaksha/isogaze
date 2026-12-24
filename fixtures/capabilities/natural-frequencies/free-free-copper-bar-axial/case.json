@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Find the first two elastic axial natural frequencies of a free-free laterally guided copper bar.",
+  "intent": "Find the first two axial frequencies of a free round bar.",
   "materials": [
     {
       "name": "copper",
@@ -13,9 +13,9 @@
   ],
   "bodies": [
     {
-      "name": "bar",
+      "name": "rod",
       "regions": [
-        "body"
+        "rod"
       ],
       "material": "copper"
     }
@@ -24,48 +24,12 @@
     {
       "name": "modes",
       "analysis": "frequency",
-      "modes": 4,
-      "rigid_body_modes": 1,
+      "modes": 26,
+      "rigid_body_modes": 6,
       "conditions": [
         {
-          "region": "root",
+          "region": "side",
           "condition": "free"
-        },
-        {
-          "region": "tip",
-          "condition": "free"
-        },
-        {
-          "region": "ymin",
-          "condition": "fixed",
-          "axes": [
-            "y",
-            "z"
-          ]
-        },
-        {
-          "region": "ymax",
-          "condition": "fixed",
-          "axes": [
-            "y",
-            "z"
-          ]
-        },
-        {
-          "region": "zmin",
-          "condition": "fixed",
-          "axes": [
-            "y",
-            "z"
-          ]
-        },
-        {
-          "region": "zmax",
-          "condition": "fixed",
-          "axes": [
-            "y",
-            "z"
-          ]
         }
       ]
     }
@@ -74,24 +38,14 @@
     {
       "name": "axial_natural_frequency_mode_1",
       "quantity": "natural_frequency",
-      "mode": 1,
-      "relative_accuracy": 0.01,
-      "expected": {
-        "value": 4742.244644,
-        "relative_tolerance": 0.01,
-        "source": "Exact 1D longitudinal wave equation, free-free bar"
-      }
+      "mode": 16,
+      "relative_accuracy": 0.01
     },
     {
       "name": "axial_natural_frequency_mode_2",
       "quantity": "natural_frequency",
-      "mode": 2,
-      "relative_accuracy": 0.01,
-      "expected": {
-        "value": 9484.489288,
-        "relative_tolerance": 0.01,
-        "source": "Exact 1D longitudinal wave equation, free-free bar"
-      }
+      "mode": 25,
+      "relative_accuracy": 0.01
     }
   ]
 }

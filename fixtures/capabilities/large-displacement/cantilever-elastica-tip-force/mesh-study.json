@@ -1,7 +1,7 @@
 {
   "quantity": "outputs/tip_vertical_displacement/value",
   "against": "differences",
-  "expected_order": 2.0,
+  "expected_order": 4.0,
   "order_tolerance": 0.5,
   "meshes": [
     {

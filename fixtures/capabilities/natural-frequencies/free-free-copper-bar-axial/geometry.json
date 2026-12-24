@@ -1,10 +1,9 @@
 {
   "capability": "natural-frequencies",
-  "shape": "rectangular_prism",
+  "shape": "circular_cylinder",
   "dimensions": {
     "length_m": 0.381,
-    "width_m": 0.02,
-    "height_m": 0.02
+    "diameter_m": 0.01905
   },
   "material": {
     "name": "Copper C11000",
