@@ -37,9 +37,13 @@
       ]
     },
     {
-      "region": "inlet_outlet",
-      "type": "pressure_drop_pa",
-      "delta_p_pa": 40.0
+      "region": "inlet",
+      "mean_velocity_m_s": 0.036458333333333336,
+      "profile": "uniform"
+    },
+    {
+      "region": "outlet",
+      "gauge_pressure_pa": 0.0
     }
   ],
   "mesh_study": {

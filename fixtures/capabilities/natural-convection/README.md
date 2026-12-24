@@ -36,8 +36,11 @@ Refine mesh across three structured levels ($h_0, h_0/2, h_0/4$) with boundary-l
 | `de-vahl-davis-cavity-ra1e3` | Square cavity ($\text{Ra}=10^3$) | Air ($\text{Pr}=0.71$) | SI (m, K, s) | $\overline{\text{Nu}}$, $u_{\max}^*$, $v_{\max}^*$ |
 | `de-vahl-davis-cavity-ra1e4` | Square cavity ($\text{Ra}=10^4$) | Air ($\text{Pr}=0.71$) | SI (m, K, s) | $\overline{\text{Nu}}$, $u_{\max}^*$, $v_{\max}^*$ |
 | `tall-vertical-slot-water-pr7` | Tall vertical slot ($H/W=20$) | Water ($\text{Pr}=7.0$) | US customary -> SI | Peak velocity, wall shear stress |
+| `de-vahl-davis-cavity-ra1e5` | Square cavity at Rayleigh 100,000 | Air | SI | Mean Nusselt number |
+| `de-vahl-davis-cavity-ra1e6` | Square cavity at Rayleigh 1,000,000 | Air | SI | Mean Nusselt number |
+| `stably-stratified-square-cavity` | Square cavity heated from above | Air | SI | Mean Nusselt number |
 
-The suite also includes the square air cavity at $\text{Ra}=10^5$ and $10^6$, and a stably stratified cavity heated from above. The high-Rayleigh cases are under numerical refinement.
+The high-Rayleigh cases are under numerical refinement.
 
 ## Declared kind
 

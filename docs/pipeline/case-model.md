@@ -74,7 +74,7 @@ A condition acts on a boundary `region`, or on a `body` for `uniform_temperature
 | --- | --- |
 | `static` | `fixed`, `displacement` (a number or `null` for each axis), `surface_force` (total force), `moment`, `pressure`, `uniform_temperature`, `free` |
 | `frequency` | `fixed`, `free`. `rigid_body_modes` says how many are expected, normally none |
-| `buckling` | `fixed`, `surface_force`, `moment`, `pressure`, `free` |
+| `buckling` | `fixed`, `uniform_displacement`, `surface_force`, `moment`, `pressure`, `free` |
 | `harmonic` | `surface_force`, `moment`, `pressure`, `free`. The supports come from the frequency step |
 | `steady_heat`, `transient_heat` | `temperature`, `heat_flux` (into the body), `convection`, `heat_source`, `adiabatic`. In a transient step, `history` multiplies the value over time |
 | `steady_flow` | `velocity_inlet`, `pressure_outlet`, `no_slip_wall`, `slip_wall`, `moving_wall`, `rotating_wall` |
@@ -83,6 +83,8 @@ A condition acts on a boundary `region`, or on a `body` for `uniform_temperature
 `moment` with `vector_n_m` acts about the centroid of the face. It becomes a traction that grows linearly with the distance from the centroid, so its net force is zero and the face can still deform. For bending this is the exact stress distribution of beam theory, and for torsion it is exact on a round face.
 
 Steady flow accepts `{"region":"wall","moving_wall":{"velocity_m_s":[0.1,0,0]}}` or `{"region":"wall","rotating_wall":{"origin_m":[0,0,0],"axis":[0,0,1],"rad_s":2}}`. Wall motion must be tangent to each face. A closed volume can be driven by wall motion. With openings, give each inlet and outlet its own condition.
+
+Buckling steps refuse applied moments. To model a clamp that slides along the load axis, fix its transverse axes and give the same region `{"condition":"uniform_displacement","axes":["z"]}` for the free axis. The selected axes have equal displacement across all nodes of the region. One region can use this condition, and its tied degrees of freedom must be free of fixed conditions. The fixed supports must already restrain rigid-body motion.
 
 ## Outputs
 
@@ -127,13 +129,14 @@ The built-in `annulus` uses `inner_radius_m`, `outer_radius_m`, `length_m` and `
 
 ## Large displacement and plasticity
 
-`static` steps with `"displacement": "large"`, or with a `plastic` material, are solved in increments. `increments` sets the `first`, `smallest` and `largest` part of the load and the `limit` on their number. Without it they are 0.1, 0.0001, 0.2 and 200. If the solver cannot reach the full load, the solve fails and there is no result.
+`static` steps with `"displacement": "large"`, or with a `plastic` material, are solved in increments. `increments` sets the `first`, `smallest` and `largest` part of the load and the `limit` on their number. Without it they are 0.1, 0.0001, 0.2 and 200. `largest` is at most 0.5, because a single increment does not show whether the path matters. If the solver cannot reach the full load, the solve fails and there is no result.
 
 - **Steps.** Each step lists all its conditions. A region that is not held again is released. The report checks the balance at the end of every step. The result file shows the end of the last one, and an output can name an earlier `step`.
-- **Release.** CalculiX removes a support at once. For a plastic material, Isogaze first repeats the last load for one increment without a change, because the solver then starts the release with the elastic stiffness. If the material yields again in the other direction during the release, the path matters. Use several steps with a displacement then.
+- **Release.** CalculiX removes a support at once. For a plastic material, Isogaze first moves the prescribed displacements back by 0.1 %. The material is then elastic again, and the solver starts the release with the elastic stiffness. Without this, the release does not converge. If the material yields again in the other direction during the release, the path matters. Use several steps with a displacement then.
 - **Direction of loads.** `surface_force` keeps its direction. `pressure` and `moment` follow the surface.
 - **Moment with large displacement.** The moment becomes a pressure on each element of the face, so it must lie in the plane of the face and needs at least two elements over the height. A twisting moment is refused. The elements at that face use full integration, because reduced integration lets them deform without stiffness under such a pressure.
-- **Hardening curve.** Beyond its last point the solver keeps the stress constant. `plasticity.curve-range` fails when the strain gets there. A curve of one point means a constant yield stress and has no range.
+- **Single rows of elements.** A row of quadratic hexahedra with one element across its section is refused in these steps. With reduced integration, such a row can deform without resistance and does not converge. With full integration, it converged to a deflection that was up to 6 % too small in the reference cases. Use at least two elements across the section in one direction.
+- **Hardening curve.** The stress must not fall along the curve, so softening is refused. Beyond its last point the solver keeps the stress constant. `plasticity.curve-range` fails when the strain gets there. A curve of one point means a constant yield stress and has no range.
 
 | Check | Fails when |
 | --- | --- |

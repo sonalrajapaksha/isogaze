@@ -65,7 +65,11 @@ impl Analysis {
             Self::Buckling { .. } => {
                 matches!(
                     condition,
-                    Fixed { .. } | SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
+                    Fixed { .. }
+                        | UniformDisplacement { .. }
+                        | SurfaceForce { .. }
+                        | Pressure { .. }
+                        | Free
                 )
             }
             Self::Harmonic { .. } => {
@@ -103,6 +107,7 @@ impl ConditionKind {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Fixed { .. } => "fixed",
+            Self::UniformDisplacement { .. } => "uniform_displacement",
             Self::Displacement { .. } => "displacement",
             Self::SurfaceForce { .. } => "surface_force",
             Self::Moment { .. } => "moment",

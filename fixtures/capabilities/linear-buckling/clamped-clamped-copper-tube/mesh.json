@@ -12,7 +12,7 @@
     "layers": [
       {
         "name": "body",
-        "divisions": 20
+        "divisions": 24
       }
     ],
     "element": "hexahedron20",

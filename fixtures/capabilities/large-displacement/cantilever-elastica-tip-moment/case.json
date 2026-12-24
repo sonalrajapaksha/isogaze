@@ -25,10 +25,10 @@
       "analysis": "static",
       "displacement": "large",
       "increments": {
-        "first": 0.05,
-        "smallest": 0.001,
-        "largest": 0.1,
-        "limit": 100
+        "first": 0.025,
+        "smallest": 1e-05,
+        "largest": 0.05,
+        "limit": 500
       },
       "conditions": [
         {
@@ -45,7 +45,7 @@
           "condition": "moment",
           "vector_n_m": [
             0.0,
-            -33.51032164,
+            -169.64600329384882,
             0.0
           ]
         }

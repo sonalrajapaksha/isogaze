@@ -3,11 +3,11 @@
   "block": {
     "size_m": [
       1.0,
-      0.02,
-      0.004
+      0.03,
+      0.006
     ],
     "divisions": [
-      28,
+      40,
       2
     ],
     "element": "hexahedron20",
