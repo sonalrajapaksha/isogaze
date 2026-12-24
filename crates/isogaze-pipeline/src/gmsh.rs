@@ -670,6 +670,7 @@ impl Docker {
                 platform,
                 script: SCRIPT,
                 staging: &staging,
+                runtime: None,
                 started,
                 limits,
             },

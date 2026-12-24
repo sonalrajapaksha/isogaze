@@ -3,9 +3,10 @@
     "provenance": {
       "solver": "open_foam",
       "version": "2412",
-      "image": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483",
+      "image": "stored:sha256:cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741",
+      "engine_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741",
       "mesh_sha256": "e31822654d13aa0a6cc6238fc6543bc26b6a97167904fd0e0998b189035f3f5a",
-      "solver_wall_ms": 2515
+      "solver_wall_ms": 3347
     },
     "outputs": {
       "pressure-loss": {
@@ -21,29 +22,29 @@
     },
     "stages": [
       {
-        "reused": true,
+        "reused": false,
         "stage": "geometry",
-        "wall_ms": 0
+        "wall_ms": 17
       },
       {
-        "reused": true,
+        "reused": false,
         "stage": "mesh",
-        "wall_ms": 0
+        "wall_ms": 1336
       },
       {
         "reused": false,
         "stage": "case",
-        "wall_ms": 40
+        "wall_ms": 32
       },
       {
         "reused": false,
         "stage": "solve",
-        "wall_ms": 4101
+        "wall_ms": 19190
       },
       {
         "reused": false,
         "stage": "verify",
-        "wall_ms": 30
+        "wall_ms": 37
       }
     ],
     "checks": [
@@ -206,7 +207,7 @@
       "image": "stored:sha256:d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
       "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
       "mesh_sha256": "e31822654d13aa0a6cc6238fc6543bc26b6a97167904fd0e0998b189035f3f5a",
-      "solver_wall_ms": 174
+      "solver_wall_ms": 290
     },
     "outputs": {
       "pressure-loss": {
@@ -239,12 +240,12 @@
       {
         "reused": false,
         "stage": "solve",
-        "wall_ms": 1413
+        "wall_ms": 1909
       },
       {
         "reused": false,
         "stage": "verify",
-        "wall_ms": 23
+        "wall_ms": 33
       }
     ],
     "checks": [

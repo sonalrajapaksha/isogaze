@@ -11,7 +11,8 @@
     "case": "case.json",
     "mesh": "mesh.json",
     "version": 1,
-    "wall_time_s": 120
+    "wall_time_s": 120,
+    "engine_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741"
   },
   "probe_point": [
     0.5,
