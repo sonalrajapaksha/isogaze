@@ -4,7 +4,7 @@ use super::{
     source::NamedFaces,
 };
 use crate::{
-    Body, BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker,
+    Body, BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker, Edge,
     EdgeId, EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, MeshJob, MeshRequest,
     PreparedCase, SolveError, SolveLimits, SolveResult, Solver, StaticStudy, Surface,
     VolumeSelection, VolumeSelector, calculix,
@@ -35,6 +35,7 @@ const CELLS_PER_CUBE: f64 = 6. * std::f64::consts::SQRT_2;
 const STRESS_OUTSIDE_SUPPORTS: &str = "stress_outside_support_zone_pa";
 const MASS: &str = "mass_kg";
 const SURFACE_TOLERANCE: f64 = 0.02;
+const CORNER_REACH: f64 = 1. / 3.;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Judged {
@@ -389,7 +390,7 @@ impl Analysis<'_> {
             .verify(&admitted)?;
         let solid = SolidMesh::read(&path, token)?;
         let stress = node_stress(&result.solution.dataset)?;
-        let worst = find_worst(&stress, &solid, built, setup, &case)?;
+        let worst = find_worst(&stress, &solid, built, setup, &case, mesh_size_mm * 1e-3)?;
         let evidence = json!(result.solution.evidence);
         let mass = mass_kg(document, &case)?;
         let judged = judge(requirements, mass, Some((&evidence, worst.von_mises_pa)))?;
@@ -540,6 +541,7 @@ fn find_worst(
     built: &BuiltPart,
     setup: &Setup,
     case: &GeneralCase,
+    size_m: f64,
 ) -> Result<Worst, SolveError> {
     let mut held = BTreeSet::new();
     for region in held_regions(case) {
@@ -566,7 +568,7 @@ fn find_worst(
     if !stress[node].is_finite() {
         return Err(SolveError::Failed("the stress field has a gap".into()));
     }
-    Ok(explain(built, mesh.points[node], stress[node]))
+    Ok(explain(built, mesh.points[node], stress[node], size_m))
 }
 
 fn maker(built: &BuiltPart, id: &FaceId) -> Option<String> {
@@ -647,7 +649,14 @@ fn place_of(built: &BuiltPart, point: Vector, size_m: f64) -> String {
     )
 }
 
-fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
+fn sharp_corner_near(edges: &[Edge], point: Vector, reach: f64) -> Option<&Edge> {
+    edges
+        .iter()
+        .filter(|edge| edge.join == EdgeJoin::Concave)
+        .find(|edge| on_edge(edge.ends_m, &edge.curve, point, reach))
+}
+
+fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64, size_m: f64) -> Worst {
     let document = &built.geometry.document;
     let tolerance = diagonal(document) * 1e-3 * SURFACE_TOLERANCE;
     let (faces, features) = around(built, point, tolerance);
@@ -655,7 +664,7 @@ fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
         .edges
         .iter()
         .find(|edge| on_edge(edge.ends_m, &edge.curve, point, tolerance));
-    let sharp = edge.filter(|edge| edge.join == EdgeJoin::Concave);
+    let sharp = sharp_corner_near(&document.edges, point, tolerance.max(size_m * CORNER_REACH));
     let round = faces
         .iter()
         .filter_map(|id| document.face(id))
@@ -672,7 +681,7 @@ fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
     };
     let cause = if sharp.is_some() {
         format!(
-            "in a sharp inner corner between faces of {made_by}. The stress there grows without limit when the mesh gets finer, so its value is not reliable. Add a fillet, then judge the stress again"
+            "in or right beside a sharp inner corner of {made_by}. The stress there grows without limit when the mesh gets finer, so its value is not reliable. Add a fillet, then judge the stress again"
         )
     } else if let Some((radius, true)) = round {
         format!(
@@ -770,5 +779,32 @@ fn on_edge(ends: Option<[Vector; 2]>, curve: &Curve, point: Vector, tolerance: f
             height.hypot(from_axis(point, *origin_m, *axis) - radius_m) <= tolerance
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BodyId;
+
+    #[test]
+    fn a_peak_within_a_third_of_a_cell_of_an_inner_edge_is_on_a_sharp_corner() {
+        let mut edges = [Edge {
+            id: EdgeId("rib-end".into()),
+            body: BodyId("bracket".into()),
+            curve: Curve::Line {
+                direction: [0., 1., 0.],
+            },
+            length_m: 0.003,
+            ends_m: Some([[0.073, -0.0015, 0.005], [0.073, 0.0015, 0.005]]),
+            centre_m: [0.073, 0., 0.005],
+            join: EdgeJoin::Concave,
+            faces: vec![],
+        }];
+        let peak = [0.073, -0.00075, 0.004];
+        assert!(sharp_corner_near(&edges, peak, 0.004 * CORNER_REACH).is_some());
+        assert!(sharp_corner_near(&edges, peak, 0.002 * CORNER_REACH).is_none());
+        edges[0].join = EdgeJoin::Convex;
+        assert!(sharp_corner_near(&edges, peak, 0.004 * CORNER_REACH).is_none());
     }
 }

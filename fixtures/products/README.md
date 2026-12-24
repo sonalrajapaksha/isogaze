@@ -29,14 +29,17 @@ The request asks for the lightest bracket that holds 50 kg.
 | 12 | Rib 3 mm, arm narrower in its middle | 5 mm | 82.4 MPa | 0.292 mm | 78.1 g |
 | 14 | The same shape as 12 | 4 mm | 96.8 MPa | 0.293 mm | 78.1 g |
 | 15 | End of the rib sloped, rib 3.5 mm | 4 mm | 112.2 MPa | 0.292 mm | 79.8 g |
+| 16 | Shape 12 with an arm of 6 mm, rib 3.5 mm, plate 4.7 mm | 4 mm | 85.0 MPa | 0.252 mm | 81.1 g |
 
 Iteration 12 met every requirement on its mesh, but the same shape failed on a finer one. The stress at the end of the rib rose by 17%, and the sag by 0.5%. After that, every shape was judged on the finer mesh.
+
+The slope in iteration 15 was a wrong idea. The end of the rib took the load closer to the hole, and the stress rose. In iteration 16 a thicker arm spreads the load, and the highest stress lies in the smooth rounding at the plate.
 
 Iterations 0 and 1 failed on a feature name with a hyphen, 3 and 6 on distorted cells, 4 on the solver input, and 7 on memory. In iteration 13 the automatic check on finer meshes ran out of memory.
 
 ![First shape and its stress](pictures/bracket-5.png)
 
-![Shape of iteration 12 and its stress](pictures/bracket-12.png)
+![Shape of iteration 16 and its stress](pictures/bracket-16.png)
 
 ## Enclosure
 
