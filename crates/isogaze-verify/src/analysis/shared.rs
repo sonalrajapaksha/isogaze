@@ -24,7 +24,7 @@ pub struct MomentBalance {
 }
 
 impl MomentBalance {
-    fn relative_net(&self) -> f64 {
+    fn relative_net(&self, smallest_scale_n_m: f64) -> f64 {
         let net = resultant(std::array::from_fn(|axis| {
             self.applied_n_m[axis] + self.reaction_n_m[axis]
         }));
@@ -32,7 +32,7 @@ impl MomentBalance {
             [
                 resultant(self.applied_n_m),
                 resultant(self.reaction_n_m),
-                self.smallest_scale_n_m,
+                smallest_scale_n_m,
             ]
             .into_iter(),
         );
@@ -54,11 +54,12 @@ pub fn moment_balance(
     id: &'static str,
     steps: &[MomentBalance],
 ) -> Result<ReportCheck, ReportError> {
-    let net = largest_or_nan(steps.iter().map(MomentBalance::relative_net));
+    let smallest = largest_or_nan(steps.iter().map(|step| step.smallest_scale_n_m));
+    let net = largest_or_nan(steps.iter().map(|step| step.relative_net(smallest)));
     ReportCheck::new(
         id,
         1,
-        "At the end of each step, add the moments of the applied forces and of the support reactions about the middle of the supports. Use the deformed shape for large displacement. Divide the sum by the larger of the two.",
+        "At the end of each step, add the moments of the applied forces and of the support reactions about the middle of the supports. Use the deformed shape for large displacement. Divide the sum by the larger of the two, but at least by a small moment that follows from the largest force of all steps.",
         MOMENT_BALANCE_LIMIT,
         check_outcome(
             !steps.is_empty() && net.is_finite() && net <= MOMENT_BALANCE_LIMIT,
@@ -248,6 +249,32 @@ pub fn mode_resolution(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_released_bar_is_judged_by_the_forces_of_its_loaded_step() {
+        let loaded = MomentBalance {
+            applied_n_m: [0.; 3],
+            reaction_n_m: [0., 1e-11, 0.],
+            smallest_scale_n_m: 2.1,
+        };
+        let released = MomentBalance {
+            applied_n_m: [0.; 3],
+            reaction_n_m: [0., 5.5e-16, 0.],
+            smallest_scale_n_m: 1e-15,
+        };
+        let still_bent = MomentBalance {
+            reaction_n_m: [0., 0.5, 0.],
+            ..released
+        };
+        let verdict = |steps: &[MomentBalance]| {
+            moment_balance("nonlinear.moment-balance", steps)
+                .unwrap()
+                .outcome
+                .verdict
+        };
+        assert_eq!(verdict(&[loaded, released]), Verdict::Pass);
+        assert_eq!(verdict(&[loaded, still_bent]), Verdict::Fail);
+    }
 
     #[test]
     fn a_strip_whose_support_carries_less_than_half_of_the_moment_is_flagged() {
