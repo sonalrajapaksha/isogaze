@@ -296,6 +296,15 @@ fn step_cantilever_bends_correctly_in_calculix() {
         panic!()
     };
     assert!(quality.minimum_scaled_jacobian > 0.);
+    let worst = result.worst_tetrahedron().unwrap();
+    assert_eq!(worst.scaled_jacobian, quality.minimum_scaled_jacobian);
+    assert!(worst.cell < mesh.cells().len());
+    let job = MeshJob::read(&fixtures().join("cantilever.json")).unwrap();
+    assert!(job.clone().refine_worst(&result, 1).is_err());
+    let retry = job.refine_worst(&result, 1000000).unwrap();
+    let refined = run(&docker, &retry).unwrap();
+    assert_eq!(refined.provenance.refinement_centre_m, Some(worst.centre_m));
+    assert_ne!(refined.provenance.mesh_sha256, result.provenance.mesh_sha256);
 
     let tip = mesh
         .boundaries()

@@ -276,6 +276,7 @@ impl GeometryFormat {
 #[derive(Debug, Clone)]
 pub struct MeshJob {
     wall_spacing_m: Option<f64>,
+    refinement_centre_m: Option<[f64; 3]>,
     request: MeshRequest,
     format: GeometryFormat,
     source_sha256: String,
@@ -350,10 +351,34 @@ impl MeshJob {
             format,
             source_sha256,
             wall_spacing_m: None,
+            refinement_centre_m: None,
             staged,
             boundary_names,
             volume_names,
         })
+    }
+
+    pub fn refine_worst(mut self, previous: &MeshResult, budget: u64) -> Result<Self, SolveError> {
+        if self.request.solver != Solver::Calculix
+            || previous.provenance.geometry_sha256 != self.source_sha256
+            || previous.provenance.request != self.request
+        {
+            return Err(SolveError::InvalidMesh(
+                "Local refinement requires the same solid request and source digest".into(),
+            ));
+        }
+        let count = previous.mesh.cells().len() as u64;
+        if count > budget / 8 {
+            return Err(SolveError::InvalidMesh(format!(
+                "A half-size retry could need {} cells against {budget}",
+                count.saturating_mul(8)
+            )));
+        }
+        let worst = previous.worst_tetrahedron().ok_or_else(|| {
+            SolveError::InvalidMesh("No quadratic tetrahedron can be located".into())
+        })?;
+        self.refinement_centre_m = Some(worst.centre_m);
+        Ok(self)
     }
 
     pub fn with_wall_spacing(mut self, first_m: f64) -> Result<Self, SolveError> {
@@ -395,6 +420,9 @@ impl MeshJob {
         GMSH_IMAGE.hash(&mut signature);
         MESHER.hash(&mut signature);
         self.wall_spacing_m.map(f64::to_bits).hash(&mut signature);
+        self.refinement_centre_m
+            .map(|p| p.map(f64::to_bits))
+            .hash(&mut signature);
         self.source_sha256.hash(&mut signature);
         serde_json::to_vec(&self.request)
             .map_err(|error| SolveError::InvalidMesh(error.to_string()))?
@@ -423,6 +451,7 @@ impl MeshJob {
             sweep: Option<&'a Sweep>,
             maximum_sweep_layers: u32,
             wall_spacing_m: Option<f64>,
+            refinement_centre_m: Option<[f64; 3]>,
             edges_per_turn: Option<u32>,
         }
         let job = StagedJob {
@@ -440,6 +469,7 @@ impl MeshJob {
             sweep: self.request.sweep.as_ref(),
             maximum_sweep_layers: MAX_SWEEP_LAYERS,
             wall_spacing_m: self.wall_spacing_m,
+            refinement_centre_m: self.refinement_centre_m,
             edges_per_turn: self.request.edges_per_turn,
         };
         fs::write(input.join(self.format.staged_name()), &self.staged)?;
@@ -546,6 +576,10 @@ pub struct MeshProvenance {
     pub staging_limit_bytes: u64,
     pub wall_time_limit_ms: u64,
     pub request: MeshRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_spacing_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refinement_centre_m: Option<[f64; 3]>,
     pub geometry_format: GeometryFormat,
     pub geometry_sha256: String,
     pub mesh_sha256: String,
@@ -740,6 +774,8 @@ impl Docker {
                 staging_limit_bytes: limits.disk_bytes.get(),
                 wall_time_limit_ms: limits.wall_time.as_millis() as u64,
                 request: job.request.clone(),
+                wall_spacing_m: job.wall_spacing_m,
+                refinement_centre_m: job.refinement_centre_m,
                 geometry_format: job.format,
                 geometry_sha256: job.source_sha256.clone(),
                 mesh_sha256: sha256_bytes(&raw),

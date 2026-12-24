@@ -19,3 +19,22 @@ For near-wall flow, call `MeshJob::with_wall_spacing` before staging a sweep. Th
 ### Reading static evidence
 
 A maximum at an edge tagged concave and shared by exactly two planes is a potential elastic singularity when the nodal coordinates lie on the line within modelling tolerance. The CAD edge ID identifies the location for inspection. A fillet has a finite radius and needs its own curvature-resolved comparison. Constraint and force membership describe the boundary conditions at a peak. A unique shape cause requires review of the load path.
+
+### CalculiX 2.23 results
+
+Run `python3 tools/mesher/static_study.py` with the pinned local CalculiX image. Both plates have thickness 0.1 m, elastic modulus 210000 Pa and Poisson ratio 0.3. The quarter plate occupies the unit square outside a radius 0.25 m hole at the origin, with symmetry on both coordinate planes. The L occupies a 2 m square with its upper right metre square removed. Its left end is held in plane. Both carry 1 Pa in the positive x direction on the lower half metre of the right end.
+
+| Divisions | Quarter plate work (J) | L work (J) |
+| ---: | ---: | ---: |
+| 8 | 5.55155685e-7 | 3.99518675e-7 |
+| 16 | 5.58886958e-7 | 4.01626547e-7 |
+| 32 | 5.60038061e-7 | 4.02350685e-7 |
+| 64 | 5.60346513e-7 | 4.02602704e-7 |
+
+The base-two log of successive absolute work-change ratios gives 1.70 then 1.90 for the plate and 1.54 then 1.52 for the L. Linear bricks approach second order in work for smooth solutions. The L has a re-entrant edge at x = y = 1 m. The clamp ends and the traction discontinuity also limit regularity. These values measure changes between meshes. They do not establish an exact continuum error or a universal convergence exponent for corners. The study uses independent generated decks and measures work, while the pipeline decision uses the maximum displacement change.
+
+## Locating a failed tetrahedron
+
+`MeshResult::worst_tetrahedron()` reports the zero-based index and four-corner centre of the cell with the lowest pipeline scaled Jacobian. Aspect ratio and distortion refer to this cell. The maxima for the complete mesh may lie elsewhere. Use `MeshJob::refine_worst` with the same request, source digest and capacity for a conservative eightfold increase. The Gmsh ball halves the bulk size near the cell and blends back over two bulk lengths. Stage and run again and measure the result against all original limits. A retry can move the defect or leave it unchanged.
+
+On public vis-part-047 the independent linear benchmark reproduced 0.00001655 at 7,933 tetrahedra. Frontal-Delaunay and Delaunay surface generation, HXT volume generation and node relocation retained the same minimum. Sampling curve 225 with a distance field down to one five-hundredth of the bounding diagonal produced 0.00001724 at 13,418 cells. The offending cell touched two CAD vertices, an edge and a surface. The shortest CAD edge measured 0.325 micrometres on a 55.2 mm diagonal. The part still fails and requires a review of the source features. The independent benchmark uses an unnormalised determinant and an inradius aspect ratio. The pipeline uses a regular-tetrahedron normalisation, edge-length ratio and quadratic mapping check.

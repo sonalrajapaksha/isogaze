@@ -460,46 +460,60 @@ pub(crate) fn mesh_quality(points: &[Vector], elements: &Elements) -> Option<Fea
         maximum_distortion: 0.,
     };
     for cell in elements.iter() {
-        let (corners, ideal_angle, ideal_jacobian): (&[_], f64, f64) = match elements {
-            Elements::Hexahedra(_) | Elements::QuadraticHexahedra(_) => (&HEX_CORNERS, 90., 1.),
-            Elements::QuadraticTetrahedra(_) => {
-                (&TET_CORNERS, 60., std::f64::consts::FRAC_1_SQRT_2)
-            }
-        };
-        let mut shortest = f64::INFINITY;
-        let mut longest = 0_f64;
-        let mut cell_jacobian = f64::INFINITY;
-        for &(corner, neighbours) in corners {
-            let origin = points[cell[corner]];
-            let mut edges = [[0.; 3]; 3];
-            for (edge, neighbour) in edges.iter_mut().zip(neighbours) {
-                *edge = subtract(points[cell[neighbour]], origin);
-                let length = norm(*edge);
-                if !length.is_finite() || length <= 0. {
-                    return None;
-                }
-                shortest = shortest.min(length);
-                longest = longest.max(length);
-            }
-            let [a, b, c] = edges.map(|edge| edge.map(|value| value / norm(edge)));
-            let jacobian = (dot(cross(a, b), c) / ideal_jacobian).clamp(-1., 1.);
-            cell_jacobian = cell_jacobian.min(jacobian);
-            for (first, second) in [(a, b), (b, c), (c, a)] {
-                let angle = dot(first, second).clamp(-1., 1.).acos().to_degrees();
-                let skew = if angle > ideal_angle {
-                    (angle - ideal_angle) / (180. - ideal_angle)
-                } else {
-                    (ideal_angle - angle) / ideal_angle
-                };
-                quality.maximum_distortion = quality.maximum_distortion.max(skew);
-            }
-        }
-        if let Ok(cell) = <&[usize; 10]>::try_from(cell) {
-            cell_jacobian *= curvature_ratio(cell.map(|node| points[node]));
-        }
-        quality.minimum_scaled_jacobian = quality.minimum_scaled_jacobian.min(cell_jacobian);
-        quality.maximum_aspect_ratio = quality.maximum_aspect_ratio.max(longest / shortest);
+        let local = cell_quality(points, cell)?;
+        quality.minimum_scaled_jacobian = quality
+            .minimum_scaled_jacobian
+            .min(local.minimum_scaled_jacobian);
+        quality.maximum_aspect_ratio = quality.maximum_aspect_ratio.max(local.maximum_aspect_ratio);
+        quality.maximum_distortion = quality.maximum_distortion.max(local.maximum_distortion);
     }
+    Some(quality)
+}
+
+pub(crate) fn cell_quality(points: &[Vector], cell: &[usize]) -> Option<FeaMeshQuality> {
+    let mut quality = FeaMeshQuality {
+        minimum_scaled_jacobian: f64::INFINITY,
+        maximum_aspect_ratio: 1.,
+        maximum_distortion: 0.,
+    };
+    let (corners, ideal_angle, ideal_jacobian): (&[_], f64, f64) = match cell.len() {
+        8 | 20 => (&HEX_CORNERS, 90., 1.),
+        10 => (&TET_CORNERS, 60., std::f64::consts::FRAC_1_SQRT_2),
+        _ => return None,
+    };
+    let mut shortest = f64::INFINITY;
+    let mut longest = 0_f64;
+    let mut cell_jacobian = f64::INFINITY;
+    for &(corner, neighbours) in corners {
+        let origin = points[cell[corner]];
+        let mut edges = [[0.; 3]; 3];
+        for (edge, neighbour) in edges.iter_mut().zip(neighbours) {
+            *edge = subtract(points[cell[neighbour]], origin);
+            let length = norm(*edge);
+            if !length.is_finite() || length <= 0. {
+                return None;
+            }
+            shortest = shortest.min(length);
+            longest = longest.max(length);
+        }
+        let [a, b, c] = edges.map(|edge| edge.map(|value| value / norm(edge)));
+        let jacobian = (dot(cross(a, b), c) / ideal_jacobian).clamp(-1., 1.);
+        cell_jacobian = cell_jacobian.min(jacobian);
+        for (first, second) in [(a, b), (b, c), (c, a)] {
+            let angle = dot(first, second).clamp(-1., 1.).acos().to_degrees();
+            let skew = if angle > ideal_angle {
+                (angle - ideal_angle) / (180. - ideal_angle)
+            } else {
+                (ideal_angle - angle) / ideal_angle
+            };
+            quality.maximum_distortion = quality.maximum_distortion.max(skew);
+        }
+    }
+    if let Ok(cell) = <&[usize; 10]>::try_from(cell) {
+        cell_jacobian *= curvature_ratio(cell.map(|node| points[node]));
+    }
+    quality.minimum_scaled_jacobian = quality.minimum_scaled_jacobian.min(cell_jacobian);
+    quality.maximum_aspect_ratio = quality.maximum_aspect_ratio.max(longest / shortest);
     Some(quality)
 }
 

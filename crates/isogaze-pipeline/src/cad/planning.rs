@@ -394,6 +394,31 @@ mod tests {
         let shell = doc.reduce_block(&plan, 10000).unwrap();
         assert!(shell.require_solver().is_err());
         assert!(matches!(shell,ReducedMesh::Shell{quads,..} if quads.len()==10000));
+        let peak = crate::StressPeak {
+            point_m: [0., 0., 0.025],
+            von_mises_pa: 10.,
+            regions: vec!["face0".into(), "face2".into()],
+            likely_cause: crate::PeakCause::SurfaceJunction,
+            element_span_m: 0.01,
+        };
+        doc.edges.push(Edge {
+            id: EdgeId("inside".into()),
+            body: BodyId("plate".into()),
+            curve: Curve::Line {
+                direction: [0., 0., 1.],
+            },
+            length_m: 0.05,
+            ends_m: Some([[0.; 3], [0., 0., 0.05]]),
+            centre_m: peak.point_m,
+            join: EdgeJoin::Convex,
+            faces: vec![FaceId("face0".into()), FaceId("face2".into())],
+        });
+        assert!(peak.singular_corner(&doc, 1e-8).is_none());
+        doc.edges[0].join = EdgeJoin::Concave;
+        assert_eq!(
+            peak.singular_corner(&doc, 1e-8),
+            Some(EdgeId("inside".into()))
+        );
         doc.faces.pop();
         assert!(doc.sweep_block(&plan, 50000).is_err());
     }
