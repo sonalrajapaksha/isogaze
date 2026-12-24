@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "geometry": "part.geo",
+  "solver": "open_foam",
+  "maximum_size_m": 0.003142,
+  "edges_per_turn": 20,
+  "sweep": {
+    "from": "inlet",
+    "to": "outlet",
+    "layers": 8
+  }
+}

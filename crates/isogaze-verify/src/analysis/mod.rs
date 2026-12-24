@@ -18,10 +18,11 @@ use crate::{
 };
 use serde::Serialize;
 
+pub const EXPECTED_VALUES_CHECK: &str = "analysis.expected-values";
 const SHARED_CHECKS: [&str; 3] = [
     "analysis.solver-finished",
     "analysis.mesh-quality",
-    "analysis.expected-values",
+    EXPECTED_VALUES_CHECK,
 ];
 
 impl Capability {
@@ -151,6 +152,7 @@ impl VerificationReport {
             coverage,
             plots: Vec::new(),
             mesh_quality_override: None,
+            capability: None,
         };
         report.validate()?;
         Ok(report)

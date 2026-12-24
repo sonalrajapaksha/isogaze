@@ -1,6 +1,6 @@
 use crate::{
-    CaseDocument, ContinuedRun, Evidence, InteriorPressureDrop, Progress, SolveError,
-    SolvedDataset, Solver, publish_artifact,
+    CaseDocument, ContinuedRun, Evidence, InteriorPressureDrop, Progress, ResultStanding,
+    SolveError, SolvedDataset, Solver, publish_artifact,
 };
 use isogaze_core::graph::CancellationToken;
 use isogaze_verify::{EquilibriumResidual, ResultIdentity, Verdict, VerificationReport};
@@ -81,6 +81,7 @@ pub struct SolveSummary {
     pub solver_peak_memory_bytes: Option<u64>,
     pub observed_staging_peak_bytes: Option<u64>,
     pub verification_verdict: Verdict,
+    pub standing: ResultStanding,
     pub verification_report: VerificationReport,
 }
 
@@ -110,6 +111,7 @@ impl SolveResult {
             solver_peak_memory_bytes: provenance.container_peak_bytes,
             observed_staging_peak_bytes: provenance.staging_peak_bytes,
             verification_verdict: self.verification_report.verdict,
+            standing: ResultStanding::of_report(&self.verification_report),
             verification_report: self.verification_report.clone(),
         }
     }

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "geometry": "part.geo",
+  "solver": "calculix",
+  "maximum_size_m": 0.0166667
+}

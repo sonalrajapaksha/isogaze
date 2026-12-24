@@ -1,0 +1,6 @@
+SetFactory("OpenCASCADE");
+Box(1) = {0, -0.02, -0.02, 1.0, 0.04, 0.04};
+Physical Surface("root") = {1};
+Physical Surface("tip") = {2};
+Physical Surface("sides") = {3, 4, 5, 6};
+Physical Volume("beam") = {1};
