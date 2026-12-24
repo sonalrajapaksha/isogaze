@@ -5,8 +5,8 @@ use isogaze_core::{
     chart::{ChartField, ChartKind, build_chart},
     execution::{ExecutionOutput, execute_graph},
     flow::{
-        FlowFrame, Seeds, SteadyParticleTrack, TemporalFlow, TraceDirection, TraceOptions,
-        inlet_point_mask, streamlines,
+        FlowError, FlowFrame, Seeds, SteadyParticleTrack, TemporalFlow, TraceDirection,
+        TraceOptions, inlet_point_mask, streamlines,
     },
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
     operators::probe,
@@ -301,4 +301,61 @@ fn flow_and_profiles_refuse_a_turned_quadratic_solid() {
             cell_type: 24
         })
     ));
+}
+
+#[test]
+fn a_face_between_a_curved_and_a_straight_cell_is_not_an_inlet() {
+    let shape = element(24).unwrap();
+    for size in [1e-6, 1.0, 1e3] {
+        let mut points: Vec<[f64; 3]> = (0..shape.nodes)
+            .map(|node| shape.node_place(node))
+            .collect();
+        points.push([0.3, 0.3, -1.0]);
+        let shared = shape
+            .faces
+            .iter()
+            .find(|face| face.iter().all(|&node| points[node][2] == 0.0))
+            .unwrap();
+        let mut connectivity: Vec<u64> = (0..10).collect();
+        connectivity.extend(shared[..3].iter().map(|&node| node as u64));
+        connectivity.push(10);
+        for masked in [&shared[..], &shared[..3]] {
+            let velocity = Field {
+                name: "velocity_m_s".into(),
+                association: Association::Point,
+                components: 3,
+                values: NumericBuffer::F64([0.0, 0.0, size].repeat(points.len()).into()),
+            };
+            let mesh = Dataset::new(
+                1,
+                points
+                    .iter()
+                    .map(|point| point.map(|part| part * size))
+                    .collect::<Vec<_>>(),
+                CellBlock {
+                    types: vec![24, 10].into(),
+                    offsets: vec![10, 14].into(),
+                    connectivity: connectivity.clone().into(),
+                },
+                vec![
+                    velocity,
+                    inlet_point_mask("in", points.len(), masked).unwrap(),
+                ],
+            )
+            .unwrap();
+            let traced = streamlines(
+                &mesh,
+                Association::Point,
+                "velocity_m_s",
+                Seeds::Inlet { samples: [2, 4] },
+                TraceOptions::default(),
+                || false,
+            );
+            assert!(
+                matches!(traced, Err(FlowError::InvalidInletPatch(_))),
+                "{size} {}",
+                masked.len()
+            );
+        }
+    }
 }

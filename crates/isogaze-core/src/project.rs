@@ -189,8 +189,6 @@ pub enum ProjectError {
 }
 
 impl PreviewProject {
-    /// Validates all schema invariants, finite parameters, and portable path constraints without
-    /// touching the filesystem or launching any operators.
     pub fn fingerprint_at(&self, path: &Path) -> Result<String, ProjectError> {
         match SourceSelection::from_project(self)? {
             Some(selection) => selection.fingerprint(path),
@@ -198,6 +196,8 @@ impl PreviewProject {
         }
     }
 
+    /// Validates all schema invariants, finite parameters, and portable path constraints without
+    /// touching the filesystem or launching any operators.
     pub fn validate(&self) -> Result<(), ProjectError> {
         if !matches!(
             self.schema_version,

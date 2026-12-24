@@ -746,3 +746,76 @@ fn a_cut_also_follows_the_fields_that_it_only_carries() {
         }
     }
 }
+
+#[test]
+fn a_clip_that_keeps_whole_cells_judges_the_true_shape_and_not_its_outer_limit() {
+    const DIP: f64 = 0.05;
+    for kind in SOLID {
+        let shape = element(kind).unwrap();
+        for size in SIZES {
+            let mut points: Vec<Point> = (0..shape.nodes)
+                .map(|node| shape.node_place(node))
+                .collect();
+            for edge in shape.edges {
+                let [a, b] = edge.ends.map(|end| points[end][2]);
+                if a == 0.0 && b == 0.0 {
+                    points[edge.middle.unwrap()][2] -= DIP;
+                }
+            }
+            for face in shape.faces.iter().filter(|face| face.len() == 9) {
+                if face[..4].iter().all(|&node| points[node][2] == 0.0) {
+                    points[face[8]][2] -= 2.0 * DIP;
+                }
+            }
+            let heights: Vec<f64> = points.iter().map(|point| point[2]).collect();
+            let limit = shape.range(&heights)[0];
+            let lowest_node = heights.iter().copied().fold(f64::INFINITY, f64::min);
+            let steps = (0..=40).map(|step| f64::from(step) / 40.0);
+            let lowest = steps
+                .clone()
+                .flat_map(|x| steps.clone().map(move |y| [x, y, 0.0]))
+                .filter(|[x, y, _]| ![24, 26].contains(&kind) || x + y <= 1.0)
+                .map(|at| shape.position(&points, at)[2])
+                .fold(f64::INFINITY, f64::min);
+            assert!(limit < lowest - 1e-3, "{kind} {limit} {lowest}");
+            let nodes = shape.nodes as u64;
+            let mesh = Dataset::new(
+                1,
+                points
+                    .iter()
+                    .map(|point| point.map(|part| part * size))
+                    .collect::<Vec<_>>(),
+                CellBlock {
+                    types: vec![kind].into(),
+                    offsets: vec![nodes].into(),
+                    connectivity: (0..nodes).collect(),
+                },
+                Vec::new(),
+            )
+            .unwrap();
+            let kept = |sign: f64, height: f64, side: ClipSide| {
+                let clip = Clip {
+                    shape: ClipShape::Plane {
+                        normal: [0.0, 0.0, 3.0 * sign],
+                        offset: 3.0 * sign * height * size,
+                    },
+                    side,
+                    whole_cells: true,
+                };
+                clip.apply(&mesh, &stop()).unwrap().1.cells.types.len()
+            };
+            let beyond = (limit + lowest) / 2.0;
+            assert_eq!(kept(1.0, beyond, ClipSide::Inside), 0, "{kind} {size}");
+            assert_eq!(kept(1.0, beyond, ClipSide::Outside), 1, "{kind} {size}");
+            assert_eq!(kept(-1.0, beyond, ClipSide::Outside), 0, "{kind} {size}");
+            assert_eq!(kept(-1.0, beyond, ClipSide::Inside), 1, "{kind} {size}");
+            let dipped = if lowest < lowest_node - 1e-3 {
+                (lowest + lowest_node) / 2.0
+            } else {
+                lowest_node + 1e-3
+            };
+            assert_eq!(kept(1.0, dipped, ClipSide::Inside), 1, "{kind} {size}");
+            assert_eq!(kept(-1.0, dipped, ClipSide::Outside), 1, "{kind} {size}");
+        }
+    }
+}
