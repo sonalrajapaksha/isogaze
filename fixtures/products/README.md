@@ -19,16 +19,20 @@ Isogaze itself was still being built during these runs. Several early failures a
 
 The request asks for the lightest bracket that holds 50 kg.
 
-| Iteration | Change | Stress, 92 MPa allowed | Sag, 0.3 mm allowed | Mass |
-| ---: | --- | ---: | ---: | ---: |
-| 5 | Plate and flat arm | 439.0 MPa | 6.06 mm | 71.9 g |
-| 8 | Narrower arm with a rib, joint rounded | 144.0 MPa | 0.501 mm | 75.3 g |
-| 9 | Rib ends in a step beside the hole, plate 5 mm | 99.8 MPa | 0.354 mm | 87.9 g |
-| 10 | Arm 5 mm, rib deeper | 86.3 MPa | 0.268 mm | 92.7 g |
-| 11 | Waist in the plate, rounding 4 mm | 81.3 MPa | 0.268 mm | 84.5 g |
-| 12 | Rib 3 mm, arm narrower in its middle | 82.4 MPa | 0.292 mm | 78.1 g |
+| Iteration | Change | Mesh size | Stress, 92 MPa allowed | Sag, 0.3 mm allowed | Mass |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 5 | Plate and flat arm | 3.3 mm | 439.0 MPa | 6.06 mm | 71.9 g |
+| 8 | Narrower arm with a rib, joint rounded | 2.1 mm | 144.0 MPa | 0.501 mm | 75.3 g |
+| 9 | Rib ends in a step beside the hole, plate 5 mm | 5 mm | 99.8 MPa | 0.354 mm | 87.9 g |
+| 10 | Arm 5 mm, rib deeper | 5 mm | 86.3 MPa | 0.268 mm | 92.7 g |
+| 11 | Waist in the plate, rounding 4 mm | 3.75 mm | 81.3 MPa | 0.268 mm | 84.5 g |
+| 12 | Rib 3 mm, arm narrower in its middle | 5 mm | 82.4 MPa | 0.292 mm | 78.1 g |
+| 14 | The same shape as 12 | 4 mm | 96.8 MPa | 0.293 mm | 78.1 g |
+| 15 | End of the rib sloped, rib 3.5 mm | 4 mm | 112.2 MPa | 0.292 mm | 79.8 g |
 
-Iterations 10 to 12 meet every requirement. Iterations 0 and 1 failed on a feature name with a hyphen, 3 and 6 on distorted cells, 4 on the solver input, and 7 on memory.
+Iteration 12 met every requirement on its mesh, but the same shape failed on a finer one. The stress at the end of the rib rose by 17%, and the sag by 0.5%. After that, every shape was judged on the finer mesh.
+
+Iterations 0 and 1 failed on a feature name with a hyphen, 3 and 6 on distorted cells, 4 on the solver input, and 7 on memory. In iteration 13 the automatic check on finer meshes ran out of memory.
 
 ![First shape and its stress](pictures/bracket-5.png)
 
