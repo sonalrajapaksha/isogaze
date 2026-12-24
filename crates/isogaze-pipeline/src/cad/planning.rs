@@ -135,6 +135,7 @@ impl GeometryDocument {
             volumes,
             sweep: None,
             edges_per_turn: Some(plan.edges_per_turn),
+            joins_bodies: false,
         })
     }
 }

@@ -1,0 +1,120 @@
+# Parametric parts
+
+A parametric part is a build123d source with declared parameters and named regions. Isogaze keeps the source as the origin of the shape. The STEP file, the measures and the mesh all come from it.
+
+The agent works on parts through the [modelling tools](../agent/modelling.md). This page describes the part, the draft folder and the design file.
+
+## The part
+
+| Field | Content |
+| --- | --- |
+| `source` | Helpers and the first shape. It may be empty |
+| `parameters` | For each name a unit, a smallest and a largest value, and the value. The source sees each parameter as a variable |
+| `features` | An ordered list of names and sources. Each one changes the variable `part` |
+| `sketch` | One sketch with a plane, points, curves, constraints and an operation |
+| `regions` | For each name a build123d expression that gives one or more faces |
+
+Isogaze joins these pieces into one source and runs it in the [geometry service](geometry.md#build-a-part-from-source). The source is untrusted code. It never runs outside that container. An error names the feature and the line in it, for example "line 2 of feature hole".
+
+A value outside its range is refused before anything runs. A parameter needs a unit.
+
+### Feature history
+
+After each feature, Isogaze notes which surfaces are new. A face of the finished part gets the name of the feature that made its surface, for example `rib/plane(0.0, 1.0, 0.0)`. The engineer and the agent then read "the stress is highest on a face of rib" and not a face number. Two features can make faces on the same surface. The face then belongs to the first one.
+
+### Sketch
+
+The sketch solver moves the points until every constraint holds. A sketch that contradicts itself, or whose outline is open, is refused with the reason. The outer outline is the shape, and an outline inside it is a hole. The operation is `extrude_mm`, `revolve_degrees` around the vertical axis of the sketch, or `cut_mm`, which cuts against the direction of the plane.
+
+The sketch is applied after all features. To apply it earlier, put a feature named `sketch` with an empty source at that place.
+
+## Assemblies
+
+The source can build an assembly.
+
+```python
+assembly = Assembly()
+assembly.add("base", base, "gray")
+assembly.add("lid", lid)
+assembly.face_to_face("lid", lid.faces().sort_by(Axis.Z)[0], "base", base.faces().sort_by(Axis.Z)[-1])
+assembly.coaxial("lid", lid_hole, "base", base_hole)
+part = assembly.compound()
+```
+
+| Mate | Effect |
+| --- | --- |
+| `face_to_face(part, face, other, other_face, gap=0)` | The flat faces look at each other, at the distance `gap` |
+| `coaxial(part, face, other, other_face)` | The round faces get the same axis. The part keeps its place along it |
+| `fixed(part, other)` | The part stays where it is and takes no other mate |
+
+Each mate moves the part that is named first. `face_to_face` turns it until the two faces look at each other. If both look the same way, the part ends up reversed. Choose its opposite face and a negative `gap` instead. Take the faces from the shapes as you added them. `compound` checks every mate again. It refuses mates that contradict each other, a second part without a mate, and parts that overlap by more than 0.01 mm³.
+
+A load case with several bodies names each part as a region. Isogaze joins parts that touch, so that they share the mesh at their common face. Such parts behave as one piece. Bolts, sliding and lifting are not modelled, because contact is not supported yet.
+
+## The load case is fixed
+
+A draft gets its load case at the start. For a project with a shape, it is the case of the project. For an empty project, the agent gives the first one, and the engineer sees it in the proposal.
+
+A load or a support acts on a region. `interfaces` says where each of these regions is.
+
+| Field | Content |
+| --- | --- |
+| `centre_mm` | The centre of a flat face, or a point on the axis of a round face, inside the face |
+| `direction` | The outward normal of a flat face, or the axis of a round one |
+| `radius_mm` | The radius of a round face |
+
+Each new shape must have exactly one face at each place, within 0.01 mm. If a change removes or moves such a face, the build stops and says which region is lost. The draft never guesses another face.
+
+Only a case with one static step is supported. Other cases are refused.
+
+## How a shape is judged
+
+The requirements come from the [product model](product-model.md). The draft copies them at the start. If one of them changes in the project, the draft stops.
+
+| Quantity | Meaning |
+| --- | --- |
+| `maximum_displacement_m` and other result values | The value that the solver evidence has under this name |
+| `outputs/<name>/value` | A named output of the case |
+| `stress_outside_support_zone_pa` | The highest von Mises stress of all nodes that are farther than `support_zone_mm` from a held face |
+| `mass_kg` | Volume of the shape times the density of the material |
+
+The stress beside a rigid support grows without limit when the mesh gets finer, so its value has no meaning. That is why `support_zone_mm` leaves this part out. It is fixed with the load case. The engineer must check the bolts and the material beside them in another way. No capability covers this quantity, so it cannot back a [claim](product-model.md).
+
+The same is true for a sharp inner corner. When the highest stress lies on one, the shape does not meet the requirements, whatever the number is.
+
+Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the longest diagonal or twice the mean wall thickness of the thinnest part, whichever is smaller. A large part with thin walls gets a larger size, so that the mesh stays near 30,000 cells. If the mesh has distorted cells, Isogaze tries up to three times again, each time with three quarters of the size. If it stays distorted, the shape is not solved, and the error names the place and the feature of the worst cell.
+
+A fillet that ends on an open side of the part runs out in a point with an angle near zero. Cells there break the angle limit at every mesh size. Round the whole loop around a joint instead, or use a chamfer.
+
+Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze halves the mesh size until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. The proposal repeats both changes, or says that the mesh was not checked.
+
+## The draft folder
+
+`<project>.drafts/<name>/` holds one draft.
+
+| File | Content |
+| --- | --- |
+| `draft.json` | The request, the state, the fixed load case, the requirements, the budget and the proposal |
+| `N.json` | Iteration N with the part, the reason, the result and the solve time. It is never changed |
+| `N/` | `geometry.json`, `view.json`, `shape.step`, `names.json`, and for a solved shape `mesh.json`, `case.json`, `stress.json` and `evidence.json` |
+| `stop` | An engineer made this file to stop the draft |
+| `lock` | Held while a change runs, so that two agents cannot change one draft at the same time |
+
+Isogaze builds each iteration in a hidden folder and renames it when it is complete. The record `N.json` comes last. After a crash, the draft continues from the last record, and the unfinished folder is removed. The time of a run that crashed is not counted.
+
+A draft has 32 iterations and 1,800 s of solve time. A shape that cannot be built or solved also uses one iteration, and its error stays in the record.
+
+## The design file
+
+An empty project has `design/shape.part`, `design/mesh.json` and `design/case.json` without content. `isogaze part new project.json --name "Wall bracket"` makes one.
+
+A `.part` file holds the part, the interfaces, the named faces, the feature history, the checksum of the joined source, the versions of the geometry packages and the STEP text. The mesher reads the STEP text. `isogaze run` works with it as with a STEP file.
+
+Finishing a draft makes one [proposal](../agent/proposals.md). It lists the changed parameters and features one by one. When the engineer approves it, Isogaze replaces the geometry, the mesh request and, in an empty project, the load case in one step.
+
+## Limits
+
+- A part source can only change a project that has a `.part` geometry. A project with a STEP file has no source to change.
+- The source, its features and helpers have at most 256 KiB, and a part has at most 128 features.
+- One call of an agent tool takes 16 KiB. Build a large part feature by feature.
+- Isogaze does not check whether a shape can be made, for example by milling.

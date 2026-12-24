@@ -17,7 +17,7 @@ const RESERVED: [&str; 4] = ["part", "parameters", "regions", "math"];
 pub(super) struct Composed {
     pub text: String,
     pub values: BTreeMap<String, f64>,
-    blocks: Vec<(usize, String)>,
+    blocks: Vec<(usize, Option<String>)>,
 }
 
 fn is_identifier(name: &str) -> bool {
@@ -91,7 +91,9 @@ impl Part {
             blocks: Vec::new(),
         };
         for name in self.parameters.keys() {
-            composed.push(&format!("{name} = parameters[\"{name}\"]"));
+            composed.push(&format!(
+                "try:\n    {name}\nexcept NameError:\n    {name} = parameters[\"{name}\"]\nelse:\n    raise ValueError(\"{name} cannot name a parameter, because Python or build123d uses this name. Choose a longer one, for example {name}_size\")"
+            ));
         }
         let texts = || {
             std::iter::once(&self.source).chain(self.features.iter().map(|feature| &feature.source))
@@ -183,6 +185,16 @@ impl Part {
 
 impl Composed {
     fn push(&mut self, text: &str) {
+        self.start(None);
+        self.append(text);
+    }
+
+    fn start(&mut self, name: Option<&str>) {
+        let first = self.text.lines().count() + 1;
+        self.blocks.push((first, name.map(Into::into)));
+    }
+
+    fn append(&mut self, text: &str) {
         self.text.push_str(text);
         if !text.ends_with('\n') {
             self.text.push('\n');
@@ -190,9 +202,8 @@ impl Composed {
     }
 
     fn block(&mut self, name: &str, text: &str) {
-        let first = self.text.lines().count() + 1;
-        self.blocks.push((first, name.into()));
-        self.push(text);
+        self.start(Some(name));
+        self.append(text);
     }
 
     pub(super) fn explain(&self, message: &str) -> String {
@@ -200,11 +211,16 @@ impl Composed {
             return message.into();
         };
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let Some((line, (first, name))) = rest[..digits].parse::<usize>().ok().and_then(|line| {
-            let block = self.blocks.iter().rev().find(|(first, _)| *first <= line)?;
-            Some((line, block))
-        }) else {
+        let Ok(line) = rest[..digits].parse::<usize>() else {
             return message.into();
+        };
+        let Some((first, Some(name))) = self.blocks.iter().rev().find(|(first, _)| *first <= line)
+        else {
+            let said = rest[digits..].trim_start_matches(": ");
+            return format!(
+                "{before}{}",
+                said.strip_prefix("ValueError: ").unwrap_or(said)
+            );
         };
         format!(
             "{before}line {} of {name}{}",
@@ -265,6 +281,10 @@ mod tests {
         assert_eq!(
             composed.explain(&format!("NameError in line {line}: radus is not defined")),
             "NameError in line 2 of feature hole: radus is not defined"
+        );
+        assert_eq!(
+            composed.explain("refused: line 1: ValueError: lid and base overlap"),
+            "refused: lid and base overlap"
         );
         assert_eq!(composed.values["width"], 4.);
         part.parameters.get_mut("width").unwrap().value = 10.;

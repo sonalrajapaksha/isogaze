@@ -39,6 +39,40 @@ The base-two log of successive absolute work-change ratios gives 1.70 then 1.90 
 
 On public vis-part-047 the independent linear benchmark reproduced 0.00001655 at 7,933 tetrahedra. Frontal-Delaunay and Delaunay surface generation, HXT volume generation and node relocation retained the same minimum. Sampling curve 225 with a distance field down to one five-hundredth of the bounding diagonal produced 0.00001724 at 13,418 cells. The offending cell touched two CAD vertices, an edge and a surface. The shortest CAD edge measured 0.325 micrometres on a 55.2 mm diagonal. The part still fails and requires a review of the source features. The independent benchmark uses an unnormalised determinant and an inradius aspect ratio. The pipeline uses a regular-tetrahedron normalisation, edge-length ratio and quadratic mapping check.
 
+## Flat cells in thin walls
+
+A thin wall has almost no nodes inside, so Gmsh leaves flat cells in it at every mesh size. If a quadratic solid mesh has a cell with a scaled Jacobian below 0.2, `gmsh/relocate.py` moves nodes until all cells reach 0.22 or nothing improves, for at most 25 sweeps. A node inside a solid may move in every direction, and a node inside a flat face only within that face. Nodes on edges, corners and round faces stay. A move counts only if the worst cell around the node gets better, so no cell can turn over. The limit of 0.2 is unchanged, and a mesh that already meets it is not touched.
+
+Measured on 25 December 2026 with the pinned image and one core:
+
+| Shape | Size, divisions per turn | Cells | Below 0.2 before | After |
+| --- | --- | ---: | ---: | ---: |
+| Bracket with a 4 mm plate | 4.4 mm, 16 | 8,166 | 211 | 0 |
+| The same | 3.3 mm, 24 | 17,353 | 429 | 0 |
+| The same | 4.4 mm, 24 | 12,185 | 275 | 13 |
+| Enclosure with 2 mm walls | 3 mm, 16 | 74,328 | 1,172 | 15 |
+| Pump casing with round walls | 3.5 mm, 16 | 40,961 | 684 | 261 |
+
+A version that also moved nodes along cylinders left more bad cells in the pump, 407 instead of 340, and made quadratic cells near zero on two shapes. It was removed.
+
+### Curved cells and the second attempt
+
+A quadratic cell beside a round hole can fail although its corners are good, because its curved edge cuts deep into it. `mesh.py` measures the finished quadratic mesh with the rule of the pipeline, which is the corner Jacobian times the curvature ratio, and the angle limit. It acts only when that fails.
+
+1. It spreads the curvature into the neighbour cells with the `HighOrderElastic` step of Gmsh. Nodes on the surface stay.
+2. If the mesh still fails, it starts again with Frontal-Delaunay surfaces and repeats the repair and the first step.
+
+Measured with 16 divisions per turn. Every shape passes at the last step.
+
+| Shape | Size | First mesh, lowest value | After the elastic step | Frontal-Delaunay with the elastic step |
+| --- | --- | ---: | ---: | ---: |
+| Bracket with a rib | 4.4 mm | 0.187 | 0.201 | not needed, 0.234 |
+| Bracket with a rounded joint | 4.4 mm | 0.114 | 0.168 | 0.206 |
+| Bracket with a flat arm | 5 mm | 0.148 | 0.225 | not needed, 0.252 |
+| Bracket with a deep rib | 5 mm | 0.105 | 0.196 | 0.232 |
+
+A mesh that meets the limits at first is written as Gmsh made it.
+
 The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent checks and their limits.
 
 ### Operating limits

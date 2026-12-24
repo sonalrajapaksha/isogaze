@@ -69,8 +69,11 @@ class Assembly:
         _, target = self.frame(other, mate[4])
         opposite = kind == "face to face" or direction.dot(target) < 0
         self.turn(name, direction, target * -1 if opposite else target)
-        self.places[name] = Pos(*self.miss(mate)) * self.places[name]
         self.mates.append(mate)
+        for _ in range(20):
+            for known in self.mates:
+                if known[1] == name:
+                    self.places[name] = Pos(*self.miss(known)) * self.places[name]
 
     def miss(self, mate):
         kind, name, at, other, other_at, gap = mate
@@ -88,8 +91,8 @@ class Assembly:
             _, target = self.frame(mate[3], mate[4])
             if self.miss(mate).length > 1e-4 or direction.cross(target).length > 1e-6:
                 raise ValueError(
-                    f"the {mate[0]} mate between {mate[1]} and {mate[3]} does not hold any more. "
-                    "A later mate moved the part away, so the mates contradict each other"
+                    f"the {mate[0]} mate between {mate[1]} and {mate[3]} does not hold. "
+                    "The mates of this part contradict each other"
                 )
         loose = [name for name in self.parts if name not in {mate[1] for mate in self.mates}]
         if len(loose) > 1:

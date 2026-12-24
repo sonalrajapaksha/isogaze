@@ -9,6 +9,7 @@ INVALID_REQUEST = 65
 UNSUPPORTED_VERSION = 78
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
+FRONTAL_DELAUNAY = 6
 RELATIVE_MASS = 1e-6
 RELATIVE_FACE_AREA = 1e-4
 LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
@@ -83,6 +84,15 @@ def assign(dimension, kind, entities, names, requested, tolerance):
             claim(name, int(tag))
     for region in requested:
         if region["select"]["by"] == "remaining":
+            continue
+        if region["select"]["by"] == "body":
+            wanted = (region["select"]["volume_m3"], region["select"]["centre_m"])
+            matches = [
+                tag for tag in entities if same_shape(wanted, record(dimension, tag), tolerance)
+            ]
+            if len(matches) != 1:
+                stop(INVALID_REQUEST, f"part {region['name']} fits {len(matches)} volumes")
+            claim(region["name"], matches[0])
             continue
         if region["select"]["by"] in ("faces", "cad_face"):
             for tag in faces_at(region, entities, tolerance):
@@ -226,6 +236,19 @@ def mesh_solids(volumes, retry):
     gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
 
 
+def mesh_with(surface_algorithm, volumes, job):
+    gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
+    gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
+    mesh_solids(volumes, job.get("refinement_centre_m"))
+    gmsh.model.mesh.optimize("Netgen")
+    if job["element_order"] == 2:
+        moved = improve_cells(gmsh.model)
+        print(f"isogaze_relocated {moved}", flush=True)
+    gmsh.model.mesh.setOrder(job["element_order"])
+    if job["element_order"] == 2 and not meets_limits(gmsh.model):
+        gmsh.model.mesh.optimize("HighOrderElastic")
+
+
 def main():
     with open("/input/job.json", encoding="utf-8") as file:
         job = json.load(file)
@@ -240,6 +263,10 @@ def main():
     gmsh.option.setString("Geometry.OCCTargetUnit", "M")
     gmsh.open("/input/" + job["geometry"])
 
+    if job["joins_bodies"]:
+        bodies = gmsh.model.getEntities(3)
+        gmsh.model.occ.fragment(bodies[:1], bodies[1:])
+        gmsh.model.occ.synchronize()
     volumes = [tag for _, tag in gmsh.model.getEntities(3)]
     if not volumes:
         stop(INVALID_REQUEST, "geometry has no solid volume")
@@ -287,14 +314,10 @@ def main():
             }.items():
                 field.setNumber(ball, key, value)
             field.setAsBackgroundMesh(ball)
-        gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
-        gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
-        mesh_solids(volumes, job.get("refinement_centre_m"))
-        gmsh.model.mesh.optimize("Netgen")
-        if job["element_order"] == 2:
-            moved = improve_interior(gmsh.model.mesh)
-            print(f"isogaze_relocated {moved}", flush=True)
-        gmsh.model.mesh.setOrder(job["element_order"])
+        mesh_with(MESH_ADAPT, volumes, job)
+        if job["element_order"] == 2 and not meets_limits(gmsh.model):
+            gmsh.model.mesh.clear()
+            mesh_with(FRONTAL_DELAUNAY, volumes, job)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)
     gmsh.option.setNumber("Mesh.SaveAll", 0)

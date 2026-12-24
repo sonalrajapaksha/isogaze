@@ -69,6 +69,8 @@ pub struct MeshRequest {
     pub sweep: Option<Sweep>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges_per_turn: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joins_bodies: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -130,6 +132,10 @@ pub enum BoundarySelector {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VolumeSelector {
+    Body {
+        volume_m3: f64,
+        centre_m: [f64; 3],
+    },
     Box {
         minimum_m: [f64; 3],
         maximum_m: [f64; 3],
@@ -233,7 +239,7 @@ impl MeshRequest {
                             minimum_m,
                             maximum_m,
                         } => Some((minimum_m, maximum_m)),
-                        VolumeSelector::Remaining {} => None,
+                        VolumeSelector::Remaining {} | VolumeSelector::Body { .. } => None,
                     }),
             );
         for (minimum, maximum) in boxes {
@@ -500,6 +506,7 @@ impl MeshJob {
             wall_spacing_m: Option<f64>,
             refinement_centre_m: Option<[f64; 3]>,
             edges_per_turn: Option<u32>,
+            joins_bodies: bool,
         }
         let job = StagedJob {
             gmsh_version: REPORTED_GMSH_VERSION,
@@ -518,6 +525,7 @@ impl MeshJob {
             wall_spacing_m: self.wall_spacing_m,
             refinement_centre_m: self.refinement_centre_m,
             edges_per_turn: self.request.edges_per_turn,
+            joins_bodies: self.request.joins_bodies,
         };
         fs::write(input.join(self.format.staged_name()), &self.staged)?;
         fs::write(input.join("mesh.py"), MESHER)?;

@@ -1,6 +1,6 @@
 use super::{
     Analysed, Change, Iteration, Part, Setup,
-    analysis::{self, Judged},
+    analysis::{self, Analysis, Judged},
     finish::{BuiltNames, design_of},
     journal::read_all,
     record,
@@ -371,6 +371,11 @@ impl Draft {
             Err(error) => return Err(error),
         };
         let index = self.iterations.len();
+        if read_all(&self.directory)?.len() != index {
+            return Err(refused(
+                "The engineer changed the draft while this change was built. Read the draft again.",
+            ));
+        }
         let directory = self.directory.join(index.to_string());
         if directory.symlink_metadata().is_ok() {
             fs::remove_dir_all(&directory)?;
@@ -476,6 +481,7 @@ fn make(
         "volume_mm3": document.bodies.iter().filter_map(|body| body.volume_m3).sum::<f64>() * 1e9,
         "bodies": document.bodies.len(),
         "size_mm": size_mm(document),
+        "shortest_edge": analysis::shortest_edge(&built),
     });
     let Some(setup) = &start.setup else {
         result["regions"] = json!(built.regions);
@@ -496,17 +502,20 @@ fn make(
         );
         return Ok((result, None));
     }
-    let solved = analysis::analyse(
+    let solved = Analysis {
         docker,
-        work,
-        &built,
-        &faces,
+        directory: work,
+        built: &built,
+        faces: &faces,
         setup,
-        &start.requirements,
-        change.mesh_size_mm,
+        requirements: &start.requirements,
         limits,
         token,
-    )?;
+    }
+    .run(change.mesh_size_mm, change.accuracy)?;
+    for (name, text) in &solved.files {
+        fs::write(work.join(name), text)?;
+    }
     fs::write(
         work.join("evidence.json"),
         json!({
@@ -515,11 +524,13 @@ fn make(
         })
         .to_string(),
     )?;
-    fs::remove_dir_all(work.join("mesh"))?;
     result["solved"] = json!(true);
     result["worst"] = json!(solved.worst);
     result["place"] = json!(solved.worst.at_mm);
     result["mesh"] = json!({"size_mm": solved.mesh_size_mm, "cells": solved.cells});
+    if let Some(check) = &solved.mesh_check {
+        result["mesh"]["check"] = json!(check);
+    }
     result["failed_checks"] = json!(solved.failed_checks);
     describe(&mut result, &solved.judged, start);
     let reliable = solved.failed_checks.is_empty() && solved.worst.sharp_corner.is_none();

@@ -4,10 +4,10 @@ use super::{
     source::NamedFaces,
 };
 use crate::{
-    BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker, EdgeId,
-    EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, MeshJob, MeshRequest, PreparedCase,
-    SolveError, SolveLimits, SolveResult, Solver, Surface, VolumeSelection, VolumeSelector,
-    calculix,
+    Body, BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker,
+    EdgeId, EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, MeshJob, MeshRequest,
+    PreparedCase, SolveError, SolveLimits, SolveResult, Solver, StaticStudy, Surface,
+    VolumeSelection, VolumeSelector, calculix,
     geometry::{Vector, dot, norm, subtract},
     solid_analysis::results::von_mises,
     solid_mesh::SolidMesh,
@@ -18,13 +18,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::Path,
+    time::Instant,
 };
 
 const MOST_CELLS: f64 = 150_000.;
+const MESH_RETRIES: u32 = 3;
+const FINER: f64 = 0.75;
+const MOST_SOLVES: u32 = 3;
 const EDGES_PER_TURN: u32 = 16;
 const SIZES_PER_DIAGONAL: f64 = 30.;
+const SIZES_PER_WALL: f64 = 2.;
+const USUAL_CELLS: f64 = 30_000.;
+const CELLS_PER_CUBE: f64 = 6. * std::f64::consts::SQRT_2;
 const STRESS_OUTSIDE_SUPPORTS: &str = "stress_outside_support_zone_pa";
 const MASS: &str = "mass_kg";
 const SURFACE_TOLERANCE: f64 = 0.02;
@@ -51,6 +57,14 @@ pub struct Worst {
     pub why: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MeshCheck {
+    pub reached: bool,
+    pub displacement_change: Option<f64>,
+    pub stress_change: Option<f64>,
+    pub reason: String,
+}
+
 #[derive(Debug)]
 pub struct Analysed {
     pub result: SolveResult,
@@ -59,6 +73,8 @@ pub struct Analysed {
     pub evidence: Value,
     pub mesh_size_mm: f64,
     pub cells: usize,
+    pub mesh_check: Option<MeshCheck>,
+    pub(super) files: [(&'static str, String); 3],
     pub failed_checks: Vec<String>,
 }
 
@@ -113,14 +129,14 @@ pub(super) fn mesh_request(
                 "a mesh size of {size} mm is not possible"
             )));
         }
-        None => diagonal(document) / SIZES_PER_DIAGONAL,
+        None => usual_size(document),
     };
     let volume: f64 = document
         .bodies
         .iter()
         .filter_map(|body| body.volume_m3)
         .sum();
-    let cells = volume * 6. * 2f64.sqrt() / size_m.powi(3);
+    let cells = volume * CELLS_PER_CUBE / size_m.powi(3);
     if cells > MOST_CELLS {
         return Err(SolveError::InvalidMesh(format!(
             "a mesh size of {:.2} mm would give about {cells:.0} cells, and a draft may use {MOST_CELLS}. Choose a larger mesh_size_mm",
@@ -157,12 +173,12 @@ pub(super) fn mesh_request(
         _ => regions
             .iter()
             .map(|region| {
-                let bounds = part_bounds(document, region.as_str())?;
+                let body = body_of(document, region.as_str())?;
                 Ok(VolumeSelection {
                     name: region.to_string(),
-                    select: VolumeSelector::Box {
-                        minimum_m: bounds.minimum_m,
-                        maximum_m: bounds.maximum_m,
+                    select: VolumeSelector::Body {
+                        volume_m3: body.volume_m3.unwrap_or_default(),
+                        centre_m: body.centre_m,
                     },
                 })
             })
@@ -178,10 +194,11 @@ pub(super) fn mesh_request(
         volumes,
         sweep: None,
         edges_per_turn: Some(EDGES_PER_TURN),
+        joins_bodies: document.bodies.len() > 1,
     })
 }
 
-fn part_bounds(document: &GeometryDocument, name: &str) -> Result<Bounds, SolveError> {
+fn body_of<'a>(document: &'a GeometryDocument, name: &str) -> Result<&'a Body, SolveError> {
     let bodies: Vec<_> = document
         .bodies
         .iter()
@@ -192,12 +209,29 @@ fn part_bounds(document: &GeometryDocument, name: &str) -> Result<Bounds, SolveE
         })
         .collect();
     match bodies[..] {
-        [body] => Ok(body.bounds),
+        [body] => Ok(body),
         _ => Err(SolveError::Geometry(format!(
             "the load case uses part {name}, and the shape has {} solids with that label",
             bodies.len()
         ))),
     }
+}
+
+fn usual_size(document: &GeometryDocument) -> f64 {
+    let thinnest = document
+        .bodies
+        .iter()
+        .filter_map(|body| Some(2. * body.volume_m3? / body.area_m2))
+        .fold(f64::INFINITY, f64::min);
+    let volume: f64 = document
+        .bodies
+        .iter()
+        .filter_map(|body| body.volume_m3)
+        .sum();
+    let affordable = (volume * CELLS_PER_CUBE / USUAL_CELLS).cbrt();
+    (diagonal(document) / SIZES_PER_DIAGONAL)
+        .min(SIZES_PER_WALL * thinnest)
+        .max(affordable)
 }
 
 fn diagonal(document: &GeometryDocument) -> f64 {
@@ -212,69 +246,158 @@ fn diagonal(document: &GeometryDocument) -> f64 {
     norm(subtract(high, low))
 }
 
-#[expect(clippy::too_many_arguments)]
-pub(super) fn analyse(
-    docker: &Docker,
-    directory: &Path,
-    built: &BuiltPart,
-    faces: &NamedFaces,
-    setup: &Setup,
-    requirements: &[NamedRequirement],
-    size_mm: Option<f64>,
-    limits: SolveLimits,
-    token: &CancellationToken,
-) -> Result<Analysed, SolveError> {
-    let case = setup.parsed()?;
-    let document = &built.geometry.document;
-    let request = mesh_request(document, faces, &case, size_mm)?;
-    let mesh_size_mm = request.maximum_size_m * 1e3;
-    fs::write(directory.join("mesh.json"), json!(request).to_string())?;
-    fs::write(directory.join("case.json"), setup.case.to_string())?;
-    let job = MeshJob::new(request, directory)?;
-    let mesh = docker.mesh(&job.stage()?, &job, directory, limits, token)?;
-    let failures = mesh.quality.failures(mesh.mesh.element());
-    if !failures.is_empty() {
-        let failures: Vec<_> = failures.iter().map(ToString::to_string).collect();
-        return Err(SolveError::InvalidMesh(format!(
-            "the mesh of this shape is too distorted to solve: {}",
-            failures.join("; ")
-        )));
+pub(super) struct Analysis<'a> {
+    pub docker: &'a Docker,
+    pub directory: &'a Path,
+    pub built: &'a BuiltPart,
+    pub faces: &'a NamedFaces,
+    pub setup: &'a Setup,
+    pub requirements: &'a [NamedRequirement],
+    pub limits: SolveLimits,
+    pub token: &'a CancellationToken,
+}
+
+impl Analysis<'_> {
+    pub(super) fn run(
+        &self,
+        size_mm: Option<f64>,
+        accuracy: Option<f64>,
+    ) -> Result<Analysed, SolveError> {
+        let started = Instant::now();
+        let mut solved = self.solve(size_mm, self.limits)?;
+        let Some(target) = accuracy.filter(|_| solved.failed_checks.is_empty()) else {
+            return Ok(solved);
+        };
+        let document = &self.built.geometry.document;
+        let mut study = StaticStudy::new(target, MOST_CELLS as u64, MOST_SOLVES)?;
+        let mut previous = None;
+        loop {
+            let decision = study.observe(
+                &solved.result,
+                solved.mesh_size_mm * 1e-3,
+                solved.cells as u64,
+                Some(document),
+            )?;
+            let stress = solved.worst.von_mises_pa;
+            let check = MeshCheck {
+                reached: decision.reached,
+                displacement_change: decision.relative_error,
+                stress_change: previous.map(|previous: f64| (stress - previous).abs() / stress),
+                reason: decision.reason,
+            };
+            solved.mesh_check = Some(check.clone());
+            let Some(next) = decision.next_size_m else {
+                return Ok(solved);
+            };
+            previous = Some(stress);
+            let limits = SolveLimits {
+                wall_time: self.limits.wall_time.saturating_sub(started.elapsed()),
+                ..self.limits
+            };
+            match self.solve(Some(next * 1e3), limits) {
+                Ok(finer) if finer.failed_checks.is_empty() => solved = finer,
+                Err(error) if self.token.is_cancelled() => return Err(error),
+                unusable => {
+                    let why = match unusable {
+                        Ok(finer) => finer.failed_checks.join("; "),
+                        Err(error) => error.to_string(),
+                    };
+                    solved.mesh_check = Some(MeshCheck {
+                        reason: format!(
+                            "The solve with a mesh size of {:.2} mm did not work, so this result is from the coarser mesh: {why}",
+                            next * 1e3
+                        ),
+                        ..check
+                    });
+                    return Ok(solved);
+                }
+            }
+        }
     }
-    let export = directory.join("mesh");
-    mesh.export(&export, &[])?;
-    let path = export.join("mesh.inp");
-    let prepared = PreparedCase::new(CaseDocument::General(case.clone()), Some(&path), token)?;
-    let stage = prepared.stage()?;
-    let admitted = prepared.admit()?;
-    let result = docker
-        .solve(&stage, &admitted, directory, limits, token, |_| {})?
-        .verify(&admitted)?;
-    let solid = SolidMesh::read(&path, token)?;
-    let stress = node_stress(&result.solution.dataset)?;
-    fs::write(
-        directory.join("stress.json"),
-        skin(&result.solution.dataset, &stress).to_string(),
-    )?;
-    let worst = find_worst(&stress, &solid, built, setup, &case)?;
-    let evidence = json!(result.solution.evidence);
-    let mass = mass_kg(document, &case)?;
-    let judged = judge(requirements, mass, Some((&evidence, worst.von_mises_pa)))?;
-    let failed_checks = result
-        .verification_report
-        .checks
-        .iter()
-        .filter(|check| check.outcome.verdict == Verdict::Fail)
-        .map(|check| check.outcome.reason.clone())
-        .collect();
-    Ok(Analysed {
-        cells: result.solution.dataset.cells.types.len(),
-        result,
-        judged,
-        worst,
-        evidence,
-        mesh_size_mm,
-        failed_checks,
-    })
+
+    fn solve(&self, size_mm: Option<f64>, limits: SolveLimits) -> Result<Analysed, SolveError> {
+        let Self {
+            docker,
+            directory,
+            built,
+            faces,
+            setup,
+            requirements,
+            token,
+            ..
+        } = *self;
+        let case = setup.parsed()?;
+        let document = &built.geometry.document;
+        let mut request = mesh_request(document, faces, &case, size_mm)?;
+        let mut retries = 0;
+        let mesh = loop {
+            let job = MeshJob::new(request.clone(), directory)?;
+            let mesh = docker.mesh(&job.stage()?, &job, directory, limits, token)?;
+            let failures = mesh.quality.failures(mesh.mesh.element());
+            if failures.is_empty() {
+                break mesh;
+            }
+            let size_mm = request.maximum_size_m * 1e3;
+            let finer = mesh_request(document, faces, &case, Some(size_mm * FINER));
+            match finer {
+                Ok(finer) if retries < MESH_RETRIES => request = finer,
+                _ => {
+                    return Err(SolveError::InvalidMesh(format!(
+                        "the mesh of this shape is too distorted to solve, also with a mesh size of {size_mm:.2} mm: {}. {}Remove very thin places and very short edges there, or change mesh_size_mm",
+                        crate::list(&failures),
+                        mesh.worst_tetrahedron()
+                            .map(|worst| place_of(built, worst.centre_m, request.maximum_size_m))
+                            .unwrap_or_default()
+                    )));
+                }
+            }
+            retries += 1;
+        };
+        let mesh_size_mm = request.maximum_size_m * 1e3;
+        let export = tempfile::tempdir_in(directory)?;
+        let export = export.path().join("mesh");
+        mesh.export(&export, &[])?;
+        let path = export.join("mesh.inp");
+        let prepared = PreparedCase::new(CaseDocument::General(case.clone()), Some(&path), token)?;
+        let stage = prepared.stage()?;
+        let admitted = prepared.admit()?;
+        let result = docker
+            .solve(&stage, &admitted, directory, limits, token, |_| {})
+            .map_err(|error| too_large(error, mesh.mesh.cells().len(), mesh_size_mm, limits))?
+            .verify(&admitted)?;
+        let solid = SolidMesh::read(&path, token)?;
+        let stress = node_stress(&result.solution.dataset)?;
+        let worst = find_worst(&stress, &solid, built, setup, &case)?;
+        let evidence = json!(result.solution.evidence);
+        let mass = mass_kg(document, &case)?;
+        let judged = judge(requirements, mass, Some((&evidence, worst.von_mises_pa)))?;
+        let failed_checks: Vec<String> = result
+            .verification_report
+            .checks
+            .iter()
+            .filter(|check| check.outcome.verdict == Verdict::Fail)
+            .map(|check| check.outcome.reason.clone())
+            .collect();
+        let files = [
+            ("mesh.json", json!(request).to_string()),
+            ("case.json", setup.case.to_string()),
+            (
+                "stress.json",
+                skin(&result.solution.dataset, &stress).to_string(),
+            ),
+        ];
+        Ok(Analysed {
+            cells: result.solution.dataset.cells.types.len(),
+            result,
+            judged,
+            worst,
+            evidence,
+            mesh_size_mm,
+            mesh_check: None,
+            files,
+            failed_checks,
+        })
+    }
 }
 
 pub(super) fn judge(
@@ -424,9 +547,39 @@ fn find_worst(
     Ok(explain(built, mesh.points[node], stress[node]))
 }
 
-fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
+fn maker(built: &BuiltPart, id: &FaceId) -> Option<String> {
     let document = &built.geometry.document;
-    let tolerance = diagonal(document) * 1e-3 * SURFACE_TOLERANCE;
+    if document.bodies.len() > 1 {
+        let owner = &document.face(id)?.body;
+        let body = document.bodies.iter().find(|body| body.id == *owner)?;
+        return Some(document.part(&body.part)?.name.clone());
+    }
+    let origin = built.origins.get(id)?;
+    Some(origin.split('/').next().unwrap_or(origin).to_owned())
+}
+
+pub(super) fn shortest_edge(built: &BuiltPart) -> Option<Value> {
+    let edge = built
+        .geometry
+        .document
+        .edges
+        .iter()
+        .filter(|edge| edge.length_m > 0.)
+        .min_by(|a, b| a.length_m.total_cmp(&b.length_m))?;
+    let near: BTreeSet<_> = edge
+        .faces
+        .iter()
+        .filter_map(|face| maker(built, face))
+        .collect();
+    Some(json!({
+        "length_mm": edge.length_m * 1e3,
+        "at_mm": edge.centre_m.map(|value| value * 1e3),
+        "features": near,
+    }))
+}
+
+fn around(built: &BuiltPart, point: Vector, tolerance: f64) -> (Vec<FaceId>, Vec<String>) {
+    let document = &built.geometry.document;
     let faces: Vec<FaceId> = document
         .faces
         .iter()
@@ -442,12 +595,40 @@ fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
         })
         .map(|face| face.id.clone())
         .collect();
-    let features: BTreeSet<String> = faces
-        .iter()
-        .filter_map(|face| built.origins.get(face))
-        .map(|origin| origin.split('/').next().unwrap_or(origin).to_owned())
-        .collect();
-    let features: Vec<_> = features.into_iter().collect();
+    let features: BTreeSet<String> = faces.iter().filter_map(|face| maker(built, face)).collect();
+    (faces, features.into_iter().collect())
+}
+
+fn too_large(error: SolveError, cells: usize, size_mm: f64, limits: SolveLimits) -> SolveError {
+    let what = match error {
+        SolveError::Budget(what) => what,
+        SolveError::Failed(log) if log.contains("Killed") => {
+            "the memory of Docker, which stopped the solver".into()
+        }
+        other => return other,
+    };
+    SolveError::Budget(format!(
+        "{what}. The mesh with a size of {size_mm:.2} mm has {cells} cells, and a solve may use at most {} MiB. Choose a larger mesh_size_mm, or remove small holes and fillets",
+        limits.memory_bytes.get() >> 20
+    ))
+}
+
+fn place_of(built: &BuiltPart, point: Vector, size_m: f64) -> String {
+    let (_, features) = around(built, point, size_m);
+    let near = match &features[..] {
+        [] => String::new(),
+        names => format!(", near {}", names.join(" and ")),
+    };
+    format!(
+        "The worst cell is at {}{near}. ",
+        shown(point.map(|value| value * 1e3))
+    )
+}
+
+fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
+    let document = &built.geometry.document;
+    let tolerance = diagonal(document) * 1e-3 * SURFACE_TOLERANCE;
+    let (faces, features) = around(built, point, tolerance);
     let edge = document
         .edges
         .iter()
