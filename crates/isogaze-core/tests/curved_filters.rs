@@ -684,3 +684,35 @@ fn a_graph_runs_on_curved_cells_within_its_memory_estimate() {
         assert!(estimate < 400 * used as u64, "{kind} {estimate} {used}");
     }
 }
+
+#[test]
+fn a_steep_field_or_a_large_mesh_gets_fewer_parts_instead_of_a_refusal() {
+    let steep = |[x, y, z]: Point| (40.0 * x).sin() * (30.0 * y).cos() + z;
+    let clip = |mesh: &Dataset| {
+        let clip = Operation::Clip(Clip {
+            shape: ClipShape::Plane {
+                normal: [0.0, 1.0, 0.0],
+                offset: 0.45,
+            },
+            side: ClipSide::Inside,
+            whole_cells: false,
+        });
+        let nodes = [Operation::Source { generation: 1 }, clip];
+        let nodes = nodes.into_iter().zip(1..).map(|(operation, id)| Node {
+            id: NodeId(id),
+            operation,
+            inputs: (1..id).map(NodeId).collect(),
+        });
+        estimate_graph_peak_bytes(&GraphRevision::build(1, nodes.collect()).unwrap(), mesh)
+    };
+    let mut mesh = with_field(grid(24, 6, bent(1.0)), "f", steep);
+    for name in ["a", "b", "c", "d", "e", "g", "h", "i", "j", "k", "l", "m"] {
+        mesh = with_field(mesh, name, steep);
+    }
+    let small = clip(&mesh);
+    assert!(small < 700 << 20, "{small}");
+    let large = with_field(grid(24, 24, bent(1.0)), "f", steep);
+    let estimate = clip(&large);
+    println!("{} cells {estimate}", large.cells.types.len());
+    assert!(estimate < 1500 << 20, "{estimate}");
+}

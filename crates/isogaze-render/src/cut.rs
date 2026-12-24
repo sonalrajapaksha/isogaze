@@ -199,7 +199,7 @@ impl RenderSnapshot {
                     field,
                     display: self.vector_display,
                     colors: &self.color_transfer,
-                    domain: self.color_domain,
+                    domain: self.color_transfer.domain_between_nodes(self.color_domain),
                 },
                 None => Coloring::Solid(PLAIN_COLOR),
             },

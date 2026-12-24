@@ -12,6 +12,7 @@ use super::{
 use crate::{
     Association, CellBlock, Dataset, Field, NumericBuffer,
     graph::CancellationToken,
+    graph_memory::Tuples,
     shape::{self, Element, MAX_LEVEL, Place, is_quadratic},
 };
 use std::collections::HashMap;
@@ -19,7 +20,12 @@ use std::collections::HashMap;
 const WANTED_ON_A_CUT: f64 = 1e-3;
 const WANTED_IN_A_CLIP: f64 = 4e-3;
 const ROUNDING: f64 = 1e-12;
-const MOST_TETRAHEDRA: u64 = 6_000_000;
+const MOST_BYTES: u64 = 512 << 20;
+const MOST_BYTES_FOR_ACCURACY: u64 = 128 << 20;
+const PLACE_WEIGHTS: u64 = 400;
+const TETRAHEDRON_CORNERS: u64 = 4;
+const PIECE_NODES: u64 = 8;
+const VEC_GROWTH: u64 = 2;
 const PIECES_ON_A_CUT: u64 = 8;
 const MARGIN: f64 = 1e-9;
 const UNUSED: u64 = u64::MAX;
@@ -102,8 +108,21 @@ pub(super) fn cell_box(dataset: &Dataset, cell: usize) -> [[f64; 2]; 3] {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Pieces {
+    pub(crate) points: u64,
     pub(crate) cells: u64,
     pub(crate) tetrahedra: u64,
+}
+
+impl Pieces {
+    pub(crate) fn bytes(self, tuples: &Tuples) -> u64 {
+        let points = self.points.saturating_mul(tuples.point + PLACE_WEIGHTS);
+        let cells = self.cells.saturating_mul(tuples.cell);
+        let corners = self.tetrahedra.saturating_mul(TETRAHEDRON_CORNERS * 8);
+        points
+            .saturating_add(cells)
+            .saturating_add(corners)
+            .saturating_mul(VEC_GROWTH)
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -134,6 +153,7 @@ pub(super) struct Plan {
     values: Vec<Limit>,
     counts: [u64; 30],
     others: u64,
+    known_points: u64,
 }
 
 impl Plan {
@@ -151,6 +171,7 @@ impl Plan {
             values: vec![Limit::default(); fields.len()],
             counts: [0; 30],
             others: 0,
+            known_points: dataset.points.len() as u64,
         };
         let mut parts = Vec::new();
         for (count, &cell) in cells.iter().enumerate() {
@@ -187,9 +208,12 @@ impl Plan {
                 wanted.push((limit, spread(field)));
             }
         }
+        let tuples = Tuples::of(dataset);
+        let bytes_at = |plan: &Self, level: u32| plan.pieces_at(level, cuts).bytes(&tuples);
         if wanted
             .iter()
             .any(|(limit, scale)| limit.at(0) > ROUNDING * scale)
+            && bytes_at(&plan, 1) <= MOST_BYTES
         {
             plan.level = 1;
         }
@@ -200,7 +224,7 @@ impl Plan {
         };
         while plan.level > 0
             && plan.level < MAX_LEVEL
-            && plan.pieces_at(plan.level + 1, cuts).tetrahedra <= MOST_TETRAHEDRA
+            && bytes_at(&plan, plan.level + 1) <= MOST_BYTES_FOR_ACCURACY
             && wanted
                 .iter()
                 .any(|(limit, scale)| limit.at(plan.level) > share * scale)
@@ -212,7 +236,9 @@ impl Plan {
 
     fn pieces_at(&self, level: u32, cuts: bool) -> Pieces {
         let parts = 1_u64 << level;
+        let mut nodes = self.others.saturating_mul(PIECE_NODES);
         let mut sum = Pieces {
+            points: 0,
             cells: self.others,
             tetrahedra: self.others.saturating_mul(tetrahedron_count(8)),
         };
@@ -220,7 +246,13 @@ impl Plan {
             let Some(element) = shape::element(kind).filter(|_| count > 0) else {
                 continue;
             };
-            let pieces = &element.split(level).pieces;
+            let split = element.split(level);
+            let pieces = &split.pieces;
+            let between = split
+                .places
+                .iter()
+                .filter(|place| place.weights.len() > 1)
+                .count() as u64;
             let cells = pieces.len() as u64;
             let tetrahedra: u64 = pieces
                 .iter()
@@ -228,11 +260,15 @@ impl Plan {
                 .sum();
             let across = PIECES_ON_A_CUT * parts.pow(element.dimension as u32 - 1);
             let kept = if cuts { cells.min(across) } else { cells };
+            nodes = nodes.saturating_add(count.saturating_mul(element.nodes as u64));
+            let between = between.min(kept * PIECE_NODES);
+            sum.points = sum.points.saturating_add(count.saturating_mul(between));
             sum.cells = sum.cells.saturating_add(count.saturating_mul(kept));
             sum.tetrahedra = sum
                 .tetrahedra
                 .saturating_add(count.saturating_mul((tetrahedra * kept).div_ceil(cells)));
         }
+        sum.points = sum.points.saturating_add(nodes.min(self.known_points));
         sum
     }
 
@@ -247,6 +283,7 @@ impl Plan {
             values: Vec::new(),
             counts: [0; 30],
             others: 0,
+            known_points: self.known_points,
         };
         for &cell in cells {
             match curved_element(dataset.cells.types[cell]) {

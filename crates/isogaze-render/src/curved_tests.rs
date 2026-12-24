@@ -469,3 +469,42 @@ fn a_slice_through_curved_cells_shows_their_true_sides_only() {
         .collect();
     assert_eq!(cells, [0, 1].into());
 }
+
+#[test]
+fn a_peak_between_the_nodes_has_the_end_color_unless_the_user_chose_the_range() {
+    let cell = one_cell(25, 1.0, unmoved);
+    let element = shape::element(25).unwrap();
+    let values: Vec<f64> = (0..element.nodes)
+        .map(|node| if node < element.corners { 1.0 } else { 2.0 })
+        .collect();
+    let mut dataset = Arc::unwrap_or_clone(cell);
+    dataset.fields[0].values = NumericBuffer::F64(values.into());
+    let dataset = Arc::new(dataset);
+    let colored = |range_mode: crate::RangeMode| {
+        let colors = crate::ColorTransfer {
+            range_mode,
+            custom_range: [1.0, 2.0],
+            ..Default::default()
+        };
+        let snapshot = RenderSnapshot::build(
+            Arc::clone(&dataset),
+            None,
+            1,
+            RenderQuality::Exact,
+            Some((Association::Point, "f".into())),
+            VectorDisplay::Magnitude,
+            colors.clone(),
+            false,
+        );
+        let outside = snapshot
+            .triangles
+            .iter()
+            .filter(|triangle| [colors.above, colors.below].contains(&triangle.color))
+            .count();
+        assert_eq!(snapshot.color_domain.range, [1.0, 2.0]);
+        outside
+    };
+    assert_eq!(colored(crate::RangeMode::Data), 0);
+    assert_eq!(colored(crate::RangeMode::Visible), 0);
+    assert!(colored(crate::RangeMode::Custom) > 0);
+}

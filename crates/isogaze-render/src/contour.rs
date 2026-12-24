@@ -160,7 +160,12 @@ impl RenderSnapshot {
                     )
                 })
         };
-        self.scalar_color(value)
+        let domain = if crate::curved::has_curves(&self.dataset.cells) {
+            self.color_transfer.domain_between_nodes(self.color_domain)
+        } else {
+            self.color_domain
+        };
+        self.color_transfer.lookup(value, domain)
     }
 }
 

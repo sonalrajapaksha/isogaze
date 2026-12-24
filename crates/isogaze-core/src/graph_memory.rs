@@ -4,7 +4,7 @@ use crate::{
     Association, Dataset,
     graph::{GraphRevision, NodeId, Operation, StageOperation},
     operators::{
-        ContourPolygon, CurvedPieces, Pieces, Plane, SlicePolygon, SurfaceFace, contour_pieces,
+        ContourPolygon, CurvedPieces, Plane, SlicePolygon, SurfaceFace, contour_pieces,
         curved_contour_pieces, curved_slice_pieces, first_curved, sliced_cells,
     },
     shape::element,
@@ -24,15 +24,14 @@ const PIECES_IN_A_TETRAHEDRON: u64 = 2;
 const PIECE_CORNERS: u64 = 6;
 const LARGEST_FORMULA: u64 = 3;
 const TETRAHEDRON_CORNERS: u64 = 4;
-const PLACE_WEIGHTS: u64 = 400;
 
-struct Tuples {
-    point: u64,
-    cell: u64,
+pub(crate) struct Tuples {
+    pub(crate) point: u64,
+    pub(crate) cell: u64,
 }
 
 impl Tuples {
-    fn of(dataset: &Dataset) -> Self {
+    pub(crate) fn of(dataset: &Dataset) -> Self {
         let components = |association: Association| {
             dataset
                 .fields
@@ -52,14 +51,6 @@ impl Tuples {
             point: POSITION + components(Association::Point),
             cell: 9 + true_cell + components(Association::Cell),
         }
-    }
-
-    fn straight_pieces(&self, pieces: Pieces) -> u64 {
-        let cells = pieces
-            .cells
-            .saturating_mul(self.point + self.cell + PLACE_WEIGHTS);
-        let corners = pieces.tetrahedra.saturating_mul(TETRAHEDRON_CORNERS * 8);
-        VEC_GROWTH * cells.saturating_add(corners)
     }
 
     fn polygon(&self, corners: u64, typed: usize) -> u64 {
@@ -124,7 +115,8 @@ impl Extent {
                     self.is_curved = all.cells == 0;
                     let cells = all.cells.saturating_mul(growth);
                     let tetrahedra = all.tetrahedra.saturating_mul(growth);
-                    self.points = self.points.saturating_add(cells);
+                    let points = all.points.saturating_mul(growth);
+                    self.points = self.points.saturating_add(points);
                     self.cells = self.cells.saturating_add(cells);
                     self.corners = self
                         .corners
@@ -228,7 +220,7 @@ fn node_bytes(
                 return pieces
                     .cells
                     .saturating_mul(polygon)
-                    .saturating_add(tuples.straight_pieces(pieces))
+                    .saturating_add(pieces.bytes(tuples))
                     .saturating_add(3 * distances + SMALLEST_NODE);
             }
             sliced_cells(source, plane)
@@ -241,7 +233,7 @@ fn node_bytes(
             pieces
                 .tetrahedra
                 .saturating_mul(polygon)
-                .saturating_add(tuples.straight_pieces(pieces))
+                .saturating_add(pieces.bytes(tuples))
                 .saturating_add(3 * distances)
         }
         Operation::Contour { field, value } => contour_pieces(source, field, *value)
@@ -252,7 +244,7 @@ fn node_bytes(
                 all,
                 cut_tetrahedra,
             }) => clip_bytes(source, source_bytes, tuples, cut_tetrahedra)
-                .saturating_add(VEC_GROWTH * tuples.straight_pieces(all)),
+                .saturating_add(VEC_GROWTH * all.bytes(tuples)),
             None => clip_bytes(
                 source,
                 source_bytes,

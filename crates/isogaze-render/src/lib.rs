@@ -1015,6 +1015,7 @@ pub fn map_scalar_color(val: f64, min: f64, max: f64, colormap: ColorMap) -> [u8
         ColorDomain {
             range: [min, max],
             log: false,
+            ends_hold: false,
             message: None,
         },
     )

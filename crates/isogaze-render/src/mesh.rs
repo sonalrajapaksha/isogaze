@@ -73,7 +73,8 @@ impl Coloring<'_> {
                 colors,
                 domain,
             } if field.association == Association::Point => {
-                colors.lookup(curved::scalar(field, nodes, weights, display), domain)
+                let value = curved::scalar(field, nodes, weights, display);
+                colors.lookup(value, colors.domain_between_nodes(domain))
             }
             _ => self.cell(cell, corners),
         }
