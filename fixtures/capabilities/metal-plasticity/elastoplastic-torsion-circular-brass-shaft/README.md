@@ -1,17 +1,13 @@
-# Elastoplastic pure torsion of a solid circular brass shaft
+# Partial yielding in a circular shaft with a bonded loading grip
 
-## Problem
+A shaft of radius 0.025 m and length 0.1 m is fixed at its bottom. A bonded elastic extension of length 0.025 m with the same elastic constants carries the applied moment of 3295.06884503 N·m. Its elastic traction distributes the moment before it reaches the plastic part. The original half-radius input would require 3,660.662779 N·m against a fully plastic torque of 3,778.748675 N·m. The larger elastic core keeps the prescribed torque below 95% of that limit. The analytical check uses the tangential motion at the outer edge of the shaft halfway along its plastic material, one diameter from either end of that material.
 
-A solid circular shaft of Cartridge Brass ($R = 0.025\text{ m}$, $L = 0.5\text{ m}$, $E = 110\text{ GPa}$, $\nu = 0.34$, elastic-perfectly-plastic $\sigma_y = 200\text{ MPa}$, von Mises shear yield $\tau_y = \sigma_y / \sqrt{3}$) is twisted until the elastic core radius reaches $r_e = 0.65R$.
+For an elastic core radius c = 0.8R, the shear stress is τy min(r/c, 1) with τy = σy/√3. Integrating 2πr²τ over the radius gives T = (2π/3) τy R³ (1 − (c/R)³/4). The applied moment is 87.2% of the fully plastic torque. The twist per unit length is τy/(Gc), so the transverse displacement at (R,0,L/2) is R L τy/(2Gc). The independent radial quadrature checks the torque and recovers the elastic core radius from it. The equivalent stress at the yielded rim is σy.
 
-## Derivation
+The comparison assumes small strains, ideal plasticity, a circular section and Saint-Venant torsion away from the ends. It excludes collapse and rotation of the loaded grip as a reference. The relative tolerance is 3%. License CC0-1.0.
 
-With $\tau(r) = \tau_y (r/r_e)$ for $r \le r_e$ and $\tau(r) = \tau_y$ for $r_e < r \le R$:
-$$T_p = \frac{2\pi}{3} \tau_y R^3, \qquad T(r_e) = T_p \left(1 - \frac{1}{4}\left(\frac{r_e}{R}\right)^3\right)$$
-At $r_e = R/2$, $T(R/2) = \frac{31}{32} T_p$.
+## Independent elastic check and two axial meshes
 
-The half-radius point gives 3,660.662779 N·m, and the analytical plastic limit is 3,778.748675 N·m. The case uses a larger core, 0.65R, to stay below 95% of the limit. At midspan the tangential displacement at radius R is `R (L/2) τy/(G re)`, since the shear strain at the elastic boundary is `τy/G`.
+At half first-yield torque the applied nodal moment is 1,417.030753 N·m. Summing x Fy − y Fx over the fixed nodes in CalculiX’s force field gives −1,417.030598 N·m. The long model overestimated midspan twist by 1.20%. The short model with four core and four rim divisions and sixteen axial divisions gives 70.3391 µm against 70.33176 µm, a 0.0104% difference.
 
-`compute_reference.py` checks the load and response independently.
-
-The reference tolerance is 3%. The data is licensed CC0-1.0.
+For the loaded shaft, 12 body divisions plus three grip divisions gave 176.604 µm. The 16 plus four mesh gave 176.539 µm. The benchmark checks the 12 plus three model. Both runs used the same analytical displacement and tangential probe. The original square-core corners reach the 0.5 distortion limit before the load is applied, and the deformed mesh check failed on them. These measurements describe that mesh before corner rounding.
