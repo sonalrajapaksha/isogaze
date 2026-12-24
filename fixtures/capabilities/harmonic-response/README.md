@@ -18,7 +18,9 @@ Steady-state frequency-response (harmonic) analysis of damped linear elastic str
 
 ## Mesh and modal-basis study specification
 
-`axial-bar-harmonic-tip-force-aluminum` uses 8, 16 and 32 quadratic elements along the bar. The study compares the differences between the meshes, because all three keep ten modes and so miss the same part of the response.
+`axial-bar-harmonic-tip-force-aluminum` uses 8, 16 and 32 quadratic elements along the bar. The study compares the differences between the meshes, because all three keep ten modes and so miss the same part of the response. The expected order of 2 was set before the first run and is a lower limit.
+
+The finest mesh is 1.24 % below the reference value, which is the exact sum of 199 modes. The same sum with only ten modes is 5.53942e-05 m, and the finest mesh differs from it by 0.004 %. The remaining difference therefore comes from the missing modes and not from the mesh.
 
 `harmonic.missing-modes` measures that missing part with a static step. `harmonic.modes-cover-range` compares the highest mode with the highest frequency.
 
