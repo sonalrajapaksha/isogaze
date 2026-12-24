@@ -29,7 +29,7 @@ Refine the cross section across three structured levels. The second-order finite
 | Case | Shape | Fluid | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
 | `circular-pipe-water` | Circular pipe (`pipe_wedge`) | Water | SI (m, Pa, s) | Pressure drop, volume flow rate |
-| `developed-rectangular-duct-aspect1` and `developed-rectangular-duct-aspect2` | Fully developed square and 2:1 ducts | Model Newtonian fluid | SI | Pressure drop |
+| Developed rectangular ducts at width-to-height ratios 1, 1.5, 2, 2.5 and 4 | Straight duct with fixed walls and a fully developed inlet | Newtonian fluid | SI | Pressure loss |
 | `concentric-annulus-water` | Axially driven annulus | Water | SI | Pressure drop and outlet volume flow |
 | `couette-poiseuille-channel-oil` | Planar channel with a translating wall | Hydraulic oil | SI | Pressure drop and outlet volume flow |
 | `symmetric-four-port-cross` | Four-port cross | Model Newtonian fluid | SI | Flow at each outlet |
@@ -44,3 +44,6 @@ The translating-wall case matches both analytical values. The flow-convergence c
 - **Element family:** `fv-hexahedra-2nd-order`
 - **Mesh study cases:** `circular-pipe-water` and `developed-rectangular-duct-aspect2`.
 - **Seeded mistake folders:** `mistake-turbulent-reynolds-laminar-model`, `mistake-viscosity-dynamic-vs-kinematic`, `mistake-mass-imbalance-outlet`, `mistake-wall-flow-normal`
+
+
+The [recorded duct checks](evidence.json) cover the five developed inlet cases and the 12, 24 and 48 cell pressure-loss study. The outlet imbalance, excessive multiport Reynolds number and normal wall velocity were all caught. The duct study gave pressure-loss orders of 1.84 and 1.91 and a finest-grid error of 0.534% at a fixed 3% tolerance. The registry assigns this range to straight, stationary-wall rectangular ducts. Branch junctions and rotating walls need their own comparisons.
