@@ -55,3 +55,11 @@ These stay in the known set, and `capability show` lists them.
 | `circular-pipe-water` | The reference assumes developed flow, while the inlet is uniform |
 | `tall-vertical-slot-air-conduction-regime` | The reference ignores the ends of the slot |
 | `tall-vertical-slot-water-pr7` | The same, and the solution does not settle |
+
+### Phase 13 review of the four open checks
+
+The [duct evidence](../../fixtures/capabilities/laminar-duct-flow/evidence.json) fails the monotonic error requirement in `MeshStudy::shows_the_expected_order` on oil-pipe. Subtracting each pressure drop from 27.84 Pa gives absolute errors of 0.00129533, 0.03493419 and 0.01916000 Pa. The coarse mesh happens to agree to 0.005% and the next mesh moves away. The data cannot establish second order. Keep level 1 until a new independently specified refinement series demonstrates convergence. The record alone cannot distinguish cancellation of spatial errors from solver noise.
+
+For circular-pipe-water the finest 0.9208 Pa exceeds the 0.668 Pa developed prediction by 37.8%. The wedge conversion in `case/general/convert.rs` requires a uniform inlet. Implementing a developed profile requires a separate inlet condition and a new case digest. Changing the existing inlet would discard the entrance loss being simulated.
+
+Both closed slots have height/gap 20. Air gives 1.021 against 1 ± 1.5%. The [aspect ratio study](../../fixtures/capabilities/natural-convection/README.md) shows the excess shrinking with increasing height, consistent with end circulation. Water gives roughly 1.31 against 1 ± 2% and fails settling, so its discrepancy cannot be attributed to end effects alone. A settled time history and a finite-height comparison are needed. These diagnoses use the recorded runs. All four checks remain open.
