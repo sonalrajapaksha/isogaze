@@ -11,7 +11,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:50:55Z",
+      "recorded_at": "2026-12-24T09:20:17Z",
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -53,7 +53,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:33:52Z",
+      "recorded_at": "2026-12-24T09:20:17Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -102,7 +102,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:34:05Z",
+      "recorded_at": "2026-12-24T09:20:43Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -151,7 +151,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:34:15Z",
+      "recorded_at": "2026-12-24T09:20:59Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -161,6 +161,11 @@
             "value": 1.0,
             "unit": "1",
             "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
           },
           "length_to_hydraulic_diameter": {
             "value": 6.0,
@@ -203,7 +208,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:34:28Z",
+      "recorded_at": "2026-12-24T09:21:18Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -213,6 +218,11 @@
             "value": 1.5,
             "unit": "1",
             "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
           },
           "length_to_hydraulic_diameter": {
             "value": 5.0,
@@ -255,7 +265,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:34:44Z",
+      "recorded_at": "2026-12-24T09:35:18Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -265,6 +275,11 @@
             "value": 2.0,
             "unit": "1",
             "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 23.999999980799405,
+            "unit": "1",
+            "covered": "at_least_smallest"
           },
           "length_to_hydraulic_diameter": {
             "value": 4.499999999999999,
@@ -331,7 +346,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:40:07Z",
+      "recorded_at": "2026-12-24T09:27:14Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -341,6 +356,11 @@
             "value": 2.5,
             "unit": "1",
             "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
           },
           "length_to_hydraulic_diameter": {
             "value": 6.3,
@@ -383,7 +403,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:41:32Z",
+      "recorded_at": "2026-12-24T09:28:23Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -393,6 +413,11 @@
             "value": 4.0,
             "unit": "1",
             "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
           },
           "length_to_hydraulic_diameter": {
             "value": 3.75,
@@ -427,6 +452,51 @@
       }
     },
     {
+      "name": "mistake-coarse-duct",
+      "set": "known",
+      "case_sha256": "0a60e574e5f31b725627eda4e2f36b5279f271091ec4f9ec67e84d0af3b3695c",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T09:29:33Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 7.9999999999999485,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 4.499999999999999,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 6.666666666666649,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Only eight cells span the narrow dimension of the developed duct.",
+        "flagged_by": "flow.mesh-resolution",
+        "found": true,
+        "detail": "flow.mesh-resolution: Estimated mesh error 6.72% exceeds 3.00%. Refine at both transverse directions of the duct to at least 11.97 effective wall cells and repeat the mesh study."
+      }
+    },
+    {
       "name": "mistake-mass-imbalance-outlet",
       "set": "known",
       "case_sha256": "cde79d7feed4ee6d138ffd827847c6b33477d8fdf7535374a79981b54e7321fe",
@@ -435,7 +505,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:42:25Z",
+      "recorded_at": "2026-12-24T09:29:49Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Missing pressure_outlet boundary condition in steady flow must be refused.",
@@ -453,7 +523,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:42:25Z",
+      "recorded_at": "2026-12-24T09:29:49Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Flow at Re = 50000 requested with laminar-flow-general solver outside declared laminar range.",
@@ -471,7 +541,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:42:30Z",
+      "recorded_at": "2026-12-24T09:38:04Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -481,6 +551,11 @@
             "value": 2.0,
             "unit": "1",
             "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 13.474844014980956,
+            "unit": "1",
+            "covered": "at_least_smallest"
           },
           "length_to_hydraulic_diameter": {
             "value": 4.499999999999999,
@@ -511,7 +586,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:46:01Z",
+      "recorded_at": "2026-12-24T09:32:57Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Flow at Re = 50000 requested with laminar-flow-general solver outside declared laminar range.",
@@ -529,7 +604,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:50:55Z",
+      "recorded_at": "2026-12-24T09:40:46Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Dynamic viscosity entered as kinematic viscosity (off by factor rho).",
@@ -547,7 +622,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:46:01Z",
+      "recorded_at": "2026-12-24T09:32:57Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "A stationary wall boundary cannot move normally through its fixed mesh faces.",
@@ -565,7 +640,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:46:01Z",
+      "recorded_at": "2026-12-24T09:40:29Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -600,7 +675,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:49:36Z",
+      "recorded_at": "2026-12-24T09:34:59Z",
       "conditions": {
         "setting": {},
         "parameters": {},
