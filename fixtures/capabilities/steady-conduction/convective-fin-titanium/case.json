@@ -1,0 +1,87 @@
+{
+  "version": 3,
+  "intent": "Find tip temperature and base heat flow of a convective titanium rectangular fin with adiabatic tip.",
+  "materials": [
+    {
+      "name": "titanium",
+      "thermal": {
+        "conductivity_w_m_k": 21.9
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "fin",
+      "regions": [
+        "body"
+      ],
+      "material": "titanium"
+    }
+  ],
+  "steps": [
+    {
+      "name": "conduction",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "left",
+          "condition": "temperature",
+          "temperature_k": 400.0
+        },
+        {
+          "region": "right",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "ymin",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "ymax",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "zmin",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "zmax",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "fin_tip_temperature",
+      "quantity": "temperature",
+      "region": "right",
+      "statistic": "mean",
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": 313.854968,
+        "relative_tolerance": 0.015,
+        "source": "Exact 1D convective fin"
+      }
+    },
+    {
+      "name": "fin_heat_flow",
+      "quantity": "heat_flow",
+      "region": "left",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 9.632855,
+        "relative_tolerance": 0.02,
+        "source": "Exact 1D convective fin"
+      }
+    }
+  ]
+}
