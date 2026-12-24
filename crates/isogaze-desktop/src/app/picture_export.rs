@@ -270,6 +270,12 @@ impl DesktopApp {
             .render_snapshot
             .clone()
             .ok_or("Open a result before you save a picture")?;
+        if snapshot.is_simpler() {
+            return Err(
+                "The view shows a simpler model because there is too little free memory, and a saved picture must show the full one. Close other programs, start Isogaze again and save the picture then"
+                    .into(),
+            );
+        }
         let export = &self.picture_export;
         let destination = PathBuf::from(export.path.trim());
         if destination.file_name().is_none() {

@@ -14,6 +14,7 @@ const MOST_LINES: usize = 200_000;
 const FINEST_GRID: u32 = 512;
 const SKIN_PER_SIDE: u64 = 24;
 const SIMPLER_BYTES: u64 = 24 << 20;
+const ROUGH_BYTES: u64 = 64 << 20;
 const NOT_PLACED: u32 = u32::MAX;
 
 #[derive(Default)]
@@ -59,7 +60,7 @@ fn smallest_first([a, b, c]: [u32; 3]) -> [u32; 3] {
 
 impl RenderSnapshot {
     pub fn simpler(&self) -> Option<Arc<Self>> {
-        if self.triangles.len().max(self.edges.len() / 2) < FEWEST_TRIANGLES {
+        if self.is_simpler || self.triangles.len().max(self.edges.len() / 2) < FEWEST_TRIANGLES {
             return None;
         }
         let mut side = FINEST_GRID;
@@ -263,6 +264,10 @@ impl RenderSnapshot {
             + self.points.len() * size_of::<RenderPoint>();
     }
 
+    pub fn most_rough_bytes() -> u64 {
+        ROUGH_BYTES
+    }
+
     pub fn expected_bytes(dataset: &isogaze_core::Dataset) -> u64 {
         let mut flat_corners = 0_u64;
         let mut flat_triangles = 0_u64;
@@ -339,6 +344,53 @@ mod tests {
                         > 0.9
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_rough_picture_keeps_the_shape_and_the_cells_in_little_memory() {
+        use crate::{SnapshotRequest, dataset_bounds, outer_faces::tests::box_of_hexahedra};
+        for size in [1e-6, 1.0, 1e3] {
+            let count = [80, 80, 80];
+            let dataset = Arc::new(box_of_hexahedra(count, size / 80.0));
+            let build = |is_rough| {
+                SnapshotRequest {
+                    frame: dataset_bounds(&dataset),
+                    dataset: Arc::clone(&dataset),
+                    outputs: None,
+                    project_revision: 1,
+                    quality: crate::RenderQuality::Exact,
+                    active_field: None,
+                    vector_display: crate::VectorDisplay::Magnitude,
+                    color_transfer: crate::ColorTransfer::default(),
+                    show_velocity_glyphs: false,
+                    is_rough,
+                }
+                .build(&isogaze_core::graph::CancellationToken::default())
+                .unwrap()
+            };
+            let (full, rough) = (build(false), build(true));
+            assert!(rough.is_simpler() && !full.is_simpler());
+            assert!(rough.edges.is_empty());
+            assert!(rough.memory() <= super::RenderSnapshot::most_rough_bytes());
+            let area = |snapshot: &super::RenderSnapshot| -> f64 {
+                snapshot
+                    .triangles
+                    .iter()
+                    .map(|triangle| {
+                        let [a, b, c] = triangle.vertices.map(|at| snapshot.vertices[at as usize]);
+                        let cross = crate::cross3(crate::sub3(b, a), crate::sub3(c, a));
+                        f64::from(crate::dot3(cross, cross)).sqrt() / 2.0
+                    })
+                    .sum()
+            };
+            assert!((area(&rough) / area(&full) - 1.0).abs() < 0.02);
+            assert!(
+                rough
+                    .triangles
+                    .iter()
+                    .all(|triangle| (triangle.source_cell_id as usize) < 80 * 80 * 80)
+            );
         }
     }
 

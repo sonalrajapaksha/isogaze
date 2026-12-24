@@ -363,7 +363,7 @@ pub fn read_vtk_file_admitted(
     let mut admission = budgets.admit_resources(
         Resources {
             memory,
-            shared: estimate.render_shared(),
+            shared: estimate.first_picture(),
             ..Default::default()
         },
         &what,

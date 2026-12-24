@@ -31,6 +31,7 @@ const STAGING_PERCENT: u64 = 50;
 const FALLBACK_HOST_MEMORY: u64 = 4 * 1024 * 1024 * 1024;
 const FIXED_DECODE_OVERHEAD: u64 = 16 * 1024 * 1024;
 const FRAMEBUFFER_ALLOWANCE: u64 = 32 * 1024 * 1024;
+const FIRST_PICTURE_SHARE: u64 = 192 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dimension {
@@ -114,6 +115,10 @@ impl SourceEstimate {
             .saturating_mul(64)
             .saturating_add(self.cells.saturating_mul(256))
             .saturating_add(FRAMEBUFFER_ALLOWANCE)
+    }
+
+    pub fn first_picture(self) -> u64 {
+        self.render_shared().min(FIRST_PICTURE_SHARE)
     }
 }
 
@@ -354,7 +359,7 @@ impl ProductBudgets {
         let request = Resources {
             memory: estimate.decode_memory().saturating_mul(copies),
             disk: 0,
-            shared: estimate.render_shared(),
+            shared: estimate.first_picture(),
         };
         let lease = self.reserve(request, what)?;
         Ok(SourceAdmission {
@@ -501,7 +506,7 @@ fn pvd_series_request(
             .decode_memory()
             .saturating_add(retained_per_frame.saturating_mul(catalog.frames.len() as u64)),
         disk: 0,
-        shared: parsing_frame.render_shared(),
+        shared: parsing_frame.first_picture(),
     })
 }
 
