@@ -308,24 +308,27 @@ impl DesktopApp {
 }
 
 impl DesktopTabViewer<'_> {
-    pub(super) fn ui_view_notes(&self, ui: &mut egui::Ui, view: egui::Rect) {
+    pub(super) fn ui_view_notes(&mut self, ui: &mut egui::Ui, view: egui::Rect) {
         let palette = Palette::for_ui(ui);
         let notes = [
             (
                 self.picture_state.as_ref().and_then(PictureState::note),
                 "The view shows the last picture until the new one is ready.",
+                viewport::picture_retry_label(self.picture_state.as_ref()),
             ),
             (
                 self.inside.status(),
                 "The volume is an approximation. It is drawn from values on a regular grid, not from the cells.",
+                None,
             ),
             (
                 self.picture_view.status(),
                 "The picture gets smoother with each sample. It starts again when you move the view.",
+                None,
             ),
         ];
         let mut top = view.min + egui::vec2(8.0, 8.0);
-        for (note, hint) in notes {
+        for (note, hint, retry) in notes {
             let Some((message, is_error)) = note else {
                 continue;
             };
@@ -337,7 +340,14 @@ impl DesktopTabViewer<'_> {
                         .fill(palette.panel)
                         .inner_margin(egui::Margin::symmetric(8, 4))
                         .show(ui, |ui| {
-                            ui.colored_label(color, message).on_hover_text(hint)
+                            ui.horizontal(|ui| {
+                                ui.colored_label(color, message).on_hover_text(hint);
+                                if let Some(label) = retry
+                                    && ui.button(label).clicked()
+                                {
+                                    self.actions.rebuild_snapshot = true;
+                                }
+                            });
                         })
                 })
                 .inner

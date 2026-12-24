@@ -141,7 +141,10 @@ impl Painter {
             return "ray traced by the processor".into();
         }
         match (&self.gpu, &self.reason) {
-            (Some(_), _) => "drawn by the graphics card".into(),
+            (Some(renderer), _) => renderer.software_backend().map_or_else(
+                || "drawn by the graphics card".into(),
+                |backend| format!("drawn through software graphics ({backend:?})"),
+            ),
             (None, Some(reason)) => format!("drawn by the processor ({reason})"),
             (None, None) => "drawn by the processor".into(),
         }

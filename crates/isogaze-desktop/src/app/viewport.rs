@@ -351,6 +351,11 @@ impl DesktopTabViewer<'_> {
                         } else {
                             ui.label(note);
                         }
+                        if let Some(label) = picture_retry_label(self.picture_state.as_ref())
+                            && ui_control(ui, label, ControlKind::Primary, true).clicked()
+                        {
+                            self.actions.rebuild_snapshot = true;
+                        }
                     } else if let Some(error) = self.open_error {
                         ui.add_space(ui.available_height() * 0.30);
                         egui::Frame::new()
@@ -379,7 +384,17 @@ impl DesktopTabViewer<'_> {
                                 }
                             });
                         ui.add_space(Metrics::GAP * 2.0);
-                        if ui_control(ui, "Open…", ControlKind::Primary, true).clicked() {
+                        if self.can_retry_open
+                            && ui_control(ui, "Try again", ControlKind::Primary, true).clicked()
+                        {
+                            self.actions.retry_open = true;
+                        }
+                        let open_style = if self.can_retry_open {
+                            ControlKind::Quiet
+                        } else {
+                            ControlKind::Primary
+                        };
+                        if ui_control(ui, "Open…", open_style, true).clicked() {
                             self.actions.open_modal = true;
                         }
                     } else {
@@ -411,6 +426,17 @@ pub(super) fn empty_viewport_note(
         return Some(note);
     }
     has_dataset.then(|| ("Preparing 3D view…".to_owned(), false))
+}
+
+pub(super) fn picture_retry_label(
+    state: Option<&super::picture_work::PictureState>,
+) -> Option<&'static str> {
+    use super::picture_work::PictureState;
+    match state? {
+        PictureState::Failed(_) => Some("Try again"),
+        PictureState::Simplified => Some("Try full picture"),
+        _ => None,
+    }
 }
 
 pub(super) fn verification_for_view<'a>(
@@ -470,6 +496,18 @@ pub(super) fn trust_state_for_verification(
 mod trust_tests {
     use super::*;
     use isogaze_verify::{Coverage, ResultIdentity, ResultKind, SolverProvenance};
+
+    #[test]
+    fn a_failed_or_simplified_picture_can_be_retried() {
+        use super::super::picture_work::PictureState;
+        let failed = PictureState::Failed("Not enough memory.".into());
+        assert_eq!(picture_retry_label(Some(&failed)), Some("Try again"));
+        assert_eq!(
+            picture_retry_label(Some(&PictureState::Simplified)),
+            Some("Try full picture")
+        );
+        assert_eq!(picture_retry_label(Some(&PictureState::Stopped)), None);
+    }
 
     fn sample_report(verdict: isogaze_verify::Verdict) -> isogaze_verify::VerificationReport {
         isogaze_verify::VerificationReport {

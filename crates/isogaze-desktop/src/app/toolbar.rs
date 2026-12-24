@@ -173,7 +173,7 @@ impl DesktopApp {
                     .and_then(|(a, n)| ds.field(*a, n))
                     .is_some_and(|f| f.components > 1)
             });
-        let tight = avail_w < if wide_field_controls { 1420.0 } else { 1220.0 };
+        let tight = avail_w < if wide_field_controls { 1420.0 } else { 1320.0 };
         let icon_only_filters = avail_w < if wide_field_controls { 1240.0 } else { 1140.0 };
 
         egui::Panel::top("isogaze_top_bar")
@@ -448,15 +448,10 @@ impl DesktopApp {
     ) -> bool {
         let colors = panel_palette(ui);
         let ready = self.active_dataset.is_some();
-        let ready_state = if ready {
-            ControlState::Ready
-        } else {
-            ControlState::Disabled
-        };
         ui.separator();
 
         let filter_btn = |ui: &mut egui::Ui, icon: Icon, label: &str, tip: &str, enabled: bool| {
-            if icon_only_filters {
+            if icon_only_filters || (tight && matches!(icon, Icon::Streamlines)) {
                 ui.add_enabled_ui(enabled, |ui| icon_button(ui, icon, tip, colors, false))
                     .inner
             } else {
@@ -518,7 +513,6 @@ impl DesktopApp {
                 );
             }
         }
-        let _ = ready_state;
 
         let bends = self
             .active_dataset

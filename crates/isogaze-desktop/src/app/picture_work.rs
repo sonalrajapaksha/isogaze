@@ -191,11 +191,13 @@ impl Drop for PictureWork {
 
 fn try_reserve(budgets: &ProductBudgets, shared: u64) -> Option<Lease> {
     budgets
-        .budget()
-        .try_reserve(Resources {
-            shared,
-            ..Resources::default()
-        })
+        .reserve(
+            Resources {
+                shared,
+                ..Resources::default()
+            },
+            "the picture",
+        )
         .ok()
 }
 
@@ -223,7 +225,7 @@ fn wait_for_memory(
 fn too_little_memory(budgets: &ProductBudgets, needed: u64) -> String {
     let free = budgets.budget().available().shared;
     format!(
-        "there is not enough free memory. It needs {} MB more and {} MB are free. Close other programs, start Isogaze again and open the model.",
+        "there is not enough free memory. It needs {} MB more and {} MB are free. Close other programs and open the model again.",
         needed.div_ceil(1 << 20),
         free >> 20
     )

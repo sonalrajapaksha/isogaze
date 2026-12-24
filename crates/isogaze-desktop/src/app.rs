@@ -83,6 +83,7 @@ mod saved_look;
 mod scene;
 mod shown_run;
 mod slice_handle;
+mod smoke_capture;
 mod steady_flow;
 mod streamlines;
 mod toolbar;
@@ -195,6 +196,7 @@ pub fn run_desktop(config: DesktopConfig, hooks: Box<dyn DesktopHooks>) -> efram
             wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
                 eframe::egui_wgpu::WgpuSetupCreateNew {
                     device_descriptor: Arc::new(crate::render::gpu::device_descriptor),
+                    native_adapter_selector: smoke_capture::software_adapter_selector(),
                     ..eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle()
                 },
             ),
@@ -1688,7 +1690,17 @@ impl DesktopApp {
         let mut toggle_palette = false;
 
         ctx.input(|i| {
-            let cmd = i.modifiers.command;
+            let command_key = |wanted| {
+                i.events.iter().find_map(|event| match event {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if *key == wanted && modifiers.command => Some(*modifiers),
+                    _ => None,
+                })
+            };
             if i.key_pressed(egui::Key::Escape) {
                 if self.palette_open || self.open_modal_open || self.session.question.is_some() {
                     dismiss_modal = true;
@@ -1697,7 +1709,7 @@ impl DesktopApp {
                 }
                 return;
             }
-            if cmd && i.key_pressed(egui::Key::O) {
+            if command_key(egui::Key::O).is_some() {
                 command_to_run = Some(PaletteCommand::OpenDialog);
                 return;
             }
@@ -1713,16 +1725,16 @@ impl DesktopApp {
                 command_to_run = Some(PaletteCommand::SaveProject);
                 return;
             }
-            if cmd && i.key_pressed(egui::Key::K) {
+            if command_key(egui::Key::K).is_some() {
                 toggle_palette = true;
                 return;
             }
-            if cmd && i.key_pressed(egui::Key::Enter) {
+            if command_key(egui::Key::Enter).is_some() {
                 command_to_run = Some(PaletteCommand::RunExactGraph);
                 return;
             }
-            if cmd && i.key_pressed(egui::Key::Z) {
-                command_to_run = Some(if i.modifiers.shift {
+            if let Some(modifiers) = command_key(egui::Key::Z) {
+                command_to_run = Some(if modifiers.shift {
                     PaletteCommand::RedoGraph
                 } else {
                     PaletteCommand::UndoGraph
@@ -2346,10 +2358,12 @@ impl DesktopApp {
                 if let Some(tmp) = &self.smoke_temp_dir {
                     let _ = std::fs::remove_dir_all(tmp);
                 }
-                self.smoke_finished = true;
                 self.smoke_step = 8;
                 self.print_smoke_report(channel_pvd.as_deref());
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                if !self.capture_smoke_picture(ctx) {
+                    self.smoke_finished = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             _ => {}
         }
@@ -2372,6 +2386,17 @@ impl DesktopApp {
             "=== Isogaze Phase 03 Desktop Smoke Report (eframe + wgpu + egui_dock + AccessKit) ==="
         );
         println!("wgpu_adapter={}", self.wgpu_adapter_summary);
+        println!(
+            "viewport_renderer={}",
+            if self.viewport_raster.gpu.is_some() {
+                "wgpu"
+            } else {
+                self.viewport_raster
+                    .software_reason
+                    .as_deref()
+                    .unwrap_or("processor")
+            }
+        );
         println!(
             "startup_to_first_frame_ms={:.2}",
             self.first_frame_ms.unwrap_or(0.0)
@@ -2411,6 +2436,7 @@ struct PendingUiActions {
     run_quality: Option<RenderQuality>,
     derivative_field: Option<(Association, String)>,
     open_modal: bool,
+    retry_open: bool,
     cancel_job: bool,
     reset_camera: bool,
     focus_world_point: Option<[f64; 3]>,
@@ -2473,6 +2499,7 @@ struct DesktopTabViewer<'a> {
     cut_open: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     open_error: Option<&'a transport::OpenError>,
+    can_retry_open: bool,
     texture: Option<viewport_raster::ViewTexture>,
     last_pick: &'a mut Option<PickResult>,
     focus_marker: &'a mut Option<key_answers::FocusMarker>,
@@ -2657,6 +2684,7 @@ impl eframe::App for DesktopApp {
                 cut_open: &mut self.cut_open,
                 render_snapshot: self.render_snapshot.as_ref(),
                 open_error: self.open_error.as_ref(),
+                can_retry_open: self.retry_source.is_some(),
                 texture: view_texture,
                 inside: &mut self.inside,
                 picture_view: &mut self.picture_view,
@@ -2736,6 +2764,9 @@ impl eframe::App for DesktopApp {
 
         if actions.open_modal {
             self.open_open_modal(&ctx);
+        }
+        if actions.retry_open {
+            self.retry_failed_open();
         }
         if actions.open_evidence {
             self.area_state.right_drawer_open = true;
@@ -3288,6 +3319,16 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::COMMAND,
         });
+        cmd_k.events.push(egui::Event::Key {
+            key: egui::Key::K,
+            physical_key: Some(egui::Key::K),
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        cmd_k
+            .events
+            .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
         let mut out = ctx.run_ui(cmd_k, |ui| {
             let c = ui.ctx().clone();
             egui::CentralPanel::default().show(ui, |ui| {
