@@ -53,7 +53,25 @@ Measured on 25 December 2026 with the pinned image and one core:
 | Enclosure with 2 mm walls | 3 mm, 16 | 74,328 | 1,172 | 15 |
 | Pump casing with round walls | 3.5 mm, 16 | 40,961 | 684 | 261 |
 
-Round walls are not solved by this. A version that also moved nodes along cylinders made the pump worse, with 407 bad cells instead of 340, and was removed.
+A version that also moved nodes along cylinders left more bad cells in the pump, 407 instead of 340, and made quadratic cells near zero on two shapes. It was removed.
+
+### Curved cells and the second attempt
+
+A quadratic cell beside a round hole can fail although its corners are good, because its curved edge cuts deep into it. `mesh.py` measures the finished quadratic mesh with the rule of the pipeline, which is the corner Jacobian times the curvature ratio, and the angle limit. It acts only when that fails.
+
+1. It spreads the curvature into the neighbour cells with the `HighOrderElastic` step of Gmsh. Nodes on the surface stay.
+2. If the mesh still fails, it starts again with Frontal-Delaunay surfaces and repeats the repair and the first step.
+
+Measured with 16 divisions per turn. Every shape passes at the last step.
+
+| Shape | Size | First mesh, lowest value | After the elastic step | Frontal-Delaunay with the elastic step |
+| --- | --- | ---: | ---: | ---: |
+| Bracket with a rib | 4.4 mm | 0.187 | 0.201 | not needed, 0.234 |
+| Bracket with a rounded joint | 4.4 mm | 0.114 | 0.168 | 0.206 |
+| Bracket with a flat arm | 5 mm | 0.148 | 0.225 | not needed, 0.252 |
+| Bracket with a deep rib | 5 mm | 0.105 | 0.196 | 0.232 |
+
+A mesh that meets the limits at first is written as Gmsh made it.
 
 The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent checks and their limits.
 

@@ -245,6 +245,8 @@ def mesh_with(surface_algorithm, volumes, job):
         moved = improve_cells(gmsh.model)
         print(f"isogaze_relocated {moved}", flush=True)
     gmsh.model.mesh.setOrder(job["element_order"])
+    if job["element_order"] == 2 and not meets_limits(gmsh.model):
+        gmsh.model.mesh.optimize("HighOrderElastic")
 
 
 def main():
