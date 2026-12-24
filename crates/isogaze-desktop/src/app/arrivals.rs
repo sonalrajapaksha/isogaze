@@ -5,6 +5,7 @@ use persistence::Leaving;
 impl DesktopApp {
     pub(super) fn next_event(&mut self) -> Option<JobEvent> {
         self.refresh_changed_projects();
+        self.update_source_warning();
         loop {
             self.close_when_finished();
             self.show_arrived_source();
@@ -141,7 +142,8 @@ impl DesktopApp {
             | JobEvent::AutosaveDeleted { .. }
             | JobEvent::HealthInspected { .. }
             | JobEvent::RecentSourcesChecked { .. }
-            | JobEvent::ProjectRecovered { .. } => Some(event),
+            | JobEvent::ProjectRecovered { .. }
+            | JobEvent::SourceRelinked { .. } => Some(event),
         }
     }
 
@@ -179,6 +181,61 @@ impl DesktopApp {
         self.messages.push(Message { text, is_error });
     }
 
+    pub(super) fn poll_multiblock_leaf(&mut self) {
+        self.multiblock_browser.poll();
+        if let Some(leaf) = self.multiblock_browser.take_selected_leaf()
+            && self.source_kind == Some(SourceKind::VtmMultiblock)
+            && self.source_path.as_deref() == Some(leaf.path.as_path())
+            && self.session.incoming_leaf.is_none()
+        {
+            self.session.incoming_leaf = Some(leaf);
+        }
+        if self.session.incoming_leaf.is_some() && !self.session.waits_for_an_answer() {
+            self.request(Leaving::ShowLeaf);
+        }
+    }
+
+    pub(super) fn show_multiblock_leaf(&mut self) {
+        let Some(leaf) = self.session.incoming_leaf.take() else {
+            return;
+        };
+        let ds = leaf.dataset;
+        self.active_admission = Some(leaf.admission);
+        let default_project =
+            default_project_for_source(&leaf.source, leaf.path.with_extension("isogaze.json"));
+        self.multiblock_browser.note_shown_leaf(&leaf.source);
+        self.opened_source = Some(leaf.source);
+        self.watch_source(leaf.source_watch);
+        self.workflow_project = default_project.ok();
+        self.hooks.reset_draft();
+        self.session = self.session.next();
+        self.committed_workflow = None;
+        self.replace_display_dataset(Arc::clone(&ds));
+        self.active_field = self
+            .active_field
+            .clone()
+            .filter(|(a, n)| ds.field(*a, n).is_some())
+            .or_else(|| default_field_choice(&ds));
+        self.time.clear_series();
+        let label = self
+            .source_path
+            .as_deref()
+            .map(file_label)
+            .unwrap_or_else(|| "multiblock leaf".to_string());
+        self.catalog.set_from_dataset(&label, &ds, None);
+        self.outline = PipelineOutline::new();
+        self.pending_field = None;
+        self.forget_filter_opacities();
+        self.outline.sync_source_generation(ds.source_generation);
+        self.take_baseline();
+        self.run_pipeline_with_options(
+            self.requested_quality,
+            None,
+            Duration::ZERO,
+            format!("Commit {label} leaf"),
+        );
+    }
+
     pub(super) fn load_source(
         &mut self,
         path: PathBuf,
@@ -189,7 +246,24 @@ impl DesktopApp {
             self.status_banner = Some((error, true));
             return false;
         }
-        match self.jobs.submit_open_source(path.clone(), delay) {
+        let selection = project
+            .as_ref()
+            .map(|opening| {
+                isogaze_core::project_source::SourceSelection::from_project(&opening.project)
+            })
+            .transpose();
+        let submitted = match selection {
+            Ok(Some(Some(selection))) => {
+                self.jobs
+                    .submit_open_with_selection(path.clone(), delay, Some(selection))
+            }
+            Ok(_) => self.jobs.submit_open_source(path.clone(), delay),
+            Err(error) => {
+                self.status_banner = Some((error.to_string(), true));
+                return false;
+            }
+        };
+        match submitted {
             Ok(_) => {
                 self.viewer_job_id = None;
                 self.opening_run = None;
@@ -279,10 +353,13 @@ impl DesktopApp {
         });
         self.warn_about_changed_dataset(reopened.as_ref());
         self.workflow_project = reopened.clone().or(default_project.map(|project| *project));
-        if let Some(project) = &reopened
-            && self.restore_look(project)
-        {
-            self.fit_next_picture = false;
+        if let Some(project) = &reopened {
+            if self.restore_look(project) {
+                self.fit_next_picture = false;
+            }
+            if project.source_kind == isogaze_core::project::SourceKind::Imported {
+                self.wait_for_field((project.display_association, project.display_field.clone()));
+            }
         }
         self.take_baseline();
         self.check_viewed_health();
@@ -293,7 +370,7 @@ impl DesktopApp {
         let (Some(project), Some(source)) = (reopened, &self.opened_source) else {
             return;
         };
-        if project.source_sha256 != source.sha256() {
+        if project.source_sha256 != source.sha256() || source.verify_selection(project).is_err() {
             self.messages.push(Message {
                 text: format!(
                     "The dataset of this project changed after the project was saved. Saving will record the dataset as it is now ({})",

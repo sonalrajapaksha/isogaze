@@ -13,7 +13,8 @@ use isogaze_core::{
     admission::ProductBudgets,
     confinement::FilesystemConfinement,
     graph::CancellationToken,
-    project::{LoadedProject, PreviewProject, SourceKind, source_fingerprint},
+    project::{LoadedProject, PreviewProject, SourceKind},
+    project_source::SourceSelection,
     resources::Resources,
 };
 use isogaze_pipeline::{PipelineDocument, ProposalStore, StageStore};
@@ -247,7 +248,18 @@ impl ScopedProject {
             }
             ToolArgs::Export(args) => {
                 args.destination = self.destination(&args.destination)?;
-                self.source()?;
+                let source = self.source()?;
+                if AdapterFormat::detect_from_path(&source).is_some() {
+                    self.allow_process("VTK adapter")?;
+                    if !FilesystemConfinement::available()
+                        && !self.scope.approval.allow_unconfined_adapters
+                    {
+                        return Err(ToolError::new(
+                            ErrorCode::PermissionDenied,
+                            "Adapter filesystem isolation is unavailable and agent_scope.approval.allow_unconfined_adapters is false",
+                        ));
+                    }
+                }
                 return Ok(None);
             }
             ToolArgs::Verify(args) => {
@@ -410,7 +422,33 @@ impl ScopedProject {
     }
 
     fn source(&self) -> Result<PathBuf, ToolError> {
-        self.source_path(Path::new(&self.project.source_path))
+        let source = self.source_path(Path::new(&self.project.source_path))?;
+        match SourceSelection::from_project(&self.project).map_err(ToolError::project)? {
+            Some(SourceSelection::Adapter { .. }) => {
+                let format = AdapterFormat::detect_from_path(&source).ok_or_else(|| {
+                    ToolError::new(
+                        ErrorCode::InvalidInput,
+                        "The saved filename does not match its VTK reader",
+                    )
+                })?;
+                self.check_root(&format.source_root(&source).map_err(ToolError::io)?, false)?;
+            }
+            Some(SourceSelection::Multiblock { .. }) => {
+                self.check_root(
+                    source.parent().expect("canonical source has a parent"),
+                    false,
+                )?;
+            }
+            Some(SourceSelection::Native { .. }) => {
+                for piece in isogaze_core::formats::parallel_piece_paths(&source)
+                    .map_err(|error| ToolError::new(ErrorCode::InvalidInput, error.to_string()))?
+                {
+                    self.check_root(&piece, false)?;
+                }
+            }
+            None => {}
+        }
+        Ok(source)
     }
 
     pub(crate) fn read_solver_report(
@@ -502,8 +540,10 @@ impl ScopedProject {
 
     pub(crate) fn loaded(&self) -> Result<LoadedProject, ToolError> {
         let resolved_source_path = self.source()?;
-        let observed_source_sha256 =
-            source_fingerprint(&resolved_source_path).map_err(ToolError::project)?;
+        let observed_source_sha256 = self
+            .project
+            .fingerprint_at(&resolved_source_path)
+            .map_err(ToolError::project)?;
         let source_fingerprint_matches = observed_source_sha256 == self.project.source_sha256;
         Ok(LoadedProject {
             project_path: self.path.clone(),

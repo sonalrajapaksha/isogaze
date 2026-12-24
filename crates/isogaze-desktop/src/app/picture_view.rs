@@ -1,4 +1,4 @@
-use super::{inside::settings_menu, viewport_raster::ViewTexture, *};
+use super::{inside::settings_menu, picture_work::PictureState, viewport_raster::ViewTexture, *};
 use crate::design::Palette;
 use crate::render::{Lighting, Picture, StillPicture, TracedModel, ViewStyle, draw_axis_lines};
 use isogaze_core::{
@@ -61,14 +61,6 @@ pub(super) struct PictureView {
 }
 
 impl PictureView {
-    pub(super) fn finish(&self, snapshot: Arc<RenderSnapshot>) -> Arc<RenderSnapshot> {
-        if self.is_smooth {
-            snapshot.with_smooth_normals()
-        } else {
-            snapshot
-        }
-    }
-
     pub(super) fn shown(&self) -> Option<ViewTexture> {
         let still = self.still.as_ref()?;
         let texture = self.texture.as_ref()?;
@@ -319,6 +311,10 @@ impl DesktopTabViewer<'_> {
     pub(super) fn ui_view_notes(&self, ui: &mut egui::Ui, view: egui::Rect) {
         let palette = Palette::for_ui(ui);
         let notes = [
+            (
+                self.picture_state.as_ref().and_then(PictureState::note),
+                "The view shows the last picture until the new one is ready.",
+            ),
             (
                 self.inside.status(),
                 "The volume is an approximation. It is drawn from values on a regular grid, not from the cells.",

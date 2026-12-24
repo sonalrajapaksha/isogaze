@@ -213,6 +213,14 @@ pub fn export_slice_csv(
         .slice
         .as_ref()
         .filter(|slice| !slice.polygons.is_empty())
+        .or_else(|| {
+            outputs.filters.values().find_map(|output| match output {
+                crate::execution::ExecutionOutput::Slice(slice) if !slice.polygons.is_empty() => {
+                    Some(slice)
+                }
+                _ => None,
+            })
+        })
         .ok_or(ExportError::EmptyData { kind: "slice" })?;
     let bytes = render_slice_csv(slice);
     let provenance = build_provenance(

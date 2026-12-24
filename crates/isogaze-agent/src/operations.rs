@@ -28,7 +28,7 @@ use isogaze_core::{
     },
     vtk_stream::{DEFAULT_TILE_VALUES, FieldStats, stream_field_stats},
     vtk_xml::read_vtu_ascii_projected_reader,
-    workflow::{execute_workflow, open_source_admitted},
+    workflow::{execute_workflow, open_loaded_source_admitted},
 };
 use serde_json::{Value, json};
 
@@ -679,10 +679,13 @@ pub(crate) fn export(
         .verify_source_fingerprint()
         .map_err(ToolError::project)?;
     let (source, _lease) =
-        open_source_admitted(&loaded.resolved_source_path, budget).map_err(ToolError::workflow)?;
+        open_loaded_source_admitted(&loaded, budget, token).map_err(ToolError::workflow)?;
     let loaded = loaded.with_opened_source(source.sha256());
     loaded
         .verify_source_fingerprint()
+        .map_err(ToolError::project)?;
+    source
+        .verify_selection(&loaded.project)
         .map_err(ToolError::project)?;
     let out = execute_workflow(&loaded.project, &source, 1, token).map_err(ToolError::workflow)?;
     let export_bytes = export_bound(&out, args.format);

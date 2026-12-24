@@ -1,5 +1,13 @@
-use crate::{EdgeKind, GLYPH_TIP, RenderSnapshot};
+use crate::{EdgeKind, GLYPH_TIP, RenderSnapshot, RepresentationMode, ViewStyle};
 use bytemuck::{Pod, Zeroable};
+use isogaze_core::graph::CancellationToken;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use wgpu::util::DeviceExt;
 
 use super::{GpuError, volume::GpuVolume};
@@ -29,6 +37,8 @@ struct GpuPoint {
     kind: u32,
 }
 
+const BETWEEN_POLLS: Duration = Duration::from_micros(200);
+const PART_BYTES: usize = 8 << 20;
 const GLYPH_LINE: u32 = 3;
 const OVERLAY_LINE: u32 = 4;
 const PLAIN_POINT: u32 = 0;
@@ -45,6 +55,8 @@ pub(super) struct GpuScene {
     pub(super) bytes: u64,
     pub(super) volume: Option<GpuVolume>,
     pub(super) is_see_through: bool,
+    pub(super) has_true_lines: bool,
+    pub(super) has_true_points: bool,
 }
 
 fn with_opacity([red, green, blue]: [u8; 3], opacity: u8) -> [u8; 4] {
@@ -55,57 +67,87 @@ fn line_style(kind: u32, width: u8) -> u32 {
     kind | u32::from(width) << 8
 }
 
-fn storage<T: Pod>(
+pub(super) fn wait_without_blocking_others(
     device: &wgpu::Device,
-    label: &str,
-    count: usize,
-    values: impl Iterator<Item = T>,
-) -> Result<wgpu::Buffer, GpuError> {
-    let bytes = (count.max(1) * size_of::<T>()) as u64;
-    let limits = device.limits();
-    let most = limits
-        .max_buffer_size
-        .min(limits.max_storage_buffer_binding_size);
-    if bytes > most {
-        return Err(GpuError::TooLarge { bytes, most });
-    }
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: bytes,
-        usage: wgpu::BufferUsages::STORAGE,
-        mapped_at_creation: true,
-    });
-    {
-        let mut mapped = buffer
-            .get_mapped_range_mut(..)
+    queue: &wgpu::Queue,
+) -> Result<(), GpuError> {
+    let is_done = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&is_done);
+    queue.on_submitted_work_done(move || done.store(true, Ordering::Release));
+    while !is_done.load(Ordering::Acquire) {
+        device
+            .poll(wgpu::PollType::Poll)
             .map_err(|error| GpuError::Device(error.to_string()))?;
-        let mut rest = mapped.slice(..);
-        for value in values {
-            let (slot, after) = rest.split_at(size_of::<T>());
-            let mut slot = slot;
-            slot.copy_from_slice(bytemuck::bytes_of(&value));
-            rest = after;
-        }
+        std::thread::sleep(BETWEEN_POLLS);
     }
-    buffer.unmap();
-    Ok(buffer)
+    Ok(())
 }
 
-impl GpuScene {
-    pub(super) fn upload(
-        (device, queue): (&wgpu::Device, &wgpu::Queue),
-        (layout, volume_layout): (&wgpu::BindGroupLayout, &wgpu::BindGroupLayout),
-        [frame, light]: [&wgpu::Buffer; 2],
-        frame_size: wgpu::BufferSize,
-        snapshot: &RenderSnapshot,
-    ) -> Result<Self, GpuError> {
+pub(super) struct Loading<'a> {
+    pub(super) device: &'a wgpu::Device,
+    pub(super) queue: &'a wgpu::Queue,
+    pub(super) cancellation: &'a CancellationToken,
+}
+
+impl Loading<'_> {
+    fn stop_if_cancelled(&self) -> Result<(), GpuError> {
+        if self.cancellation.is_cancelled() {
+            return Err(GpuError::Stopped);
+        }
+        Ok(())
+    }
+
+    fn send(&self, buffer: &wgpu::Buffer, offset: u64, part: &[u8]) -> Result<(), GpuError> {
+        self.stop_if_cancelled()?;
+        self.queue.write_buffer(buffer, offset, part);
+        self.queue.submit([]);
+        wait_without_blocking_others(self.device, self.queue)
+    }
+
+    fn storage<T: Pod>(
+        &self,
+        label: &str,
+        count: usize,
+        values: impl Iterator<Item = T>,
+    ) -> Result<wgpu::Buffer, GpuError> {
+        let bytes = (count.max(1) * size_of::<T>()) as u64;
+        let limits = self.device.limits();
+        let most = limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size);
+        if bytes > most {
+            return Err(GpuError::TooLarge { bytes, most });
+        }
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut part = Vec::with_capacity(PART_BYTES.min(bytes as usize) + size_of::<T>());
+        let mut offset = 0;
+        for value in values {
+            part.extend_from_slice(bytemuck::bytes_of(&value));
+            if part.len() >= PART_BYTES {
+                self.send(&buffer, offset, &part)?;
+                offset += part.len() as u64;
+                part.clear();
+            }
+        }
+        self.stop_if_cancelled()?;
+        if !part.is_empty() {
+            self.queue.write_buffer(&buffer, offset, &part);
+        }
+        Ok(buffer)
+    }
+
+    pub(super) fn scene(&self, snapshot: &RenderSnapshot) -> Result<SceneBuffers, GpuError> {
         let types = &snapshot.dataset.cells.types;
         let mesh_vertices = snapshot.vertices.len() as u32;
         let glyphs = snapshot.glyphs.len();
         let segments = snapshot.glyphs.iter().chain(&snapshot.overlay_edges);
         let vertex_count = snapshot.vertices.len() + 2 * (glyphs + snapshot.overlay_edges.len());
-        let positions = storage(
-            device,
+        let positions = self.storage(
             "positions",
             vertex_count,
             snapshot
@@ -114,8 +156,7 @@ impl GpuScene {
                 .copied()
                 .chain(segments.clone().flat_map(|segment| [segment.a, segment.b])),
         )?;
-        let triangles = storage(
-            device,
+        let triangles = self.storage(
             "triangles",
             snapshot.triangles.len(),
             snapshot
@@ -137,8 +178,7 @@ impl GpuScene {
                 }),
         )?;
         let line_count = snapshot.edges.len() + glyphs + snapshot.overlay_edges.len();
-        let lines = storage(
-            device,
+        let lines = self.storage(
             "lines",
             line_count,
             snapshot
@@ -173,8 +213,7 @@ impl GpuScene {
                 })),
         )?;
         let point_count = snapshot.points.len() + glyphs;
-        let points = storage(
-            device,
+        let points = self.storage(
             "points",
             point_count,
             snapshot
@@ -196,12 +235,59 @@ impl GpuScene {
                 })),
         )?;
         let smooth = snapshot.smooth_normals.as_deref();
-        let normals = storage(
-            device,
+        let normals = self.storage(
             "corner normals",
             smooth.map_or(0, Vec::len),
             smooth.into_iter().flatten().copied(),
         )?;
+        Ok(SceneBuffers {
+            bytes: [&positions, &triangles, &lines, &points, &normals]
+                .iter()
+                .map(|buffer| buffer.size())
+                .sum(),
+            triangles: snapshot.triangles.len() as u32,
+            first_contour_triangle: snapshot.first_contour_triangle as u32,
+            lines: line_count as u32,
+            points: point_count as u32,
+            is_see_through: snapshot.is_see_through(),
+            has_true_lines: line_count > snapshot.edges.len()
+                || snapshot
+                    .edges
+                    .iter()
+                    .any(|edge| edge.kind == EdgeKind::Line),
+            has_true_points: glyphs > 0
+                || snapshot
+                    .points
+                    .iter()
+                    .any(|point| snapshot.is_vertex_cell(point)),
+            stored: [positions, triangles, lines, points, normals],
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct SceneBuffers {
+    stored: [wgpu::Buffer; 5],
+    triangles: u32,
+    first_contour_triangle: u32,
+    lines: u32,
+    points: u32,
+    bytes: u64,
+    is_see_through: bool,
+    has_true_lines: bool,
+    has_true_points: bool,
+}
+
+impl GpuScene {
+    pub(super) fn new(
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        (layout, volume_layout): (&wgpu::BindGroupLayout, &wgpu::BindGroupLayout),
+        [frame, light]: [&wgpu::Buffer; 2],
+        frame_size: wgpu::BufferSize,
+        snapshot: &RenderSnapshot,
+        buffers: SceneBuffers,
+    ) -> Result<Self, GpuError> {
+        let [positions, triangles, lines, points, normals] = &buffers.stored;
         let group_for = |frame| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("scene"),
@@ -215,11 +301,11 @@ impl GpuScene {
                             size: Some(frame_size),
                         }),
                     },
-                    entry(1, &positions),
-                    entry(2, &triangles),
-                    entry(3, &lines),
-                    entry(4, &points),
-                    entry(5, &normals),
+                    entry(1, positions),
+                    entry(2, triangles),
+                    entry(3, lines),
+                    entry(4, points),
+                    entry(5, normals),
                 ],
             })
         };
@@ -231,18 +317,37 @@ impl GpuScene {
         Ok(Self {
             group: group_for(frame),
             light_group: group_for(light),
-            triangles: snapshot.triangles.len() as u32,
-            first_contour_triangle: snapshot.first_contour_triangle as u32,
-            lines: line_count as u32,
-            points: point_count as u32,
-            bytes: [&positions, &triangles, &lines, &points, &normals]
-                .iter()
-                .map(|buffer| buffer.size())
-                .sum::<u64>()
-                + volume.as_ref().map_or(0, |volume| volume.bytes),
+            triangles: buffers.triangles,
+            first_contour_triangle: buffers.first_contour_triangle,
+            lines: buffers.lines,
+            points: buffers.points,
+            bytes: buffers.bytes + volume.as_ref().map_or(0, |volume| volume.bytes),
             volume,
-            is_see_through: snapshot.is_see_through(),
+            is_see_through: buffers.is_see_through,
+            has_true_lines: buffers.has_true_lines,
+            has_true_points: buffers.has_true_points,
         })
+    }
+}
+
+impl GpuScene {
+    pub(super) fn shown_lines(&self, style: &ViewStyle) -> u32 {
+        let hides_the_mesh = matches!(
+            style.representation,
+            RepresentationMode::Surface | RepresentationMode::Points
+        );
+        if hides_the_mesh && !self.has_true_lines {
+            return 0;
+        }
+        self.lines
+    }
+
+    pub(super) fn shown_points(&self, style: &ViewStyle) -> u32 {
+        if style.representation == RepresentationMode::Points || self.has_true_points {
+            self.points
+        } else {
+            0
+        }
     }
 }
 

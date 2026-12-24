@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::project_persistence::{ProjectHealth, SaveError};
 use crate::review_text::{Tone, clean};
+use crate::source_watch::SourceChange;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
@@ -14,6 +15,7 @@ pub struct Message {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeAction {
     CheckAgain,
+    FindSource,
     Recover,
     OpenAutosave,
     DeleteAutosave,
@@ -29,6 +31,7 @@ impl NoticeAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::CheckAgain => "Check again",
+            Self::FindSource => "Find file...",
             Self::Recover => "Recover project",
             Self::OpenAutosave => "Open autosaved version",
             Self::DeleteAutosave => "Keep saved version and delete autosave",
@@ -59,6 +62,26 @@ impl Notice {
             actions: actions.to_vec(),
         }
     }
+}
+
+pub(crate) fn opened_source_notice(change: &SourceChange) -> Notice {
+    let (path, reason) = match change {
+        SourceChange::Missing(path) => (path, "was moved or removed"),
+        SourceChange::Changed(path) => (path, "changed on disk"),
+    };
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    Notice::new(
+        path,
+        format!(
+            "‘{}’ {reason}. The view still shows the data you opened.",
+            clean(&name)
+        ),
+        Tone::Caution,
+        &[],
+    )
 }
 
 pub fn health_notices(health: &ProjectHealth, name: Option<&str>) -> Vec<Notice> {
@@ -128,6 +151,45 @@ pub fn unprotected_notice(project: &Path) -> Notice {
         Tone::Caution,
         &[],
     )
+}
+
+pub fn missing_source_notice(project: &Path, source: &Path) -> Notice {
+    let name = source.file_name().map_or_else(
+        || source.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    Notice::new(
+        project,
+        format!(
+            "[MISSING SOURCE] Could not find '{}'. Choose its new location to keep working.",
+            clean(&name)
+        ),
+        Tone::Bad,
+        &[NoticeAction::FindSource, NoticeAction::CloseSaveProblem],
+    )
+}
+
+pub fn changed_source_notice(project: &Path, source: &Path) -> Notice {
+    let name = source.file_name().map_or_else(
+        || source.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    Notice::new(
+        project,
+        format!(
+            "[SOURCE CHANGED] '{}' changed on disk since this project was saved. Results may differ from the saved filters.",
+            clean(&name)
+        ),
+        Tone::Caution,
+        &[NoticeAction::CheckAgain, NoticeAction::CloseSaveProblem],
+    )
+}
+
+pub fn multiblock_source_label(file_name: &str, block_name: Option<&str>) -> String {
+    match block_name.map(str::trim).filter(|b| !b.is_empty()) {
+        Some(block) => format!("{file_name} · {}", clean(block)),
+        None => file_name.to_owned(),
+    }
 }
 
 pub fn save_notice(project: &Path, error: &SaveError) -> Notice {

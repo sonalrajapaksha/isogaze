@@ -1,0 +1,285 @@
+use isogaze_core::{
+    admission::ProductBudgets,
+    graph::CancellationToken,
+    project::{PreviewProject, ProjectError, SourceKind},
+    project_source::{IMPORTED_PROJECT_VERSION, SourceSelection},
+    relink::{RelinkDecision, relink_preview_source},
+    resources::Resources,
+    workflow::{
+        default_project_for_source, open_imported_source, open_source, run_project_file_admitted,
+    },
+};
+use std::{fs, path::Path};
+use tempfile::tempdir;
+
+fn budgets() -> ProductBudgets {
+    ProductBudgets::with_limits(Resources {
+        memory: 2 << 30,
+        disk: 1 << 30,
+        shared: 1 << 30,
+    })
+}
+
+#[test]
+fn imports_create_version_two_projects_and_reopen_after_relink() {
+    let folder = tempdir().unwrap();
+    let manifest = folder.path().join("project.json");
+    let mesh = folder.path().join("mesh.obj");
+    fs::write(&mesh, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+    let token = CancellationToken::default();
+    let budgets = budgets();
+    let (opened, _) = open_imported_source(&mesh, None, &budgets, &token, 1).unwrap();
+    let project = default_project_for_source(&opened, &manifest).unwrap();
+    assert_eq!(project.schema_version, IMPORTED_PROJECT_VERSION);
+    assert_eq!(project.source_kind, SourceKind::Imported);
+    project.save_atomic(&manifest).unwrap();
+    let (loaded, source, output, _) =
+        run_project_file_admitted(&manifest, 1, true, &token, &budgets).unwrap();
+    assert!(loaded.source_fingerprint_matches);
+    assert_eq!(source.frame_dataset(0).unwrap().cells.types.as_ref(), &[5]);
+    assert!(output.filters.is_empty());
+
+    let relocated = folder.path().join("moved.obj");
+    fs::rename(mesh, &relocated).unwrap();
+    assert!(matches!(
+        PreviewProject::load_safe(&manifest),
+        Err(ProjectError::MissingSourceFile { .. })
+    ));
+    relink_preview_source(
+        &manifest,
+        &relocated,
+        RelinkDecision::RequireMatchingFingerprint,
+    )
+    .unwrap();
+    let recovered = PreviewProject::load_safe(&manifest).unwrap();
+    assert!(recovered.source_fingerprint_matches);
+    assert_eq!(recovered.project.source_path, "moved.obj");
+    fs::write(&relocated, "v 0 0 0\nv 2 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+    assert!(
+        !PreviewProject::load_safe(&manifest)
+            .unwrap()
+            .source_fingerprint_matches
+    );
+    assert!(run_project_file_admitted(&manifest, 1, true, &token, &budgets).is_err());
+}
+
+#[test]
+fn a_saved_vtm_leaf_is_named_by_its_index_and_includes_its_file_in_the_fingerprint() {
+    let folder = tempdir().unwrap();
+    let manifest = folder.path().join("project.json");
+    let mesh = folder.path().join("collection.vtm");
+    let cube = folder.path().join("cube.vtu");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+        &cube,
+    )
+    .unwrap();
+    fs::write(&mesh, r#"<VTKFile type="vtkMultiBlockDataSet" version="1.0"><vtkMultiBlockDataSet><Block index="3"><DataSet index="5" name="cube" file="cube.vtu"/></Block></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
+    let token = CancellationToken::default();
+    let budgets = budgets();
+    let selection = SourceSelection::Multiblock {
+        indices: vec![3, 5],
+        name: Some("cube".into()),
+        leaf_file: Some("cube.vtu".into()),
+    };
+    let (opened, _) = open_imported_source(&mesh, Some(&selection), &budgets, &token, 1).unwrap();
+    default_project_for_source(&opened, &manifest)
+        .unwrap()
+        .save_atomic(&manifest)
+        .unwrap();
+    let (loaded, found, _, _) =
+        run_project_file_admitted(&manifest, 1, true, &token, &budgets).unwrap();
+    assert_eq!(
+        SourceSelection::from_project(&loaded.project).unwrap(),
+        Some(selection)
+    );
+    assert_eq!(
+        found.frame_dataset(0).unwrap().points,
+        opened.frame_dataset(0).unwrap().points
+    );
+    let mut original = fs::read(&cube).unwrap();
+    original.push(b'\n');
+    fs::write(cube, original).unwrap();
+    assert!(
+        !PreviewProject::load_safe(&manifest)
+            .unwrap()
+            .source_fingerprint_matches
+    );
+}
+
+#[test]
+fn reordered_nested_vtm_keeps_the_selected_leaf_even_with_duplicate_names() {
+    let folder = tempdir().unwrap();
+    let manifest = folder.path().join("project.json");
+    let mesh = folder.path().join("collection.vtm");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02");
+    fs::copy(fixtures.join("f-cube.vtu"), folder.path().join("cube.vtu")).unwrap();
+    fs::copy(fixtures.join("f-mesh.vtu"), folder.path().join("mesh.vtu")).unwrap();
+    let write_collection = |left: &str, right: &str| {
+        fs::write(
+            &mesh,
+            format!(
+                r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="3"><Block index="6"><DataSet index="1" name="shared" file="{left}"/><DataSet index="2" name="shared" file="{right}"/></Block></Block></vtkMultiBlockDataSet></VTKFile>"#
+            ),
+        )
+        .unwrap();
+    };
+    write_collection("cube.vtu", "mesh.vtu");
+    let token = CancellationToken::default();
+    let budgets = budgets();
+    let selection = SourceSelection::Multiblock {
+        indices: vec![3, 6, 2],
+        name: Some("shared".into()),
+        leaf_file: Some("mesh.vtu".into()),
+    };
+    let (opened, _) = open_imported_source(&mesh, Some(&selection), &budgets, &token, 1).unwrap();
+    let expected = opened.frame_dataset(0).unwrap();
+    assert!(expected.cells.types.len() > 1);
+    default_project_for_source(&opened, &manifest)
+        .unwrap()
+        .save_atomic(&manifest)
+        .unwrap();
+
+    write_collection("mesh.vtu", "cube.vtu");
+    assert!(matches!(
+        run_project_file_admitted(&manifest, 1, true, &token, &budgets),
+        Err(isogaze_core::workflow::WorkflowError::Project(
+            ProjectError::SourceFingerprintMismatch { .. }
+        ))
+    ));
+    let (loaded, source, _, _) =
+        run_project_file_admitted(&manifest, 1, false, &token, &budgets).unwrap();
+    assert!(!loaded.source_fingerprint_matches);
+    assert_eq!(source.frame_dataset(0).unwrap().cells, expected.cells);
+    assert_eq!(
+        SourceSelection::from_project(&default_project_for_source(&source, &manifest).unwrap())
+            .unwrap(),
+        Some(SourceSelection::Multiblock {
+            indices: vec![3, 6, 1],
+            name: Some("shared".into()),
+            leaf_file: Some("mesh.vtu".into()),
+        })
+    );
+
+    write_collection("cube.vtu", "cube.vtu");
+    assert!(
+        PreviewProject::load_safe(&manifest)
+            .unwrap_err()
+            .to_string()
+            .contains("leaf is missing or ambiguous")
+    );
+}
+
+#[test]
+fn a_project_cannot_substitute_an_adapter_reader_or_supply_adapter_options() {
+    let folder = tempdir().unwrap();
+    let mesh = folder.path().join("mesh.obj");
+    fs::write(&mesh, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+    let (opened, _) =
+        open_imported_source(&mesh, None, &budgets(), &CancellationToken::default(), 1).unwrap();
+    let manifest = folder.path().join("project.json");
+    let mut project = default_project_for_source(&opened, &manifest).unwrap();
+    for replacement in [
+        r#"{"reader":"adapter","format":"openfoam","block":null,"time":null}"#,
+        r#"{"reader":"native","format":"obj","extent":[0,0,0,1,1,1]}"#,
+    ] {
+        project
+            .extensions
+            .insert("source_selection", replacement)
+            .unwrap();
+        assert!(project.save_atomic(&manifest).is_err());
+    }
+}
+
+#[test]
+fn native_fingerprinting_uses_the_readers_size_limit() {
+    let folder = tempdir().unwrap();
+    let file = folder.path().join("huge.obj");
+    fs::File::create(&file)
+        .unwrap()
+        .set_len(isogaze_core::formats::INPUT_LIMIT as u64 + 1)
+        .unwrap();
+    let error = SourceSelection::native(isogaze_core::formats::Format::Obj)
+        .fingerprint(&file)
+        .unwrap_err();
+    assert!(error.to_string().contains("reader's size limit"));
+}
+
+#[test]
+fn openfoam_fingerprint_ignores_unrelated_project_writes_and_detects_case_inputs() {
+    let folder = tempdir().unwrap();
+    let marker = folder.path().join("case.foam");
+    let constant = folder.path().join("constant");
+    fs::create_dir(&constant).unwrap();
+    fs::write(&marker, []).unwrap();
+    let input = constant.join("transportProperties");
+    fs::write(&input, "one").unwrap();
+    let selection = SourceSelection::Adapter {
+        format: "openfoam".into(),
+        block: None,
+        time: None,
+        decoded_sha256: None,
+    };
+    let copied = selection.fingerprint(&marker).unwrap();
+    fs::write(folder.path().join("project.json"), "{}").unwrap();
+    assert_eq!(selection.fingerprint(&marker).unwrap(), copied);
+    fs::write(input, "two").unwrap();
+    assert_ne!(selection.fingerprint(&marker).unwrap(), copied);
+}
+
+#[test]
+fn the_default_vtu_manifest_stays_in_schema_one() {
+    let cube = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+    let opened = open_source(&cube).unwrap();
+    let project = default_project_for_source(&opened, cube.with_extension("json")).unwrap();
+    assert_eq!(project.schema_version, 1);
+    assert!(project.extensions.get("source_selection").is_none());
+    assert_eq!(
+        PreviewProject::from_json(&project.to_json().unwrap()).unwrap(),
+        project
+    );
+}
+
+#[test]
+fn selected_vtk_adapter_projects_reopen_through_the_confined_reader() {
+    if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
+        isogaze_test_support::skip("imported adapter projects require ISOGAZE_VTK_PYTHON");
+        return;
+    }
+    if !isogaze_core::confinement::FilesystemConfinement::available() {
+        isogaze_test_support::skip("imported adapter projects require filesystem confinement");
+        return;
+    }
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-04");
+    let folder = tempdir().unwrap();
+    let manifest = folder.path().join("project.json");
+    let token = CancellationToken::default();
+    let budgets = budgets();
+    for (file, expected_cells) in [
+        ("openfoam-cube/case.foam", 1),
+        ("openfoam-decomposed/case.foam", 2),
+        ("cube.vtkhdf", 1),
+        ("cube-time.e", 1),
+    ] {
+        let path = fixtures.join(file);
+        let (opened, _) = open_imported_source(&path, None, &budgets, &token, 1)
+            .unwrap_or_else(|error| panic!("{file}: {error}"));
+        let project = default_project_for_source(&opened, &manifest).unwrap();
+        assert!(matches!(
+            SourceSelection::from_project(&project).unwrap(),
+            Some(SourceSelection::Adapter {
+                decoded_sha256: Some(_),
+                ..
+            })
+        ));
+        project.save_atomic(&manifest).unwrap();
+        let (loaded, read, _, _) = run_project_file_admitted(&manifest, 1, true, &token, &budgets)
+            .unwrap_or_else(|error| panic!("{file}: {error}"));
+        assert!(loaded.source_fingerprint_matches);
+        let before = opened.frame_dataset(0).unwrap();
+        let after = read.frame_dataset(0).unwrap();
+        assert_eq!(before.cells.types.len(), expected_cells, "{file}");
+        assert_eq!(before.cells, after.cells, "{file}");
+        assert_eq!(before.fields, after.fields, "{file}");
+    }
+}

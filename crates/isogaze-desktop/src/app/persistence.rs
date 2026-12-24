@@ -1,7 +1,8 @@
 use super::*;
 use crate::comparison_panel::shown_paths;
 use crate::notices::{
-    Notice, NoticeAction, closing_notice, health_notices, save_notice, unprotected_notice,
+    Notice, NoticeAction, closing_notice, health_notices, opened_source_notice, save_notice,
+    unprotected_notice,
 };
 use crate::project_persistence::{
     AutosaveRefusal, DESKTOP_VIEW_EXTENSION, Draft, ProjectFile, ProjectHealth, SaveError,
@@ -21,6 +22,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(1);
 pub(super) enum Leaving {
     Open(PathBuf),
     ShowLoaded(PathBuf),
+    ShowLeaf,
     OpenAutosave(Box<WaitingAutosave>),
     Close,
 }
@@ -30,6 +32,7 @@ impl Leaving {
         let action = match self {
             Self::Open(path) => format!("open {}", path.display()),
             Self::ShowLoaded(path) => format!("show {}, which is now loaded", path.display()),
+            Self::ShowLeaf => "show the selected block".into(),
             Self::OpenAutosave(_) => "open the autosaved version".into(),
             Self::Close => "close Isogaze".into(),
         };
@@ -73,6 +76,8 @@ enum TrackedView {
 #[derive(Default)]
 pub(super) struct ProjectSession {
     pub(super) file: Option<ProjectFile>,
+    pub(super) source_relink: Option<super::relink_source::SourceRelink>,
+    pub(super) incoming_leaf: Option<crate::multiblock_browser::SelectedLeaf>,
     pub(super) opening: Option<OpeningProject>,
     pub(super) reopening_solver_autosave: Option<WaitingAutosave>,
     pub(super) arrived: Option<JobEvent>,
@@ -225,14 +230,32 @@ impl DesktopApp {
                 .insert(DESKTOP_VIEW_EXTENSION, &look)
                 .map_err(|error| error.to_string())?;
         }
-        let source = self.opened_source.as_ref().map(|source| {
+        let source = if let Some(source) = &self.opened_source {
             project.source_sha256 = source.sha256().to_string();
-            source.path().to_path_buf()
-        });
+            source
+                .record_selection(&mut project)
+                .map_err(|error| error.to_string())?;
+            Some(source.path().to_path_buf())
+        } else {
+            None
+        };
         if source.is_none() && (self.session.file.is_none() || self.shown_run.is_none()) {
             return Err("Projects cannot reopen this kind of source".into());
         }
         Ok(Draft { source, project })
+    }
+
+    pub(super) fn with_the_same_saved_state(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.tracked_view();
+        let was_saved = before.is_some() && before == self.session.baseline;
+        let was_discarded = before.is_some() && before == self.session.discarded;
+        change(self);
+        if was_saved {
+            self.session.baseline = self.tracked_view();
+        }
+        if was_discarded {
+            self.session.discarded = self.tracked_view();
+        }
     }
 
     pub(super) fn take_baseline(&mut self) {
@@ -274,6 +297,7 @@ impl DesktopApp {
         match leaving {
             Leaving::Open(path) => self.open_path(path, Duration::ZERO),
             Leaving::ShowLoaded(_) => self.show_loaded_source(),
+            Leaving::ShowLeaf => self.show_multiblock_leaf(),
             Leaving::OpenAutosave(autosave) => self.open_autosave(*autosave),
             Leaving::Close => self.session.may_close = true,
         }
@@ -705,8 +729,12 @@ impl DesktopApp {
 
     fn stay(&mut self, instead_of: Option<Leaving>) {
         self.session.closing = false;
-        if let Some(Leaving::ShowLoaded(_)) = instead_of {
-            self.give_up_opening();
+        match instead_of {
+            Some(Leaving::ShowLoaded(_)) => self.give_up_opening(),
+            Some(Leaving::ShowLeaf) => {
+                self.session.incoming_leaf = None;
+            }
+            _ => {}
         }
     }
 
@@ -964,6 +992,9 @@ impl DesktopApp {
 
     pub(super) fn notices(&self) -> Vec<Notice> {
         let mut notices = Vec::new();
+        if let Some(change) = &self.watching.source_warning {
+            notices.push(opened_source_notice(change));
+        }
         let closes_after_the_save = self
             .session
             .save
@@ -1009,6 +1040,7 @@ impl DesktopApp {
                 Some(path) if path == project => self.review_project(path),
                 _ => self.check_health(),
             },
+            NoticeAction::FindSource => self.trigger_native_open(),
             NoticeAction::Recover => {
                 match self.jobs.submit_recover_project(project.to_path_buf()) {
                     Ok(job_id) => {
@@ -1121,18 +1153,7 @@ mod tests {
     use isogaze_core::project_lock::ProjectLock;
 
     fn settle(app: &mut DesktopApp) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            app.poll_job_events();
-            if !app.jobs.has_active_job() {
-                app.poll_job_events();
-                if !app.jobs.has_active_job() {
-                    return;
-                }
-            }
-            assert!(Instant::now() < deadline, "the jobs did not finish");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::app::tests::wait_desktop_idle(app, 30);
     }
 
     fn opened(folder: &Folder) -> DesktopApp {
@@ -1148,6 +1169,49 @@ mod tests {
         assert_eq!(app.session.file.as_ref().unwrap().path, folder.manifest());
         assert!(!app.has_unsaved_work());
         app
+    }
+
+    #[test]
+    fn imported_project_preserves_view_and_can_recover_unsaved_filters() {
+        let folder = Folder::new("imported-recovery");
+        let source = folder.0.join("panel.obj");
+        std::fs::write(&source, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n").unwrap();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        app.request_open(source);
+        settle(&mut app);
+        app.add_default_filter("clip");
+        app.outline.set_visible(NodeId(1), false);
+        let saved = app.outline.saved_filters();
+        assert!(app.has_unsaved_work());
+        app.save_project_to(folder.manifest(), None, None);
+        settle(&mut app);
+        assert_eq!(folder.stored().schema_version, 2);
+        assert!(!app.has_unsaved_work());
+
+        let mut app = opened(&folder);
+        assert_eq!(app.outline.saved_filters(), saved);
+        app.outline.select_node(NodeId(1));
+        app.add_default_filter("slice");
+        let pending = app.outline.saved_filters();
+        assert!(app.has_unsaved_work());
+        autosave(&mut app);
+        app.request(Leaving::Close);
+        assert!(app.session.waits_for_an_answer());
+        assert!(!app.session.may_close);
+
+        let mut recovered = opened(&folder);
+        assert!(offers(&recovered, NoticeAction::OpenAutosave));
+        follow(&mut recovered, NoticeAction::OpenAutosave);
+        settle(&mut recovered);
+        assert_eq!(recovered.outline.saved_filters(), pending);
+        assert!(recovered.has_unsaved_work());
+        assert_eq!(FilterChain::of(&folder.stored()).unwrap(), saved);
     }
 
     #[test]
@@ -1282,6 +1346,7 @@ mod tests {
 
         app.outline.set_visible(NodeId(1), false);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         let sliced = app.render_snapshot.clone().unwrap();
         assert_eq!(
             (sliced.origin_f64, sliced.radius),
@@ -1293,9 +1358,11 @@ mod tests {
             app.outline.set_visible(NodeId(id), false);
         }
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert!(app.render_snapshot.as_ref().unwrap().triangles.is_empty());
         app.outline.set_visible(NodeId(5), true);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert_eq!(app.render_snapshot.as_ref().unwrap().triangles.len(), 12);
 
         app.outline.select_node(NodeId(5));

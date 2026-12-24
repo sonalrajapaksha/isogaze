@@ -22,6 +22,10 @@ impl Opacities {
         as_byte(self.nodes.get(&node).copied().unwrap_or(1.0))
     }
 
+    pub fn is_solid(&self) -> bool {
+        self.source >= 1.0 && self.nodes.values().all(|&opacity| opacity >= 1.0)
+    }
+
     pub(crate) fn of_source(&self) -> u8 {
         as_byte(self.source)
     }

@@ -242,9 +242,160 @@ pub fn paint_viewport_handle(ui: &mut Ui, visual: HandleVisual<'_>, colors: Pale
     response
 }
 
+pub const BUSY_SHOW_DELAY_MS: u64 = 300;
+
+#[derive(Clone, Copy, Debug)]
+pub struct BusyNotice<'a> {
+    pub label: &'a str,
+    pub elapsed_ms: u64,
+    pub progress: Option<f32>,
+    pub cancellable: bool,
+}
+
+pub fn format_cell_count(cells: usize) -> String {
+    if cells >= 1_000_000 {
+        format!("{:.1} million cells", cells as f64 / 1_000_000.0)
+    } else if cells >= 1_000 {
+        format!("{:.1} thousand cells", cells as f64 / 1_000.0)
+    } else {
+        format!("{cells} cells")
+    }
+}
+
+pub fn paint_busy_line(
+    ui: &mut Ui,
+    anchor_left_bottom: Pos2,
+    max_width: f32,
+    notice: BusyNotice<'_>,
+    colors: Palette,
+) -> Option<Response> {
+    if notice.elapsed_ms < BUSY_SHOW_DELAY_MS {
+        return None;
+    }
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let label_text = match notice.progress {
+        Some(p) => format!("{} ({:.0}%)", notice.label, p.clamp(0.0, 1.0) * 100.0),
+        None => notice.label.to_owned(),
+    };
+    let cancel_w = if notice.cancellable { 54.0 } else { 0.0 };
+    let pad_x = 10.0;
+    let max_text_w = (max_width - pad_x * 2.0 - cancel_w - 8.0).max(60.0);
+    let galley = ui
+        .painter()
+        .layout(label_text.clone(), font.clone(), colors.ink, max_text_w);
+    let width = (pad_x * 2.0
+        + galley.size().x
+        + if notice.cancellable {
+            cancel_w + 8.0
+        } else {
+            0.0
+        })
+    .min(max_width.max(100.0));
+    let height = (galley.size().y + 12.0).max(Metrics::CONTROL);
+    let rect = Rect::from_min_size(
+        pos2(anchor_left_bottom.x, anchor_left_bottom.y - height),
+        vec2(width, height),
+    );
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        Metrics::CORNER,
+        colors.panel,
+        Stroke::new(1.0, colors.divider),
+        StrokeKind::Inside,
+    );
+    painter.galley(
+        pos2(rect.left() + pad_x, rect.center().y - galley.size().y * 0.5),
+        galley,
+        colors.ink,
+    );
+    if let Some(progress) = notice.progress {
+        let frac = progress.clamp(0.0, 1.0);
+        let bar = Rect::from_min_size(
+            pos2(rect.left() + 1.0, rect.bottom() - 3.0),
+            vec2((rect.width() - 2.0) * frac, 2.0),
+        );
+        painter.rect_filled(bar, 0.0, colors.accent);
+    }
+    if notice.cancellable {
+        let btn_rect = Rect::from_min_size(
+            pos2(rect.right() - cancel_w - 4.0, rect.top() + 3.0),
+            vec2(cancel_w, height - 6.0),
+        );
+        let resp = ui.interact(
+            btn_rect,
+            ui.scope_id().with("viewport_busy_cancel"),
+            Sense::click(),
+        );
+        if resp.is_pointer_button_down_on() {
+            painter.rect_filled(btn_rect, 3.0, colors.pressed);
+        } else if resp.hovered() {
+            painter.rect_filled(btn_rect, 3.0, colors.hover);
+        }
+        painter.text(
+            btn_rect.center(),
+            Align2::CENTER_CENTER,
+            "Cancel",
+            font,
+            colors.ink,
+        );
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Cancel {label_text}"))
+        });
+        focus_ring(ui, &resp, colors);
+        return Some(resp);
+    }
+    let resp = ui.interact(
+        rect,
+        ui.scope_id().with("viewport_busy_line"),
+        Sense::hover(),
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label_text));
+    Some(resp)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_line_suppresses_brief_work_and_formats_millions() {
+        assert_eq!(format_cell_count(5_000_000), "5.0 million cells");
+        assert_eq!(format_cell_count(12_400), "12.4 thousand cells");
+        assert_eq!(format_cell_count(840), "840 cells");
+        let ctx = egui::Context::default();
+        let theme = super::super::Theme::Light;
+        theme.install(&ctx, &super::super::FontSet::default());
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let brief = paint_busy_line(
+                ui,
+                pos2(12.0, 300.0),
+                280.0,
+                BusyNotice {
+                    label: "Preparing 5.0 million cells",
+                    elapsed_ms: 150,
+                    progress: Some(0.2),
+                    cancellable: true,
+                },
+                theme.palette(),
+            );
+            assert!(brief.is_none());
+            let shown = paint_busy_line(
+                ui,
+                pos2(12.0, 300.0),
+                280.0,
+                BusyNotice {
+                    label: "Preparing 5.0 million cells",
+                    elapsed_ms: 450,
+                    progress: Some(0.45),
+                    cancellable: true,
+                },
+                theme.palette(),
+            );
+            assert!(shown.is_some());
+        });
+        output.textures_delta.clear();
+    }
 
     #[test]
     fn trust_line_never_overstates_evidence_and_is_clickable() {
