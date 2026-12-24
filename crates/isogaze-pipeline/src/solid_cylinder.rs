@@ -13,6 +13,20 @@ use std::{
 };
 
 const CORE_HALF_WIDTH: f64 = 0.45;
+const CORE_BULGE: f64 = 0.14;
+
+fn centred(step: usize, steps: usize) -> f64 {
+    let step = u32::try_from(step).expect("a bounded number of steps");
+    let steps = u32::try_from(steps).expect("a bounded number of steps");
+    (2. * f64::from(step) - f64::from(steps)) / f64::from(steps)
+}
+
+fn core_position(u: f64, v: f64) -> [f64; 2] {
+    [
+        CORE_HALF_WIDTH * u * (1. + CORE_BULGE * (1. - v * v)),
+        CORE_HALF_WIDTH * v * (1. + CORE_BULGE * (1. - u * u)),
+    ]
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,10 +63,10 @@ impl Part {
         Self::Rim { quarter_turns: 3 },
     ];
 
-    fn position(self, a: f64, b: f64) -> [f64; 2] {
-        let across = 2. * b - 1.;
+    fn position(self, [i, outward]: [usize; 2], [j, width]: [usize; 2]) -> [f64; 2] {
+        let across = centred(j, width);
         match self {
-            Self::Core => [CORE_HALF_WIDTH * (2. * a - 1.), CORE_HALF_WIDTH * across],
+            Self::Core => core_position(centred(i, outward), across),
             Self::Rim { quarter_turns } => {
                 let [cosine, sine] = if across.abs() == 1. {
                     [FRAC_1_SQRT_2, across * FRAC_1_SQRT_2]
@@ -60,7 +74,8 @@ impl Part {
                     let angle = FRAC_PI_4 * across;
                     [angle.cos(), angle.sin()]
                 };
-                let start = [CORE_HALF_WIDTH, CORE_HALF_WIDTH * across];
+                let start = core_position(1., across);
+                let a = i as f64 / outward as f64;
                 let point = [
                     start[0] + a * (cosine - start[0]),
                     start[1] + a * (sine - start[1]),
@@ -127,10 +142,7 @@ impl SolidCylinder {
                         for (node, [a, b, c]) in
                             HEXAHEDRON_LATTICE.into_iter().enumerate().take(used)
                         {
-                            let [x, y] = part.position(
-                                (i + a) as f64 / outward as f64,
-                                (j + b) as f64 / across as f64,
-                            );
+                            let [x, y] = part.position([i + a, outward], [j + b, across]);
                             let point = [
                                 self.radius_m * x + 0.,
                                 self.radius_m * y + 0.,
@@ -200,7 +212,59 @@ impl SolidCylinder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::{dot, norm, subtract};
     use std::f64::consts::PI;
+
+    fn bar(core_divisions: u32, element: HexahedronOrder) -> SolidMesh {
+        SolidCylinder {
+            radius_m: 0.025,
+            length_m: 0.1,
+            core_divisions,
+            rim_divisions: 2,
+            layers: vec![Layer {
+                name: "bar".into(),
+                divisions: 1,
+            }],
+            element,
+            faces: BTreeMap::new(),
+        }
+        .solid(String::new())
+        .unwrap()
+    }
+
+    #[test]
+    fn neighbouring_elements_share_their_nodes_for_every_division() {
+        for divisions in 1..=20 {
+            let mesh = bar(divisions, HexahedronOrder::Hexahedron8);
+            let core = divisions as usize;
+            let section = (core + 1) * (core + 1) + 2 * 4 * core;
+            assert_eq!(mesh.points.len(), 2 * section, "{divisions}");
+        }
+    }
+
+    #[test]
+    fn no_corner_of_the_section_opens_beyond_130_degrees() {
+        for divisions in 2..=12 {
+            let mesh = bar(divisions, HexahedronOrder::Hexahedron20);
+            let largest = mesh
+                .elements
+                .iter()
+                .flat_map(|cell| {
+                    (0..4)
+                        .map(move |corner| [corner, (corner + 1) % 4, (corner + 3) % 4])
+                        .map(move |corners| corners.map(|corner| cell[corner]))
+                })
+                .map(|[corner, next, before]| {
+                    let from = |node: usize| subtract(mesh.points[node], mesh.points[corner]);
+                    let [one, other] = [from(next), from(before)];
+                    (dot(one, other) / (norm(one) * norm(other)))
+                        .acos()
+                        .to_degrees()
+                })
+                .fold(0., f64::max);
+            assert!((90. ..130.).contains(&largest), "{divisions} {largest}");
+        }
+    }
 
     #[test]
     fn a_cylinder_is_closed_and_has_the_right_area_and_volume() {
