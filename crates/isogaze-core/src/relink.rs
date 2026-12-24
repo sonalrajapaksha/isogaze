@@ -11,6 +11,8 @@ use crate::project::{
     source_fingerprint,
 };
 
+use crate::project_source::SourceSelection;
+
 const MAX_SEARCH_DEPTH: usize = 6;
 const MAX_VISITED_ENTRIES: usize = 2048;
 
@@ -193,6 +195,13 @@ pub fn relink_preview_source(
                 reason: "only .vtu and .pvd sources are supported by this project",
             }
         })?;
+    }
+    if content_changed
+        && let Some(mut selection) = SourceSelection::from_project(&project)?
+        && let SourceSelection::Adapter { decoded_sha256, .. } = &mut selection
+    {
+        *decoded_sha256 = None;
+        selection.set(&mut project.extensions)?;
     }
     project.source_path = new_path.clone();
     project.source_sha256 = observed_sha256.clone();

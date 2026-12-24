@@ -75,7 +75,13 @@ pub fn open_imported_source_with_progress(
         },
     };
     selection.validate(path)?;
-    let before = selection.fingerprint_cancellable(path, cancellation)?;
+    let before = selection.fingerprint_cancellable(path, cancellation);
+    ProductBudgets::check_cancelled(cancellation)?;
+    let before = if matches!(selection, SourceSelection::Adapter { .. }) {
+        before.map_err(|error| error.to_string())
+    } else {
+        Ok(before?)
+    };
     if matches!(selection, SourceSelection::Native { .. })
         && let Some((dataset, admission)) = match format {
             Format::Vtu | Format::Vtk => {
@@ -91,32 +97,23 @@ pub fn open_imported_source_with_progress(
             ),
             _ => Ok(None),
         }
-        .map_err(|error| match error {
-            crate::formats::FormatError::Admission(error) => WorkflowError::Admission(error),
-            other => failed(other),
-        })?
+        .map_err(format_error)?
     {
-        check_current(&selection, path, cancellation, &before)?;
+        let fingerprint = finish_fingerprint(&selection, path, cancellation, before)?;
         let series = TimeSeries {
             frames: vec![Frame {
                 time: 0.0,
                 dataset: Arc::new(dataset),
             }],
         };
-        let source = OpenedSource::imported(path.to_path_buf(), before, selection, series)?;
+        let source = OpenedSource::imported(path.to_path_buf(), fingerprint, selection, series)?;
         return Ok((source, admission));
     }
     if matches!(selection, SourceSelection::Native { .. }) && format == Format::Frd {
         let (frames, admission) =
-            read_frd_file_admitted(path, generation, budgets, cancellation, progress).map_err(
-                |error| match error {
-                    crate::formats::FormatError::Admission(error) => {
-                        WorkflowError::Admission(error)
-                    }
-                    other => failed(other),
-                },
-            )?;
-        check_current(&selection, path, cancellation, &before)?;
+            read_frd_file_admitted(path, generation, budgets, cancellation, progress)
+                .map_err(format_error)?;
+        let fingerprint = finish_fingerprint(&selection, path, cancellation, before)?;
         let frames = frames
             .into_iter()
             .map(|frame| Frame {
@@ -124,8 +121,12 @@ pub fn open_imported_source_with_progress(
                 dataset: frame.dataset,
             })
             .collect();
-        let source =
-            OpenedSource::imported(path.to_path_buf(), before, selection, TimeSeries { frames })?;
+        let source = OpenedSource::imported(
+            path.to_path_buf(),
+            fingerprint,
+            selection,
+            TimeSeries { frames },
+        )?;
         return Ok((source, admission));
     }
     let decode = |bytes| {
@@ -142,7 +143,7 @@ pub fn open_imported_source_with_progress(
             let lease = decode(DECODE_RESERVATION)?;
             let frames = vec![Frame {
                 time: 0.0,
-                dataset: Arc::new(read_mesh(path, format, generation).map_err(failed)?),
+                dataset: Arc::new(read_mesh(path, format, generation).map_err(format_error)?),
             }];
             (TimeSeries { frames }, Some(lease))
         }
@@ -259,7 +260,7 @@ pub fn open_imported_source_with_progress(
             )
         }
     };
-    check_current(&selection, path, cancellation, &before)?;
+    let fingerprint = finish_fingerprint(&selection, path, cancellation, before)?;
     let Some(first) = series.frames.first() else {
         return Err(failed("the source has no frames"));
     };
@@ -272,24 +273,42 @@ pub fn open_imported_source_with_progress(
     drop(native_lease);
     let admission = budgets.admit_estimate(estimate, 1, &path.display().to_string())?;
     Ok((
-        OpenedSource::imported(path.to_path_buf(), before, selection, series)?,
+        OpenedSource::imported(path.to_path_buf(), fingerprint, selection, series)?,
         admission,
     ))
 }
 
-fn check_current(
+fn finish_fingerprint(
     selection: &SourceSelection,
     path: &Path,
     cancellation: &CancellationToken,
-    before: &str,
-) -> Result<(), WorkflowError> {
+    before: Result<String, String>,
+) -> Result<Result<String, String>, WorkflowError> {
     ProductBudgets::check_cancelled(cancellation)?;
-    if before != selection.fingerprint_cancellable(path, cancellation)? {
-        return Err(WorkflowError::SourceChanged {
+    let Ok(before) = before else {
+        return Ok(before);
+    };
+    let after = selection.fingerprint_cancellable(path, cancellation);
+    ProductBudgets::check_cancelled(cancellation)?;
+    let problem = match after {
+        Ok(after) if before == after => return Ok(Ok(before)),
+        Ok(_) => WorkflowError::SourceChanged {
             path: path.to_path_buf(),
-        });
+        },
+        Err(error) => WorkflowError::Project(error),
+    };
+    if matches!(selection, SourceSelection::Adapter { .. }) {
+        Ok(Err(problem.to_string()))
+    } else {
+        Err(problem)
     }
-    Ok(())
+}
+
+fn format_error(error: crate::formats::FormatError) -> WorkflowError {
+    match error {
+        crate::formats::FormatError::Admission(error) => WorkflowError::Admission(error),
+        error => WorkflowError::ImportedFormat(error),
+    }
 }
 
 fn confined_config(format: AdapterFormat, path: &Path) -> Result<AdapterConfig, WorkflowError> {
