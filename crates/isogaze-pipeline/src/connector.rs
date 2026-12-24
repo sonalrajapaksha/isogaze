@@ -53,6 +53,9 @@ pub(crate) fn connect(
                 Capability::LinearStaticSolid => {
                     Arc::new(solid_analysis::Statics::new(case, mesh)?)
                 }
+                Capability::SteadyConduction | Capability::TransientConduction | Capability::ThermalStress => {
+                    Arc::new(solid_analysis::Thermal::new(case, mesh)?)
+                }
                 other => return Err(without_connector(other)),
             };
             Ok((Setup::General(connector), sha256))

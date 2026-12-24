@@ -1,5 +1,6 @@
 mod shared;
 pub mod statics;
+pub mod thermal;
 
 pub use shared::{
     ExpectedValue, expected_values, finite_element_mesh, finite_volume_mesh, solver_finished,
@@ -21,6 +22,15 @@ impl Capability {
     pub const fn own_checks(self) -> &'static [&'static str] {
         match self {
             Self::LinearStaticSolid => &["statics.force-balance", "statics.small-displacement"],
+            Self::SteadyConduction => &[
+                "thermal.positive-temperature", "thermal.energy-balance", "thermal.radiation-screen", "thermal.material-temperature",
+            ],
+            Self::TransientConduction => &[
+                "thermal.positive-temperature", "thermal.energy-balance", "thermal.radiation-screen", "thermal.material-temperature", "thermal.final-time",
+            ],
+            Self::ThermalStress => &[
+                "thermal.positive-temperature", "thermal.energy-balance", "thermal.radiation-screen", "thermal.material-temperature", "thermal.mechanical-balance",
+            ],
             _ => &[],
         }
     }

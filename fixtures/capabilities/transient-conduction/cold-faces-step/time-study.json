@@ -1,6 +1,8 @@
 {
   "quantity": "outputs/primary/value",
   "against": "reference",
+  "expected_order": 1.0,
+  "order_tolerance": 0.5,
   "cases": [
     {
       "case": "case-dt-coarse.json",

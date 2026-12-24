@@ -242,7 +242,8 @@ def transient():
                 edited = deepcopy(document)
                 edited["steps"][0]["time_step_s"] = step
                 write(destination / filename, edited)
-            write(destination / "time-study.json", {"quantity": references[0]["quantity"], "against": "reference", "cases": [
+            write(destination / "time-study.json", {"quantity": references[0]["quantity"], "against": "reference",
+                "expected_order": 1.0, "order_tolerance": 0.5, "cases": [
                 {"case": "case-dt-coarse.json", "time_step_s": 1},
                 {"case": "case-dt-medium.json", "time_step_s": 0.5},
                 {"case": "case.json", "time_step_s": 0.25},
@@ -395,22 +396,51 @@ def compare(result, references):
     ]
 
 
+def study_fit(samples, spec, references, size_field):
+    reference = next(item["value"] for item in references if item["quantity"] == spec["quantity"])
+    if any("evidence" not in sample["result"] for sample in samples):
+        return {"pass": False, "reason": "at least one solve has no evidence"}
+    errors = [
+        abs(quantity(sample["result"]["evidence"], spec["quantity"]) - reference)
+        for sample in samples
+    ]
+    if not all(error > 0 for error in errors):
+        return {"pass": False, "errors": errors, "reason": "an exact printed value prevents measuring the order"}
+    sizes = [sample["request"][size_field] for sample in samples]
+    logs_h = [log(size) for size in sizes]
+    logs_e = [log(error) for error in errors]
+    mean_h = sum(logs_h) / len(logs_h)
+    mean_e = sum(logs_e) / len(logs_e)
+    order = sum((x - mean_h) * (y - mean_e) for x, y in zip(logs_h, logs_e)) / sum((x - mean_h)**2 for x in logs_h)
+    decreasing = all(first > second for first, second in zip(errors, errors[1:]))
+    return {
+        "pass": decreasing and order >= spec["expected_order"] - spec["order_tolerance"],
+        "errors": errors,
+        "estimated_order": order,
+        "expected_order": spec["expected_order"],
+    }
+
+
 def measurements(binary, target):
     records = {}
     for folder in KNOWN:
         record = measure(binary, folder)
+        references = json.loads((folder / "reference.json").read_text())
         if "evidence" in record["result"]:
-            references = json.loads((folder / "reference.json").read_text())
             record["references"] = compare(record["result"]["evidence"], references)
         for kind in ["mesh", "time"]:
             study_path = folder / f"{kind}-study.json"
             if not study_path.is_file():
                 continue
             study_spec = json.loads(study_path.read_text())
-            record[f"{kind}_study"] = [
+            samples = [
                 {"request": request, **measure(binary, folder, request.get("case", "case.json"), request.get("mesh", "mesh.json"))}
                 for request in study_spec.get("meshes", study_spec.get("cases", []))
             ]
+            record[f"{kind}_study"] = {
+                "samples": samples,
+                "fit": study_fit(samples, study_spec, references, "size" if kind == "mesh" else "time_step_s"),
+            }
         records[str(folder.relative_to(ROOT))] = record
         write(target, records)
     for folder in MISTAKES:

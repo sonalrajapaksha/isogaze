@@ -21,6 +21,7 @@ pub struct OutputValue {
 #[serde(tag = "analysis", rename_all = "snake_case")]
 pub enum AnalysisEvidence {
     Static(StaticEvidence),
+    Thermal(isogaze_verify::analysis::thermal::ThermalEvidence),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

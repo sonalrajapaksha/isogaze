@@ -94,3 +94,20 @@ pub(crate) fn copy(source: &Path, destination: &Path, limit: u64, step: u32) -> 
 fn card(line: &str) -> Option<&str> {
     line.trim().split(',').next()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn continuation_reuses_only_steps_after_the_saved_state() {
+        let case = "*NODE\n1,0,0,0\n*STEP\n*STATIC\n*END STEP\n*STEP,NLGEOM\n*STATIC\n*END STEP\n";
+        assert_eq!(resume_points(case).unwrap(), 2);
+        let folder = tempfile::tempdir().unwrap();
+        write(case, folder.path(), 1, true).unwrap();
+        assert_eq!(
+            fs::read_to_string(folder.path().join(DECK)).unwrap(),
+            "*RESTART,READ,STEP=1\n*STEP,NLGEOM\n*STATIC\n*RESTART,WRITE,FREQUENCY=1,OVERLAY\n*END STEP\n"
+        );
+    }
+}
