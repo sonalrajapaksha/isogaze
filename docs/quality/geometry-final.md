@@ -21,6 +21,8 @@ A subsequent change at `af9504e3` restores a Netgen step for jobs without solid 
 
 The [release trials](geometry-profile.md) compare sizing and optimization on fixed subsets.
 
+The [120-second paired diagnostics](geometry-guard.md) compare quality under load after the release trial was stopped.
+
 ## Five largest failure groups
 
 These counts are upper bounds on additional passes. A file that stops at one check can still fail another. Ties use alphabetical order.
