@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:35Z",
+      "recorded_at": "2026-12-24T09:05:45Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -106,7 +106,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:37Z",
+      "recorded_at": "2026-12-24T09:05:52Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -201,7 +201,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:39Z",
+      "recorded_at": "2026-12-24T09:05:58Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -321,7 +321,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:44Z",
+      "recorded_at": "2026-12-24T09:06:16Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -416,7 +416,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:46Z",
+      "recorded_at": "2026-12-24T09:06:23Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -511,7 +511,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:48Z",
+      "recorded_at": "2026-12-24T09:06:31Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -593,7 +593,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:50Z",
+      "recorded_at": "2026-12-24T09:06:35Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Harmonic step without preceding frequency step must be refused.",
@@ -611,7 +611,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:50Z",
+      "recorded_at": "2026-12-24T09:06:35Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Undamped harmonic solve requested directly at natural frequency omega = omega_n (singular).",
