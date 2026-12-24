@@ -2,7 +2,7 @@ use super::{dataset_facts::DatasetFacts, flow_view::ShownFlow, scene::SceneLook,
 use crate::design::{BUSY_SHOW_DELAY_MS, format_cell_count};
 use crate::render::{
     OpacityCurve, VolumeGrid,
-    gpu::{LoadedPicture, SceneLoader, TurningCost},
+    gpu::{GpuError, LoadedPicture, SceneLoader, TurningCost},
 };
 use isogaze_core::{
     admission::{ProductBudgets, SourceAdmission},
@@ -117,6 +117,7 @@ struct Prepared {
     facts: Arc<DatasetFacts>,
     snapshot: Arc<RenderSnapshot>,
     loaded: Option<LoadedPicture>,
+    upload_error: Option<GpuError>,
     memory: HeldMemory,
 }
 
@@ -124,6 +125,33 @@ struct HeldMemory {
     admission: Option<Arc<SourceAdmission>>,
     from_source: u64,
     _lease: Lease,
+}
+
+impl HeldMemory {
+    fn new(admission: Option<Arc<SourceAdmission>>, bytes: u64, mut lease: Lease) -> Self {
+        let share = admission
+            .as_ref()
+            .map_or(0, |admission| admission.reserved.shared);
+        let from_source = bytes.min(share);
+        lease.shrink_shared(bytes - from_source);
+        lease.mark_allocated();
+        if let Some(admission) = &admission {
+            admission.use_for_picture(from_source);
+        }
+        Self {
+            admission,
+            from_source,
+            _lease: lease,
+        }
+    }
+}
+
+impl Drop for HeldMemory {
+    fn drop(&mut self) {
+        if let Some(admission) = &self.admission {
+            admission.picture_was_released(self.from_source);
+        }
+    }
 }
 
 enum Outcome {
@@ -289,31 +317,27 @@ fn prepare(
             }
         };
     }
-    let loaded = loader.and_then(|loader| {
+    let loaded = loader.map(|loader| {
         loader
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .load(&snapshot, cancellation)
-            .ok()
     });
     if cancellation.is_cancelled() {
         return Outcome::Stopped;
     }
+    let (loaded, upload_error) = match loaded.transpose() {
+        Ok(loaded) => (loaded, None),
+        Err(error) => (None, Some(error)),
+    };
+    let copies = 1 + u64::from(loaded.is_some());
     let bytes = snapshot.memory().saturating_mul(copies);
-    let source_share = order
-        .admission
-        .as_ref()
-        .map_or(0, |admission| admission.reserved.shared);
-    lease.shrink_shared(bytes.saturating_sub(source_share));
     Outcome::Ready(Box::new(Prepared {
         facts,
         snapshot,
         loaded,
-        memory: HeldMemory {
-            from_source: bytes.min(source_share),
-            admission: order.admission,
-            _lease: lease,
-        },
+        upload_error,
+        memory: HeldMemory::new(order.admission, bytes, lease),
     }))
 }
 
@@ -341,6 +365,10 @@ impl PictureWork {
     pub(super) fn cancel(&mut self) -> bool {
         if let Some(waiting) = self.waiting.take() {
             self.owed_fit = self.owed_fit.or(waiting.fit);
+            if self.running.is_none() {
+                self.ended = Some(PictureState::Stopped);
+                return true;
+            }
         }
         let Some(running) = &self.running else {
             return false;
@@ -583,12 +611,16 @@ impl DesktopApp {
             facts,
             snapshot,
             loaded,
+            upload_error,
             memory,
         } = prepared;
         self.picture_work.turning_cost = TurningCost::default();
         if let Some(loaded) = loaded {
             self.picture_work.turning_cost = loaded.turning_cost;
             self.take_loaded_picture(loaded);
+        }
+        if let Some(error) = upload_error {
+            self.use_software(&error);
         }
         if self
             .render_snapshot
@@ -738,6 +770,68 @@ mod tests {
         app.wait_for_the_picture();
         assert!(!Arc::ptr_eq(&old, app.render_snapshot.as_ref().unwrap()));
         assert_eq!(app.picture_work.state(), None);
+    }
+
+    #[test]
+    fn a_picture_stopped_while_the_card_starts_can_be_prepared_again() {
+        let mut app = opened("f-cube.vtu");
+        let old = app.render_snapshot.clone().unwrap();
+        app.picture_work.waits_for_the_card = true;
+        app.rebuild_render_snapshot();
+        assert!(app.picture_work.running.is_none() && app.picture_work.is_busy());
+        assert!(app.picture_work.cancel());
+        assert!(!app.picture_work.is_busy());
+        assert_eq!(app.picture_work.state(), Some(PictureState::Stopped));
+        app.picture_work.waits_for_the_card = false;
+        run_frames(&mut app, 3);
+        assert_eq!(app.picture_work.state(), Some(PictureState::Stopped));
+        app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
+        assert!(!Arc::ptr_eq(&old, app.render_snapshot.as_ref().unwrap()));
+        assert_eq!(app.picture_work.state(), None);
+        assert!(!app.picture_work.cancel());
+        assert_eq!(app.picture_work.state(), None);
+    }
+
+    #[test]
+    fn the_status_bar_offers_cancel_while_a_large_picture_is_prepared() {
+        let mut app = opened("f-cube.vtu");
+        let shown = |app: &mut DesktopApp| {
+            crate::app::tests::drawn_text(|ui| app.show_time_and_tasks_bars(ui, false))
+        };
+        assert!(!shown(&mut app).contains("Cancel"));
+        app.picture_work.waits_for_the_card = true;
+        app.rebuild_render_snapshot();
+        assert!(!shown(&mut app).contains("Cancel"));
+        app.picture_work.waiting.as_mut().unwrap().asked -= Duration::from_secs(1);
+        let text = shown(&mut app);
+        assert!(
+            text.contains("Preparing") && text.contains("Cancel"),
+            "{text}"
+        );
+        app.picture_work.cancel();
+        assert!(!shown(&mut app).contains("Cancel"));
+    }
+
+    #[test]
+    fn a_failed_upload_is_reported_and_the_processor_draws_the_picture() {
+        let Ok(card) = crate::render::gpu::GpuRenderer::without_window() else {
+            return;
+        };
+        let mut app = opened("f-cube.vtu");
+        let old = app.render_snapshot.clone().unwrap();
+        app.use_picture_loader(Some(card.loader()));
+        card.device().destroy();
+        app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
+        assert!(!Arc::ptr_eq(&old, app.render_snapshot.as_ref().unwrap()));
+        assert_eq!(app.picture_work.state(), None);
+        let reason = app.viewport_raster.software_reason.as_deref();
+        assert!(
+            reason.is_some_and(|reason| reason.contains("graphics card")),
+            "{reason:?}"
+        );
+        assert!(app.picture_work.loader.is_none());
     }
 
     #[test]

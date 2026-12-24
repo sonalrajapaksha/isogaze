@@ -435,7 +435,8 @@ pub(super) fn picture_retry_label(
     match state? {
         PictureState::Failed(_) => Some("Try again"),
         PictureState::Simplified => Some("Try full picture"),
-        _ => None,
+        PictureState::Stopped => Some("Prepare picture"),
+        PictureState::Preparing { .. } => None,
     }
 }
 
@@ -506,7 +507,10 @@ mod trust_tests {
             picture_retry_label(Some(&PictureState::Simplified)),
             Some("Try full picture")
         );
-        assert_eq!(picture_retry_label(Some(&PictureState::Stopped)), None);
+        assert_eq!(
+            picture_retry_label(Some(&PictureState::Stopped)),
+            Some("Prepare picture")
+        );
     }
 
     fn sample_report(verdict: isogaze_verify::Verdict) -> isogaze_verify::VerificationReport {

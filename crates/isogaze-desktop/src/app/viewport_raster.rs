@@ -264,7 +264,7 @@ impl DesktopApp {
         self.last_pick = with_node(self.fb.pick(&snapshot, x, y));
     }
 
-    fn use_software(&mut self, error: &GpuError) {
+    pub(super) fn use_software(&mut self, error: &GpuError) {
         self.viewport_raster.gpu = None;
         self.use_picture_loader(None);
         self.viewport_raster.shown = None;
