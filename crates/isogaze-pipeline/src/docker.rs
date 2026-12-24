@@ -26,7 +26,7 @@ const STAGING_LOCK_FILE: &str = ".isogaze-staging.lock";
 const STAGING_OWNER_FILE: &str = ".isogaze-staging-owner";
 const STAGING_OWNER_MARKER: &str = "isogaze-staging-v1";
 const SOLVE_STAGING_PREFIX: &str = "isogaze-solve-";
-const MESH_STAGING_PREFIX: &str = "isogaze-mesh-";
+pub(crate) const MESH_STAGING_PREFIX: &str = "isogaze-mesh-";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RecoveredStaging {
@@ -339,6 +339,7 @@ impl Docker {
                         script: &script,
                         staging: &staging,
                         runtime: runtime.as_ref().map(|tree| tree.path()),
+                        packages: None,
                         started,
                         limits,
                     },
@@ -474,6 +475,7 @@ impl Docker {
             script,
             staging,
             runtime,
+            packages,
             started,
             limits,
         } = job;
@@ -527,7 +529,7 @@ impl Docker {
             "--mount",
             &mount(&job.staging.work(), "/work", false)?,
         ]);
-        if let Some(path) = runtime {
+        if let Some(path) = runtime.or(packages) {
             create.args(["--mount", &mount(path, "/engine", true)?]);
         }
         create.args([
@@ -942,6 +944,7 @@ pub(crate) struct ContainerJob<'a> {
     pub script: &'a str,
     pub staging: &'a Staging,
     pub runtime: Option<&'a Path>,
+    pub packages: Option<&'a Path>,
     pub started: Instant,
     pub limits: SolveLimits,
 }

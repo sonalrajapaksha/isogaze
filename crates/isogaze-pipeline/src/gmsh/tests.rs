@@ -93,6 +93,7 @@ fn in_solver(
                 script,
                 staging: &staging,
                 runtime: None,
+                packages: None,
                 started: Instant::now(),
                 limits: SolveLimits::default(),
             },
