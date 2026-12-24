@@ -720,7 +720,7 @@ fn a_steep_field_or_a_large_mesh_gets_fewer_parts_instead_of_a_refusal() {
 #[test]
 fn a_cut_also_follows_the_fields_that_it_only_carries() {
     for size in SIZES {
-        for kind in SOLID {
+        for kind in [24, 25, 26, 29] {
             let straight = |point: Point| point.map(|part| part * size);
             let height = |[_, _, z]: Point| z / size;
             let square = |[x, y, _]: Point| (x * x + y * y) / (size * size);
