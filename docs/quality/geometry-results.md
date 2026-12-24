@@ -1,5 +1,7 @@
 # B29 visible product results
 
+The [single-build campaign](geometry-final.md) supersedes this mixed-build intake.
+
 **34/174 (19.54%) passed at the declared 30-second gate.** The target is 95%. All 174 eligible files have a measured outcome. The numerator counts only primary passes. The diagnostic at 60 seconds does not enter the target.
 
 Parts passed 33/137 (24.09%). Assemblies passed 1/37 (2.70%). The [source inventory](../../fixtures/geometry-corpus/manifest.json) identifies all inputs by SHA-256. The [per-file measurements](geometry-results.csv) give the file-level owner, reason, quality, time and peak memory.
