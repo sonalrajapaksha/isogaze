@@ -54,12 +54,44 @@ fn every_native_mesh_reader_refuses_oversized_files_before_decoding() {
         let path = directory
             .path()
             .join(format!("oversized.{}", format.extension()));
-        std::fs::File::create(&path)
+        let text_header = match format {
+            Format::Stl => "solid oversized\n",
+            Format::Ply => {
+                "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n"
+            }
+            _ => "",
+        };
+        std::fs::write(&path, text_header).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
             .unwrap()
             .set_len(INPUT_LIMIT as u64 + 1)
             .unwrap();
         assert!(
             matches!(read_mesh(&path, format, 1), Err(FormatError::Limit)),
+            "{format:?}"
+        );
+    }
+}
+
+#[test]
+fn oversized_binary_surfaces_with_a_wrong_length_are_refused() {
+    use isogaze_core::formats::INPUT_LIMIT;
+    let directory = tempdir().unwrap();
+    for format in [Format::Stl, Format::Ply] {
+        let path = directory
+            .path()
+            .join(format!("wrong-length.{}", format.extension()));
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(INPUT_LIMIT as u64 + 1)
+            .unwrap();
+        assert!(
+            matches!(
+                read_mesh(&path, format, 1),
+                Err(FormatError::Malformed("invalid binary surface mesh length"))
+            ),
             "{format:?}"
         );
     }
