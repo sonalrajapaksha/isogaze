@@ -1,7 +1,7 @@
 use isogaze_core::graph::CancellationToken;
 use isogaze_pipeline::{
-    CaseDocument, Continuation, Docker, Evidence, PreparedCase, Progress, SolveError, SolveGrant, Solver,
-    WallTime,
+    CaseDocument, Continuation, Docker, Evidence, PreparedCase, Progress, SolveError, SolveGrant,
+    Solver, WallTime,
 };
 use std::{
     num::{NonZeroU32, NonZeroU64},
@@ -20,7 +20,9 @@ fn infeasible_memory_grant_reports_the_host_limit() {
     .limits(WallTime::DEFAULT);
     let root = tempfile::tempdir().unwrap();
     let error = limits.validate_host(root.path()).unwrap_err();
-    assert!(matches!(&error, SolveError::Budget(reason) if reason.contains("memory") && reason.contains("host")));
+    assert!(
+        matches!(&error, SolveError::Budget(reason) if reason.contains("memory") && reason.contains("host"))
+    );
 }
 
 #[test]
@@ -40,7 +42,10 @@ fn openfoam_continues_at_larger_limits() {
     let case = include_str!("../../../fixtures/phase06/pipe.json")
         .replace("\"iterations\": 400", "\"iterations\": 2000");
     let case = CaseDocument::parse(case.as_bytes()).unwrap();
-    let case = PreparedCase::new(case, None, &token).unwrap().admit().unwrap();
+    let case = PreparedCase::new(case, None, &token)
+        .unwrap()
+        .admit()
+        .unwrap();
     let stage = case.case().stage().unwrap();
     let limits = SolveGrant {
         cores: NonZeroU32::new(2).unwrap(),

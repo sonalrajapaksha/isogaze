@@ -12,7 +12,9 @@ pub(crate) const RESUME: &str = "beam.rin";
 
 pub(crate) fn deck(input: &Path, budget: u64) -> Result<String, SolveError> {
     String::from_utf8(read_regular(&input.join(DECK), budget)?.ok_or_else(|| {
-        SolveError::Unsupported("this CalculiX connector does not write an independent beam.inp deck".into())
+        SolveError::Unsupported(
+            "this CalculiX connector does not write an independent beam.inp deck".into(),
+        )
     })?)
     .map_err(|_| SolveError::InvalidCase("the generated CalculiX deck is not UTF-8".into()))
 }
@@ -31,10 +33,16 @@ pub(crate) fn resume_points(deck: &str) -> Result<u32, SolveError> {
             "CalculiX continuation needs at least two independent analysis steps in the generated deck".into(),
         ));
     }
-    u32::try_from(steps).map_err(|_| SolveError::Unsupported("too many CalculiX steps to checkpoint".into()))
+    u32::try_from(steps)
+        .map_err(|_| SolveError::Unsupported("too many CalculiX steps to checkpoint".into()))
 }
 
-pub(crate) fn write(deck: &str, input: &Path, resume_from: u32, save: bool) -> Result<(), SolveError> {
+pub(crate) fn write(
+    deck: &str,
+    input: &Path,
+    resume_from: u32,
+    save: bool,
+) -> Result<(), SolveError> {
     let mut updated = if resume_from == 0 {
         String::new()
     } else {
@@ -70,17 +78,26 @@ pub(crate) fn open(path: &Path) -> Result<(u32, File), SolveError> {
         || number(96) != 4
         || number(92) == 0
     {
-        return Err(SolveError::InvalidCase("the CalculiX restart header is incomplete or has an unexpected version".into()));
+        return Err(SolveError::InvalidCase(
+            "the CalculiX restart header is incomplete or has an unexpected version".into(),
+        ));
     }
     use std::io::Seek;
     file.rewind()?;
     Ok((number(92), file))
 }
 
-pub(crate) fn copy(source: &Path, destination: &Path, limit: u64, step: u32) -> Result<u64, SolveError> {
+pub(crate) fn copy(
+    source: &Path,
+    destination: &Path,
+    limit: u64,
+    step: u32,
+) -> Result<u64, SolveError> {
     let (actual, input) = open(source)?;
     if actual != step {
-        return Err(SolveError::InvalidCase("the CalculiX restart step does not match the checkpoint manifest".into()));
+        return Err(SolveError::InvalidCase(
+            "the CalculiX restart step does not match the checkpoint manifest".into(),
+        ));
     }
     let mut destination = File::create_new(destination)?;
     let bytes = io::copy(&mut input.take(limit.saturating_add(1)), &mut destination)?;

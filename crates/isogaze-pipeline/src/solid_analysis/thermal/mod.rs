@@ -16,12 +16,19 @@ use crate::{
     verification::ResultSources,
 };
 use balance::{BodyIntegrals, load_factor, surface_power};
-use isogaze_core::{Field, formats::{FrdFrame, read_frd_frames}};
+use isogaze_core::{
+    Field,
+    formats::{FrdFrame, read_frd_frames},
+};
 use isogaze_verify::{
     MeshFailure, ReportCheck,
-    analysis::{expected_values, finite_element_mesh, solver_finished, thermal::{
-        self, RADIATION_SCREEN_K, STEADY_BALANCE_TOLERANCE, TRANSIENT_BALANCE_TOLERANCE, ThermalEvidence,
-    }},
+    analysis::{
+        expected_values, finite_element_mesh, solver_finished,
+        thermal::{
+            self, RADIATION_SCREEN_K, STEADY_BALANCE_TOLERANCE, TRANSIENT_BALANCE_TOLERANCE,
+            ThermalEvidence,
+        },
+    },
 };
 use std::path::Path;
 
@@ -40,7 +47,10 @@ impl Thermal {
             model.require_held_bodies(step)?;
             let held = model.held_axes(step);
             for output in case.outputs() {
-                if let Quantity::Stress { place: Place::Point { point_m }, .. } = output.quantity
+                if let Quantity::Stress {
+                    place: Place::Point { point_m },
+                    ..
+                } = output.quantity
                     && held.contains_key(&model.node_at(point_m)?)
                 {
                     return Err(SolveError::InvalidCase(format!(
@@ -64,12 +74,22 @@ impl Connector for Thermal {
         let model = &self.model;
         let frames = read_frd_frames(&work.join("beam.frd"), generation)
             .map_err(|error| SolveError::Failed(error.to_string()))?;
-        let final_frame = frames.last().ok_or_else(|| SolveError::Failed("CalculiX returned no thermal frame".into()))?;
+        let final_frame = frames
+            .last()
+            .ok_or_else(|| SolveError::Failed("CalculiX returned no thermal frame".into()))?;
         let temperature = frame_field(final_frame, &["NDTEMP", "TEMP"])?;
         let temperature_at = |node| temperature.values.value_f64(node).unwrap_or(f64::NAN);
-        let body_bounds: Vec<_> = model.bodies.iter().enumerate().filter_map(|(index, body)| {
-            Some((deck::body_nodes(model, index), body.material.origin.as_ref()?.valid?.temperature_k?))
-        }).collect();
+        let body_bounds: Vec<_> = model
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(index, body)| {
+                Some((
+                    deck::body_nodes(model, index),
+                    body.material.origin.as_ref()?.valid?.temperature_k?,
+                ))
+            })
+            .collect();
         let mut inside_material_temperature_range = true;
         let mut minimum_k = f64::INFINITY;
         let mut maximum_k = f64::NEG_INFINITY;
@@ -81,7 +101,11 @@ impl Connector for Thermal {
                 maximum_k = maximum_k.max(value);
             }
             inside_material_temperature_range &= body_bounds.iter().all(|(nodes, bounds)| {
-                nodes.iter().all(|&node| values.value_f64(node).is_some_and(|value| value >= bounds[0] && value <= bounds[1]))
+                nodes.iter().all(|&node| {
+                    values
+                        .value_f64(node)
+                        .is_some_and(|value| value >= bounds[0] && value <= bounds[1])
+                })
             });
         }
         let step = &model.case.steps()[0];
@@ -92,7 +116,11 @@ impl Connector for Thermal {
         let transient = duration_s.is_some();
         let includes_heat = !matches!(step.analysis, Analysis::Static { .. });
         let balances = if includes_heat {
-            let samples = if transient { frames.as_slice() } else { std::slice::from_ref(final_frame) };
+            let samples = if transient {
+                frames.as_slice()
+            } else {
+                std::slice::from_ref(final_frame)
+            };
             Some(BodyIntegrals::new(model).measure(model, step, samples, transient)?)
         } else {
             None
@@ -111,11 +139,25 @@ impl Connector for Thermal {
             let support = |node: usize| -> Vector {
                 let load = applied.get(&node).copied().unwrap_or_default();
                 let axes = held.get(&node).copied().unwrap_or_default();
-                std::array::from_fn(|i| if axes[i] { forces[node][i] - load[i] } else { 0. })
+                std::array::from_fn(|i| {
+                    if axes[i] {
+                        forces[node][i] - load[i]
+                    } else {
+                        0.
+                    }
+                })
             };
-            let reaction = held.keys().fold([0.;3], |sum, &node| add(sum, support(node)));
-            let force_net = norm(add(reaction, applied.values().fold([0.;3], |sum, &load| add(sum, load))));
-            let force_scale = held.keys().map(|&node| norm(support(node))).sum::<f64>()
+            let reaction = held
+                .keys()
+                .fold([0.; 3], |sum, &node| add(sum, support(node)));
+            let force_net = norm(add(
+                reaction,
+                applied.values().fold([0.; 3], |sum, &load| add(sum, load)),
+            ));
+            let force_scale = held
+                .keys()
+                .map(|&node| norm(support(node)))
+                .sum::<f64>()
                 .max(applied.values().map(|&load| norm(load)).sum::<f64>());
             (
                 Some((displacement, stress, forces, applied, held)),
@@ -171,7 +213,9 @@ impl Connector for Thermal {
             }
             _ => Err(CaseError::UnsupportedAnalysis(format!("the thermal output {}", output.name))),
         })?;
-        let values: Vec<_> = (0..temperature.values.len()).map(|node| [temperature_at(node)]).collect();
+        let values: Vec<_> = (0..temperature.values.len())
+            .map(|node| [temperature_at(node)])
+            .collect();
         let mut fields = vec![results::point_field("temperature_k", &values)];
         if let Some((displacement, stress, forces, ..)) = state {
             fields.extend([
@@ -205,12 +249,19 @@ impl Connector for Thermal {
         })
     }
 
-    fn checks(&self, solution: &Solution, evidence: &GeneralEvidence) -> Result<Vec<ReportCheck>, SolveError> {
+    fn checks(
+        &self,
+        solution: &Solution,
+        evidence: &GeneralEvidence,
+    ) -> Result<Vec<ReportCheck>, SolveError> {
         let AnalysisEvidence::Thermal(found) = &evidence.details else {
             return Err(SolveError::Failed("thermal evidence is missing".into()));
         };
         let mut checks = vec![
-            solver_finished(results::finished(&solution.log), "CalculiX did not complete the thermal analysis.")?,
+            solver_finished(
+                results::finished(&solution.log),
+                "CalculiX did not complete the thermal analysis.",
+            )?,
             finite_element_mesh(self.model.quality(), &self.model.mesh_limits())?,
             expected_values(&self.model.case.expected_values(&evidence.outputs))?,
         ];
@@ -234,12 +285,24 @@ impl Connector for Thermal {
         ]
     }
 
-    fn mesh_quality(&self) -> Option<MeshQuality> { self.model.mesh_quality() }
-    fn mesh_failures(&self) -> Vec<MeshFailure> { self.model.mesh_failures() }
+    fn mesh_quality(&self) -> Option<MeshQuality> {
+        self.model.mesh_quality()
+    }
+    fn mesh_failures(&self) -> Vec<MeshFailure> {
+        self.model.mesh_failures()
+    }
 }
 
 fn frame_field<'a>(frame: &'a FrdFrame, names: &[&str]) -> Result<&'a Field, SolveError> {
-    frame.dataset.fields.iter().find(|field| names.contains(&field.name.as_str()))
-        .ok_or_else(|| SolveError::Failed(format!("CalculiX frame {} is missing {}", frame.increment, names[0])))
+    frame
+        .dataset
+        .fields
+        .iter()
+        .find(|field| names.contains(&field.name.as_str()))
+        .ok_or_else(|| {
+            SolveError::Failed(format!(
+                "CalculiX frame {} is missing {}",
+                frame.increment, names[0]
+            ))
+        })
 }
-

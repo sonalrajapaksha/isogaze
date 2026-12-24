@@ -17,3 +17,7 @@ The release Phase 04 probes ran ten trials each with two additional CPU burners,
 | [Precancelled sparse read](cancel.csv) | 0.003 ms | 6,160,384 bytes |
 
 The dormant read numbers measure a token that was already cancelled. Interactive acknowledgement needs a separate UI timing measurement.
+
+## OpenFOAM restart state
+
+The pinned Arm64 OpenFOAM 2412 container solved the duct to iteration 900. A second run wrote iteration 300, then a separate engine process started from the stored pressure, velocity, face flux and time index. All 14,276 reported field components met the predeclared absolute plus relative tolerance. The largest difference used 0.000424% of its allowed tolerance. This is a direct engine check of the restart state. [Component comparison](openfoam-direct-restart.json)

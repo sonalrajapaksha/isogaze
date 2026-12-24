@@ -1,5 +1,6 @@
 use crate::{
-    SolveError, SolveLimits, Solver, checkpoint_calculix as ccx, docker::Staging, publish_directory, stage_store::tree_sha256,
+    SolveError, SolveLimits, Solver, checkpoint_calculix as ccx, docker::Staging,
+    publish_directory, stage_store::tree_sha256,
 };
 use isogaze_core::{
     project::{sha256_bytes, sha256_file},
@@ -122,7 +123,10 @@ impl<'a> Checkpoint<'a> {
             Solver::Calculix => ccx::write(
                 &configuration,
                 &input,
-                checkpoint.resumed.as_ref().map_or(0, |run| run.from.completed),
+                checkpoint
+                    .resumed
+                    .as_ref()
+                    .map_or(0, |run| run.from.completed),
                 options.save.is_some(),
             )?,
         }
@@ -135,7 +139,10 @@ impl<'a> Checkpoint<'a> {
         }
         if self.options.save.is_some() {
             let end = self.end;
-            let interval = (1..=(end / 20).max(1)).rev().find(|n| end.is_multiple_of(*n)).unwrap_or(1);
+            let interval = (1..=(end / 20).max(1))
+                .rev()
+                .find(|n| end.is_multiple_of(*n))
+                .unwrap_or(1);
             text = text.replace(
                 &format!("writeInterval {end};"),
                 &format!("writeInterval {interval};\npurgeWrite 2;"),
@@ -174,10 +181,14 @@ impl<'a> Checkpoint<'a> {
 
     pub(crate) fn require_completion(&self, work: &Path) -> Result<(), SolveError> {
         if self.solver == Solver::OpenFoam
-            && !work.join(self.end.to_string()).symlink_metadata().is_ok_and(|entry| entry.is_dir())
+            && !work
+                .join(self.end.to_string())
+                .symlink_metadata()
+                .is_ok_and(|entry| entry.is_dir())
         {
             return Err(SolveError::Failed(format!(
-                "OpenFOAM did not write its planned final iteration {}", self.end
+                "OpenFOAM did not write its planned final iteration {}",
+                self.end
             )));
         }
         Ok(())
@@ -228,7 +239,9 @@ impl<'a> Checkpoint<'a> {
                 let to = work.join(ccx::RESUME);
                 ccx::copy(&source.join(ccx::RESTART), &to, remaining, iteration)?;
                 if manifest.fields.get(ccx::RESTART) != Some(&sha256_file(&to)?) {
-                    return Err(invalid("the CalculiX restart data failed its integrity check"));
+                    return Err(invalid(
+                        "the CalculiX restart data failed its integrity check",
+                    ));
                 }
             }
         }
@@ -247,20 +260,25 @@ impl<'a> Checkpoint<'a> {
         wall_ms: u64,
         disk_bytes: u64,
     ) -> Result<(), SolveError> {
-        let minimum = self
-            .resumed
-            .as_ref()
-            .map_or(0, |run| run.from.completed);
+        let minimum = self.resumed.as_ref().map_or(0, |run| run.from.completed);
         if self.solver == Solver::Calculix {
             let source = work.join(ccx::RESTART);
             let (step, _) = ccx::open(&source)?;
             if step <= minimum || step >= self.end {
-                return Err(invalid("no additional intermediate CalculiX step completed"));
+                return Err(invalid(
+                    "no additional intermediate CalculiX step completed",
+                ));
             }
             return publish_directory(target, |stage| {
                 let restart = stage.join(ccx::RESTART);
                 let bytes = ccx::copy(&source, &restart, disk_bytes, step)?;
-                self.write_manifest(stage, [(ccx::RESTART.into(), sha256_file(&restart)?)].into(), step, wall_ms, disk_bytes - bytes)
+                self.write_manifest(
+                    stage,
+                    [(ccx::RESTART.into(), sha256_file(&restart)?)].into(),
+                    step,
+                    wall_ms,
+                    disk_bytes - bytes,
+                )
             });
         }
         let mut candidates = fs::read_dir(work)?
@@ -311,7 +329,12 @@ impl<'a> Checkpoint<'a> {
             input_sha256: self.input_sha256.clone(),
             image: self.solver.image().into(),
             platform: self.platform.into(),
-            part: CheckpointPart { run_id: self.run_id.clone(), wall_ms, completed, unit: self.unit() },
+            part: CheckpointPart {
+                run_id: self.run_id.clone(),
+                wall_ms,
+                completed,
+                unit: self.unit(),
+            },
             fields,
         };
         let bytes = serde_json::to_vec(&manifest).map_err(|error| invalid(&error.to_string()))?;
@@ -321,7 +344,6 @@ impl<'a> Checkpoint<'a> {
         isogaze_core::sidecar::write_atomic(&stage.join(MANIFEST), &bytes)?;
         Ok(())
     }
-
 }
 
 fn read_control_dict(input: &Path) -> Result<String, SolveError> {
@@ -334,9 +356,15 @@ fn read_control_dict(input: &Path) -> Result<String, SolveError> {
 }
 
 fn foam_end(control: &str) -> Result<u32, SolveError> {
-    control.lines().find_map(|line| {
-        line.strip_prefix("endTime ")?.strip_suffix(';')?.parse::<u32>().ok()
-    }).filter(|end| *end >= 2 && control.contains("application simpleFoam;"))
+    control
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("endTime ")?
+                .strip_suffix(';')?
+                .parse::<u32>()
+                .ok()
+        })
+        .filter(|end| *end >= 2 && control.contains("application simpleFoam;"))
         .ok_or_else(|| invalid("this solve has no intermediate simpleFoam iteration"))
 }
 
@@ -359,7 +387,9 @@ fn complete_field(path: &Path) -> io::Result<File> {
 
 fn copy_field(source: &Path, destination: &Path, remaining: &mut u64) -> Result<(), SolveError> {
     if !source.parent().unwrap().symlink_metadata()?.is_dir() {
-        return Err(invalid("checkpoint field directories must be regular directories"));
+        return Err(invalid(
+            "checkpoint field directories must be regular directories",
+        ));
     }
     fs::create_dir_all(destination.parent().unwrap())?;
     let mut input = complete_field(source)?.take(remaining.saturating_add(1));

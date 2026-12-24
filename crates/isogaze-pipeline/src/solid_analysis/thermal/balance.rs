@@ -10,11 +10,26 @@ use std::collections::BTreeSet;
 
 const GAUSS: f64 = 0.5773502691896258;
 const HEX_NODES: [Vector; 20] = [
-    [-1.,-1.,-1.], [1.,-1.,-1.], [1.,1.,-1.], [-1.,1.,-1.],
-    [-1.,-1.,1.], [1.,-1.,1.], [1.,1.,1.], [-1.,1.,1.],
-    [0.,-1.,-1.], [1.,0.,-1.], [0.,1.,-1.], [-1.,0.,-1.],
-    [0.,-1.,1.], [1.,0.,1.], [0.,1.,1.], [-1.,0.,1.],
-    [-1.,-1.,0.], [1.,-1.,0.], [1.,1.,0.], [-1.,1.,0.],
+    [-1., -1., -1.],
+    [1., -1., -1.],
+    [1., 1., -1.],
+    [-1., 1., -1.],
+    [-1., -1., 1.],
+    [1., -1., 1.],
+    [1., 1., 1.],
+    [-1., 1., 1.],
+    [0., -1., -1.],
+    [1., 0., -1.],
+    [0., 1., -1.],
+    [-1., 0., -1.],
+    [0., -1., 1.],
+    [1., 0., 1.],
+    [0., 1., 1.],
+    [-1., 0., 1.],
+    [-1., -1., 0.],
+    [1., -1., 0.],
+    [1., 1., 0.],
+    [-1., 1., 0.],
 ];
 
 pub(super) struct BodyIntegrals {
@@ -30,23 +45,38 @@ impl BodyIntegrals {
         let mut heat_capacity = vec![0.; model.mesh.points.len()];
         let mut initial_energy_j = 0.;
         for (index, body) in model.bodies.iter().enumerate() {
-            let capacity = body.material.density_kg_m3.zip(
-                body.material.thermal.and_then(|thermal| thermal.specific_heat_j_kg_k),
-            ).map_or(0., |(density, heat)| density * heat);
+            let capacity = body
+                .material
+                .density_kg_m3
+                .zip(
+                    body.material
+                        .thermal
+                        .and_then(|thermal| thermal.specific_heat_j_kg_k),
+                )
+                .map_or(0., |(density, heat)| density * heat);
             let mut volume = 0.;
             for &element in &body.elements {
                 let nodes = cells[element];
-                let points = nodes.iter().map(|&node| model.mesh.points[node]).collect::<Vec<_>>();
+                let points = nodes
+                    .iter()
+                    .map(|&node| model.mesh.points[node])
+                    .collect::<Vec<_>>();
                 for (node, weight) in nodes.iter().zip(element_weights(&points)) {
                     volume += weight;
                     heat_capacity[*node] += capacity * weight;
                 }
             }
-            let initial_k = model.case.bodies()[index].initial_temperature_k.unwrap_or(0.);
+            let initial_k = model.case.bodies()[index]
+                .initial_temperature_k
+                .unwrap_or(0.);
             initial_energy_j += volume * capacity * initial_k;
             volumes.push(volume);
         }
-        Self { volumes, heat_capacity, initial_energy_j }
+        Self {
+            volumes,
+            heat_capacity,
+            initial_energy_j,
+        }
     }
 
     pub(super) fn measure(
@@ -56,11 +86,15 @@ impl BodyIntegrals {
         frames: &[FrdFrame],
         transient: bool,
     ) -> Result<(f64, f64), SolveError> {
-        let fixed = step.conditions.iter()
+        let fixed = step
+            .conditions
+            .iter()
             .filter(|condition| matches!(condition.kind, ConditionKind::Temperature { .. }))
             .map(|condition| deck::condition_nodes(model, condition))
             .collect::<Result<Vec<_>, _>>()?
-            .into_iter().flatten().collect::<BTreeSet<_>>();
+            .into_iter()
+            .flatten()
+            .collect::<BTreeSet<_>>();
         let mut previous_time = 0.;
         let mut input = 0.;
         let mut scale = 0.;
@@ -71,7 +105,9 @@ impl BodyIntegrals {
                 .then(|| frame_field(frame, &["RFL", "RFLUX"]))
                 .transpose()?;
             let reaction = fixed.iter().map(|&node| {
-                fluxes.and_then(|field| field.values.value_f64(node)).unwrap_or(0.)
+                fluxes
+                    .and_then(|field| field.values.value_f64(node))
+                    .unwrap_or(0.)
             });
             let (mut net, mut magnitude) = reaction.fold((0., 0.), |(net, scale), power| {
                 (net + power, scale + power.abs())
@@ -80,7 +116,9 @@ impl BodyIntegrals {
                 let factor = load_factor(&condition.history, frame.time);
                 let power = match condition.kind {
                     ConditionKind::HeatSource { heat_source_w_m3 } => {
-                        self.volumes[deck::body_index(model, &condition.target)?] * heat_source_w_m3 * factor
+                        self.volumes[deck::body_index(model, &condition.target)?]
+                            * heat_source_w_m3
+                            * factor
                     }
                     ConditionKind::HeatFlux { .. } | ConditionKind::Convection { .. } => {
                         surface_power(model, condition, temperatures, factor)?
@@ -97,11 +135,20 @@ impl BodyIntegrals {
             previous_time = frame.time;
             input += net * step_s;
             scale += magnitude * step_s;
-            energy_change = self.heat_capacity.iter().enumerate().map(|(node, capacity)| {
-                capacity * temperatures.values.value_f64(node).unwrap_or(f64::NAN)
-            }).sum::<f64>() - self.initial_energy_j;
+            energy_change = self
+                .heat_capacity
+                .iter()
+                .enumerate()
+                .map(|(node, capacity)| {
+                    capacity * temperatures.values.value_f64(node).unwrap_or(f64::NAN)
+                })
+                .sum::<f64>()
+                - self.initial_energy_j;
         }
-        Ok(((input - energy_change).abs(), scale.max(energy_change.abs())))
+        Ok((
+            (input - energy_change).abs(),
+            scale.max(energy_change.abs()),
+        ))
     }
 }
 
@@ -118,13 +165,21 @@ pub(super) fn surface_power(
             film_coefficient_w_m2_k,
             ambient_temperature_k,
         } => {
-            let mean = area.node_share.iter().map(|(&node, &weight)| {
-                temperatures.values.value_f64(node).unwrap_or(f64::NAN) * weight
-            }).sum::<f64>();
+            let mean = area
+                .node_share
+                .iter()
+                .map(|(&node, &weight)| {
+                    temperatures.values.value_f64(node).unwrap_or(f64::NAN) * weight
+                })
+                .sum::<f64>();
             area.area * film_coefficient_w_m2_k * (ambient_temperature_k * factor - mean)
         }
         ConditionKind::Adiabatic => 0.,
-        _ => return Err(SolveError::Unsupported("surface heat flow needs a heat flux, film, or prescribed temperature".into())),
+        _ => {
+            return Err(SolveError::Unsupported(
+                "surface heat flow needs a heat flux, film, or prescribed temperature".into(),
+            ));
+        }
     })
 }
 
@@ -147,16 +202,25 @@ fn element_weights(points: &[Vector]) -> Vec<f64> {
     match points.len() {
         10 => {
             let volume = tetrahedron_volume([points[0], points[1], points[2], points[3]]).abs();
-            (0..10).map(|local| if local < 4 { -volume / 20. } else { volume / 5. }).collect()
+            (0..10)
+                .map(|local| {
+                    if local < 4 {
+                        -volume / 20.
+                    } else {
+                        volume / 5.
+                    }
+                })
+                .collect()
         }
         count => {
             let mut weights = vec![0.; count];
             for x in [-GAUSS, GAUSS] {
                 for y in [-GAUSS, GAUSS] {
                     for z in [-GAUSS, GAUSS] {
-                        let shapes = HEX_NODES[..count].iter().map(|&node| {
-                            hex_shape(node, [x, y, z], count == 20)
-                        }).collect::<Vec<_>>();
+                        let shapes = HEX_NODES[..count]
+                            .iter()
+                            .map(|&node| hex_shape(node, [x, y, z], count == 20))
+                            .collect::<Vec<_>>();
                         let mut jacobian = [[0.; 3]; 3];
                         for (point, (_, gradient)) in points.iter().zip(&shapes) {
                             for (axis, row) in jacobian.iter_mut().enumerate() {
@@ -179,13 +243,25 @@ fn element_weights(points: &[Vector]) -> Vec<f64> {
 
 fn hex_shape(node: Vector, position: Vector, quadratic: bool) -> (f64, Vector) {
     let factors: Vector = std::array::from_fn(|i| {
-        if node[i] == 0. { 1. - position[i].powi(2) } else { 1. + node[i] * position[i] }
+        if node[i] == 0. {
+            1. - position[i].powi(2)
+        } else {
+            1. + node[i] * position[i]
+        }
     });
     let derivatives: Vector = std::array::from_fn(|i| {
-        if node[i] == 0. { -2. * position[i] } else { node[i] }
+        if node[i] == 0. {
+            -2. * position[i]
+        } else {
+            node[i]
+        }
     });
     let corner = !node.contains(&0.);
-    let factor = if corner && quadratic { dot(node, position) - 2. } else { 1. };
+    let factor = if corner && quadratic {
+        dot(node, position) - 2.
+    } else {
+        1.
+    };
     let normalization = if corner { 0.125 } else { 0.25 };
     let product = factors.into_iter().product::<f64>();
     let gradient = std::array::from_fn(|i| {

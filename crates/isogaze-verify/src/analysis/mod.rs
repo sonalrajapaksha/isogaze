@@ -23,13 +23,24 @@ impl Capability {
         match self {
             Self::LinearStaticSolid => &["statics.force-balance", "statics.small-displacement"],
             Self::SteadyConduction => &[
-                "thermal.positive-temperature", "thermal.energy-balance", "thermal.radiation-screen", "thermal.material-temperature",
+                "thermal.positive-temperature",
+                "thermal.energy-balance",
+                "thermal.radiation-screen",
+                "thermal.material-temperature",
             ],
             Self::TransientConduction => &[
-                "thermal.positive-temperature", "thermal.energy-balance", "thermal.radiation-screen", "thermal.material-temperature", "thermal.final-time",
+                "thermal.positive-temperature",
+                "thermal.energy-balance",
+                "thermal.radiation-screen",
+                "thermal.material-temperature",
+                "thermal.final-time",
             ],
             Self::ThermalStress => &[
-                "thermal.positive-temperature", "thermal.energy-balance", "thermal.radiation-screen", "thermal.material-temperature", "thermal.mechanical-balance",
+                "thermal.positive-temperature",
+                "thermal.energy-balance",
+                "thermal.radiation-screen",
+                "thermal.material-temperature",
+                "thermal.mechanical-balance",
             ],
             _ => &[],
         }
