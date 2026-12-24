@@ -27,9 +27,7 @@ def directions_in_space():
     return steps / np.linalg.norm(steps, axis=1)[:, None]
 
 
-def directions_in_plane(model, face):
-    low, high = model.getParametrizationBounds(2, face)
-    normal = np.array(model.getNormal(face, [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2]))
+def directions_along(normal):
     other = [1.0, 0.0, 0.0] if abs(normal[0]) < 0.9 else [0.0, 1.0, 0.0]
     first = np.cross(normal, other)
     first /= np.linalg.norm(first)
@@ -38,13 +36,52 @@ def directions_in_plane(model, face):
     return np.cos(turns)[:, None] * first + np.sin(turns)[:, None] * second
 
 
+class Inside:
+    def __init__(self):
+        self.directions = directions_in_space()
+
+    def places(self, point, length):
+        return point + length * self.directions
+
+    def parameters(self, point):
+        return []
+
+
+class OnFace:
+    def __init__(self, model, face, parameters):
+        self.model = model
+        self.face = face
+        self.first = np.array(parameters)
+        self.flat = model.getType(2, face) == "Plane"
+
+    def places(self, point, length):
+        at = self.first if self.flat else self.model.getParametrization(2, self.face, point)
+        normal = np.array(self.model.getNormal(self.face, at))
+        places = point + length * directions_along(normal)
+        if self.flat:
+            return places
+        return self.model.getClosestPoint(2, self.face, places.ravel())[0].reshape(-1, 3)
+
+    def parameters(self, point):
+        found = np.array(self.model.getParametrization(2, self.face, point))
+        if self.flat:
+            return found
+        turn = 2 * np.pi
+        periodic = self.model.getType(2, self.face) in ("Cylinder", "Cone", "Sphere", "Torus")
+        if periodic:
+            found[0] += turn * np.round((self.first[0] - found[0]) / turn)
+        return found
+
+
 def movable_nodes(model):
-    movable = {int(tag): (directions_in_space(), None) for tag in model.mesh.getNodes(3)[0]}
+    inside = Inside()
+    movable = {int(tag): inside for tag in model.mesh.getNodes(3)[0]}
     for _, face in model.getEntities(2):
-        if model.getType(2, face) == "Plane":
-            directions = directions_in_plane(model, face)
-            for tag in model.mesh.getNodes(2, face)[0]:
-                movable[int(tag)] = (directions, face)
+        if model.getType(2, face) not in ("Plane", "Cylinder", "Cone"):
+            continue
+        tags, _, parameters = model.mesh.getNodes(2, face)
+        for tag, place in zip(tags, parameters.reshape(-1, 2)):
+            movable[int(tag)] = OnFace(model, face, place)
     return movable
 
 
@@ -78,7 +115,7 @@ def improve_cells(model):
             distances = np.linalg.norm(points[np.unique(around)] - points[node], axis=1)
             nearest = distances[distances > 0].min()
             for step in STEPS:
-                places = points[node] + step * nearest * movable[int(tags[node])][0]
+                places = movable[int(tags[node])].places(points[node], step * nearest)
                 trials = np.repeat(points[around][None], len(places), axis=0)
                 trials[:, corner] = places[:, None, :]
                 worst = scaled_jacobian(trials).min(axis=1)
@@ -92,7 +129,5 @@ def improve_cells(model):
             break
     for node in moved:
         tag = int(tags[node])
-        face = movable[tag][1]
-        place = [] if face is None else model.getParametrization(2, face, points[node])
-        model.mesh.setNode(tag, points[node], place)
+        model.mesh.setNode(tag, points[node], movable[tag].parameters(points[node]))
     return len(moved)
