@@ -86,7 +86,7 @@ Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the long
 
 A fillet that ends on an open side of the part runs out in a point with an angle near zero. Cells there break the angle limit at every mesh size. Round the whole loop around a joint instead, or use a chamfer.
 
-Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze halves the mesh size until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. The proposal repeats both changes, or says that the mesh was not checked.
+Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze makes the mesh size a quarter smaller until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. The proposal repeats both changes, or says that the mesh was not checked.
 
 ## The draft folder
 
@@ -108,7 +108,7 @@ A draft has 32 iterations and 1,800 s of solve time. A shape that cannot be buil
 
 An empty project has `design/shape.part`, `design/mesh.json` and `design/case.json` without content. `isogaze part new project.json --name "Wall bracket"` makes one.
 
-A `.part` file holds the part, the interfaces, the named faces, the feature history, the checksum of the joined source, the versions of the geometry packages and the STEP text. The mesher reads the STEP text. `isogaze run` works with it as with a STEP file.
+A `.part` file holds the part, the interfaces, the named faces, the feature history, the checksum of the joined source, the versions of the geometry packages and the STEP text. The mesher reads the STEP text. `isogaze run` works with it as with a STEP file. A new part project grants it 1 GiB of memory for the mesh and the solve. Change `solve_resources` in the project file for larger parts. See [solve resources](solve-resources.md).
 
 Finishing a draft makes one [proposal](../agent/proposals.md). It lists the changed parameters and features one by one. When the engineer approves it, Isogaze replaces the geometry, the mesh request and, in an empty project, the load case in one step.
 
