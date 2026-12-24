@@ -10,6 +10,7 @@ UNSUPPORTED_VERSION = 78
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
 FRONTAL_DELAUNAY = 6
+MOST_ELASTIC_CELLS = 40_000
 RELATIVE_MASS = 1e-6
 RELATIVE_FACE_AREA = 1e-4
 LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
@@ -246,7 +247,8 @@ def mesh_with(surface_algorithm, volumes, job):
         print(f"isogaze_relocated {moved}", flush=True)
     gmsh.model.mesh.setOrder(job["element_order"])
     if job["element_order"] == 2 and not meets_limits(gmsh.model):
-        gmsh.model.mesh.optimize("HighOrderElastic")
+        if len(gmsh.model.mesh.getElementsByType(11)[0]) <= MOST_ELASTIC_CELLS:
+            gmsh.model.mesh.optimize("HighOrderElastic")
 
 
 def main():

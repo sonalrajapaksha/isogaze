@@ -27,6 +27,7 @@ const MESH_RETRIES: u32 = 3;
 const FINER: f64 = 0.75;
 const MOST_SOLVES: u32 = 3;
 const EDGES_PER_TURN: u32 = 16;
+const POSSIBLE_EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 8..=64;
 const SIZES_PER_DIAGONAL: f64 = 30.;
 const SIZES_PER_WALL: f64 = 2.;
 const USUAL_CELLS: f64 = 30_000.;
@@ -121,7 +122,16 @@ pub(super) fn mesh_request(
     faces: &NamedFaces,
     case: &GeneralCase,
     size_mm: Option<f64>,
+    edges_per_turn: Option<u32>,
 ) -> Result<MeshRequest, SolveError> {
+    let edges_per_turn = edges_per_turn.unwrap_or(EDGES_PER_TURN);
+    if !POSSIBLE_EDGES_PER_TURN.contains(&edges_per_turn) {
+        return Err(SolveError::InvalidMesh(format!(
+            "edges_per_turn must be between {} and {}",
+            POSSIBLE_EDGES_PER_TURN.start(),
+            POSSIBLE_EDGES_PER_TURN.end()
+        )));
+    }
     let size_m = match size_mm {
         Some(size) if size.is_finite() && size > 0. => size * 1e-3,
         Some(size) => {
@@ -193,7 +203,7 @@ pub(super) fn mesh_request(
         boundaries,
         volumes,
         sweep: None,
-        edges_per_turn: Some(EDGES_PER_TURN),
+        edges_per_turn: Some(edges_per_turn),
         joins_bodies: document.bodies.len() > 1,
     })
 }
@@ -253,6 +263,7 @@ pub(super) struct Analysis<'a> {
     pub faces: &'a NamedFaces,
     pub setup: &'a Setup,
     pub requirements: &'a [NamedRequirement],
+    pub edges_per_turn: Option<u32>,
     pub limits: SolveLimits,
     pub token: &'a CancellationToken,
 }
@@ -323,12 +334,13 @@ impl Analysis<'_> {
             faces,
             setup,
             requirements,
+            edges_per_turn,
             token,
             ..
         } = *self;
         let case = setup.parsed()?;
         let document = &built.geometry.document;
-        let mut request = mesh_request(document, faces, &case, size_mm)?;
+        let mut request = mesh_request(document, faces, &case, size_mm, edges_per_turn)?;
         let mut retries = 0;
         let mesh = loop {
             let job = MeshJob::new(request.clone(), directory)?;
@@ -338,12 +350,21 @@ impl Analysis<'_> {
                 break mesh;
             }
             let size_mm = request.maximum_size_m * 1e3;
-            let finer = mesh_request(document, faces, &case, Some(size_mm * FINER));
+            let cells = mesh.mesh.cells().len();
+            let finer = mesh_request(
+                document,
+                faces,
+                &case,
+                Some(size_mm * FINER),
+                edges_per_turn,
+            );
             match finer {
-                Ok(finer) if retries < MESH_RETRIES => request = finer,
+                Ok(finer) if retries < MESH_RETRIES && (cells as f64) < USUAL_CELLS => {
+                    request = finer;
+                }
                 _ => {
                     return Err(SolveError::InvalidMesh(format!(
-                        "the mesh of this shape is too distorted to solve, also with a mesh size of {size_mm:.2} mm: {}. {}Remove very thin places and very short edges there, or change mesh_size_mm",
+                        "the mesh of this shape is too distorted to solve, also with a mesh size of {size_mm:.2} mm and {cells} cells: {}. {}Remove very thin places and very short edges there, or change mesh_size_mm",
                         crate::list(&failures),
                         mesh.worst_tetrahedron()
                             .map(|worst| place_of(built, worst.centre_m, request.maximum_size_m))
@@ -608,7 +629,7 @@ fn too_large(error: SolveError, cells: usize, size_mm: f64, limits: SolveLimits)
         other => return other,
     };
     SolveError::Budget(format!(
-        "{what}. The mesh with a size of {size_mm:.2} mm has {cells} cells, and a solve may use at most {} MiB. Choose a larger mesh_size_mm, or remove small holes and fillets",
+        "{what}. The mesh with a size of {size_mm:.2} mm has {cells} cells, and a solve may use at most {} MiB. Choose a larger mesh_size_mm, fewer edges_per_turn for holes and roundings, or remove small ones",
         limits.memory_bytes.get() >> 20
     ))
 }

@@ -82,7 +82,7 @@ The stress beside a rigid support grows without limit when the mesh gets finer, 
 
 The same is true for a sharp inner corner. When the highest stress lies on one, the shape does not meet the requirements, whatever the number is.
 
-Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the longest diagonal or twice the mean wall thickness of the thinnest part, whichever is smaller. A large part with thin walls gets a larger size, so that the mesh stays near 30,000 cells. If the mesh has distorted cells, Isogaze tries up to three times again, each time with three quarters of the size. If it stays distorted, the shape is not solved, and the error names the place and the feature of the worst cell.
+Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the longest diagonal or twice the mean wall thickness of the thinnest part, whichever is smaller. A large part with thin walls gets a larger size, so that the mesh stays near 30,000 cells. A full circle gets 16 cells, or as many as `edges_per_turn` says, from 8 to 64. If the mesh has distorted cells, Isogaze tries up to three times again, each time with three quarters of the size, as long as the last mesh had fewer than 30,000 cells. If it stays distorted, the shape is not solved, and the error names the place and the feature of the worst cell.
 
 A fillet that ends on an open side of the part runs out in a point with an angle near zero. Cells there break the angle limit at every mesh size. Round the whole loop around a joint instead, or use a chamfer.
 

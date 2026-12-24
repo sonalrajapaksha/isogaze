@@ -509,6 +509,7 @@ fn make(
         faces: &faces,
         setup,
         requirements: &start.requirements,
+        edges_per_turn: change.edges_per_turn,
         limits,
         token,
     }

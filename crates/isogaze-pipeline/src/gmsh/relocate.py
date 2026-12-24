@@ -1,7 +1,8 @@
 import numpy as np
 
 SCALED_JACOBIAN_LIMIT = 0.2
-SCALED_JACOBIAN_GOAL = 0.22
+LARGEST_SKEW = 0.75
+GOAL = 1.3
 MOST_CELLS = 150_000
 SWEEPS = 25
 STEPS = (0.3, 0.12, 0.05, 0.02)
@@ -17,6 +18,27 @@ def scaled_jacobian(cells):
     )
     largest = np.prod(lengths[..., CORNERS], axis=-1).max(axis=-1)
     return determinant / np.maximum(largest, 1e-300)
+
+
+def skew(cells):
+    worst = np.zeros(cells.shape[:-2])
+    for corner in range(4):
+        edges = [
+            cells[..., other, :] - cells[..., corner, :] for other in range(4) if other != corner
+        ]
+        edges = [edge / np.linalg.norm(edge, axis=-1)[..., None] for edge in edges]
+        for first, second in ((0, 1), (1, 2), (2, 0)):
+            cosine = np.clip(np.sum(edges[first] * edges[second], axis=-1), -1, 1)
+            angle = np.degrees(np.arccos(cosine))
+            worst = np.maximum(
+                worst, np.where(angle > 60, (angle - 60) / 120, (60 - angle) / 60)
+            )
+    return worst
+
+
+def score(cells):
+    shape = scaled_jacobian(cells) * np.sqrt(2) / SCALED_JACOBIAN_LIMIT
+    return np.minimum(shape, (1 - skew(cells)) / (1 - LARGEST_SKEW))
 
 
 def directions_in_space():
@@ -44,7 +66,14 @@ def movable_nodes(model):
         if model.getType(2, face) == "Plane":
             directions = directions_in_plane(model, face)
             for tag in model.mesh.getNodes(2, face)[0]:
-                movable[int(tag)] = (directions, face)
+                movable[int(tag)] = (directions, (2, face))
+    for _, curve in model.getEntities(1):
+        if model.getType(1, curve) == "Line":
+            low, high = model.getParametrizationBounds(1, curve)
+            tangent = np.array(model.getDerivative(1, curve, [(low[0] + high[0]) / 2]))
+            tangent /= np.linalg.norm(tangent)
+            for tag in model.mesh.getNodes(1, curve)[0]:
+                movable[int(tag)] = (np.array([tangent, -tangent]), (1, curve))
     return movable
 
 
@@ -57,23 +86,22 @@ def improve_cells(model):
     tags = tags[order]
     points = coordinates.reshape(-1, 3)[order]
     cells = np.searchsorted(tags, corners)
-    if scaled_jacobian(points[cells]).min() >= SCALED_JACOBIAN_LIMIT:
+    if score(points[cells]).min() >= 1:
         return 0
     movable = movable_nodes(model)
     by_node = np.argsort(cells.ravel(), kind="stable")
     first = np.searchsorted(cells.ravel()[by_node], np.arange(len(tags) + 1))
     moved = set()
     for _ in range(SWEEPS):
-        quality = scaled_jacobian(points[cells])
-        poor = np.flatnonzero(quality < SCALED_JACOBIAN_GOAL)
+        poor = np.flatnonzero(score(points[cells]) < GOAL)
         improved = False
         for node in np.unique(cells[poor]):
             if int(tags[node]) not in movable:
                 continue
             around = cells[by_node[first[node] : first[node + 1]] // 4]
             corner = around == node
-            best = scaled_jacobian(points[around]).min()
-            if best <= 0 or best >= SCALED_JACOBIAN_GOAL:
+            best = score(points[around]).min()
+            if best <= 0 or best >= GOAL:
                 continue
             distances = np.linalg.norm(points[np.unique(around)] - points[node], axis=1)
             nearest = distances[distances > 0].min()
@@ -81,7 +109,7 @@ def improve_cells(model):
                 places = points[node] + step * nearest * movable[int(tags[node])][0]
                 trials = np.repeat(points[around][None], len(places), axis=0)
                 trials[:, corner] = places[:, None, :]
-                worst = scaled_jacobian(trials).min(axis=1)
+                worst = score(trials).min(axis=1)
                 chosen = worst.argmax()
                 if worst[chosen] > best + 1e-6:
                     best = worst[chosen]
@@ -92,14 +120,13 @@ def improve_cells(model):
             break
     for node in moved:
         tag = int(tags[node])
-        face = movable[tag][1]
-        place = [] if face is None else model.getParametrization(2, face, points[node])
+        entity = movable[tag][1]
+        place = [] if entity is None else model.getParametrization(*entity, points[node])
         model.mesh.setNode(tag, points[node], place)
     return len(moved)
 
 
 TETRAHEDRON_EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (2, 3), (1, 3))
-LARGEST_SKEW = 0.75
 
 
 def curvature_ratio(cells):
@@ -125,19 +152,6 @@ def curvature_ratio(cells):
     return smallest
 
 
-def largest_skew(cells):
-    worst = 0.0
-    for corner in range(4):
-        edges = [cells[:, other] - cells[:, corner] for other in range(4) if other != corner]
-        edges = [edge / np.linalg.norm(edge, axis=1)[:, None] for edge in edges]
-        for first, second in ((0, 1), (1, 2), (2, 0)):
-            cosine = np.clip(np.sum(edges[first] * edges[second], axis=1), -1, 1)
-            angle = np.degrees(np.arccos(cosine))
-            skew = np.where(angle > 60, (angle - 60) / 120, (60 - angle) / 60)
-            worst = max(worst, float(skew.max()))
-    return worst
-
-
 def meets_limits(model):
     tags, coordinates, _ = model.mesh.getNodes()
     order = np.argsort(tags)
@@ -149,5 +163,5 @@ def meets_limits(model):
     corners = scaled_jacobian(cells[:, :4]) * np.sqrt(2)
     return bool(
         (corners * curvature_ratio(cells)).min() >= SCALED_JACOBIAN_LIMIT
-        and largest_skew(cells) <= LARGEST_SKEW
+        and skew(cells[:, :4]).max() <= LARGEST_SKEW
     )
