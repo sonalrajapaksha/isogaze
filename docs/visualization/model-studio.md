@@ -44,7 +44,7 @@ The size below which a feature counts as small follows from the size of the larg
 
 **Agent** shows the drafts of the open project. Enter a request and select **Start draft**. Isogaze does not start an agent by itself. A connected agent finds the draft and continues it with the `part_edit` tool.
 
-A draft is a folder `<project file name>.drafts/<draft>/`. The studio reads it every second. Each iteration shows its change, reason and result. Select two iterations to compare their shapes side by side with one camera. **Stop draft** writes a `stop` file, and no iteration is added after it.
+A draft is a folder `<project file name>.drafts/<draft>/`. The studio reads it every second. Each iteration shows its change, reason and result. Without an open design, the newest iteration appears in the view. Compare an iteration with another one, or with the design that the draft started from, side by side with one camera. **Stop draft** writes a `stop` file, and no iteration is added after it.
 
 Only an iteration that has its own `geometry.json` and `view.json` has a shape to show. The studio does not draw a shape for the others. "Margin found, but the result is not reliable yet" means that the numbers meet the requirement but a check of the solution failed or the worst place is a sharp corner.
 
@@ -86,3 +86,13 @@ A part has one sketch. A new sketch takes the place of the earlier one.
 - Constraints: fixed, horizontal, vertical, joined points and distance. Tangent, parallel, equal and angle constraints are not supported.
 - Outlines that cross themselves are not detected.
 - The diameter of a circle is a value and not a constraint.
+
+## Missing shapes and names
+
+The view says why it is empty: the shape has no faces, all parts are hidden, or the iteration was refused, with the reason that was recorded. A part that the modelling kernel did not name appears as "Unnamed part".
+
+An iteration names each region that was not simply kept: split, assigned again or new. A region that is lost or ambiguous stops the iteration, and its card shows the reason.
+
+## Dependency
+
+The desktop uses `tempfile` (MIT or Apache-2.0) for the working folder of a preview build. The pipeline already depends on it. The folder is removed when the build ends or is cancelled.

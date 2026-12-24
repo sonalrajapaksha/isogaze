@@ -98,8 +98,10 @@ impl Task<CadModel> {
                 .map_err(SolveError::from)
                 .and_then(|root| part.build(&Docker::local()?, &root, limits(), token))
                 .map_err(|error| error.to_string())?;
-            CadModel::new(path, built.geometry.document, built.geometry.view)
-                .map_err(|error| error.to_string())
+            let mut model = CadModel::new(path, built.geometry.document, built.geometry.view)
+                .map_err(|error| error.to_string())?;
+            model.name_draft_regions(built.regions);
+            Ok::<_, String>(model)
         })
     }
 }

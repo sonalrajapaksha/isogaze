@@ -718,8 +718,31 @@ pub struct MeshResult {
     pub provenance: MeshProvenance,
     pub quality: MeshQuality,
     pub progress: Vec<MeshProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub straight_edges: Option<StraightEdges>,
     pub log: String,
     pub mesh: VolumeMesh,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StraightEdges {
+    pub edges: u64,
+    pub largest_move_m: f64,
+}
+
+impl StraightEdges {
+    fn from_log(log: &str) -> Option<Self> {
+        let (edges, largest) = log
+            .lines()
+            .find_map(|line| line.strip_prefix("isogaze_straight_edges "))?
+            .split_once(' ')?;
+        let found = Self {
+            edges: edges.parse().ok()?,
+            largest_move_m: largest.trim().parse().ok()?,
+        };
+        (found.edges > 0).then_some(found)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -909,6 +932,7 @@ impl Docker {
             },
             quality,
             progress,
+            straight_edges: StraightEdges::from_log(&run.log),
             log: run.log,
             mesh,
         })

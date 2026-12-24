@@ -12,6 +12,12 @@ use thiserror::Error;
 
 pub const DOCUMENT_FILE: &str = "geometry.json";
 pub const VIEW_FILE: &str = "view.json";
+const NAMES_FILE: &str = "names.json";
+
+#[derive(serde::Deserialize)]
+struct DraftNames {
+    regions: BTreeMap<String, Vec<FaceId>>,
+}
 
 #[derive(Debug, Error)]
 pub enum OpenError {
@@ -45,6 +51,7 @@ pub struct CadModel {
     pub view: GeometryView,
     regions: Option<RegionDocument>,
     pub unmatched: Option<UnmatchedRegions>,
+    pub draft_regions: Vec<Region>,
     pub repaired: Option<Vec<u8>>,
     pub decisions: BTreeMap<ChangeId, ChangeState>,
     pub hidden: BTreeSet<PartId>,
@@ -74,7 +81,20 @@ impl CadModel {
         let view_path = path.with_file_name(VIEW_FILE);
         let view =
             GeometryView::read(&view_path).map_err(|error| unreadable(&view_path, &error))?;
-        Self::new(path.to_path_buf(), document, view)?.with_saved_regions()
+        let mut model = Self::new(path.to_path_buf(), document, view)?;
+        if let Ok(bytes) = std::fs::read(path.with_file_name(NAMES_FILE)) {
+            let names: DraftNames =
+                serde_json::from_slice(&bytes).map_err(|error| unreadable(path, &error))?;
+            model.name_draft_regions(names.regions);
+        }
+        model.with_saved_regions()
+    }
+
+    pub fn name_draft_regions(&mut self, regions: BTreeMap<String, Vec<FaceId>>) {
+        self.draft_regions = regions
+            .into_iter()
+            .map(|(name, faces)| Region { name, faces })
+            .collect();
     }
 
     pub fn from_step(path: PathBuf, result: GeometryResult) -> Result<Self, OpenError> {
@@ -137,7 +157,9 @@ impl CadModel {
     }
 
     pub fn regions(&self) -> &[Region] {
-        self.regions.as_ref().map_or(&[], |record| &record.regions)
+        self.regions
+            .as_ref()
+            .map_or(&self.draft_regions, |record| &record.regions)
     }
 
     pub fn region_faces(&self, name: &str) -> Vec<FaceId> {
@@ -285,6 +307,7 @@ impl CadModel {
                 .collect(),
             regions: None,
             unmatched: None,
+            draft_regions: Vec::new(),
             repaired: None,
             decisions: BTreeMap::new(),
             hidden: BTreeSet::new(),
@@ -329,6 +352,14 @@ impl CadModel {
         self.body_part
             .get(body)
             .is_none_or(|part| self.is_shown(part))
+    }
+
+    pub fn shows_nothing(&self) -> bool {
+        !self
+            .document
+            .bodies
+            .iter()
+            .any(|body| self.is_shown(&body.part))
     }
 
     pub fn face_colour(&self, face: &Face) -> [u8; 3] {
@@ -500,7 +531,10 @@ impl CadModel {
 
     pub fn title(&self, picked: &Picked) -> Option<String> {
         match picked {
-            Picked::Part(id) => self.document.part(id).map(|part| part.name.clone()),
+            Picked::Part(id) => self
+                .document
+                .part(id)
+                .map(|part| part_name(&part.name).to_owned()),
             Picked::Face(id) => self.face(id).map(|face| self.face_title(face)),
             Picked::Edge(id) => self.edge(id).map(|edge| self.edge_title(edge)),
         }
@@ -538,6 +572,22 @@ impl Units {
         let [x, y, z] = point.map(|value| number(value / self.metres));
         format!("{x}, {y}, {z} {}", self.symbol)
     }
+}
+
+pub fn part_name(name: &str) -> &str {
+    match name {
+        "" | "COMPOUND" | "SOLID" => "Unnamed part",
+        name => name,
+    }
+}
+
+pub fn words(name: &str) -> String {
+    let mut words = name.replace('_', " ");
+    if let Some(first) = words.get(..1) {
+        let first = first.to_uppercase();
+        words.replace_range(..1, &first);
+    }
+    words
 }
 
 pub fn number(value: f64) -> String {

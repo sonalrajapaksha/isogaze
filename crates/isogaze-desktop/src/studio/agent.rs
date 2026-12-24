@@ -9,7 +9,7 @@ use isogaze_pipeline::sketch::Sketch;
 use crate::design::{Control, ControlKind, ControlState, Icon, Metrics, Palette, emphasis_label};
 
 use super::drafts::{self, Draft, Outcome, Progress, Verdict, differences, outcome};
-use super::model::number;
+use super::model::{number, words};
 use super::panels::{button, card, fact, heading, help, status};
 use super::preview::{Candidate, Preview};
 
@@ -96,6 +96,14 @@ impl AgentState {
 
     pub fn shape(&self, iteration: usize) -> Option<PathBuf> {
         self.current()?.shape_path(iteration)
+    }
+
+    pub fn why_no_shape(&self, iteration: usize) -> String {
+        let why = self
+            .current()
+            .and_then(|draft| outcome(&draft.iterations.get(iteration)?.result).error)
+            .unwrap_or_else(|| "It was recorded without one.".into());
+        format!("Iteration {iteration} has no shape. {why}")
     }
 
     pub fn design(&self) -> Option<&Part> {
@@ -488,7 +496,7 @@ fn parameter_field(
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_width(130.);
-                ui.add(egui::Label::new(name).truncate());
+                ui.add(egui::Label::new(words(name)).truncate());
             },
         );
         let field = ui.add_sized(
@@ -504,7 +512,8 @@ fn parameter_field(
                 egui::Role::SpinButton,
                 true,
                 format!(
-                    "{name}, {} {}, range {range}",
+                    "{}, {} {}, range {range}",
+                    words(name),
                     number(value),
                     parameter.unit
                 ),
@@ -619,10 +628,12 @@ fn compared_facts(before: &Outcome, after: &Outcome) -> Vec<(String, String, Str
 
 pub fn comparison_table(ui: &mut egui::Ui, rows: impl Iterator<Item = (String, String, String)>) {
     let palette = Palette::for_ui(ui);
+    let gap = 12.;
     egui::Grid::new(ui.next_auto_id())
         .num_columns(3)
         .striped(true)
-        .spacing([12., 6.])
+        .spacing([gap, 6.])
+        .max_col_width((ui.available_width() - 2. * gap) / 3.)
         .show(ui, |ui| {
             for title in ["", "Before", "After"] {
                 emphasis_label(ui, title, Metrics::BODY);

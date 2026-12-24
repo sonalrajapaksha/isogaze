@@ -43,3 +43,9 @@ A local check used the public assembly fixture in `fixtures/phase13/geometry/ass
 ## When to retry a surface
 
 The B29 job supplies its scaled Jacobian and aspect limits to the mesher. Before spending time on elastic optimization or a second surface algorithm it checks the unscaled corner determinant divided by the largest incident edge product, the quadratic scaled Jacobian at all four corners and six edge midpoints, the edge ratio and the inradius aspect ratio. The report recomputes those limits and also checks source volume and area. Ordinary analysis jobs keep the solver's scaled Jacobian and angular distortion checks. A passing benchmark mesh still needs the analysis checks before a solve.
+
+## Empty volume check
+
+Gmsh can complete without throwing when a closed surface encloses zero tetrahedra. After 3D generation the connector checks each requested volume for 3D elements. It clears only the missing volumes and the volume selected for a requested local retry, runs the frontal 3D algorithm once on the empty regions, restores the original algorithm and refuses any volume still empty. In the pinned Gmsh image, clearing the second of two boxes after generation left counts of 394 and zero. The retry returned 394 and 655.
+
+On visible part 115 the fault is in the surface. The local STEP export has a flat face (54) bounded by a 19.999999748 micrometre line and a 20.000147899 micrometre arc. HXT found overlapping triangles on faces 30 and 54 at a zero dihedral angle. Delaunay, frontal and HXT all failed to produce a volume. Requiring three, four or five nodes on each curve also failed. This measurement counts as a refusal. The volume retry preserves the boundary and cannot remove the face.

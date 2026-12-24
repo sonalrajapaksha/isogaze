@@ -11,7 +11,7 @@ use crate::design::{
     paint_icon,
 };
 
-use super::model::{CadModel, Picked, Units, number};
+use super::model::{CadModel, Picked, Units, number, part_name};
 
 pub fn button(ui: &mut egui::Ui, label: &str, kind: ControlKind, enabled: bool) -> bool {
     let palette = Palette::for_ui(ui);
@@ -137,7 +137,7 @@ pub fn properties(
                 .part_of(one)
                 .filter(|_| !matches!(one, Picked::Part(_)))
             {
-                fact(ui, "Part", &part.name);
+                fact(ui, "Part", part_name(&part.name));
             }
             measures(ui, model, one);
             for finding in model.findings_of(one) {
@@ -357,6 +357,7 @@ pub fn regions(
     ui: &mut egui::Ui,
     model: &mut CadModel,
     shown: &mut Option<String>,
+    is_draft: bool,
 ) -> Option<Result<String, String>> {
     let palette = Palette::for_ui(ui);
     heading(ui, "Regions");
@@ -379,7 +380,7 @@ pub fn regions(
             let label = format!("{} ({})", region.name, region.faces.len());
             region_row(ui, palette, &region.name, &label, shown);
             let name = format!("Remove the name {}", region.name);
-            if icon_button(ui, Icon::Trash, &name, palette, false).clicked() {
+            if !is_draft && icon_button(ui, Icon::Trash, &name, palette, false).clicked() {
                 removed = Some(region.name.clone());
             }
         });

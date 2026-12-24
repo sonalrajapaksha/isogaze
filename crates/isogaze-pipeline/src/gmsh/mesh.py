@@ -11,6 +11,7 @@ MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
 FRONTAL_DELAUNAY = 6
 MOST_ELASTIC_CELLS = 40_000
+ANY_SKEW = 0.999
 RELATIVE_MASS = 1e-6
 RELATIVE_FACE_AREA = 1e-4
 LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
@@ -234,16 +235,27 @@ def mesh_solids(volumes, retry):
         for face in faces:
             gmsh.model.mesh.setAlgorithm(2, face, MESH_ADAPT)
         gmsh.model.mesh.generate(3)
-    if not retry:
+    missing = [(3, tag) for tag in volumes if not len(gmsh.model.mesh.getElementTypes(3, tag))]
+    if retry:
+        selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
+        if len(selected) != 1:
+            stop(INVALID_REQUEST, "the failed cell must belong to exactly one solid")
+        if selected[0] not in missing:
+            missing.extend(selected)
+    if not missing:
         return
-    selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
-    if len(selected) != 1:
-        stop(INVALID_REQUEST, "the failed cell must belong to exactly one solid")
-    gmsh.model.mesh.clear(selected)
-    gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 1)
-    gmsh.option.setNumber("Mesh.Algorithm3D", 4)
-    gmsh.model.mesh.generate(3)
-    gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
+    algorithm = gmsh.option.getNumber("Mesh.Algorithm3D")
+    try:
+        gmsh.model.mesh.clear(missing)
+        gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 1)
+        gmsh.option.setNumber("Mesh.Algorithm3D", 4)
+        gmsh.model.mesh.generate(3)
+    finally:
+        gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
+        gmsh.option.setNumber("Mesh.Algorithm3D", algorithm)
+    empty = [tag for _, tag in missing if not len(gmsh.model.mesh.getElementTypes(3, tag))]
+    if empty:
+        stop(INVALID_REQUEST, f"no tetrahedra after volume retry in {empty}")
 
 
 def local_sizes(job, boundary_regions, volume_regions):
@@ -318,13 +330,23 @@ def mesh_with(surface_algorithm, volumes, job):
     if job["element_order"] == 1 or mesh_accepted(job):
         return
     gmsh.model.mesh.setOrder(1)
-    gmsh.model.mesh.optimize("Netgen")
-    moved = improve_cells(gmsh.model)
+    quality = job.get("solid_quality")
+    if not quality:
+        gmsh.model.mesh.optimize("Netgen")
+    limits = (quality[0] * np.sqrt(2), ANY_SKEW) if quality else SOLVER_LIMITS
+    moved = improve_cells(gmsh.model, limits)
     print(f"isogaze_relocated {moved}", flush=True)
     gmsh.model.mesh.setOrder(2)
     if not mesh_accepted(job):
         if len(gmsh.model.mesh.getElementsByType(11)[0]) <= MOST_ELASTIC_CELLS:
             gmsh.model.mesh.optimize("HighOrderElastic")
+
+
+def accept_with_straight_edges(job):
+    quality = job.get("solid_quality")
+    if not quality or job["element_order"] == 1 or mesh_accepted(job):
+        return None
+    return straighten_edges(gmsh.model, quality[0])
 
 
 def main():
@@ -402,10 +424,14 @@ def main():
             smallest = field.add("Min")
             field.setNumbers(smallest, "FieldsList", sizes)
             field.setAsBackgroundMesh(smallest)
-        mesh_with(FRONTAL_DELAUNAY, volumes, job)
-        if job["element_order"] == 2 and not mesh_accepted(job):
+        for method in (FRONTAL_DELAUNAY, MESH_ADAPT):
             gmsh.model.mesh.clear()
-            mesh_with(MESH_ADAPT, volumes, job)
+            mesh_with(method, volumes, job)
+            straight = accept_with_straight_edges(job)
+            if job["element_order"] == 1 or mesh_accepted(job):
+                break
+        if straight:
+            print("isogaze_straight_edges {} {:.6g}".format(*straight), flush=True)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)
     gmsh.option.setNumber("Mesh.SaveAll", 0)

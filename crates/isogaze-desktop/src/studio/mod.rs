@@ -26,7 +26,7 @@ use crate::design::{
 };
 use crate::native_open::{NativeOpenResult, open_dialog_async};
 
-use agent::{AgentAction, AgentState};
+use agent::{Against, AgentAction, AgentState};
 use direct::DirectEdit;
 use model::{CadModel, DOCUMENT_FILE, Picked};
 use panels::{AssignmentForm, button, heading, help, status};
@@ -194,6 +194,7 @@ impl StudioState {
         let palette = Palette::for_ui(ui);
         self.agent.set_project(project);
         self.agent.poll(&ctx);
+        self.shows_draft |= self.model.is_none() && self.agent.iteration.is_some();
         self.poll(&ctx);
         let mut action = None;
         self.top_bar(ui, palette);
@@ -278,7 +279,9 @@ impl StudioState {
                         ));
                     }
                     if self.shows_draft && self.agent.iteration.is_some() {
-                        if button(ui, "Back to the design", ControlKind::Secondary, true) {
+                        if self.model.is_some()
+                            && button(ui, "Back to the design", ControlKind::Secondary, true)
+                        {
                             self.shows_draft = false;
                             self.forget_selection();
                         }
@@ -349,7 +352,8 @@ impl StudioState {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let changed = panels::regions(ui, model, &mut self.shown_region);
+                        let changed =
+                            panels::regions(ui, model, &mut self.shown_region, drafted.is_some());
                         if changed.is_some() {
                             self.notice = changed;
                         }
@@ -481,7 +485,7 @@ impl StudioState {
                     side_by_side(
                         ui,
                         [&mut self.other_view, &mut self.view],
-                        before.map(|(at, model)| (model, format!("Before: iteration {at}"))),
+                        before.map(|(at, model)| (Ok(model), format!("Before: iteration {at}"))),
                         (after, "After: preview, not added yet"),
                         Marks::default(),
                         background,
@@ -498,15 +502,14 @@ impl StudioState {
             && let Some(at) = self.agent.iteration
         {
             let Some(path) = drafted else {
-                centred(ui, &format!("Iteration {at} has no shape."));
+                centred(ui, &self.agent.why_no_shape(at));
                 return;
             };
             let after = self.shapes.ready.get(path);
             let before = self
                 .agent
                 .compared_with
-                .and_then(|against| Some((against, self.agent.shape_against(against)?)))
-                .and_then(|(against, path)| Some((against, self.shapes.ready.get(&path)?)));
+                .map(|against| (against, shape_before(&self.agent, &self.shapes, against)));
             let model = match after {
                 None => {
                     centred(ui, "Reading the shape");
@@ -521,7 +524,6 @@ impl StudioState {
             let marks = marks(model, &self.picked, &self.shown_region, &self.shown_change);
             let draft = self.agent.current().map(|draft| &draft.id);
             frame(&mut self.framed, &mut self.view, draft, model);
-            let before = before.and_then(|(at, before)| Some((at, before.as_ref().ok()?)));
             let title = if before.is_some() { "After" } else { "Draft" };
             let chosen = side_by_side(
                 ui,
@@ -542,6 +544,7 @@ impl StudioState {
         };
         frame(&mut self.framed, &mut self.view, Some(&model.key), model);
         let marks = marks(model, &self.picked, &self.shown_region, &self.shown_change);
+        mouse_help(ui);
         let chosen = self.view.ui(
             ui,
             "cad-model",
@@ -584,6 +587,10 @@ impl StudioState {
     }
 }
 
+fn mouse_help(ui: &mut egui::Ui) {
+    help(ui, "Drag to turn, Shift-drag to move, scroll to zoom.");
+}
+
 fn frame(framed: &mut Option<String>, view: &mut CadView, of: Option<&String>, model: &CadModel) {
     if framed.as_ref() != of {
         *framed = of.cloned();
@@ -591,14 +598,33 @@ fn frame(framed: &mut Option<String>, view: &mut CadView, of: Option<&String>, m
     }
 }
 
+fn shape_before<'a>(
+    agent: &AgentState,
+    shapes: &'a Shapes,
+    against: Against,
+) -> Result<&'a CadModel, String> {
+    let Some(path) = agent.shape_against(against) else {
+        return Err(match against {
+            Against::Design => "The draft did not start from a design.".into(),
+            Against::Iteration(at) => agent.why_no_shape(at),
+        });
+    };
+    match shapes.ready.get(&path) {
+        None => Err("Reading the shape".into()),
+        Some(Err(error)) => Err(error.clone()),
+        Some(Ok(model)) => Ok(model),
+    }
+}
+
 fn side_by_side(
     ui: &mut egui::Ui,
     [other, main]: [&mut CadView; 2],
-    before: Option<(&CadModel, String)>,
+    before: Option<(Result<&CadModel, String>, String)>,
     (after, title): (&CadModel, &str),
     marks: Marks,
     background: ViewportBackground,
 ) -> Option<ViewAction> {
+    mouse_help(ui);
     let after = Shown {
         model: after,
         marks,
@@ -610,13 +636,21 @@ fn side_by_side(
     };
     other.camera = main.camera;
     ui.columns(2, |columns| {
-        let before = Shown {
-            model,
-            marks: Marks::default(),
-            notice: Some(&title),
-            background,
-        };
-        other.ui(&mut columns[0], "cad-before", &before);
+        match model {
+            Err(why) => {
+                help(&mut columns[0], &title);
+                centred(&mut columns[0], &why);
+            }
+            Ok(model) => {
+                let before = Shown {
+                    model,
+                    marks: Marks::default(),
+                    notice: Some(&title),
+                    background,
+                };
+                other.ui(&mut columns[0], "cad-before", &before);
+            }
+        }
         if other.camera != main.camera {
             main.camera = other.camera;
         }

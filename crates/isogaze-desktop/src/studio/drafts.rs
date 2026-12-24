@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use isogaze_pipeline::draft::{DraftRecord, DraftState, Iteration, Part};
 use serde_json::Value;
 
-use super::model::{DOCUMENT_FILE, number};
+use super::model::{DOCUMENT_FILE, number, words};
 
 const DRAFT_FILE: &str = "draft.json";
 const STOP_FILE: &str = "stop";
@@ -219,7 +219,7 @@ pub fn differences(before: &Part, after: &Part) -> Vec<Difference> {
                 .get(name)
                 .map_or_else(none, |it| format!("{} {}", number(it.value), it.unit))
         };
-        add(name.clone(), shown(before), shown(after));
+        add(words(name), shown(before), shown(after));
     }
     let features = |part: &Part| -> Vec<(String, String)> {
         part.features
@@ -313,6 +313,17 @@ pub fn outcome(result: &Value) -> Outcome {
     }
     if let Some(why) = result.pointer("/worst/why").and_then(Value::as_str) {
         facts.push(("Why there", why.to_owned()));
+    }
+    let moved: Vec<_> = result
+        .get("region_state")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, state)| *state != "kept")
+        .map(|(name, state)| format!("{name}: {}", text(state)))
+        .collect();
+    if !moved.is_empty() {
+        facts.push(("Regions", moved.join(", ")));
     }
     let is_unreliable = result.get("meets_requirements") == Some(&Value::Bool(false));
     Outcome {
