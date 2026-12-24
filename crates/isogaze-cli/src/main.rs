@@ -101,9 +101,10 @@ impl CliError {
             SolveError::Unsupported(_) | SolveError::Case(CaseError::UnsupportedVersion { .. }) => {
                 EXIT_UNSUPPORTED
             }
-            SolveError::InvalidCase(_) | SolveError::InvalidMesh(_) | SolveError::Case(_) => {
-                EXIT_INVALID_INPUT
-            }
+            SolveError::InvalidCase(_)
+            | SolveError::InvalidMesh(_)
+            | SolveError::Geometry(_)
+            | SolveError::Case(_) => EXIT_INVALID_INPUT,
             SolveError::MeshQuality { .. } | SolveError::Regions(_) | SolveError::Fluid(_) => {
                 EXIT_VERIFICATION_FAILED
             }

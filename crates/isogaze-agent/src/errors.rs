@@ -58,6 +58,7 @@ impl ToolError {
                 | SolveError::Case(CaseError::UnsupportedVersion { .. }) => ErrorCode::Unsupported,
                 SolveError::InvalidCase(_)
                 | SolveError::InvalidMesh(_)
+                | SolveError::Geometry(_)
                 | SolveError::MeshQuality { .. }
                 | SolveError::Regions(_)
                 | SolveError::Fluid(_)

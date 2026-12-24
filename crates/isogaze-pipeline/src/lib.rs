@@ -170,6 +170,8 @@ pub enum SolveError {
     Regions(RegionRefusal),
     #[error("no fluid volume: {0}")]
     Fluid(FluidRefusal),
+    #[error("geometry refused: {0}")]
+    Geometry(String),
     #[error("run cancelled")]
     Cancelled,
     #[error(

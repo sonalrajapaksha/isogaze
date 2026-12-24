@@ -47,6 +47,7 @@ pub struct GeometryDocument {
 pub struct GeometrySource {
     pub name: String,
     pub sha256: String,
+    pub shape_sha256: String,
     pub format: SourceFormat,
     pub unit: LengthUnit,
     pub metres_per_unit: f64,
@@ -287,8 +288,8 @@ pub enum ChangeState {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChangeEffect {
-    pub volume_before_m3: f64,
-    pub volume_after_m3: f64,
+    pub volume_before_m3: Option<f64>,
+    pub volume_after_m3: Option<f64>,
     pub area_before_m2: f64,
     pub area_after_m2: f64,
 }

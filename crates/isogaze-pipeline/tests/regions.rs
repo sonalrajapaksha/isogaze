@@ -54,8 +54,20 @@ fn contacts_are_proposed_with_their_area_and_distance() {
         )
         .unwrap();
     let expected = [
-        ("body-2", ContactKind::Touching, ContactModel::Bonded, 1e-4, 0.),
-        ("body-3", ContactKind::Gap, ContactModel::Contact, 1e-4, 2e-4),
+        (
+            "body-2",
+            ContactKind::Touching,
+            ContactModel::Bonded,
+            1e-4,
+            0.,
+        ),
+        (
+            "body-3",
+            ContactKind::Gap,
+            ContactModel::Contact,
+            1e-4,
+            2e-4,
+        ),
         (
             "body-4",
             ContactKind::Overlap,
@@ -170,8 +182,7 @@ fn project(directory: &Path, new_shape: &str, length_m: f64) -> Pipeline {
             faces: vec![FaceId(face.into())],
         })
         .to_vec();
-    let record =
-        RegionDocument::record(shape("cantilever"), FaceOrigins::new(), regions).unwrap();
+    let record = RegionDocument::record(shape("cantilever"), FaceOrigins::new(), regions).unwrap();
     let write = |name: &str, value: serde_json::Value| {
         fs::write(directory.join(name), value.to_string()).unwrap();
     };
