@@ -162,7 +162,7 @@ impl StoredEngine {
     }
 }
 
-fn store() -> Result<PathBuf, SolveError> {
+pub(crate) fn store() -> Result<PathBuf, SolveError> {
     let root = match env::var_os("ISOGAZE_ENGINE_STORE") {
         Some(value) => PathBuf::from(value),
         None => {
@@ -189,7 +189,7 @@ fn store() -> Result<PathBuf, SolveError> {
     })
 }
 
-fn directory(parent: &Path, name: &str) -> Result<PathBuf, SolveError> {
+pub(crate) fn directory(parent: &Path, name: &str) -> Result<PathBuf, SolveError> {
     let path = parent.join(name);
     if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
         return Err(SolveError::Unavailable(format!(

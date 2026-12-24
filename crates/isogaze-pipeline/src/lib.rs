@@ -160,6 +160,8 @@ pub enum SolveError {
         mesh_sha256: String,
         failures: Vec<isogaze_verify::MeshFailure>,
     },
+    #[error("geometry refused: {0}")]
+    Geometry(String),
     #[error("run cancelled")]
     Cancelled,
     #[error(
