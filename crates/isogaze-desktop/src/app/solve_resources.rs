@@ -31,7 +31,10 @@ impl DesktopApp {
                 }
             });
         match job {
-            Ok(id) => self.latest_inspect_job_id = Some(id),
+            Ok(id) => {
+                self.latest_inspect_job_id = Some(id);
+                self.pipeline_status.saving_resources = true;
+            }
             Err(error) => self.status_banner = Some((error, true)),
         }
     }
