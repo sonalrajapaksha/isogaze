@@ -35,8 +35,12 @@ else
     wmake -build-info
     (cd wmake/src && make)
     wmakeLnIncludeAll -update src
-    sed '/^wmake \$targetType atmosphericModels/q' src/Allwmake > src/IsogazeAllwmake
-    bash -e src/IsogazeAllwmake -j "$jobs" > ../openfoam-libraries.log 2>&1
+    if [[ $(uname -s) == Linux ]]; then
+        bash -e src/Allwmake -j "$jobs" > ../openfoam-libraries.log 2>&1
+    else
+        sed '/^wmake \$targetType atmosphericModels/q' src/Allwmake > src/IsogazeAllwmake
+        bash -e src/IsogazeAllwmake -j "$jobs" > ../openfoam-libraries.log 2>&1
+    fi
 fi
 apps=(
     solvers/incompressible/simpleFoam
