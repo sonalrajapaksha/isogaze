@@ -735,6 +735,17 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             },
             QuantityName::HeatFlow => Quantity::HeatFlow {
                 region: named(fields, "region")?,
+                direction: optional(fields, "direction", |value| {
+                    value.choice(&[
+                        ("inward", HeatFlowDirection::Inward),
+                        ("outward", HeatFlowDirection::Outward),
+                    ])
+                })?,
+                symmetry_copies: optional(fields, "symmetry_copies", |value| {
+                    value.integer(1, 4096)
+                })?,
+                per_area: optional(fields, "per_area", Value::flag)?,
+                time_s: optional(fields, "time_s", |value| value.within(0., 1e10))?,
             },
             QuantityName::VolumeFlow => Quantity::VolumeFlow {
                 region: named(fields, "region")?,

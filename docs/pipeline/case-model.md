@@ -92,6 +92,8 @@ A value of a field is taken at a `point_m`, which must be a mesh point, or on a 
 
 The evidence holds each value under the name of its output, so a reference case addresses it as `outputs/tip_displacement/value`.
 
+A `heat_flow` output reports power into the domain by default. Set `direction` to `outward` for power leaving the domain. Set `per_area` to `true` for mean heat flux in W/m², or use `symmetry_copies` to scale integrated power to the number of identical sectors represented. A transient `heat_flow` can specify `time_s` at a saved increment. A symmetry multiplier does not change the mean flux.
+
 ## Meshes
 
 A case takes one of these with `--mesh`:
