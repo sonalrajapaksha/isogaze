@@ -3,7 +3,7 @@ use crate::{
     catalog::catalog_vtu_ascii,
     graph::CancellationToken,
     resources::{
-        Budget, HostMemorySnapshot, Lease, MemoryPolicy, ResourceError, Resources,
+        Budget, HostMemorySnapshot, Lease, MemoryHeadroom, MemoryPolicy, ResourceError, Resources,
         host_memory_snapshot,
     },
     vtk_series::{SeriesError, catalog_vtu_series},
@@ -174,7 +174,6 @@ fn dataset_storage_bytes(dataset: &Dataset) -> u64 {
 pub struct ProductBudgets {
     budget: Budget,
     host_memory: Option<u64>,
-    refresh: Option<MemoryRefresh>,
 }
 
 #[derive(Clone)]
@@ -185,34 +184,25 @@ struct MemoryRefresh {
     unified_device_cap: Option<u64>,
 }
 
-impl fmt::Debug for MemoryRefresh {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MemoryRefresh")
-            .field("memory", &self.memory)
-            .field("shared", &self.shared)
-            .finish_non_exhaustive()
-    }
-}
-
 impl MemoryRefresh {
-    fn sample(&self, amount: Resources) -> (Option<u64>, Option<u64>, Option<u64>) {
+    fn sample(&self, amount: Resources) -> MemoryHeadroom {
         let memory = self.memory && amount.memory != 0;
         let shared = self.shared && amount.shared != 0;
         if !(memory || shared) {
-            return (None, None, None);
+            return MemoryHeadroom::default();
         }
         let Some(host) = (self.probe)() else {
-            return (None, None, None);
+            return MemoryHeadroom::default();
         };
         let caps = MemoryPolicy::default().compute_budgets(&host, None);
         let shared_cap = self
             .unified_device_cap
             .map_or(caps.gpu_budget_bytes, |cap| caps.host_budget_bytes.min(cap));
-        (
-            memory.then_some(caps.host_budget_bytes),
-            shared.then_some(shared_cap),
-            Some(host.available_bytes),
-        )
+        MemoryHeadroom {
+            memory: memory.then_some(caps.host_budget_bytes),
+            shared: shared.then_some(shared_cap),
+            host_free: Some(host.available_bytes),
+        }
     }
 }
 
@@ -221,7 +211,6 @@ impl ProductBudgets {
         Self {
             budget: Budget::new(limits),
             host_memory: None,
-            refresh: None,
         }
     }
 
@@ -260,21 +249,27 @@ impl ProductBudgets {
             None => crate::resources::available_disk_bytes(staging_root)
                 .map_or(0, |free| free / 100 * STAGING_PERCENT),
         };
-        Ok(Self {
-            budget: Budget::new(Resources {
-                memory: memory.unwrap_or(host_cap),
-                disk: staging,
-                shared: shared.unwrap_or(shared_default),
-            }),
-            host_memory: snapshot.map(|h| h.total_bytes),
-            refresh: live.then(|| MemoryRefresh {
+        let budget = Budget::new(Resources {
+            memory: memory.unwrap_or(host_cap),
+            disk: staging,
+            shared: shared.unwrap_or(shared_default),
+        });
+        let budget = if live {
+            let refresh = MemoryRefresh {
                 probe: Arc::new(|| host_memory_snapshot().ok()),
                 memory: memory.is_none(),
                 shared: shared.is_none() && gpu.as_ref().is_none_or(|gpu| gpu.unified_memory),
                 unified_device_cap: gpu
                     .filter(|gpu| gpu.unified_memory)
                     .map(|gpu| gpu.recommended_max_working_set / 100 * SHARED_PERCENT),
-            }),
+            };
+            budget.with_headroom(move |amount| refresh.sample(amount))
+        } else {
+            budget
+        };
+        Ok(Self {
+            budget,
+            host_memory: snapshot.map(|h| h.total_bytes),
         })
     }
 
@@ -295,47 +290,33 @@ impl ProductBudgets {
     }
 
     pub fn reserve(&self, amount: Resources, what: &str) -> Result<Lease, AdmissionError> {
-        let mut host_free = None;
-        self.budget
-            .try_reserve_with_headroom(amount, || {
-                let (memory, shared, free) = self
-                    .refresh
-                    .as_ref()
-                    .map_or((None, None, None), |refresh| refresh.sample(amount));
-                host_free = free;
-                (memory, shared)
-            })
-            .map_err(|(error, snapshot)| {
-                let limit = snapshot.limit;
-                let held = snapshot.used;
-                let (dimension, requested, limit, held) =
-                    if amount.memory > limit.memory - held.memory {
-                        (Dimension::Memory, amount.memory, limit.memory, held.memory)
-                    } else if amount.disk > limit.disk - held.disk {
-                        (Dimension::Staging, amount.disk, limit.disk, held.disk)
-                    } else {
-                        (Dimension::Shared, amount.shared, limit.shared, held.shared)
-                    };
-                match error {
-                    ResourceError::Cancelled => AdmissionError::Cancelled,
-                    _ => AdmissionError::Refused {
-                        what: what.to_string(),
-                        dimension,
-                        requested,
-                        limit,
-                        held,
-                        host_free: host_free.filter(|_| match dimension {
-                            Dimension::Memory => {
-                                self.refresh.as_ref().is_some_and(|refresh| refresh.memory)
-                            }
-                            Dimension::Shared => {
-                                self.refresh.as_ref().is_some_and(|refresh| refresh.shared)
-                            }
-                            Dimension::Staging => false,
-                        }),
-                    },
-                }
-            })
+        self.budget.try_reserve_observed(amount).map_err(|failure| {
+            let limit = failure.limit;
+            let held = failure.used;
+            let (dimension, requested, limit, held) = if amount.memory > limit.memory - held.memory
+            {
+                (Dimension::Memory, amount.memory, limit.memory, held.memory)
+            } else if amount.disk > limit.disk - held.disk {
+                (Dimension::Staging, amount.disk, limit.disk, held.disk)
+            } else {
+                (Dimension::Shared, amount.shared, limit.shared, held.shared)
+            };
+            match failure.error {
+                ResourceError::Cancelled => AdmissionError::Cancelled,
+                _ => AdmissionError::Refused {
+                    what: what.to_string(),
+                    dimension,
+                    requested,
+                    limit,
+                    held,
+                    host_free: failure.headroom.host_free.filter(|_| match dimension {
+                        Dimension::Memory => failure.headroom.memory.is_some(),
+                        Dimension::Shared => failure.headroom.shared.is_some(),
+                        Dimension::Staging => false,
+                    }),
+                },
+            }
+        })
     }
 
     pub fn admit_resources(
