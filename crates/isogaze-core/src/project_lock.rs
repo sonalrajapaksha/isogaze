@@ -42,6 +42,7 @@ pub enum ProjectLockError {
 pub struct ProjectLock {
     project_path: PathBuf,
     path: PathBuf,
+    description: File,
     holder: File,
     writer: File,
 }
@@ -53,6 +54,14 @@ impl ProjectLock {
 
     pub fn holder_path_for(project_path: &Path) -> PathBuf {
         beside(project_path, ".lock.holder")
+    }
+
+    fn description_path_for(project_path: &Path) -> PathBuf {
+        if cfg!(windows) {
+            beside(project_path, ".lock.writer")
+        } else {
+            Self::holder_path_for(project_path)
+        }
     }
 
     pub fn try_acquire(project_path: &Path) -> Result<Self, ProjectLockError> {
@@ -77,7 +86,7 @@ impl ProjectLock {
         match writer.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
-                let (pid, acquired_at_ms) = read_holder(&Self::holder_path_for(&project_path));
+                let (pid, acquired_at_ms) = read_holder(&Self::description_path_for(&project_path));
                 return Err(ProjectLockError::Locked {
                     path: project_path,
                     pid,
@@ -87,22 +96,25 @@ impl ProjectLock {
             Err(TryLockError::Error(source)) => return Err(ProjectLockError::Io { path, source }),
         }
         let holder_path = Self::holder_path_for(&project_path);
-        let mut holder = open_to_write(&holder_path)?;
+        let holder = open_to_write(&holder_path)?;
         holder.lock().map_err(|source| ProjectLockError::Io {
             path: holder_path,
             source,
         })?;
-        describe_holder(&mut holder);
+        let mut description = open_to_write(&Self::description_path_for(&project_path))?;
+        describe_holder(&mut description);
         Ok(Self {
             project_path,
             path,
+            description,
             holder,
             writer,
         })
     }
 
     pub fn inspect(project_path: &Path) -> Result<LockState, ProjectLockError> {
-        let path = Self::holder_path_for(&resolve_project_path(project_path));
+        let project_path = resolve_project_path(project_path);
+        let path = Self::holder_path_for(&project_path);
         let holder = match open_regular(OpenOptions::new().read(true), &path) {
             Ok(holder) => holder,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -113,7 +125,7 @@ impl ProjectLock {
         match holder.try_lock_shared() {
             Ok(()) => Ok(LockState::Available),
             Err(TryLockError::WouldBlock) => {
-                let (pid, acquired_at_ms) = read_holder(&path);
+                let (pid, acquired_at_ms) = read_holder(&Self::description_path_for(&project_path));
                 Ok(LockState::HeldByOther {
                     pid,
                     acquired_at_ms,
@@ -134,7 +146,7 @@ impl ProjectLock {
 
 impl Drop for ProjectLock {
     fn drop(&mut self) {
-        let _ = self.holder.set_len(0);
+        let _ = self.description.set_len(0);
         let _ = self.holder.unlock();
         let _ = self.writer.unlock();
     }

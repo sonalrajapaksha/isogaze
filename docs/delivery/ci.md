@@ -41,6 +41,7 @@ Both workflows start only by hand, because hosted minutes for a private reposito
 
 ```sh
 gh workflow run ci.yml --ref <branch>
+gh workflow run ci.yml --ref <branch> -f windows_only=true
 gh workflow run preview-artifacts.yml --ref <branch>
 ```
 

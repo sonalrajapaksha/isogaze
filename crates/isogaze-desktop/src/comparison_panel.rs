@@ -591,8 +591,10 @@ pub fn shown_paths(a: Option<&Path>, b: Option<&Path>) -> [String; 2] {
         {
             return clean(&path.display().to_string());
         }
-        let shown: PathBuf = parts[start..].iter().collect();
-        format!("…/{}", clean(&shown.display().to_string()))
+        let shown: PathBuf = std::iter::once(Component::Normal("…".as_ref()))
+            .chain(parts[start..].iter().copied())
+            .collect();
+        clean(&shown.display().to_string())
     })
 }
 
@@ -1086,6 +1088,7 @@ mod tests {
                 "/work/beams/after/run/project.json"
             ),
             ["…/before/run/project.json", "…/after/run/project.json"]
+                .map(|path| path.replace('/', std::path::MAIN_SEPARATOR_STR))
         );
         assert_eq!(
             shown("/a/project.json", "/a/project.json"),

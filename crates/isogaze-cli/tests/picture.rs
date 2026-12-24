@@ -47,7 +47,8 @@ fn a_picture_is_written_at_the_asked_size_and_never_replaced_without_leave() {
 #[test]
 fn a_saved_project_draws_its_builtin_slice() {
     let folder = tempfile::tempdir().unwrap();
-    let source = fixture("f-cube.vtu");
+    let source = folder.path().join("f-cube.vtu");
+    fs::copy(fixture("f-cube.vtu"), &source).unwrap();
     let project = folder.path().join("slice.json");
     let created = isogaze(
         "save-project",

@@ -74,6 +74,7 @@ A command that writes the manifest takes the project lock, then the stage store 
 | --- | --- |
 | `.lock` | Lock of the writer. The file stays when nobody holds it |
 | `.lock.holder` | Process ID and start time of the writer. Safe-open looks only at this file, so it cannot make a writer fail |
+| `.lock.writer` | Windows only. Holds the process ID and start time, because Windows does not let anyone read a locked file |
 | `.journal.jsonl` | The last 32 versions of the manifest, each with a digest of the entry before it |
 | `.prev.json` | The manifest before the last change. A run that follows an unfinished run keeps the version from before the unfinished one |
 | `.autosave.json` | Unsaved work |

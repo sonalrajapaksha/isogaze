@@ -989,6 +989,10 @@ fn decisions_relinks_and_recoveries_are_refused_during_a_run() {
     fs::create_dir(design.path("bin")).unwrap();
     let docker = design.path("bin/docker");
     let waiting = design.path("waiting");
+    let home = tempfile::tempdir().unwrap();
+    let sockets = home.path().join(".docker/run");
+    fs::create_dir_all(&sockets).unwrap();
+    fs::write(sockets.join("docker.sock"), "").unwrap();
     fs::write(
         &docker,
         format!(
@@ -1001,11 +1005,13 @@ fn decisions_relinks_and_recoveries_are_refused_during_a_run() {
     let mut run = design
         .command(&["run", design.project.manifest.to_str().unwrap()])
         .env("PATH", design.path("bin"))
+        .env("HOME", home.path())
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !waiting.exists() {
+        assert_eq!(run.try_wait().unwrap(), None);
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
