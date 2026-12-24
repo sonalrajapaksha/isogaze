@@ -356,6 +356,50 @@ fn feature_history_settles_what_the_shape_cannot() {
 }
 
 #[test]
+fn history_does_not_hide_a_face_that_is_gone() {
+    let bolts = |places: &[(&'static str, f64)], slot: Option<[f64; 2]>| {
+        let holes = places.iter().map(|(name, x)| hole(name, *x, 0.02, 0.003));
+        let mut plate = plate(SIZE, holes.collect());
+        plate.slot = slot;
+        plate.build()
+    };
+    let origins = |document: &GeometryDocument| -> FaceOrigins {
+        let feature = |face: &Face| match face.surface {
+            Surface::Cylinder { .. } => "holes/side",
+            _ if face.id.0.starts_with("top") => "plate/top",
+            _ => "plate/side",
+        };
+        let faces = document.faces.iter();
+        faces
+            .map(|face| (face.id.clone(), feature(face).into()))
+            .collect()
+    };
+    let region = |name: &str, faces: &[&str]| Region {
+        name: name.into(),
+        faces: faces.iter().map(|face| FaceId((*face).into())).collect(),
+    };
+    let four = [("a", 0.01), ("b", 0.03), ("c", 0.05), ("d", 0.07)];
+    let outcome = |before: GeometryDocument, after: GeometryDocument, region: Region| {
+        let (old, new) = (origins(&before), origins(&after));
+        let record = RegionDocument::record(before, old, vec![region]).unwrap();
+        record.match_with(&after, &new).regions.remove(0).outcome
+    };
+    let holes = region("bolts", &["a", "b", "c", "d"]);
+    let gone = outcome(bolts(&four, None), bolts(&four[..3], None), holes.clone());
+    assert!(matches!(gone, RegionOutcome::Ambiguous { .. }), "{gone:?}");
+    let shifted = four.map(|(name, x)| (name, x + 0.004));
+    assert_eq!(
+        outcome(bolts(&four, None), bolts(&shifted, None), holes),
+        kept(&["a", "b", "c", "d"])
+    );
+    let top = region("top", &["top", "top2"]);
+    assert_eq!(
+        outcome(bolts(&[], Some([0.03, 0.05])), bolts(&[], None), top),
+        kept(&["top"])
+    );
+}
+
+#[test]
 fn a_lost_region_stops_until_an_engineer_assigns_it() {
     let before = plate(SIZE, vec![hole("bore", 0.03, 0.02, 0.004)]);
     let after = plate(SIZE, vec![hole("other", 0.06, 0.03, 0.006)]).build();

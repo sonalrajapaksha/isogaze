@@ -347,6 +347,10 @@ pub struct MeshJob {
 }
 
 impl MeshJob {
+    pub(crate) fn shape_sha256(&self) -> String {
+        sha256_bytes(&self.staged)
+    }
+
     pub fn read(path: &Path) -> Result<Self, SolveError> {
         Self::read_hashed(path).map(|(job, _)| job)
     }

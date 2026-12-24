@@ -282,10 +282,8 @@ impl Pipeline {
             let mesh =
                 crate::MeshResult::read(&store.directory(StageName::Mesh).join("mesh.json"))?;
             let actual = mesh.mesh.cells().len();
-            if self
-                .accuracy_geometry
-                .as_ref()
-                .is_some_and(|doc| doc.source.shape_sha256 != mesh.provenance.geometry_sha256)
+            if let Some(document) = &self.accuracy_geometry
+                && document.source.shape_sha256 != job.shape_sha256()
             {
                 return Err(SolveError::InvalidMesh(
                     "The supplied corner document belongs to a different shape".into(),
@@ -411,19 +409,23 @@ impl Pipeline {
             .join(&request.geometry);
         let name = PathBuf::from(request.geometry.file_name().unwrap_or_default());
         let content = fs::read(original)?;
-        self.find_regions(&mut request, &content)?;
+        self.find_regions(&mut request, &name, &content)?;
         Ok((request, name, content))
     }
 
     fn find_regions(
         &self,
         request: &mut crate::MeshRequest,
+        name: &Path,
         geometry: &[u8],
     ) -> Result<(), SolveError> {
         let Some((inputs, directory)) = &self.regions else {
             return Ok(());
         };
-        let mut found = inputs.resolve(directory, &sha256_bytes(geometry))?;
+        let mut found = inputs.resolve(
+            directory,
+            &crate::DesignShape::of_bytes(name, geometry.to_vec())?.sha256,
+        )?;
         for boundary in &mut request.boundaries {
             if boundary.select == (BoundarySelector::Region {}) {
                 let faces = found.faces.remove(&boundary.name).ok_or_else(|| {

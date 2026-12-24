@@ -428,6 +428,40 @@ fn geo_groups_and_selections_name_the_regions_together() {
 }
 
 #[test]
+fn a_face_under_another_body_keeps_its_free_part_when_bodies_are_joined() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("stand.geo"),
+        "SetFactory(\"OpenCASCADE\"); Box(1) = {-2,-2,-1,4,4,1}; Box(2) = {-0.5,-0.5,0,1,1,1};",
+    )
+    .unwrap();
+    let meshed = |area: f64| {
+        let mut request = request(
+            "stand.geo",
+            &format!(
+                r#"{{"name":"load","select":{{"by":"faces","faces":[{{"area_m2":{area},"centre_m":[0,0,0]}}]}}}},
+                   {{"name":"foot","select":{{"by":"faces","faces":[{{"area_m2":16,"centre_m":[0,0,-1]}}]}}}},
+                   {{"name":"rest","select":{{"by":"remaining"}}}}"#
+            ),
+        );
+        request.joins_bodies = true;
+        request.volumes =
+            serde_json::from_str(r#"[{"name":"both","select":{"by":"remaining"}}]"#).unwrap();
+        run(&docker, &MeshJob::new(request, root.path()).unwrap())
+    };
+    let result = meshed(16.).unwrap();
+    for (name, exact) in [("load", 15.), ("foot", 16.), ("rest", 21.), ("both", 17.)] {
+        let found = measure(&result.mesh, name);
+        assert!((found - exact).abs() < 1e-9, "{name}: {found}");
+    }
+    let covered = meshed(1.).unwrap_err().to_string();
+    assert!(covered.contains("region load is covered"), "{covered}");
+}
+
+#[test]
 fn ambiguous_or_incomplete_selections_are_refused() {
     let Some(docker) = gmsh() else {
         return;

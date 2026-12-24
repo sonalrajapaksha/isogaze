@@ -86,7 +86,10 @@ fn from_product(error: ProductError) -> CliError {
         ProductError::Journal(error) => return from_journal(error),
         ProductError::Locked(error) => return from_lock(error),
         ProductError::ClaimRefused(_) => EXIT_REFUSED,
-        ProductError::Copy(_) | ProductError::Audit(_) => EXIT_RUNTIME_IO,
+        ProductError::Copy(_)
+        | ProductError::Audit(_)
+        | ProductError::Record(_)
+        | ProductError::RecordKept(_) => EXIT_RUNTIME_IO,
         _ => return CliError::invalid(error.to_string()),
     };
     CliError {
