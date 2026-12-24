@@ -38,3 +38,13 @@ On macOS Arm64, the CalculiX build ran with networking denied by `sandbox-exec`.
 On Linux Arm64, the build completed in a network-disabled container based on `dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436`. Receipt `59111c7f0b7a40519f506c76c90320ad6202783bbdc51f83ea2ad22dc2fafc20` verified against executable SHA-256 `6741e00ddb5bfbc58f561b496c7db1a42be65340d504721e608a6584f99a2758`. Both upstream beam jobs finished and wrote their result files. This earlier recipe checked completion before the numeric comparison was added.
 
 These are single-engine rebuild results. B28 also requires an independent engine rebuild and a project route change.
+
+## Select a local build
+
+Set the project pipeline entry's `engine_sha256` to the verified receipt digest. A different digest invalidates the solve stage. A missing or changed installed build is refused. Remove the digest to use the pinned Docker route. For a standalone case, pass `--engine-sha256 <installed-digest>` to `isogaze solve`.
+
+Native execution uses the existing filesystem and process supervisor with a one-core solver grant. The verified program and its runtime files are copied into private read-only runtime staging. Case input is generated into private staging. The supervisor monitors wall time, memory, output size and cancellation. Native checkpoint and resume are unavailable.
+
+On case-insensitive macOS filesystems, set `TMPDIR` to a case-sensitive build volume before rebuilding OpenFOAM. The source includes headers whose names differ from system headers only by case.
+
+Use `rebuild <release> --container <image@sha256:digest>` to run a Linux build through a pinned local toolchain with networking disabled. An optional OpenFOAM bootstrap rebuilds the selected executables against the pinned OpenCFD image's prebuilt release libraries. Set `ISOGAZE_OPENFOAM_ABI_BASE=/usr/lib/openfoam/openfoam2412` and use the image from the solver ADR. The bootstrap keeps the release library dependency closure with the rebuilt programs and records the base image. It is a source rebuild of the selected programs, with the base providing the libraries.

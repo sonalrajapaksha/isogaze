@@ -15,6 +15,8 @@ pub struct Provenance {
     pub solver: Solver,
     pub version: String,
     pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_sha256: Option<crate::EngineDigest>,
     pub platform: String,
     pub host_os: String,
     #[serde(default = "one_core")]

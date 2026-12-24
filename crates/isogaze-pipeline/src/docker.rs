@@ -3,6 +3,7 @@ use crate::{
     SolveError, SolveLimits, Solver, calculix, checkpoint::Checkpoint,
     interior_drop::behind_uniform_inlet, openfoam, prepared::Setup, verification::ResultSources,
 };
+use crate::{EngineDigest, engine_store::StoredEngine};
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
     resources::{ContainmentPolicy, MeasuredOutcome, SupervisedOutcome, supervise_process_with_io},
@@ -43,6 +44,11 @@ pub(crate) struct StagingRecovery {
 pub struct Docker {
     executable: PathBuf,
     socket: PathBuf,
+}
+
+enum SolveRoute<'a> {
+    Docker(&'a Docker),
+    Native(&'a StoredEngine),
 }
 
 impl Docker {
@@ -173,7 +179,8 @@ impl Docker {
                 "stage declaration does not match this case".into(),
             ));
         }
-        self.solve_input_continuing(
+        Self::solve_input_on_route(
+            SolveRoute::Docker(self),
             stage.content_signature(),
             case,
             |input| case.case().write(input).map(str::to_owned),
@@ -194,9 +201,11 @@ impl Docker {
         staging_root: &Path,
         limits: SolveLimits,
         cancellation: &CancellationToken,
+        engine: Option<&StoredEngine>,
         report: impl FnMut(Progress) + Send,
     ) -> Result<Solution, SolveError> {
-        self.solve_input_continuing(
+        Self::solve_input_on_route(
+            engine.map_or(SolveRoute::Docker(self), SolveRoute::Native),
             signature,
             case,
             write_input,
@@ -208,9 +217,41 @@ impl Docker {
         )
     }
 
+    pub fn solve_from_store(
+        digest: &EngineDigest,
+        stage: &StageOperation,
+        case: &AdmittedCase,
+        staging_root: &Path,
+        limits: SolveLimits,
+        cancellation: &CancellationToken,
+        report: impl FnMut(Progress) + Send,
+    ) -> Result<Solution, SolveError> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        if *stage != case.case().stage()? {
+            return Err(SolveError::InvalidCase(
+                "stage declaration does not match this case".into(),
+            ));
+        }
+        let engine = StoredEngine::open(digest, case.case().solver())?;
+        let mut signature = DefaultHasher::new();
+        (stage.content_signature(), digest.as_str()).hash(&mut signature);
+        Self::solve_input_on_route(
+            SolveRoute::Native(&engine),
+            signature.finish(),
+            case,
+            |input| case.case().write(input).map(str::to_owned),
+            staging_root,
+            limits,
+            cancellation,
+            Continuation::default(),
+            report,
+        )
+    }
+
     #[expect(clippy::too_many_arguments)]
-    fn solve_input_continuing(
-        &self,
+    fn solve_input_on_route(
+        route: SolveRoute<'_>,
         signature: u64,
         case: &AdmittedCase,
         write_input: impl FnOnce(&Path) -> Result<String, SolveError>,
@@ -227,7 +268,13 @@ impl Docker {
         let case = case.case();
         let solver = case.solver();
         limits.validate_host(staging_root)?;
-        self.discover(solver, cancellation)?;
+        let engine = match route {
+            SolveRoute::Docker(docker) => {
+                docker.discover(solver, cancellation)?;
+                None
+            }
+            SolveRoute::Native(engine) => Some(engine),
+        };
         if let Setup::Flow(setup) = &case.setup {
             setup.require_storable_result()?;
         }
@@ -238,38 +285,44 @@ impl Docker {
         let checkpoint =
             Checkpoint::prepare(continuation, solver, platform, &staging, limits, &script)?;
         report(crate::solve_estimate(case, limits, None));
-        let mut live = ProgressParser::default();
-        let run = self
-            .run_container(
-                &ContainerJob {
-                    image: solver.image(),
-                    version: solver.version(),
-                    platform,
-                    script: &script,
-                    staging: &staging,
-                    started,
-                    limits,
-                },
-                cancellation,
-                |line| live.line(line),
-                report,
-            )
-            .map_err(|error| match &checkpoint {
-                Some(checkpoint)
-                    if matches!(
-                        error,
-                        SolveError::Cancelled | SolveError::WallTimeExceeded { .. }
-                    ) =>
-                {
-                    checkpoint.interruption(
-                        error,
-                        &work,
-                        started.elapsed().as_millis() as u64,
-                        limits.disk_bytes.get(),
-                    )
-                }
-                _ => error,
-            })?;
+        let run = match route {
+            SolveRoute::Native(engine) => {
+                engine.run(solver, &staging, limits, started, cancellation, report)
+            }
+            SolveRoute::Docker(docker) => {
+                let mut live = ProgressParser::default();
+                docker.run_container(
+                    &ContainerJob {
+                        image: solver.image(),
+                        version: solver.version(),
+                        platform,
+                        script: &script,
+                        staging: &staging,
+                        started,
+                        limits,
+                    },
+                    cancellation,
+                    |line| live.line(line),
+                    report,
+                )
+            }
+        }
+        .map_err(|error| match &checkpoint {
+            Some(checkpoint)
+                if matches!(
+                    error,
+                    SolveError::Cancelled | SolveError::WallTimeExceeded { .. }
+                ) =>
+            {
+                checkpoint.interruption(
+                    error,
+                    &work,
+                    started.elapsed().as_millis() as u64,
+                    limits.disk_bytes.get(),
+                )
+            }
+            _ => error,
+        })?;
         if run.exit_code != 0 {
             return Err(run.failure(limits));
         }
@@ -321,8 +374,12 @@ impl Docker {
             provenance: Provenance {
                 solver,
                 version: solver.version().into(),
-                image: solver.image().into(),
-                platform: platform.into(),
+                image: engine.map_or_else(
+                    || solver.image().into(),
+                    |engine| format!("stored:sha256:{}", engine.digest.as_str()),
+                ),
+                engine_sha256: engine.map(|engine| engine.digest.clone()),
+                platform: engine.map_or_else(|| platform.into(), |engine| engine.platform.clone()),
                 host_os: std::env::consts::OS.into(),
                 cpu_cores: limits.cores.get(),
                 container_memory_limit_bytes: limits.memory_bytes.get(),
@@ -852,7 +909,7 @@ impl ContainerRun {
     }
 }
 
-fn latest_progress<P>(
+pub(crate) fn latest_progress<P>(
     reader: &mut BufReader<File>,
     parse: &mut impl FnMut(&str) -> Option<P>,
     line: &mut String,
@@ -1006,7 +1063,7 @@ fn unless_vanished<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-fn require_regular_tree(path: &Path) -> io::Result<()> {
+pub(crate) fn require_regular_tree(path: &Path) -> io::Result<()> {
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         let kind = entry.file_type()?;

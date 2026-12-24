@@ -95,7 +95,31 @@ def verify_entry(root, key):
     return receipt
 
 
-def rebuild(root, name, manifest, original_recipe):
+def build_command(recipe, inputs, output, work, container):
+    if container is None:
+        return ["bash", recipe, inputs, output]
+    if not re.fullmatch(r"[a-zA-Z0-9./_:-]+@sha256:[a-f0-9]{64}", container):
+        raise ValueError("the build image must be pinned by SHA-256 digest")
+    if os.name != "posix":
+        raise ValueError("container builds require a Unix host")
+    arguments = [
+        "docker", "run", "--rm", "--pull=never", "--network=none",
+        "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--pids-limit=128", "--memory=1500m", "--cpus=2",
+        "--user", f"{os.getuid()}:{os.getgid()}",
+        "--env", "HOME=/tmp",
+        "--env", "ISOGAZE_OPENFOAM_ABI_BASE",
+        "--volume", f"{recipe}:/rebuild.sh:ro",
+        "--volume", f"{inputs}:/sources:ro",
+        "--volume", f"{output}:/install",
+        "--volume", f"{work}:/build",
+        "--workdir", "/build", "--entrypoint", "/bin/bash",
+        container, "/rebuild.sh", "/sources", "/install",
+    ]
+    return arguments
+
+
+def rebuild(root, name, manifest, original_recipe, container=None):
     originals = sources(root, manifest)
     entries = root / "entries"
     if entries.is_symlink():
@@ -116,16 +140,25 @@ def rebuild(root, name, manifest, original_recipe):
         recipe = output / "build.sh"
         shutil.copyfile(original_recipe, recipe)
         build_log = output / "build.log"
+        build_environment = os.environ.copy()
+        abi_base = manifest.get("openfoam_abi_base")
+        if abi_base is not None:
+            build_environment["ISOGAZE_OPENFOAM_ABI_BASE"] = abi_base
         with build_log.open("wb") as log:
-            result = subprocess.run(["bash", recipe, inputs, output], cwd=build, stdout=log, stderr=subprocess.STDOUT)
+            command = build_command(recipe, inputs, output, build, container)
+            result = subprocess.run(command, cwd=build, env=build_environment, stdout=log, stderr=subprocess.STDOUT)
         if result.returncode:
             print(build_log.read_text(errors="replace")[-8000:], file=sys.stderr)
             for diagnostic in sorted(build.glob("*.log")):
                 print(f"{diagnostic.name}\n{diagnostic.read_text(errors='replace')[-4000:]}", file=sys.stderr)
             raise ValueError(f"build of {name} exited with status {result.returncode}")
-        runtime_platform = {"amd64": "x86_64", "arm64": "aarch64"}.get(
-            platform.machine().lower(), platform.machine().lower()
-        )
+        machine = platform.machine().lower()
+        if container is not None:
+            machine = subprocess.check_output(
+                ["docker", "image", "inspect", "--format", "{{.Architecture}}", container],
+                text=True,
+            ).strip()
+        runtime_platform = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
         index = file_index(output)
         if not any(path.startswith("licenses/") for path in index):
             raise ValueError("engine recipe installed no license texts")
@@ -134,7 +167,8 @@ def rebuild(root, name, manifest, original_recipe):
         for program in manifest["programs"]:
             if f"bin/{program}" not in index:
                 raise ValueError(f"engine recipe did not install {program}")
-        os_name = {"Darwin": "macos"}.get(platform.system(), platform.system().lower())
+        os_name = ("linux" if container is not None else
+                   {"Darwin": "macos"}.get(platform.system(), platform.system().lower()))
         receipt = {
             "format": 1,
             "name": name,
@@ -143,6 +177,8 @@ def rebuild(root, name, manifest, original_recipe):
             "platform": f"{os_name}-{runtime_platform}",
             "sources": manifest["sources"],
             "files": index,
+            "build_container": container,
+            "openfoam_abi_base": build_environment.get("ISOGAZE_OPENFOAM_ABI_BASE"),
         }
         record = output / "receipt.json"
         record.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
@@ -161,7 +197,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
     commands.add_parser("fetch").add_argument("release", choices=CATALOG)
-    commands.add_parser("rebuild").add_argument("release_or_digest")
+    rebuild_parser = commands.add_parser("rebuild")
+    rebuild_parser.add_argument("release_or_digest")
+    rebuild_parser.add_argument("--container")
     commands.add_parser("verify").add_argument("release_or_digest")
     args = parser.parse_args()
     root = store_path()
@@ -195,7 +233,8 @@ def main():
                 if path.startswith("bin/")
             ]
             recipe = root / "entries" / key / "build.sh"
-        print(rebuild(root, manifest.get("name", key), manifest, recipe))
+        container = args.container or manifest.get("build_container")
+        print(rebuild(root, manifest.get("name", key), manifest, recipe, container))
 
 
 if __name__ == "__main__":

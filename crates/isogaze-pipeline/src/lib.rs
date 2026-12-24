@@ -9,6 +9,7 @@ mod checkpoint_calculix;
 mod connector;
 mod docker;
 pub mod durability;
+mod engine_store;
 mod engineer_override;
 #[cfg(test)]
 mod equilibrium_tests;
@@ -24,6 +25,7 @@ mod mesh;
 mod mesh_budget;
 mod mesh_export;
 mod mesh_quality;
+mod native_engine;
 mod natural_convection;
 mod openfoam;
 mod pipeline;
@@ -63,6 +65,7 @@ pub use durability::{
     PipelineSafeOpenReport, recover_pipeline_project, relink_pipeline_input,
     safe_open_pipeline_project,
 };
+pub use engine_store::EngineDigest;
 pub use engineer_override::OverrideStore;
 pub use general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue, StaticEvidence};
 pub use gmsh::{
