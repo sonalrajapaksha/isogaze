@@ -292,7 +292,6 @@ impl Docker {
                 ));
             };
             let input = staging.input();
-            fs::create_dir(&input)?;
             let script = connector.write_elmer(&input)?;
             let snapshot = engine
                 .expect("Elmer is selected by its receipt")
