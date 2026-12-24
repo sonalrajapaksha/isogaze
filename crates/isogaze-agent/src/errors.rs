@@ -59,6 +59,7 @@ impl ToolError {
                 SolveError::InvalidCase(_)
                 | SolveError::InvalidMesh(_)
                 | SolveError::Geometry(_)
+                | SolveError::Draft(_)
                 | SolveError::MeshQuality { .. }
                 | SolveError::Regions(_)
                 | SolveError::Fluid(_)

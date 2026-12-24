@@ -1,0 +1,571 @@
+use super::{
+    BuiltPart, NamedRequirement, Setup,
+    setup::{condition_regions, held_regions, shown},
+    source::NamedFaces,
+};
+use crate::{
+    BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker, EdgeId,
+    EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, MeshJob, MeshRequest, PreparedCase,
+    SolveError, SolveLimits, SolveResult, Solver, Surface, VolumeSelection, VolumeSelector,
+    calculix,
+    geometry::{Vector, dot, norm, subtract},
+    solid_analysis::results::von_mises,
+    solid_mesh::SolidMesh,
+};
+use isogaze_core::{Dataset, graph::CancellationToken};
+use isogaze_verify::Verdict;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
+
+const MOST_CELLS: f64 = 150_000.;
+const EDGES_PER_TURN: u32 = 16;
+const SIZES_PER_DIAGONAL: f64 = 30.;
+const STRESS_OUTSIDE_SUPPORTS: &str = "stress_outside_support_zone_pa";
+const MASS: &str = "mass_kg";
+const SURFACE_TOLERANCE: f64 = 0.02;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Judged {
+    pub id: String,
+    pub quantity: String,
+    pub unit: String,
+    pub value: f64,
+    pub limit: f64,
+    pub safety_factor: f64,
+    pub allowed: f64,
+    pub margin: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Worst {
+    pub von_mises_pa: f64,
+    pub at_mm: [f64; 3],
+    pub faces: Vec<FaceId>,
+    pub features: Vec<String>,
+    pub sharp_corner: Option<EdgeId>,
+    pub why: String,
+}
+
+#[derive(Debug)]
+pub struct Analysed {
+    pub result: SolveResult,
+    pub judged: Vec<Judged>,
+    pub worst: Worst,
+    pub evidence: Value,
+    pub mesh_size_mm: f64,
+    pub cells: usize,
+    pub failed_checks: Vec<String>,
+}
+
+pub(super) fn mass_kg(document: &GeometryDocument, case: &GeneralCase) -> Result<f64, SolveError> {
+    let parts: BTreeMap<_, _> = document
+        .parts
+        .iter()
+        .map(|part| (&part.id, part.name.as_str()))
+        .collect();
+    let mut mass = 0.;
+    for body in &document.bodies {
+        let volume = body
+            .volume_m3
+            .filter(|_| body.kind == BodyKind::Solid)
+            .ok_or_else(|| SolveError::Geometry(format!("{} is not a closed solid", body.id)))?;
+        let owner = match case.bodies() {
+            [only] => only,
+            bodies => bodies
+                .iter()
+                .find(|owner| {
+                    owner
+                        .regions
+                        .iter()
+                        .any(|region| Some(&region.as_str()) == parts.get(&body.part))
+                })
+                .ok_or_else(|| {
+                    SolveError::Geometry(format!(
+                        "the load case has no material for part {}",
+                        parts.get(&body.part).unwrap_or(&"")
+                    ))
+                })?,
+        };
+        mass += volume
+            * case
+                .material_of(owner)
+                .density_kg_m3
+                .expect("a checked setup has a density");
+    }
+    Ok(mass)
+}
+
+pub(super) fn mesh_request(
+    document: &GeometryDocument,
+    faces: &NamedFaces,
+    case: &GeneralCase,
+    size_mm: Option<f64>,
+) -> Result<MeshRequest, SolveError> {
+    let size_m = match size_mm {
+        Some(size) if size.is_finite() && size > 0. => size * 1e-3,
+        Some(size) => {
+            return Err(SolveError::InvalidMesh(format!(
+                "a mesh size of {size} mm is not possible"
+            )));
+        }
+        None => diagonal(document) / SIZES_PER_DIAGONAL,
+    };
+    let volume: f64 = document
+        .bodies
+        .iter()
+        .filter_map(|body| body.volume_m3)
+        .sum();
+    let cells = volume * 6. * 2f64.sqrt() / size_m.powi(3);
+    if cells > MOST_CELLS {
+        return Err(SolveError::InvalidMesh(format!(
+            "a mesh size of {:.2} mm would give about {cells:.0} cells, and a draft may use {MOST_CELLS}. Choose a larger mesh_size_mm",
+            size_m * 1e3
+        )));
+    }
+    let boundaries = condition_regions(case)
+        .into_iter()
+        .map(|name| {
+            let places = faces[&name]
+                .iter()
+                .filter_map(|id| document.face(id))
+                .map(|face| FacePlace {
+                    area_m2: face.area_m2,
+                    centre_m: face.centre_m,
+                })
+                .collect();
+            BoundarySelection {
+                name,
+                select: BoundarySelector::Faces { faces: places },
+            }
+        })
+        .collect();
+    let regions: Vec<_> = case
+        .bodies()
+        .iter()
+        .flat_map(|body| &body.regions)
+        .collect();
+    let volumes = match regions[..] {
+        [only] => vec![VolumeSelection {
+            name: only.to_string(),
+            select: VolumeSelector::Remaining {},
+        }],
+        _ => regions
+            .iter()
+            .map(|region| {
+                let bounds = part_bounds(document, region.as_str())?;
+                Ok(VolumeSelection {
+                    name: region.to_string(),
+                    select: VolumeSelector::Box {
+                        minimum_m: bounds.minimum_m,
+                        maximum_m: bounds.maximum_m,
+                    },
+                })
+            })
+            .collect::<Result<_, SolveError>>()?,
+    };
+    Ok(MeshRequest {
+        version: 1,
+        geometry: "shape.step".into(),
+        solver: Solver::Calculix,
+        maximum_size_m: size_m,
+        selection_tolerance_m: 1e-6,
+        boundaries,
+        volumes,
+        sweep: None,
+        edges_per_turn: Some(EDGES_PER_TURN),
+    })
+}
+
+fn part_bounds(document: &GeometryDocument, name: &str) -> Result<Bounds, SolveError> {
+    let bodies: Vec<_> = document
+        .bodies
+        .iter()
+        .filter(|body| {
+            document
+                .part(&body.part)
+                .is_some_and(|part| part.name == name)
+        })
+        .collect();
+    match bodies[..] {
+        [body] => Ok(body.bounds),
+        _ => Err(SolveError::Geometry(format!(
+            "the load case uses part {name}, and the shape has {} solids with that label",
+            bodies.len()
+        ))),
+    }
+}
+
+fn diagonal(document: &GeometryDocument) -> f64 {
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for body in &document.bodies {
+        for axis in 0..3 {
+            low[axis] = low[axis].min(body.bounds.minimum_m[axis]);
+            high[axis] = high[axis].max(body.bounds.maximum_m[axis]);
+        }
+    }
+    norm(subtract(high, low))
+}
+
+#[expect(clippy::too_many_arguments)]
+pub(super) fn analyse(
+    docker: &Docker,
+    directory: &Path,
+    built: &BuiltPart,
+    faces: &NamedFaces,
+    setup: &Setup,
+    requirements: &[NamedRequirement],
+    size_mm: Option<f64>,
+    limits: SolveLimits,
+    token: &CancellationToken,
+) -> Result<Analysed, SolveError> {
+    let case = setup.parsed()?;
+    let document = &built.geometry.document;
+    let request = mesh_request(document, faces, &case, size_mm)?;
+    let mesh_size_mm = request.maximum_size_m * 1e3;
+    fs::write(directory.join("mesh.json"), json!(request).to_string())?;
+    fs::write(directory.join("case.json"), setup.case.to_string())?;
+    let job = MeshJob::new(request, directory)?;
+    let mesh = docker.mesh(&job.stage()?, &job, directory, limits, token)?;
+    let failures = mesh.quality.failures(mesh.mesh.element());
+    if !failures.is_empty() {
+        let failures: Vec<_> = failures.iter().map(ToString::to_string).collect();
+        return Err(SolveError::InvalidMesh(format!(
+            "the mesh of this shape is too distorted to solve: {}",
+            failures.join("; ")
+        )));
+    }
+    let export = directory.join("mesh");
+    mesh.export(&export, &[])?;
+    let path = export.join("mesh.inp");
+    let prepared = PreparedCase::new(CaseDocument::General(case.clone()), Some(&path), token)?;
+    let stage = prepared.stage()?;
+    let admitted = prepared.admit()?;
+    let result = docker
+        .solve(&stage, &admitted, directory, limits, token, |_| {})?
+        .verify(&admitted)?;
+    let solid = SolidMesh::read(&path, token)?;
+    let stress = node_stress(&result.solution.dataset)?;
+    fs::write(
+        directory.join("stress.json"),
+        skin(&result.solution.dataset, &stress).to_string(),
+    )?;
+    let worst = find_worst(&stress, &solid, built, setup, &case)?;
+    let evidence = json!(result.solution.evidence);
+    let mass = mass_kg(document, &case)?;
+    let judged = judge(requirements, mass, Some((&evidence, worst.von_mises_pa)))?;
+    let failed_checks = result
+        .verification_report
+        .checks
+        .iter()
+        .filter(|check| check.outcome.verdict == Verdict::Fail)
+        .map(|check| check.outcome.reason.clone())
+        .collect();
+    Ok(Analysed {
+        cells: result.solution.dataset.cells.types.len(),
+        result,
+        judged,
+        worst,
+        evidence,
+        mesh_size_mm,
+        failed_checks,
+    })
+}
+
+pub(super) fn judge(
+    requirements: &[NamedRequirement],
+    mass_kg: f64,
+    solved: Option<(&Value, f64)>,
+) -> Result<Vec<Judged>, SolveError> {
+    let empty = Value::Null;
+    let (evidence, stress_pa) = solved.map_or((&empty, None), |(evidence, stress)| {
+        (evidence, Some(stress))
+    });
+    requirements
+        .iter()
+        .filter(|named| solved.is_some() || named.requirement.quantity == MASS)
+        .map(|NamedRequirement { id, requirement }| {
+            let (value, unit) = match requirement.quantity.as_str() {
+                STRESS_OUTSIDE_SUPPORTS => (stress_pa, Some("Pa")),
+                MASS => (Some(mass_kg), Some("kg")),
+                quantity => (
+                    evidence
+                        .pointer(&format!("/{quantity}"))
+                        .and_then(Value::as_f64),
+                    unit_of(quantity),
+                ),
+            };
+            let value = value.filter(|value| value.is_finite()).ok_or_else(|| {
+                SolveError::InvalidCase(format!(
+                    "the result has no quantity {}, which {id} limits. Use {MASS}, {STRESS_OUTSIDE_SUPPORTS}, maximum_displacement_m, maximum_von_mises_stress_pa or outputs/<name>/value",
+                    requirement.quantity
+                ))
+            })?;
+            if unit.is_some_and(|unit| unit != requirement.unit) {
+                return Err(SolveError::InvalidCase(format!(
+                    "{id} is given in {}, and {} is in {}",
+                    requirement.unit,
+                    requirement.quantity,
+                    unit.unwrap_or_default()
+                )));
+            }
+            let (crate::Limit::AtMost(limit) | crate::Limit::AtLeast(limit)) = requirement.limit;
+            Ok(Judged {
+                id: id.clone(),
+                quantity: requirement.quantity.clone(),
+                unit: requirement.unit.clone(),
+                value,
+                limit,
+                safety_factor: requirement.safety_factor,
+                allowed: requirement.allowed(),
+                margin: requirement.margin(value),
+            })
+        })
+        .collect()
+}
+
+fn unit_of(quantity: &str) -> Option<&'static str> {
+    if quantity.ends_with("_pa") {
+        Some("Pa")
+    } else if quantity.ends_with("_m") {
+        Some("m")
+    } else {
+        None
+    }
+}
+
+fn node_stress(dataset: &Dataset) -> Result<Vec<f64>, SolveError> {
+    let field = calculix::point_field(dataset, "stress_pa", 6)?;
+    Ok((0..dataset.points.len())
+        .map(|node| {
+            von_mises(std::array::from_fn(|component| {
+                field
+                    .values
+                    .value_f64(6 * node + component)
+                    .unwrap_or(f64::NAN)
+            }))
+        })
+        .collect())
+}
+
+fn skin(dataset: &Dataset, stress: &[f64]) -> Value {
+    let mut sides = BTreeMap::new();
+    let mut first = 0;
+    for &end in dataset.cells.offsets.iter() {
+        let nodes = &dataset.cells.connectivity[first..end as usize];
+        first = end as usize;
+        if !matches!(nodes.len(), 4 | 10) {
+            continue;
+        }
+        for side in [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]] {
+            let corners = side.map(|at| nodes[at]);
+            let mut key = corners;
+            key.sort_unstable();
+            if sides.remove(&key).is_none() {
+                sides.insert(key, corners);
+            }
+        }
+    }
+    let mut numbers = BTreeMap::new();
+    let mut points = Vec::new();
+    let mut values = Vec::new();
+    let triangles: Vec<[usize; 3]> = sides
+        .into_values()
+        .map(|corners| {
+            corners.map(|node| {
+                *numbers.entry(node).or_insert_with(|| {
+                    points.push(dataset.points[node as usize]);
+                    values.push(stress[node as usize]);
+                    points.len() - 1
+                })
+            })
+        })
+        .collect();
+    json!({"points_m": points, "triangles": triangles, "von_mises_pa": values})
+}
+
+fn find_worst(
+    stress: &[f64],
+    mesh: &SolidMesh,
+    built: &BuiltPart,
+    setup: &Setup,
+    case: &GeneralCase,
+) -> Result<Worst, SolveError> {
+    let mut held = BTreeSet::new();
+    for region in held_regions(case) {
+        held.extend(
+            mesh.surfaces
+                .iter()
+                .filter(|surface| surface.name.as_str() == region)
+                .flat_map(|surface| surface.measure.nodes.iter().copied()),
+        );
+    }
+    let zone = setup.support_zone_mm * 1e-3;
+    let is_outside = |node: usize| {
+        held.iter()
+            .all(|&other| norm(subtract(mesh.points[node], mesh.points[other])) >= zone)
+    };
+    let mut order: Vec<usize> = (0..stress.len()).collect();
+    order.sort_by(|&a, &b| stress[b].total_cmp(&stress[a]));
+    let node = order.into_iter().find(|&node| is_outside(node)).ok_or_else(|| {
+        SolveError::InvalidCase(format!(
+            "the whole part lies within {} mm of a support, so no stress can be judged. Use a smaller support_zone_mm",
+            setup.support_zone_mm
+        ))
+    })?;
+    if !stress[node].is_finite() {
+        return Err(SolveError::Failed("the stress field has a gap".into()));
+    }
+    Ok(explain(built, mesh.points[node], stress[node]))
+}
+
+fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64) -> Worst {
+    let document = &built.geometry.document;
+    let tolerance = diagonal(document) * 1e-3 * SURFACE_TOLERANCE;
+    let faces: Vec<FaceId> = document
+        .faces
+        .iter()
+        .filter(|face| {
+            lies_on(
+                &face.surface,
+                face.normal,
+                face.centre_m,
+                &face.bounds,
+                point,
+                tolerance,
+            )
+        })
+        .map(|face| face.id.clone())
+        .collect();
+    let features: BTreeSet<String> = faces
+        .iter()
+        .filter_map(|face| built.origins.get(face))
+        .map(|origin| origin.split('/').next().unwrap_or(origin).to_owned())
+        .collect();
+    let features: Vec<_> = features.into_iter().collect();
+    let edge = document
+        .edges
+        .iter()
+        .find(|edge| on_edge(edge.ends_m, &edge.curve, point, tolerance));
+    let sharp = edge.filter(|edge| edge.join == EdgeJoin::Concave);
+    let round = faces
+        .iter()
+        .filter_map(|id| document.face(id))
+        .find_map(|face| match face.surface {
+            Surface::Cylinder {
+                radius_m, hollow, ..
+            } => Some((radius_m, hollow)),
+            Surface::Torus { minor_radius_m, .. } => Some((minor_radius_m, true)),
+            _ => None,
+        });
+    let made_by = match &features[..] {
+        [] => "the part".to_owned(),
+        names => names.join(" and "),
+    };
+    let cause = if sharp.is_some() {
+        format!(
+            "in a sharp inner corner between faces of {made_by}. The stress there grows without limit when the mesh gets finer, so its value is not reliable. Add a fillet, then judge the stress again"
+        )
+    } else if let Some((radius, true)) = round {
+        format!(
+            "on a hollow round face of {made_by} with a radius of {:.2} mm. A larger radius, more thickness beside it, or a shorter lever lowers it",
+            radius * 1e3
+        )
+    } else if faces.is_empty() {
+        "inside the material, away from every face".to_owned()
+    } else if edge.is_some() {
+        format!(
+            "on an edge of {made_by}. Bending is the likely cause. More height in the direction of the load, a rib or a shorter lever lowers it"
+        )
+    } else {
+        format!(
+            "on a face of {made_by}. Bending is the likely cause. More height in the direction of the load, a rib or a shorter lever lowers it"
+        )
+    };
+    let at_mm = point.map(|value| value * 1e3);
+    Worst {
+        von_mises_pa,
+        at_mm,
+        why: format!(
+            "Away from the supports, the highest stress is {:.1} MPa at {}, {cause}.",
+            von_mises_pa / 1e6,
+            shown(at_mm)
+        ),
+        sharp_corner: sharp.map(|edge| edge.id.clone()),
+        faces,
+        features,
+    }
+}
+
+fn lies_on(
+    surface: &Surface,
+    normal: Vector,
+    centre: Vector,
+    bounds: &Bounds,
+    point: Vector,
+    tolerance: f64,
+) -> bool {
+    let inside = (0..3).all(|axis| {
+        (bounds.minimum_m[axis] - tolerance..=bounds.maximum_m[axis] + tolerance)
+            .contains(&point[axis])
+    });
+    inside
+        && match surface {
+            Surface::Plane {} => dot(subtract(point, centre), normal).abs() <= tolerance,
+            Surface::Cylinder {
+                axis,
+                origin_m,
+                radius_m,
+                ..
+            } => (from_axis(point, *origin_m, *axis) - radius_m).abs() <= tolerance,
+            Surface::Sphere {
+                origin_m, radius_m, ..
+            } => (norm(subtract(point, *origin_m)) - radius_m).abs() <= tolerance,
+            Surface::Torus {
+                axis,
+                origin_m,
+                major_radius_m,
+                minor_radius_m,
+                ..
+            } => {
+                let along = dot(subtract(point, *origin_m), *axis);
+                let away = from_axis(point, *origin_m, *axis) - major_radius_m;
+                (along.hypot(away) - minor_radius_m).abs() <= tolerance
+            }
+            Surface::Cone { .. } | Surface::Freeform { .. } => true,
+        }
+}
+
+fn from_axis(point: Vector, origin: Vector, axis: Vector) -> f64 {
+    let arm = subtract(point, origin);
+    let along = dot(arm, axis);
+    norm(std::array::from_fn(|i| arm[i] - along * axis[i]))
+}
+
+fn on_edge(ends: Option<[Vector; 2]>, curve: &Curve, point: Vector, tolerance: f64) -> bool {
+    match (curve, ends) {
+        (Curve::Line { .. }, Some([a, b])) => {
+            let along = subtract(b, a);
+            let share = (dot(subtract(point, a), along) / dot(along, along)).clamp(0., 1.);
+            let nearest: Vector = std::array::from_fn(|i| a[i] + share * along[i]);
+            norm(subtract(point, nearest)) <= tolerance
+        }
+        (
+            Curve::Circle {
+                axis,
+                origin_m,
+                radius_m,
+            },
+            None,
+        ) => {
+            let height = dot(subtract(point, *origin_m), *axis);
+            height.hypot(from_axis(point, *origin_m, *axis) - radius_m) <= tolerance
+        }
+        _ => false,
+    }
+}

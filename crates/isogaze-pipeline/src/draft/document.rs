@@ -1,0 +1,242 @@
+use super::{NamedFaces, Part, Place, Setup};
+use crate::{
+    DesignDocument, EngineDigest, FaceOrigins, MeshRequest, ParameterValue, ProposedChange,
+    SolveError, Solver, VolumeSelection, VolumeSelector,
+};
+use isogaze_core::{
+    Association,
+    project::{
+        ContourSpec, PreviewProject, QualityMode, SliceSpec, SourceKind, ThresholdSpec,
+        sha256_bytes,
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Number, Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::Path,
+};
+
+const VERSION: u32 = 1;
+const START_FILE: &str = "start.vtu";
+const START: &str = include_str!("start.vtu");
+pub(super) const GEOMETRY_FILE: &str = "shape.part";
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartDocument {
+    pub version: u32,
+    pub part: Part,
+    pub interfaces: BTreeMap<String, Vec<Place>>,
+    pub support_zone_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<BuiltShape>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuiltShape {
+    pub source_sha256: String,
+    pub packages: EngineDigest,
+    pub regions: NamedFaces,
+    pub origins: FaceOrigins,
+    pub step: String,
+}
+
+impl PartDocument {
+    pub(super) fn new(part: Part, setup: &Setup, built: BuiltShape) -> Self {
+        Self {
+            version: VERSION,
+            part,
+            interfaces: setup.interfaces.clone(),
+            support_zone_mm: setup.support_zone_mm,
+            built: Some(built),
+        }
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, SolveError> {
+        let document: Self = serde_json::from_slice(bytes)
+            .map_err(|error| SolveError::Geometry(format!("the part file is damaged: {error}")))?;
+        if document.version != VERSION {
+            return Err(SolveError::Geometry(format!(
+                "the part file has version {}, and this version reads {VERSION}",
+                document.version
+            )));
+        }
+        Ok(document)
+    }
+
+    pub(crate) fn step(bytes: &[u8]) -> Result<Vec<u8>, SolveError> {
+        Self::parse(bytes)?
+            .built
+            .map(|built| built.step.into_bytes())
+            .ok_or_else(|| {
+                SolveError::Geometry(
+                    "the project has no shape yet. Approve the proposal of a draft first".into(),
+                )
+            })
+    }
+
+    pub(super) fn text(&self) -> Result<String, SolveError> {
+        Ok(serde_json::to_string_pretty(self).map_err(io::Error::other)? + "\n")
+    }
+
+    pub(crate) fn changes_to(&self, new: &Self) -> Vec<ProposedChange> {
+        let mut changes = Vec::new();
+        let mut add = |parameter: String, unit: Option<&String>, old, new| {
+            if old != new {
+                changes.push(ProposedChange {
+                    document: DesignDocument::Geometry,
+                    label: parameter.replace('/', " "),
+                    parameter,
+                    unit: unit.cloned(),
+                    old,
+                    new,
+                });
+            }
+        };
+        let (a, b) = (&self.part, &new.part);
+        let names: BTreeSet<_> = a.parameters.keys().chain(b.parameters.keys()).collect();
+        for name in names {
+            let value = |part: &Part| {
+                part.parameters
+                    .get(name)
+                    .and_then(|parameter| Number::from_f64(parameter.value))
+                    .map_or(ParameterValue::Absent, ParameterValue::Number)
+            };
+            let unit = b.parameters.get(name).or(a.parameters.get(name));
+            add(
+                format!("parameter/{name}"),
+                unit.map(|parameter| &parameter.unit),
+                value(a),
+                value(b),
+            );
+        }
+        let features: BTreeSet<_> = a
+            .features
+            .iter()
+            .chain(&b.features)
+            .map(|feature| &feature.name)
+            .collect();
+        for name in features {
+            let source = |part: &Part| {
+                shown(
+                    part.features
+                        .iter()
+                        .find(|feature| feature.name == *name)
+                        .map(|feature| feature.source.as_str()),
+                )
+            };
+            add(format!("feature/{name}"), None, source(a), source(b));
+        }
+        let source =
+            |part: &Part| shown(Some(part.source.as_str()).filter(|text| !text.is_empty()));
+        add("source".into(), None, source(a), source(b));
+        let sketch = |part: &Part| {
+            shown(
+                part.sketch
+                    .as_ref()
+                    .map(|sketch| json!(sketch).to_string())
+                    .as_deref(),
+            )
+        };
+        add("sketch".into(), None, sketch(a), sketch(b));
+        let shape = |document: &Self| {
+            shown(
+                document
+                    .built
+                    .as_ref()
+                    .map(|built| format!("sha256 {}", sha256_bytes(built.step.as_bytes())))
+                    .as_deref(),
+            )
+        };
+        add("shape".into(), None, shape(self), shape(new));
+        changes
+    }
+}
+
+fn shown(text: Option<&str>) -> ParameterValue {
+    text.map_or(ParameterValue::Absent, |text| {
+        ParameterValue::Text(text.into())
+    })
+}
+
+pub fn create_project(path: &Path, name: &str, agent_scope: &Value) -> Result<(), SolveError> {
+    let directory = crate::parent_directory(path);
+    let design = directory.join("design");
+    for file in [path, &design, &directory.join(START_FILE)] {
+        if file.symlink_metadata().is_ok() {
+            return Err(SolveError::Draft(format!(
+                "{} already exists, so no project was made.",
+                file.display()
+            )));
+        }
+    }
+    fs::create_dir_all(&design)?;
+    fs::write(directory.join(START_FILE), START)?;
+    let part = PartDocument {
+        version: VERSION,
+        ..PartDocument::default()
+    };
+    fs::write(design.join(GEOMETRY_FILE), part.text()?)?;
+    let mesh = MeshRequest {
+        version: 1,
+        geometry: GEOMETRY_FILE.into(),
+        solver: Solver::Calculix,
+        maximum_size_m: 1e-3,
+        selection_tolerance_m: 1e-6,
+        boundaries: Vec::new(),
+        volumes: vec![VolumeSelection {
+            name: "part".into(),
+            select: VolumeSelector::Remaining {},
+        }],
+        sweep: None,
+        edges_per_turn: None,
+    };
+    fs::write(design.join("mesh.json"), json!(mesh).to_string() + "\n")?;
+    fs::write(design.join("case.json"), "{}\n")?;
+    let mut project = PreviewProject {
+        schema_version: isogaze_core::project::PROJECT_SCHEMA_VERSION,
+        name: name.into(),
+        source_path: START_FILE.into(),
+        source_kind: SourceKind::Vtu,
+        source_sha256: sha256_bytes(START.as_bytes()),
+        selected_frame_index: 0,
+        selected_time: None,
+        display_field: "start".into(),
+        display_association: Association::Point,
+        quality: QualityMode::Exact,
+        slice: SliceSpec {
+            field: "start".into(),
+            normal: [0., 0., 1.],
+            offset: 0.,
+        },
+        contour: ContourSpec {
+            field: "start".into(),
+            isovalue: 0.,
+        },
+        threshold: ThresholdSpec {
+            field: "start".into(),
+            minimum: 0.,
+            maximum: 1.,
+        },
+        probe_point: [0.; 3],
+        history_field: "start".into(),
+        extensions: Default::default(),
+    };
+    let refused = |error: isogaze_core::project::ProjectError| SolveError::Draft(error.to_string());
+    let pipeline = json!({
+        "version": 1,
+        "mesh": "design/mesh.json",
+        "case": "design/case.json",
+        "wall_time_s": 600,
+    });
+    for (key, value) in [("pipeline", &pipeline), ("agent_scope", agent_scope)] {
+        project
+            .extensions
+            .insert(key, &value.to_string())
+            .map_err(refused)?;
+    }
+    project.save_atomic(path).map_err(refused)
+}

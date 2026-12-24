@@ -183,6 +183,8 @@ pub enum SolveError {
     Fluid(FluidRefusal),
     #[error("geometry refused: {0}")]
     Geometry(String),
+    #[error("{0}")]
+    Draft(String),
     #[error("run cancelled")]
     Cancelled,
     #[error(
