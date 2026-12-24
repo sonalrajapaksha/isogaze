@@ -30,7 +30,20 @@ The software path stays. It draws the same scene on the processor, takes over wh
 | 1.0 million quadrilaterals | 2,000,000 | 220 ms | 112 ms | 9.7 and 11.1 ms | 10.2 ms | 67 ms | 0.7 GB |
 | 5.0 million quadrilaterals | 9,999,392 | 1,371 ms | 1,046 ms | 45.7 and 52.7 ms | 45.8 ms | 208 ms | 3.2 GB |
 
-The number of outer triangles sets the frame time, not the number of cells. The 5 million cell sheet runs at about 22 frames a second, which is below the 60 that a smooth view needs. "Prepare once" runs on the window thread, so the window waits that long when a field or a filter changes on such a model.
+The number of outer triangles sets the frame time, not the number of cells. The 5 million cell sheet runs at about 22 frames a second, which is below the 60 that a smooth view needs. A worker does "prepare once" and the upload, so the window does not wait for them. The table was measured before that change. The window was then held for the sum of both columns.
+
+With the worker, the example measured these longest holds of the drawing thread on the same computer:
+
+| Model | Longest hold during preparation and upload | First full frame after it |
+| --- | ---: | ---: |
+| 1.0 million hexahedra | 2.7 ms | 3 to 33 ms for all four models |
+| 5.0 million hexahedra | 6 ms | |
+| 1.0 million quadrilaterals | 4 to 9 ms | |
+| 5.0 million quadrilaterals | 50 to 99 ms | |
+
+The last model is above the aim of 50 ms and below 100 ms. A frame of its simpler model takes about 11 ms.
+
+In the release window, opening an ASCII file with 1.0 million cells showed the picture 2.6 to 3.0 seconds after the start of the app, and added no gap of 50 ms or more between frames in three warm runs. The start of the app has two gaps of 200 to 430 ms, also without a model. A first run after a build was slower: 4.3 seconds, with one gap of 128 ms while the model opened.
 
 ## Dependencies
 

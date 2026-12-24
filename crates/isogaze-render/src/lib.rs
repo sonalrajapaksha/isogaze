@@ -521,6 +521,7 @@ impl RenderSnapshot {
             vector_display,
             color_transfer: color_transfer.into(),
             show_velocity_glyphs,
+            is_rough: false,
         }
         .build(&CancellationToken::default())
         .expect("a build that nobody can cancel ends with a snapshot")
@@ -537,6 +538,7 @@ pub struct SnapshotRequest<'a> {
     pub vector_display: VectorDisplay,
     pub color_transfer: ColorTransfer,
     pub show_velocity_glyphs: bool,
+    pub is_rough: bool,
 }
 
 impl SnapshotRequest<'_> {
@@ -551,6 +553,7 @@ impl SnapshotRequest<'_> {
             vector_display,
             color_transfer,
             show_velocity_glyphs,
+            is_rough,
         } = self;
         let bounds = frame.unwrap_or(DatasetBounds {
             min: [0.0; 3],
@@ -629,6 +632,7 @@ impl SnapshotRequest<'_> {
             opacity: u8::MAX,
             line_width: ONE_PIXEL,
             layer: 0,
+            rough_radius: is_rough.then_some(f64::from(bounds.radius)),
             cancellation: Some(cancellation),
         }
         .build();
@@ -751,7 +755,7 @@ impl SnapshotRequest<'_> {
             opacities: Opacities::default(),
             volume: None,
             smooth_normals: None,
-            is_simpler: false,
+            is_simpler: is_rough,
             simpler: None,
             estimated_bytes: 0,
         };

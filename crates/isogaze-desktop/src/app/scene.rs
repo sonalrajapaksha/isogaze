@@ -69,6 +69,7 @@ impl SceneLook {
         chosen: filter_chain::Picture,
         flow: Option<Dataset>,
         outlines: &mut OutlineCache,
+        is_rough: bool,
         cancellation: &CancellationToken,
     ) -> Option<Arc<RenderSnapshot>> {
         let filter_chain::Picture {
@@ -99,6 +100,7 @@ impl SceneLook {
             vector_display: display,
             color_transfer: self.colors.clone(),
             show_velocity_glyphs: self.shows_glyphs,
+            is_rough,
         }
         .build(cancellation)?
         .with_opacities(self.opacities.clone());
@@ -213,7 +215,7 @@ impl SceneLook {
             filter_chain::chosen_layers(&self.outline, source, outputs, self.field.as_ref());
         let mut outlines = OutlineCache::default();
         let mut snapshot = self
-            .build(source, chosen, None, &mut outlines, cancellation)
+            .build(source, chosen, None, &mut outlines, false, cancellation)
             .ok_or("There is nothing to show at this time step")?;
         if let Some(outputs) = outputs {
             let before = filter_chain::outlines_before_warp(&self.outline, outputs);

@@ -2,6 +2,12 @@ use super::*;
 use crate::session::Arrival;
 use persistence::Leaving;
 
+pub(super) struct RetrySource {
+    path: PathBuf,
+    project: Option<OpeningProject>,
+    run: Option<shown_run::OpeningRun>,
+}
+
 impl DesktopApp {
     pub(super) fn next_event(&mut self) -> Option<JobEvent> {
         self.refresh_changed_projects();
@@ -74,9 +80,17 @@ impl DesktopApp {
             }
             JobEvent::CatalogDiscovered { .. } if self.active_dataset.is_none() => Some(event),
             JobEvent::Failed { error, .. } => {
-                let path = self.opening_path.take();
+                let retry = self.opening_path.take().map(|path| RetrySource {
+                    path,
+                    project: self.session.opening.take(),
+                    run: self.opening_run.take(),
+                });
                 self.give_up_opening();
-                self.record_open_failure(path.as_deref(), error);
+                if !self.jobs.is_opening() {
+                    let failed_path = retry.as_ref().map(|r| r.path.clone());
+                    self.retry_source = retry;
+                    self.record_open_failure(failed_path.as_deref(), error);
+                }
                 None
             }
             JobEvent::Cancelled { .. } => {
@@ -257,6 +271,7 @@ impl DesktopApp {
         delay: Duration,
         project: Option<OpeningProject>,
     ) -> bool {
+        self.retry_source = None;
         if let Err(error) = classify_source_path(&path) {
             self.record_open_failure(Some(&path), error);
             return false;
@@ -303,6 +318,14 @@ impl DesktopApp {
         self.give_up_opening_run();
     }
 
+    pub(super) fn retry_failed_open(&mut self) {
+        if let Some(retry) = self.retry_source.take()
+            && self.load_source(retry.path, Duration::ZERO, retry.project)
+        {
+            self.opening_run = retry.run;
+        }
+    }
+
     pub(super) fn another_open_is_pending(&self) -> bool {
         self.jobs.is_opening()
             || self
@@ -331,6 +354,7 @@ impl DesktopApp {
         let Some(event) = self.session.arrived.take() else {
             return;
         };
+        self.opening_path = None;
         self.jobs.show_opening();
         self.show_opening_run();
         if !self.keep_view

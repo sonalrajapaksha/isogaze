@@ -12,6 +12,7 @@ use isogaze_core::{
 use std::sync::mpsc::{TryRecvError, channel};
 
 const QUIET_TIME: Duration = Duration::from_millis(BUSY_SHOW_DELAY_MS);
+const MOST_WORTH_WAITING_FOR: u64 = 128 << 20;
 const FREED_BY_A_WORKER: u64 = 32 << 20;
 const SAME_MODEL_PATIENCE: Duration = Duration::from_millis(400);
 const MEMORY_PATIENCE: Duration = Duration::from_secs(5);
@@ -49,6 +50,7 @@ pub(super) struct PictureOrder {
     pub(super) is_smooth: bool,
     pub(super) outlines: Arc<Mutex<OutlineCache>>,
     pub(super) asked: Instant,
+    is_rough: bool,
     pub(super) known_facts: Option<Arc<DatasetFacts>>,
     pub(super) fit: CameraFit,
 }
@@ -64,12 +66,20 @@ impl PictureOrder {
     }
 
     fn most_bytes(&self) -> u64 {
-        self.chosen
-            .shown
+        let bytes = |dataset: &Arc<Dataset>| RenderSnapshot::expected_bytes(dataset);
+        let main: u64 = self.chosen.shown.iter().map(bytes).sum();
+        let layers: u64 = self
+            .chosen
+            .layers
             .iter()
-            .chain(self.chosen.layers.iter().map(|(_, dataset)| dataset))
-            .map(|dataset| RenderSnapshot::expected_bytes(dataset))
-            .sum()
+            .map(|(_, dataset)| bytes(dataset))
+            .sum();
+        layers
+            + if self.is_rough {
+                main.min(RenderSnapshot::most_rough_bytes())
+            } else {
+                main
+            }
     }
 
     fn draw(self, cancellation: &CancellationToken) -> Option<Arc<RenderSnapshot>> {
@@ -78,9 +88,14 @@ impl PictureOrder {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let flow = self.flow.and_then(|flow| flow.geometry());
-        let mut snapshot =
-            self.look
-                .build(&self.source, self.chosen, flow, &mut outlines, cancellation)?;
+        let mut snapshot = self.look.build(
+            &self.source,
+            self.chosen,
+            flow,
+            &mut outlines,
+            self.is_rough,
+            cancellation,
+        )?;
         snapshot = filter_chain::with_outlines(snapshot, self.undeformed);
         if self.look.opacities.source == 0.0 {
             snapshot = snapshot.with_model_outline(&mut outlines);
@@ -132,6 +147,7 @@ struct Running {
 pub(super) enum PictureState {
     Preparing { cells: usize, since: Instant },
     Stopped,
+    Simplified,
     Failed(String),
 }
 
@@ -141,6 +157,10 @@ impl PictureState {
             Self::Preparing { cells, since } => (since.elapsed() >= QUIET_TIME)
                 .then(|| (format!("Preparing {}", format_cell_count(*cells)), false)),
             Self::Stopped => Some(("The picture was not updated".into(), false)),
+            Self::Simplified => Some((
+                "Simpler model: there is too little free memory for the full one".into(),
+                false,
+            )),
             Self::Failed(reason) => Some((format!("The picture was not updated: {reason}"), true)),
         }
     }
@@ -191,6 +211,7 @@ fn wait_for_memory(
         }
         if cancellation.is_cancelled()
             || shared > budgets.limits().shared
+            || shared > budgets.budget().available().shared && shared > MOST_WORTH_WAITING_FOR
             || started.elapsed() >= MEMORY_PATIENCE
         {
             return None;
@@ -229,11 +250,15 @@ fn prepare(
             wait_for_memory(budgets, bytes, cancellation)
         }
     };
-    let refused = |order: PictureOrder, bytes: u64| {
+    let refused = |mut order: PictureOrder, bytes: u64| {
+        let is_smaller = order.most_bytes() > RenderSnapshot::most_rough_bytes();
         if cancellation.is_cancelled() {
             Outcome::Stopped
         } else if room.can_release {
             Outcome::NeedsRoom(Box::new(order))
+        } else if !order.is_rough && is_smaller {
+            order.is_rough = true;
+            prepare(order, budgets, room, loader, cancellation)
         } else {
             Outcome::Failed(too_little_memory(budgets, bytes))
         }
@@ -466,6 +491,7 @@ impl DesktopApp {
             is_smooth: self.picture_view.is_smooth,
             outlines: Arc::clone(&self.outline_cache),
             asked: Instant::now(),
+            is_rough: false,
             admission: self.active_admission.clone(),
             known_facts: self.dataset_facts.clone(),
             look,
@@ -570,6 +596,9 @@ impl DesktopApp {
             self.focus_marker = None;
         }
         let radius = snapshot.radius;
+        if snapshot.is_simpler() {
+            self.picture_work.ended = Some(PictureState::Simplified);
+        }
         if let Some(old) = self.render_snapshot.replace(snapshot)
             && old.memory() > FREED_BY_A_WORKER
         {
@@ -774,6 +803,30 @@ mod tests {
         let shown = app.render_snapshot.as_ref().unwrap();
         assert_eq!(shown.active_field, field("temperature"));
         assert_eq!(app.camera.distance, 7.0);
+    }
+
+    #[test]
+    fn a_model_too_large_for_the_memory_is_shown_as_a_simpler_one_and_not_saved() {
+        let mut app = opened("f-cube.vtu");
+        app.jobs = JobManager::with_budgets(
+            16,
+            Ok(Arc::new(ProductBudgets::with_limits(Resources {
+                memory: 0,
+                disk: 0,
+                shared: RenderSnapshot::most_rough_bytes() + (1 << 20),
+            }))),
+        )
+        .unwrap();
+        app.active_admission = None;
+        app.committed_outputs = None;
+        app.active_dataset = Some(Arc::new(sheet(500_000)));
+        app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
+        assert_eq!(app.picture_work.state(), Some(PictureState::Simplified));
+        assert!(app.render_snapshot.as_ref().unwrap().is_simpler());
+        app.picture_export.path = "never-written.png".into();
+        let refused = app.save_picture(egui::Theme::Dark).unwrap_err();
+        assert!(refused.contains("simpler model"), "{refused}");
     }
 
     #[test]
