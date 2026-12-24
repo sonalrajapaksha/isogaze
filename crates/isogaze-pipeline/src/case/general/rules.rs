@@ -660,6 +660,9 @@ impl GeneralCase {
         let foreign = match self.solver() {
             Solver::Calculix => self.engine.open_foam.map(|_| "open_foam"),
             Solver::OpenFoam => self.engine.calculix.map(|_| "calculix"),
+            Solver::Elmer => {
+                unreachable!("engine settings describe the case before route selection")
+            }
         };
         match foreign {
             None => Ok(()),

@@ -266,21 +266,42 @@ impl Docker {
             return Err(SolveError::Cancelled);
         }
         let case = case.case();
-        let solver = case.solver();
         limits.validate_host(staging_root)?;
         let engine = match route {
-            SolveRoute::Docker(docker) => {
-                docker.discover(solver, cancellation)?;
-                None
-            }
+            SolveRoute::Docker(_) => None,
             SolveRoute::Native(engine) => Some(engine),
         };
+        let solver = engine.map_or_else(|| case.solver(), |engine| engine.solver);
+        let elmer_docker = (solver == Solver::Elmer).then(Self::local).transpose()?;
+        let docker = match route {
+            SolveRoute::Docker(docker) => Some(docker),
+            SolveRoute::Native(_) => elmer_docker.as_ref(),
+        };
+        if let Some(docker) = docker {
+            docker.discover(solver, cancellation)?;
+        }
         if let Setup::Flow(setup) = &case.setup {
             setup.require_storable_result()?;
         }
         let staging = Staging::new(staging_root, SOLVE_STAGING_PREFIX)?;
         let work = staging.work();
-        let script = write_input(&staging.input())?;
+        let script = if solver == Solver::Elmer {
+            let Setup::General(connector) = &case.setup else {
+                return Err(SolveError::Unsupported(
+                    "Elmer requires a version 3 case".into(),
+                ));
+            };
+            let input = staging.input();
+            fs::create_dir(&input)?;
+            let script = connector.write_elmer(&input)?;
+            let snapshot = engine
+                .expect("Elmer is selected by its receipt")
+                .snapshot(&input)?;
+            fs::rename(snapshot.path(), input.join("engine"))?;
+            script.to_owned()
+        } else {
+            write_input(&staging.input())?
+        };
         let platform = platform(solver);
         let checkpoint =
             Checkpoint::prepare(continuation, solver, platform, &staging, limits, &script)?;
@@ -290,11 +311,16 @@ impl Docker {
             None,
             engine.map(|engine| &engine.digest),
         ));
-        let run = match route {
-            SolveRoute::Native(engine) => {
-                engine.run(solver, &staging, limits, started, cancellation, report)
-            }
-            SolveRoute::Docker(docker) => {
+        let run = match docker {
+            None => engine.expect("a direct solve has a stored engine").run(
+                solver,
+                &staging,
+                limits,
+                started,
+                cancellation,
+                report,
+            ),
+            Some(docker) => {
                 let mut live = ProgressParser::default();
                 docker.run_container(
                     &ContainerJob {
@@ -355,7 +381,11 @@ impl Docker {
                 (dataset.into(), evidence, sources, Some(residual))
             }
             Setup::General(connector) => {
-                let result = connector.read(&work, &log, generation)?;
+                let result = if solver == Solver::Elmer {
+                    connector.read_elmer(&work, &log, generation)?
+                } else {
+                    connector.read(&work, &log, generation)?
+                };
                 (
                     result.dataset,
                     crate::Evidence::General(result.evidence),
@@ -945,7 +975,7 @@ pub(crate) fn latest_progress<P>(
 pub(crate) fn platform(solver: Solver) -> &'static str {
     match solver {
         Solver::Calculix => "linux/amd64",
-        Solver::OpenFoam => native_platform(),
+        Solver::OpenFoam | Solver::Elmer => native_platform(),
     }
 }
 

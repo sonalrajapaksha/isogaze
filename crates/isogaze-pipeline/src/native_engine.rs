@@ -78,6 +78,11 @@ impl StoredEngine {
         let exit_code = match solver {
             Solver::Calculix => run.calculix()?,
             Solver::OpenFoam => run.openfoam()?,
+            Solver::Elmer => {
+                return Err(SolveError::Unsupported(
+                    "the stored Elmer build requires its pinned Linux container".into(),
+                ));
+            }
         };
         require_regular_tree(&run.work)?;
         let log = fs::read_to_string(&run.log)?;

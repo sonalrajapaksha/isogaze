@@ -131,7 +131,7 @@ impl MeshRequest {
         match self.solver {
             Solver::OpenFoam if self.sweep.is_some() => Element::Wedge6,
             Solver::OpenFoam => Element::Tetrahedron4,
-            Solver::Calculix => Element::Tetrahedron10,
+            Solver::Calculix | Solver::Elmer => Element::Tetrahedron10,
         }
     }
 
@@ -589,7 +589,9 @@ impl MeshResult {
         publish_directory(destination, |files| {
             match self.provenance.request.solver {
                 Solver::OpenFoam => write_poly_mesh(&self.mesh, walls, files)?,
-                Solver::Calculix => write_calculix_mesh(&self.mesh, &files.join("mesh.inp"))?,
+                Solver::Calculix | Solver::Elmer => {
+                    write_calculix_mesh(&self.mesh, &files.join("mesh.inp"))?
+                }
             }
             if tree_bytes(files)? > EXPORT_BYTES {
                 return Err(SolveError::Budget("exported mesh bytes".into()));
