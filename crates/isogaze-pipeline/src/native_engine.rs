@@ -445,7 +445,11 @@ fn env_search_path(runtime: &Path) -> Result<std::ffi::OsString, SolveError> {
 }
 
 #[cfg(any(target_os = "linux", all(unix, test)))]
-fn user_task_ceiling(root: &Path, uid: libc::uid_t) -> io::Result<libc::rlim_t> {
+fn user_task_ceiling(
+    root: &Path,
+    uid: libc::uid_t,
+    read_status: impl Fn(PathBuf) -> io::Result<Vec<u8>>,
+) -> io::Result<libc::rlim_t> {
     let mut ceiling = 64;
     for entry in fs::read_dir(root)? {
         let entry = entry?;
@@ -457,13 +461,13 @@ fn user_task_ceiling(root: &Path, uid: libc::uid_t) -> io::Result<libc::rlim_t> 
         {
             continue;
         }
-        let bytes = match fs::read(entry.path().join("status")) {
+        let bytes = match read_status(entry.path().join("status")) {
             Ok(bytes) => bytes,
             Err(error)
                 if matches!(
                     error.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                ) =>
+                ) || error.raw_os_error() == Some(libc::ESRCH) =>
             {
                 continue;
             }
@@ -489,7 +493,7 @@ fn user_task_ceiling(root: &Path, uid: libc::uid_t) -> io::Result<libc::rlim_t> 
 fn constrain_process(command: &mut Command, limits: SolveLimits) -> io::Result<()> {
     use std::os::unix::process::CommandExt;
     #[cfg(target_os = "linux")]
-    let ceiling = user_task_ceiling(Path::new("/proc"), unsafe { libc::getuid() })?;
+    let ceiling = user_task_ceiling(Path::new("/proc"), unsafe { libc::getuid() }, fs::read)?;
     #[cfg(not(target_os = "linux"))]
     let ceiling = 64;
     unsafe {
@@ -560,5 +564,24 @@ fn linux_process_quota_counts_existing_threads_of_the_real_user() {
         )
         .unwrap();
     }
-    assert_eq!(user_task_ceiling(root.path(), 501).unwrap(), 134);
+    assert_eq!(user_task_ceiling(root.path(), 501, fs::read).unwrap(), 134);
+}
+
+#[cfg(all(unix, test))]
+#[test]
+fn linux_process_quota_skips_a_task_that_exits_during_the_status_read() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("1")).unwrap();
+    fs::create_dir(root.path().join("2")).unwrap();
+    let ceiling = user_task_ceiling(root.path(), 501, |path| {
+        if path.ends_with("1/status") {
+            return Err(io::Error::from_raw_os_error(libc::ESRCH));
+        }
+        Ok(b"Uid:\t501 501 501 501\nThreads:\t5\n".to_vec())
+    });
+    assert_eq!(ceiling.unwrap(), 69);
+    let failure = user_task_ceiling(root.path(), 501, |_| {
+        Err(io::Error::from_raw_os_error(libc::EIO))
+    });
+    assert_eq!(failure.unwrap_err().raw_os_error(), Some(libc::EIO));
 }

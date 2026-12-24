@@ -59,22 +59,42 @@ pub(crate) fn behind_uniform_inlet(
     if distance >= duct.length {
         return missing("the duct is not longer than two hydraulic diameters");
     }
-    let FlowMesh::External(mesh) = &setup.mesh else {
-        return missing("cell pressure needs an external duct mesh");
+    let folder = match &setup.mesh {
+        FlowMesh::External(mesh) if mesh.has_polyhedra() => "cell_fields".to_owned(),
+        _ => setup.numerics.iterations.to_string(),
     };
-    let folder = if mesh.has_polyhedra() {
-        "cell_fields".to_owned()
-    } else {
-        setup.numerics.iterations.to_string()
+    let cells = match &setup.mesh {
+        FlowMesh::External(mesh) => mesh.cell_count(),
+        FlowMesh::Wedge {
+            axial_cells,
+            radial_cells,
+            ..
+        } => *axial_cells as usize * *radial_cells as usize,
     };
     let Some(pressure) = std::fs::read_to_string(work.join(folder).join("p"))
         .ok()
         .and_then(|field| crate::openfoam::internal_field::<f64>(&field))
-        .filter(|field| field.len() == mesh.cell_count() && field.iter().all(|v| v.is_finite()))
+        .filter(|field| field.len() == cells && field.iter().all(|v| v.is_finite()))
     else {
         return missing("the original pressure field is unavailable");
     };
-    let readings = samples(mesh, &pressure, &duct);
+    let readings = match &setup.mesh {
+        FlowMesh::External(mesh) => samples(mesh, &pressure, &duct),
+        FlowMesh::Wedge { axial_cells, .. } => {
+            let stride = *axial_cells as usize;
+            let dx = duct.length / f64::from(*axial_cells);
+            pressure
+                .iter()
+                .enumerate()
+                .map(|(cell, &pressure)| Sample {
+                    along: ((cell % stride) as f64 + 0.5) * dx,
+                    extent: dx,
+                    volume: (2 * (cell / stride) + 1) as f64,
+                    pressure,
+                })
+                .collect()
+        }
+    };
     let Some(pressure) = mean_pressure(&readings, &duct, distance) else {
         return missing("the cells near that section do not resolve the pressure along the duct");
     };
@@ -272,6 +292,49 @@ mod tests {
             "{field}"
         );
         assert_eq!(setup.pressure_origin(), 1000.);
+    }
+
+    #[test]
+    fn the_version_one_wedge_measures_the_drop_in_double_precision() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase06/pipe.json");
+        let setup = FlowSetup::structured(&crate::Case::read(&path).unwrap()).unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let folder = work.path().join(setup.numerics.iterations.to_string());
+        std::fs::create_dir(&folder).unwrap();
+        let values = (0..24)
+            .flat_map(|_| {
+                (0..100)
+                    .map(|i| (100000. + (0.5 - (f64::from(i) + 0.5) * 0.005) * 0.001).to_string())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(
+            folder.join("p"),
+            format!("internalField nonuniform List<scalar> 2400 ( {values} );"),
+        )
+        .unwrap();
+        let evidence = Evidence::Pipe {
+            patches: vec![Patch {
+                name: setup.outlet().name.clone(),
+                faces: 24,
+                area_m2: 1.,
+                outward_flow_m3_s: None,
+                mean_pressure_pa: Some(100000. * setup.density_kg_m3),
+            }],
+            pressure_drop_pa: 0.5,
+            outputs: Default::default(),
+        };
+        let result = behind_uniform_inlet(&setup, work.path(), &evidence);
+        let Some(InteriorPressureDrop::Measured {
+            pressure_drop_pa,
+            distance_from_inlet_m,
+            ..
+        }) = result
+        else {
+            panic!("{result:?}")
+        };
+        assert_eq!(distance_from_inlet_m, 0.02);
+        assert!((pressure_drop_pa - 0.48).abs() < 1e-6, "{pressure_drop_pa}");
     }
 
     #[test]
