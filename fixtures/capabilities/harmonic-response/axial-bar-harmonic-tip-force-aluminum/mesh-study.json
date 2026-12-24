@@ -1,7 +1,7 @@
 {
   "quantity": "outputs/tip_axial_displacement_amplitude/value",
-  "against": "reference",
-  "expected_order": 2.0,
+  "against": "differences",
+  "expected_order": 4.0,
   "order_tolerance": 0.5,
   "meshes": [
     {
