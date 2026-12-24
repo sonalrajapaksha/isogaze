@@ -278,7 +278,11 @@ impl Runner<'_> {
                 measured: None,
             })
             .collect();
-        match self.solve(folder, CASE, find_mesh(folder)?.as_deref()) {
+        let studied_output = study
+            .as_ref()
+            .filter(|request| request.meshes.len() >= MESHES_NEEDED)
+            .and_then(|request| output_name(&request.quantity));
+        match self.solve(folder, CASE, find_mesh(folder)?.as_deref(), studied_output) {
             Ok(solved) => {
                 evidence.engine = solved.used.engine.clone();
                 if solved.used.capability != self.capability.id {
@@ -414,7 +418,10 @@ impl Runner<'_> {
             let measured = match known {
                 Some(measured) => measured,
                 None => {
-                    let solved = self.solve(folder, case, mesh.as_deref())?;
+                    let studied_output = (case == &CASE && folder.join(MESH_STUDY).is_file())
+                        .then(|| output_name(&study.quantity))
+                        .flatten();
+                    let solved = self.solve(folder, case, mesh.as_deref(), studied_output)?;
                     if output_name(&study.quantity)
                         .is_some_and(|name| solved.prescribed.iter().any(|fixed| fixed == name))
                     {
@@ -455,7 +462,7 @@ impl Runner<'_> {
                 .run()
                 .map_err(|error| SolveError::Failed(error.to_string())),
             _ => self
-                .solve(folder, CASE, find_mesh(folder)?.as_deref())
+                .solve(folder, CASE, find_mesh(folder)?.as_deref(), None)
                 .map(|solved| {
                     evidence.engine = solved.used.engine;
                     evidence.conditions = Some(solved.used.conditions);
@@ -490,7 +497,13 @@ impl Runner<'_> {
         Ok(())
     }
 
-    fn solve(&self, folder: &Path, case: &str, mesh: Option<&Path>) -> Result<Solved, SolveError> {
+    fn solve(
+        &self,
+        folder: &Path,
+        case: &str,
+        mesh: Option<&Path>,
+        studied_output: Option<&str>,
+    ) -> Result<Solved, SolveError> {
         let limits: SolveLimits = self.wall_time.into();
         let work = tempfile::Builder::new()
             .prefix("isogaze-capability-")
@@ -531,7 +544,7 @@ impl Runner<'_> {
                     .solve(&stage, &case, work.path(), limits, self.token, |_| {})
             }
         }?;
-        let report = solution.report(&case)?;
+        let report = solution.report_with_mesh_study(&case, studied_output)?;
         let used = case.case().capability_used_by(&solution);
         Ok(Solved {
             solution,

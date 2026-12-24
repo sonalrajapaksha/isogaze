@@ -78,3 +78,7 @@ The registry excludes flux at a prescribed velocity inlet and the total flux at 
 A `pipe_wedge` mesh is a 5° sector that OpenFOAM's `blockMesh` builds from the sizes in the mesh request. The two sector faces meet on the axis, so the cells there have edges without length. Isogaze accepts this only for a mesh that it builds as a pipe wedge. `checkMesh` measures the cells during the run and `cfd.mesh-quality` judges them. A solid mesh with such an edge is refused as before. An exported flow mesh with such an edge is refused when it is read. Before this change it was accepted.
 
 Pressure drops are read from the patches. Volume flows are scaled from the sector to the whole pipe. The report has the checks of a version 1 pipe, and also compares the expected values of the case and checks its materials.
+
+## Pressure loss at a uniform inlet
+
+A uniform velocity profile changes abruptly to zero at a shared no-slip edge. Pressure there is singular. OpenFOAM reports a warning for each pressure difference using that inlet plane. A capability mesh study covers only the output it refines. A standalone solve carries no study evidence. Elmer refuses that pressure output even with a study. Use a fully developed inlet or measure between sections away from the inlet. Flow-rate outputs and slip walls alone do not trigger this restriction.

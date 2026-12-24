@@ -202,6 +202,14 @@ impl Solution {
     }
 
     pub(crate) fn report(&self, admitted: &AdmittedCase) -> Result<VerificationReport, SolveError> {
+        self.report_with_mesh_study(admitted, None)
+    }
+
+    pub(crate) fn report_with_mesh_study(
+        &self,
+        admitted: &AdmittedCase,
+        studied_output: Option<&str>,
+    ) -> Result<VerificationReport, SolveError> {
         let case = admitted.case();
         if self.provenance.mesh_sha256 != case.mesh_sha256
             || self.provenance.case.solver_settings()? != case.document.solver_settings()?
@@ -217,6 +225,11 @@ impl Solution {
                 ));
             };
             let mut checks = connector.checks(self, evidence)?;
+            if self.provenance.solver == crate::Solver::OpenFoam
+                && let Some(warning) = connector.inlet_pressure_warning(studied_output)?
+            {
+                checks.push(warning);
+            }
             if let crate::CaseDocument::General(general) = &case.document {
                 checks.push(crate::materials::check_material_plausibility(general));
             }

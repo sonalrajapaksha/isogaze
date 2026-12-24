@@ -52,6 +52,13 @@ pub(crate) trait Connector: Debug + Send + Sync {
         ))
     }
 
+    fn inlet_pressure_warning(
+        &self,
+        _studied: Option<&str>,
+    ) -> Result<Option<ReportCheck>, SolveError> {
+        Ok(None)
+    }
+
     fn conditions(&self) -> Conditions {
         Conditions {
             not_comparable: Some("the range of this analysis is not described yet".into()),
