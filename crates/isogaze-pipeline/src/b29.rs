@@ -21,6 +21,19 @@ mod solids;
 use solids::SolidResult;
 
 const CELL_BUDGET: u64 = 500_000;
+
+fn initial_cell_target(limits: &B29Limits) -> u64 {
+    const IMPORT_RESERVE_BYTES: u64 = 64 * 1024 * 1024;
+    const BYTES_PER_QUADRATIC_CELL: u64 = 20 * 1024;
+    const CELLS_PER_SECOND: u64 = 800;
+    let memory_cells = limits
+        .memory_limit_bytes
+        .saturating_sub(IMPORT_RESERVE_BYTES)
+        / BYTES_PER_QUADRATIC_CELL;
+    let time_cells = limits.wall_time_limit_secs.saturating_mul(CELLS_PER_SECOND);
+    memory_cells.min(time_cells).clamp(1, CELL_BUDGET)
+}
+
 const MAX_STEP_BYTES: u64 = 16 * 1024 * 1024;
 pub const DEFAULT_B29_WALL_TIME_SECS: u64 = 30;
 pub const DEFAULT_B29_VOLUME_DEVIATION: f64 = 0.02;
@@ -653,9 +666,29 @@ impl Docker {
                 .fold(0.0, f64::max)
                 / 8.;
             cause = B29FailureCause::CellBudgetExceeded;
+            let first_target = initial_cell_target(&limits);
             let plan = timed(&mut stages.plan_ms, || {
-                document.plan_size(target, &[], CELL_BUDGET.min(90_000))
+                document.plan_size(target, &[], first_target)
             })?;
+            for sizing in &plan.bodies {
+                let relaxed = sizing
+                    .curved_faces
+                    .iter()
+                    .filter(|face| face.size_m > face.target_m)
+                    .count();
+                if sizing.size_m > sizing.target_m || relaxed > 0 {
+                    simplifications.push(B29Simplification {
+                        kind: "MeshSizing".into(),
+                        description: format!(
+                            "{}: bulk {} to {} m, {} curved faces coarsened for a first target of {first_target} cells",
+                            sizing.body.0, sizing.target_m, sizing.size_m, relaxed
+                        ),
+                        count: 1,
+                        volume_delta_m3: 0.,
+                        area_delta_m2: 0.,
+                    });
+                }
+            }
             cause = B29FailureCause::MeshGenerationError;
             let mut remaining = CELL_BUDGET;
             let mut covered = std::collections::BTreeSet::new();
@@ -1006,6 +1039,16 @@ fn failed_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_plan_respects_both_resources() {
+        let mut limits = B29Limits::default();
+        assert_eq!(initial_cell_target(&limits), 22_937);
+        limits.wall_time_limit_secs = 10;
+        assert_eq!(initial_cell_target(&limits), 8_000);
+        limits.memory_limit_bytes = 128 * 1024 * 1024;
+        assert_eq!(initial_cell_target(&limits), 3_276);
+    }
 
     fn sample_metrics() -> B29Metrics {
         B29Metrics {
