@@ -96,3 +96,58 @@ def improve_cells(model):
         place = [] if face is None else model.getParametrization(2, face, points[node])
         model.mesh.setNode(tag, points[node], place)
     return len(moved)
+
+
+TETRAHEDRON_EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (2, 3), (1, 3))
+LARGEST_SKEW = 0.75
+
+
+def curvature_ratio(cells):
+    straight = np.sum(
+        np.cross(cells[:, 1] - cells[:, 0], cells[:, 2] - cells[:, 0])
+        * (cells[:, 3] - cells[:, 0]),
+        axis=1,
+    )
+    samples = list(np.eye(4))
+    for first, second in TETRAHEDRON_EDGES:
+        middle = np.zeros(4)
+        middle[[first, second]] = 0.5
+        samples.append(middle)
+    smallest = np.ones(len(cells))
+    for at in samples:
+        along = (4 * at - 1)[None, :, None] * cells[:, :4]
+        for index, (first, second) in enumerate(TETRAHEDRON_EDGES):
+            along[:, first] += 4 * at[second] * cells[:, 4 + index]
+            along[:, second] += 4 * at[first] * cells[:, 4 + index]
+        columns = along[:, 1:] - along[:, :1]
+        volume = np.sum(np.cross(columns[:, 0], columns[:, 1]) * columns[:, 2], axis=1)
+        smallest = np.minimum(smallest, volume / straight)
+    return smallest
+
+
+def largest_skew(cells):
+    worst = 0.0
+    for corner in range(4):
+        edges = [cells[:, other] - cells[:, corner] for other in range(4) if other != corner]
+        edges = [edge / np.linalg.norm(edge, axis=1)[:, None] for edge in edges]
+        for first, second in ((0, 1), (1, 2), (2, 0)):
+            cosine = np.clip(np.sum(edges[first] * edges[second], axis=1), -1, 1)
+            angle = np.degrees(np.arccos(cosine))
+            skew = np.where(angle > 60, (angle - 60) / 120, (60 - angle) / 60)
+            worst = max(worst, float(skew.max()))
+    return worst
+
+
+def meets_limits(model):
+    tags, coordinates, _ = model.mesh.getNodes()
+    order = np.argsort(tags)
+    points = coordinates.reshape(-1, 3)[order]
+    nodes = model.mesh.getElementsByType(11)[1].reshape(-1, 10)
+    if not len(nodes):
+        return False
+    cells = points[np.searchsorted(tags[order], nodes)]
+    corners = scaled_jacobian(cells[:, :4]) * np.sqrt(2)
+    return bool(
+        (corners * curvature_ratio(cells)).min() >= SCALED_JACOBIAN_LIMIT
+        and largest_skew(cells) <= LARGEST_SKEW
+    )

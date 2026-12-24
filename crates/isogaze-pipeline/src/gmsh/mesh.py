@@ -9,6 +9,7 @@ INVALID_REQUEST = 65
 UNSUPPORTED_VERSION = 78
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
+FRONTAL_DELAUNAY = 6
 RELATIVE_MASS = 1e-6
 RELATIVE_FACE_AREA = 1e-4
 LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
@@ -235,6 +236,17 @@ def mesh_solids(volumes, retry):
     gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
 
 
+def mesh_with(surface_algorithm, volumes, job):
+    gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
+    gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
+    mesh_solids(volumes, job.get("refinement_centre_m"))
+    gmsh.model.mesh.optimize("Netgen")
+    if job["element_order"] == 2:
+        moved = improve_cells(gmsh.model)
+        print(f"isogaze_relocated {moved}", flush=True)
+    gmsh.model.mesh.setOrder(job["element_order"])
+
+
 def main():
     with open("/input/job.json", encoding="utf-8") as file:
         job = json.load(file)
@@ -300,14 +312,10 @@ def main():
             }.items():
                 field.setNumber(ball, key, value)
             field.setAsBackgroundMesh(ball)
-        gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
-        gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
-        mesh_solids(volumes, job.get("refinement_centre_m"))
-        gmsh.model.mesh.optimize("Netgen")
-        if job["element_order"] == 2:
-            moved = improve_cells(gmsh.model)
-            print(f"isogaze_relocated {moved}", flush=True)
-        gmsh.model.mesh.setOrder(job["element_order"])
+        mesh_with(MESH_ADAPT, volumes, job)
+        if job["element_order"] == 2 and not meets_limits(gmsh.model):
+            gmsh.model.mesh.clear()
+            mesh_with(FRONTAL_DELAUNAY, volumes, job)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)
     gmsh.option.setNumber("Mesh.SaveAll", 0)

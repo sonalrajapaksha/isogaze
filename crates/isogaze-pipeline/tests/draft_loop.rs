@@ -5,7 +5,14 @@ use isogaze_pipeline::{
     draft::{Change, Draft, DraftBudget, Outcome, Setup, create_project},
 };
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{fs, num::NonZeroU64, path::Path};
+
+fn limits() -> SolveLimits {
+    SolveLimits {
+        memory_bytes: NonZeroU64::new(1 << 30).unwrap(),
+        ..SolveLimits::DEFAULT
+    }
+}
 
 fn docker() -> Option<Docker> {
     match Docker::local().and_then(|docker| {
@@ -80,7 +87,7 @@ fn a_scripted_loop_takes_a_failing_bracket_to_one_proposal() {
     let request = "A wall bracket for 50 kg on four M6 bolts";
     let mut draft = Draft::start(&project, "bracket", request, Some(setup()), budget).unwrap();
     let step = |draft: &mut Draft, value: Value| -> Result<Outcome, SolveError> {
-        draft.edit(&change(value), &docker, SolveLimits::DEFAULT, &token)
+        draft.edit(&change(value), &docker, limits(), &token)
     };
 
     let flat = match step(&mut draft, flat_arm()) {
@@ -202,9 +209,9 @@ fn two_mated_parts_share_the_load_like_the_hand_calculation() {
     let mut draft = Draft::start(&project, "column", "A column", Some(setup), budget).unwrap();
     let source = "lower = Pos(0, 0, 15) * Box(20, 20, 30)\nupper = Box(20, 20, 30)\nassembly = Assembly()\nassembly.add('lower', lower)\nassembly.add('upper', upper)\nassembly.face_to_face('upper', upper.faces().sort_by(Axis.Z)[0], 'lower', lower.faces().sort_by(Axis.Z)[-1])\npart = assembly.compound()";
     let built = draft.edit(
-        &change(json!({"reason": "Stack two blocks", "source": source, "solve": true})),
+        &change(json!({"reason": "Stack two blocks", "source": source, "solve": true, "mesh_size_mm": 5.0})),
         &docker,
-        SolveLimits::DEFAULT,
+        limits(),
         &token,
     );
     let result = match built {
