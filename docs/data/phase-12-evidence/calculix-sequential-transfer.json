@@ -1,0 +1,12 @@
+{
+  "engine": "CalculiX 2.23",
+  "platform": "linux/amd64",
+  "reference_sxx_pa": -201600000,
+  "relative_tolerance": 0.005,
+  "transferred_nodes": 785,
+  "measured_stress_nodes": 785,
+  "min_sxx_pa": -201592000.0,
+  "max_sxx_pa": -201592000.0,
+  "max_absolute_error_pa": 8000.0,
+  "verdict": "pass"
+}
