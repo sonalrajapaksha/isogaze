@@ -1,0 +1,183 @@
+{
+  "request": "A machined wall bracket of 6061-T6 aluminium. It carries 50 kg that hang from a 10 mm hole, 80 mm from the wall. Four M6 bolts hold it, 40 mm apart sideways and 60 mm apart in height. It must not yield with a safety factor of 3, it must sag at most 0.3 mm, and it may weigh at most 200 g. Make it as light as you can.",
+  "state": "running",
+  "start": {
+    "from_design": false,
+    "part": {
+      "source": "",
+      "parameters": {},
+      "features": [],
+      "regions": {},
+      "sketch": null
+    },
+    "setup": {
+      "case": {
+        "bodies": [
+          {
+            "material": "al-6061-t6",
+            "name": "bracket",
+            "regions": [
+              "part"
+            ]
+          }
+        ],
+        "intent": "A wall bracket of 6061-T6 carries 50 kg at 80 mm from the wall and hangs on four M6 bolts.",
+        "materials": [
+          {
+            "density_kg_m3": 2700.0,
+            "elastic": {
+              "poisson_ratio": 0.33,
+              "young_modulus_pa": 68900000000.0
+            },
+            "name": "al-6061-t6"
+          }
+        ],
+        "steps": [
+          {
+            "analysis": "static",
+            "conditions": [
+              {
+                "axes": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "condition": "fixed",
+                "region": "bolts"
+              },
+              {
+                "condition": "surface_force",
+                "force_n": [
+                  0.0,
+                  0.0,
+                  -490.5
+                ],
+                "region": "load"
+              }
+            ],
+            "displacement": "small",
+            "name": "hang"
+          }
+        ],
+        "version": 3
+      },
+      "interfaces": {
+        "bolts": [
+          {
+            "centre_mm": [
+              1.0,
+              -20.0,
+              -30.0
+            ],
+            "direction": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "radius_mm": 3.3
+          },
+          {
+            "centre_mm": [
+              1.0,
+              20.0,
+              -30.0
+            ],
+            "direction": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "radius_mm": 3.3
+          },
+          {
+            "centre_mm": [
+              1.0,
+              -20.0,
+              30.0
+            ],
+            "direction": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "radius_mm": 3.3
+          },
+          {
+            "centre_mm": [
+              1.0,
+              20.0,
+              30.0
+            ],
+            "direction": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "radius_mm": 3.3
+          }
+        ],
+        "load": [
+          {
+            "centre_mm": [
+              80.0,
+              0.0,
+              9.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "radius_mm": 5.0
+          }
+        ]
+      },
+      "support_zone_mm": 6.0
+    },
+    "requirements": [
+      {
+        "id": "requirement-1",
+        "requirement": {
+          "quantity": "stress_outside_support_zone_pa",
+          "unit": "Pa",
+          "limit": {
+            "at_most": 276000000.0
+          },
+          "load_case": "50 kg hang at 80 mm from the wall",
+          "safety_factor": 3.0,
+          "source": "Request: must not yield. 276 MPa is the yield strength of 6061-T6"
+        }
+      },
+      {
+        "id": "requirement-2",
+        "requirement": {
+          "quantity": "maximum_displacement_m",
+          "unit": "m",
+          "limit": {
+            "at_most": 0.0003
+          },
+          "load_case": "50 kg hang at 80 mm from the wall",
+          "safety_factor": 1.0,
+          "source": "Request: must not sag visibly, at most 0.3 mm"
+        }
+      },
+      {
+        "id": "requirement-3",
+        "requirement": {
+          "quantity": "mass_kg",
+          "unit": "kg",
+          "limit": {
+            "at_most": 0.2
+          },
+          "load_case": "the finished part",
+          "safety_factor": 1.0,
+          "source": "Request: at most 200 g"
+        }
+      }
+    ],
+    "budget": {
+      "iterations": 32,
+      "solve_ms": 1800000
+    }
+  }
+}
