@@ -1,10 +1,14 @@
+use std::sync::Arc;
+
 use isogaze_core::{
     Association, CellBlock, Dataset, Field, NumericBuffer,
     chart::{ChartField, ChartKind, build_chart},
+    execution::{ExecutionOutput, execute_graph},
     flow::{
         FlowFrame, Seeds, SteadyParticleTrack, TemporalFlow, TraceDirection, TraceOptions,
-        streamlines,
+        inlet_point_mask, streamlines,
     },
+    graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
     operators::probe,
     shape::element,
 };
@@ -170,4 +174,82 @@ fn streamlines_and_particles_match_exact_flow_in_quadratic_solids() {
             }
         }
     }
+}
+
+#[test]
+fn graph_probes_and_traces_from_a_named_quadratic_inlet() {
+    let mut mesh = fixture(25, 1.0, 0.4, 1.0);
+    let element = element(25).unwrap();
+    let inlet = (0..element.nodes)
+        .filter(|&node| element.node_place(node)[0] == 0.0)
+        .collect::<Vec<_>>();
+    let mut fields = mesh.fields.to_vec();
+    fields.push(inlet_point_mask("inflow", mesh.points.len(), &inlet).unwrap());
+    mesh.fields = fields.into();
+    let source = NodeId(1);
+    let probe = NodeId(2);
+    let flow = NodeId(3);
+    let graph = GraphRevision::build(
+        1,
+        vec![
+            Node {
+                id: source,
+                operation: Operation::Source {
+                    generation: mesh.source_generation,
+                },
+                inputs: vec![],
+            },
+            Node {
+                id: probe,
+                operation: Operation::Probe {
+                    point: [0.25, 0.25, 0.275],
+                },
+                inputs: vec![source],
+            },
+            Node {
+                id: flow,
+                operation: Operation::Streamlines {
+                    field: "velocity_m_s".into(),
+                    association: Association::Point,
+                    seeds: Seeds::Inlet { samples: [1, 1] },
+                    options: TraceOptions {
+                        direction: TraceDirection::Forward,
+                        max_time: 0.1,
+                        max_step: 0.02,
+                        ..TraceOptions::default()
+                    },
+                },
+                inputs: vec![source],
+            },
+        ],
+    )
+    .unwrap();
+    let outputs = execute_graph(&graph, Arc::new(mesh), 1, &CancellationToken::default()).unwrap();
+    let ExecutionOutput::Probe(probed) = &outputs[&probe] else {
+        panic!("expected the graph to return a probe");
+    };
+    close(
+        probed
+            .fields
+            .iter()
+            .find(|p| p.name == "quadratic")
+            .unwrap()
+            .values[0],
+        0.0625,
+        1.0,
+    );
+    let traced = outputs[&flow].dataset().unwrap();
+    assert_eq!(traced.cells.types.as_ref(), [4]);
+    close(traced.points[0][0], 0.0005, 1.0);
+    let velocity = traced
+        .field(Association::Point, "velocity_m_s")
+        .unwrap()
+        .values
+        .value_f64(0)
+        .unwrap();
+    close(
+        traced.points.last().unwrap()[0],
+        traced.points[0][0] + 0.1 * velocity,
+        1.0,
+    );
 }
