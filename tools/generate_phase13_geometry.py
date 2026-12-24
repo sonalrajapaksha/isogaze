@@ -18,6 +18,12 @@ PARTS = Path(__file__).resolve().parent / "phase13_geometry_parts.py"
 IMAGE = "dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436"
 
 
+def container_user():
+    if os.name == "nt":
+        return "1000:1000"
+    return f"{os.getuid()}:{os.getgid()}"
+
+
 def packages():
     for receipt in sorted((store_path() / "entries").glob("*/receipt.json")):
         if json.loads(receipt.read_bytes())["solver"] == "geometry":
@@ -32,7 +38,7 @@ def main():
             [
                 "docker", "run", "--rm", "--pull=never", "--network=none", "--read-only",
                 "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=1g",
-                "--cpus=1", "--user", f"{os.getuid()}:{os.getgid()}",
+                "--cpus=1", "--user", container_user(),
                 "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=16m", "--env=HOME=/tmp",
                 "--volume", f"{packages()}:/engine:ro",
                 "--volume", f"{SERVICE}:/service:ro",

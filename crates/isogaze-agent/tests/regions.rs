@@ -1,11 +1,12 @@
 use isogaze_agent::{Agent, ErrorCode, ToolResult};
 use isogaze_core::{
+    graph::CancellationToken,
     project::PreviewProject,
     workflow::{default_project_for_source, open_source},
 };
 use isogaze_pipeline::{
-    FaceId, FaceOrigins, GeometryDocument, Pipeline, PipelineDocument, ProductStore, Region,
-    RegionDocument,
+    Docker, FaceId, FaceOrigins, GeometryDocument, Pipeline, PipelineDocument, ProductStore,
+    Region, RegionDocument, SolveError,
 };
 use serde_json::{Value, json};
 use std::{
@@ -157,9 +158,13 @@ fn an_agent_sees_lost_regions_and_only_the_engineer_puts_them_back() {
 
 #[test]
 fn contacts_wait_for_the_engineer_and_accepted_contact_stops_the_solve() {
-    if let Err(error) = isogaze_pipeline::Docker::local() {
-        isogaze_test_support::skip(format!("contact tools: {error}"));
-        return;
+    match Docker::local().and_then(|docker| docker.discover_gmsh(&CancellationToken::default())) {
+        Ok(_) => {}
+        Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
+            isogaze_test_support::skip(format!("contact tools: {error}"));
+            return;
+        }
+        Err(error) => panic!("{error}"),
     }
     let design = design("blocks");
     let agent = Agent::open(&design.project).unwrap();
