@@ -307,12 +307,29 @@ impl DesktopApp {
     }
 }
 
+fn visible_picture_note(
+    state: Option<&PictureState>,
+    shows_previous_result: bool,
+) -> Option<(String, bool)> {
+    let note = state.and_then(PictureState::note);
+    if !shows_previous_result {
+        return note;
+    }
+    Some(match note {
+        Some((message, is_error)) => (format!("Showing the previous result. {message}"), is_error),
+        None => ("Showing the previous result".into(), false),
+    })
+}
+
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_view_notes(&mut self, ui: &mut egui::Ui, view: egui::Rect) {
         let palette = Palette::for_ui(ui);
         let notes = [
             (
-                self.picture_state.as_ref().and_then(PictureState::note),
+                visible_picture_note(
+                    self.picture_state.as_ref(),
+                    self.active_dataset.is_some() && self.dataset_facts.is_none(),
+                ),
                 "The view shows the last picture until the new one is ready.",
                 viewport::picture_retry_label(self.picture_state.as_ref()),
             ),
@@ -361,6 +378,27 @@ impl DesktopTabViewer<'_> {
 mod tests {
     use super::*;
     use crate::app::inside::tests::opened;
+
+    #[test]
+    fn a_retained_picture_is_identified_as_soon_as_the_outline_switches_results() {
+        let preparing = PictureState::Preparing {
+            cells: 1_000_000,
+            since: Instant::now(),
+        };
+        assert_eq!(
+            visible_picture_note(Some(&preparing), true),
+            Some(("Showing the previous result".into(), false))
+        );
+        assert_eq!(visible_picture_note(Some(&preparing), false), None);
+        assert_eq!(
+            visible_picture_note(Some(&PictureState::Stopped), true),
+            Some((
+                "Showing the previous result. The picture was not updated".into(),
+                false
+            ))
+        );
+        assert_eq!(visible_picture_note(None, false), None);
+    }
 
     fn traced(app: &mut DesktopApp, ctx: &egui::Context) -> u32 {
         let started = Instant::now();
