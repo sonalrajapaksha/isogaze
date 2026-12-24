@@ -42,7 +42,8 @@ def faces_at(region, entities, tolerance):
         for tag in entities
     }
     found = []
-    for face in region["select"]["faces"]:
+    selection = region["select"]
+    for face in selection.get("faces", [selection]):
         matches = [
             tag
             for tag, (area, centre) in measured.items()
@@ -83,7 +84,7 @@ def assign(dimension, kind, entities, names, requested, tolerance):
     for region in requested:
         if region["select"]["by"] == "remaining":
             continue
-        if region["select"]["by"] == "faces":
+        if region["select"]["by"] in ("faces", "cad_face"):
             for tag in faces_at(region, entities, tolerance):
                 claim(region["name"], tag)
             continue

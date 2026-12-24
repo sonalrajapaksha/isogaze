@@ -284,7 +284,16 @@ fn step_cantilever_bends_correctly_in_calculix() {
     let Some(docker) = gmsh_and(Solver::Calculix) else {
         return;
     };
-    let result = fixture(&docker, "cantilever.json");
+    let mut request = MeshJob::read(&fixtures().join("cantilever.json"))
+        .unwrap()
+        .request()
+        .clone();
+    request.boundaries[0].select = super::BoundarySelector::CadFace {
+        area_m2: 0.0016,
+        centre_m: [0.; 3],
+    };
+    let job = MeshJob::new(request, &fixtures()).unwrap();
+    let result = run(&docker, &job).unwrap();
     let mesh = &result.mesh;
     assert_eq!(mesh.element(), Element::Tetrahedron10);
     for (name, exact) in [("root", 0.0016), ("tip", 0.0016), ("beam", 0.0016)] {
@@ -299,7 +308,6 @@ fn step_cantilever_bends_correctly_in_calculix() {
     let worst = result.worst_tetrahedron().unwrap();
     assert_eq!(worst.scaled_jacobian, quality.minimum_scaled_jacobian);
     assert!(worst.cell < mesh.cells().len());
-    let job = MeshJob::read(&fixtures().join("cantilever.json")).unwrap();
     assert!(job.clone().refine_worst(&result, 1).is_err());
     let retry = job.refine_worst(&result, 1000000).unwrap();
     let refined = run(&docker, &retry).unwrap();

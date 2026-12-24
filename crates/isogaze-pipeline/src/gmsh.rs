@@ -104,6 +104,10 @@ pub struct FacePlace {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoundarySelector {
+    CadFace {
+        area_m2: f64,
+        centre_m: [f64; 3],
+    },
     Plane {
         axis: Axis,
         at_m: f64,
@@ -194,6 +198,17 @@ impl MeshRequest {
                 return Err(SolveError::InvalidMesh(format!(
                     "a sweep needs two different boundary regions and 1 to {MAX_SWEEP_LAYERS} layers"
                 )));
+            }
+        }
+        for region in &self.boundaries {
+            if let BoundarySelector::CadFace { area_m2, centre_m } = region.select
+                && (!area_m2.is_finite()
+                    || area_m2 <= 0.
+                    || centre_m.iter().any(|x| !x.is_finite()))
+            {
+                return Err(SolveError::InvalidMesh(
+                    "A CAD face needs a positive area and a finite centre".into(),
+                ));
             }
         }
         let boxes = self
