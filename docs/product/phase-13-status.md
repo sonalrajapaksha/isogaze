@@ -8,7 +8,7 @@ The parts of the plan are built. **Two of the three exit conditions are not met*
 
 | Exit condition | State | Evidence |
 | --- | --- | --- |
-| B29 on the unseen files, 95% | Not met | [Reserved B29 measurement](#reserved-b29-measurement) |
+| B29 on the unseen files, 95% | Not met: 43% | [Reserved B29 measurement](#reserved-b29-measurement) |
 | Regions kept through 100 seeded design changes | Met | No region moved to a wrong face in the visible or the hidden changes. Isogaze refuses a change that it cannot decide. [Region changes](../quality/geometry-corpus.md#region-changes) |
 | An engineer models and meshes all three products alone | Not met | An agent modelled them. No engineer has done it yet. [Products](../../fixtures/products/README.md) |
 
@@ -43,4 +43,4 @@ The [release measurements](../quality/geometry-release.md) record 33 mesh qualit
 
 ## Reserved B29 measurement
 
-Pending the coordinator's independent result.
+**29 of 67 parts and 8 of 20 assemblies passed, 37 of 87 in total (42.53%).** The target of 95% is not met. [Hidden files](../quality/geometry-corpus.md#hidden-files)

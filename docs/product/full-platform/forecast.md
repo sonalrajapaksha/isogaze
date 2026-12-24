@@ -8,7 +8,7 @@
 
 ## Phase 13 measurement after the forecast
 
-The [B29 visible record](../phase-13-status.md) at `56496111` missed the 95% target. The 30-second campaign gained four parts and lost one, from 61 to 64 of 137. Assemblies increased from 7 to 15 of 37. The total was 79 of 174 (45.40%). The [failure groups](../../quality/geometry-release.md) include 33 quality refusals and 30 timeouts. The Phase 12 cost estimates below retain their original basis. The reserved measurement is pending.
+The [B29 visible record](../phase-13-status.md) at `56496111` missed the 95% target. The 30-second campaign gained four parts and lost one, from 61 to 64 of 137. Assemblies increased from 7 to 15 of 37. The total was 79 of 174 (45.40%). The [failure groups](../../quality/geometry-release.md) include 33 quality refusals and 30 timeouts. The Phase 12 cost estimates below retain their original basis. The hidden files reached 37 of 87 (42.53%).
 
 ## Full team cost through the merge
 

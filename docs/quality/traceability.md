@@ -83,4 +83,4 @@ The [archived complaint-to-benchmark map](../archive/paraview-alternative-master
 
 ## Phase 13 measurement
 
-The [30-second B29 release](geometry-release.md) at `56496111` measured 64/137 parts and 15/37 assemblies, 79/174 total. **The 95% target is not met.** The [paired file record](geometry-release.csv) lists hashes, repair decisions, measurements and first failures. The [phase status](../product/phase-13-status.md) compares the prior build and reserves the independent result for the coordinator.
+The [30-second B29 release](geometry-release.md) at `56496111` measured 64/137 parts and 15/37 assemblies, 79/174 total. **The 95% target is not met.** The [paired file record](geometry-release.csv) lists hashes, repair decisions, measurements and first failures. The [phase status](../product/phase-13-status.md) compares the prior build. The hidden files reached 37/87.

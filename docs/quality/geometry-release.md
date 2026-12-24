@@ -42,7 +42,7 @@ All 33 quality refusals reported a scaled Jacobian below 0.05. Seventeen of them
 
 ## Reserved evaluation
 
-Pending independent coordinator measurement. This ledger covers visible files only.
+The hidden files reached 29/67 parts and 8/20 assemblies, 37/87 in total. This ledger covers visible files only. [Hidden result](geometry-corpus.md#hidden-files)
 
 ## Deadline by stage
 

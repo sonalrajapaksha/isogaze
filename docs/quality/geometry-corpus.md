@@ -18,7 +18,17 @@ The only regression was `vis-part-085-292ccb61.step`. Its minimum scaled Jacobia
 
 The 95 refusals comprised 33 mesh quality failures, 30 timeouts, 18 mesh generation errors, nine import failures, four sizing refusals and one volume deviation. The quality failures all missed the scaled Jacobian requirement and 17 also exceeded the aspect ratio limit. Eight imports lacked a declared unit. None received a guessed scale. A solid can fail before the rest of its assembly times out. The report counts the first cause once per file.
 
-**Reserved evaluation:** pending the coordinator's independent record. The visible denominator excludes the reserved inputs.
+### Hidden files
+
+The coordinator ran each of the 87 hidden files once with the same program and limits, one at a time, after the program was frozen. **The 95% target is not met.**
+
+| Hidden case | Accepted | Visible, to compare |
+| --- | ---: | ---: |
+| Parts | 29/67 (43.28%) | 46.72% |
+| Assemblies | 8/20 (40.00%) | 40.54% |
+| Total | 37/87 (42.53%) | 45.40% |
+
+The 50 refusals were 17 mesh quality failures, 17 timeouts, nine generation errors, four files without a length unit and three volume deviations. The slowest accepted file took 27.9 s. All checksums matched the manifest. The hidden rate is close to the visible one, so the rate does not depend much on files that the developers knew. File names stay out of the record, so that the set can be used again.
 
 ## Reproduction
 
