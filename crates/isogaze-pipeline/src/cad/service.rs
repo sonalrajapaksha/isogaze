@@ -1,5 +1,6 @@
 use super::{
-    Change, ChangeId, ChangeState, GeometryDocument, GeometryView, packages::GeometryPackages,
+    Change, ChangeId, ChangeState, FaceId, GeometryDocument, GeometryView,
+    packages::GeometryPackages,
 };
 use crate::{
     DISK_BYTES, Docker, EngineDigest, GMSH_IMAGE, SolveError, SolveGrant, SolveLimits,
@@ -9,7 +10,7 @@ use crate::{
 use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     num::{NonZeroU32, NonZeroU64},
     path::Path,
@@ -26,7 +27,10 @@ const REFUSED_EXIT: i32 = 65;
 const ALTERED_PACKAGES_EXIT: i32 = 66;
 const MAXIMUM_REFUSAL_BYTES: u64 = 64 * 1024;
 const SCRIPT: &str = "exec python3 -I -B /input/main.py";
-const PROGRAM: [(&str, &str); 6] = [
+const SOURCE_SHARE_OF_TIME: f64 = 0.7;
+const MAXIMUM_SOURCE_BYTES: usize = 1024 * 1024;
+const PROGRAM: [(&str, &str); 7] = [
+    ("build.py", include_str!("service/build.py")),
     ("main.py", include_str!("service/main.py")),
     ("outcome.py", include_str!("service/outcome.py")),
     ("model.py", include_str!("service/model.py")),
@@ -92,8 +96,16 @@ impl GeometryLimits {
 #[derive(Debug, Clone)]
 pub struct GeometryJob {
     request: serde_json::Value,
-    files: Vec<(String, Vec<u8>)>,
-    unchanged_shape: bool,
+    input: (&'static str, Vec<u8>),
+    operation: Operation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Operation {
+    Read,
+    Apply,
+    Build,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -101,12 +113,13 @@ pub struct GeometryResult {
     pub document: GeometryDocument,
     pub view: GeometryView,
     pub shape: Vec<u8>,
+    pub regions: BTreeMap<String, Vec<FaceId>>,
     pub packages: EngineDigest,
 }
 
 impl GeometryJob {
     pub fn read(step: &Path, limits: GeometryLimits) -> Result<Self, SolveError> {
-        Self::on_step(step, limits, "read", serde_json::json!({}))
+        Self::on_step(step, limits, Operation::Read, serde_json::json!({}))
     }
 
     pub fn apply(
@@ -134,7 +147,7 @@ impl GeometryJob {
                 );
             }
         }
-        let job = Self::on_step(step, limits, "apply", serde_json::json!(decided))?;
+        let job = Self::on_step(step, limits, Operation::Apply, serde_json::json!(decided))?;
         if job.request["source"]["sha256"] != reviewed.source.sha256 {
             return Err(SolveError::Geometry(
                 "the CAD file changed after the review. Read it again".into(),
@@ -146,7 +159,7 @@ impl GeometryJob {
     fn on_step(
         step: &Path,
         limits: GeometryLimits,
-        operation: &str,
+        operation: Operation,
         decisions: serde_json::Value,
     ) -> Result<Self, SolveError> {
         limits.validate()?;
@@ -174,8 +187,37 @@ impl GeometryJob {
                 "limits": limits,
                 "decisions": decisions,
             }),
-            unchanged_shape: operation == "read",
-            files: vec![("geometry.step".into(), bytes)],
+            operation,
+            input: ("geometry.step", bytes),
+        })
+    }
+
+    pub fn build(
+        source: &str,
+        values: &BTreeMap<String, f64>,
+        limits: GeometryLimits,
+    ) -> Result<Self, SolveError> {
+        limits.validate()?;
+        if source.len() > MAXIMUM_SOURCE_BYTES {
+            return Err(SolveError::Geometry(format!(
+                "the source is larger than {} MiB",
+                MAXIMUM_SOURCE_BYTES >> 20
+            )));
+        }
+        if let Some((name, _)) = values.iter().find(|(_, value)| !value.is_finite()) {
+            return Err(SolveError::Geometry(format!(
+                "parameter {name} is not a finite number"
+            )));
+        }
+        Ok(Self {
+            request: serde_json::json!({
+                "operation": Operation::Build,
+                "source": {"name": "part.py", "sha256": sha256_bytes(source.as_bytes())},
+                "limits": limits,
+                "parameters": values,
+            }),
+            operation: Operation::Build,
+            input: ("part.py", source.as_bytes().to_vec()),
         })
     }
 }
@@ -215,10 +257,13 @@ impl Docker {
         for (name, text) in PROGRAM {
             fs::write(input.join(name), text)?;
         }
-        for (name, bytes) in &job.files {
-            fs::write(input.join(name), bytes)?;
+        fs::write(input.join(job.input.0), &job.input.1)?;
+        let mut request = job.request.clone();
+        if job.operation == Operation::Build {
+            request["source_seconds"] =
+                serde_json::json!(limits.wall_time.as_secs_f64() * SOURCE_SHARE_OF_TIME);
         }
-        fs::write(input.join("job.json"), job.request.to_string())?;
+        fs::write(input.join("job.json"), request.to_string())?;
         fs::write(
             input.join("packages.json"),
             serde_json::json!(packages.files).to_string(),
@@ -251,21 +296,42 @@ impl Docker {
             }
             _ => return Err(run.failure(limits)),
         }
-        let shape = if job.unchanged_shape {
-            job.files[0].1.clone()
+        let shape = if job.operation == Operation::Read {
+            job.input.1.clone()
         } else {
             read_bounded(&output.join("shape.step"), limits.disk_bytes.get())?
         };
+        let document =
+            GeometryDocument::parse(&read_bounded(&output.join("geometry.json"), DISK_BYTES)?)?;
+        let regions = if job.operation == Operation::Build {
+            named_regions(&output, &document)?
+        } else {
+            BTreeMap::new()
+        };
         Ok(GeometryResult {
-            document: GeometryDocument::parse(&read_bounded(
-                &output.join("geometry.json"),
-                DISK_BYTES,
-            )?)?,
+            document,
             view: GeometryView::parse(&read_bounded(&output.join("view.json"), DISK_BYTES)?)?,
             shape,
+            regions,
             packages: packages.digest,
         })
     }
+}
+
+fn named_regions(
+    output: &Path,
+    document: &GeometryDocument,
+) -> Result<BTreeMap<String, Vec<FaceId>>, SolveError> {
+    let regions: BTreeMap<String, Vec<FaceId>> =
+        serde_json::from_slice(&read_bounded(&output.join("regions.json"), DISK_BYTES)?)
+            .map_err(|error| SolveError::Failed(error.to_string()))?;
+    let faces: HashSet<_> = document.faces.iter().map(|face| &face.id).collect();
+    if regions.values().flatten().any(|face| !faces.contains(face)) {
+        return Err(SolveError::Failed(
+            "a named region has a face that the document does not list".into(),
+        ));
+    }
+    Ok(regions)
 }
 
 fn refusal(output: &Path) -> Result<String, SolveError> {

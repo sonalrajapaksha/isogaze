@@ -1,10 +1,10 @@
 # B29 geometry corpus
 
-The inherited STEP inventory contains 210 parts and 60 assemblies from public repositories. The manifest labels all 270 as real upstream files and zero as generated locally. This describes provenance. Upstream test pieces can themselves be synthetic. Licence labels refer to the recorded upstream sources. Review file-specific terms before redistribution.
+The reviewed inventory contains 204 parts and 57 assemblies from upstream design repositories. All 261 are real files and zero were generated for this benchmark. The [licence review](geometry-licences.md) records all fourteen decisions. It removed 51 entries by licence and admitted 42 fresh files from reviewed projects before running the new cases.
 
-The original split used seed 20261225. The frozen manifests are authoritative. They contain 270 distinct SHA-256 values. Only 140 parts and 40 assemblies are visible. The coordinator alone runs the reserved third at final evaluation.
+The original split used seed 20261225. The supplement used seed 20261226. No retained file changed sides. The frozen manifest contains 137 visible parts and 37 visible assemblies. Only the coordinator runs the reserved third. The runner has no knowledge of the split.
 
-From the repository root, run the following with the pinned Gmsh Docker image available.
+From the repository root, run the following with the [geometry packages](../pipeline/geometry.md) and pinned Gmsh image installed.
 
 ```sh
 python3 fixtures/geometry-corpus/fetch.py --verify-only
@@ -12,7 +12,11 @@ python3 fixtures/geometry-corpus/fetch.py /tmp/visible-step
 cargo run --bin isogaze -- b29 /tmp/visible-step --offset 0 --limit 5 --wall-time 30 --out /tmp/b29-000.json
 ```
 
-Increase the offset by five per batch. The 24 bundled originals occupy 6,088,517 bytes. Each visible manifest entry records its source revision, path, licence, size and digest. The fetcher verifies cached copies and downloads.
+Increase the offset by five per batch. The 16 bundled NIST originals occupy 2,969,256 bytes. The manifest lists each source revision, original path, licence, size and hash. Use a fresh destination, since the fetcher leaves unrelated files alone.
+
+For each file the supervised geometry worker reads the original volume and surface area. The benchmark accepts duplicate removal, gap closure, sliver and edge repair within a one-micrometre review scope. Holes and fillets stay in place. Each applied change carries its own measured deltas. Mesh comparisons use the original measurements throughout.
+
+The size planner starts at one eighth of the largest body diagonal and applies its thickness and curvature rules with a budget of 500,000 cells. The structural request keeps the product volume selections. The benchmark clears named boundary selections because no loads or constraints are assigned. The product mesher builds quadratic tetrahedra. A failed quality gate permits one local half-size retry at the worst cell under the same cell budget and the original 30-second deadline. Both the independent corner checks and the structural quality limits must pass. Volume and area use the corner tetrahedra and exterior triangles. The report records whole-file elapsed time and the mesher container peak when available. An absent peak means no measurement was returned.
 
 The initial minimum scaled Jacobian is 0.05 and maximum aspect ratio is 50. Relative deviations allow 2% in volume and 5% in surface area. The target is 95% passing. Inspect individual failure reasons and the groups by cause and owner even when the command exits below target.
 
@@ -20,10 +24,6 @@ The initial minimum scaled Jacobian is 0.05 and maximum aspect ratio is 50. Rela
 
 The separate seeded bracket study uses 100 generated edits and reserves 33 before matching. Each case contains before.json, after.json and change.json. Construction identifies the underside, web top and cylindrical bore independently in each model. A deleted bore has empty truth. Imported cases pass through STEP and have no feature history. The parametric cases record construction origins. The visible cases live in phase13-handoff/changes.
 
-## Initial visible measurements
+## Historical measurements
 
-Four batches of five at offsets 0, 5, 40 and 45 passed 0 of 20. Eighteen meshes failed quality limits. Two failed during tetrahedralisation. All twenty are assigned to the mesher. This sample was selected by sorted position and cannot estimate the whole corpus pass rate. Reports are in phase13-handoff/b29-{0,5,40,45}.json.
-
-The runner uses the pinned Gmsh importer and its own tetrahedralisation settings. It applies no explicit repair or simplification. It does not exercise the separate geometry service or the adaptive mesher. Each file has a 512 MiB budget and a 30 second deadline.
-
-The edit study is a single parameterised OCCT bracket family, with 50 direct constructions and 50 imported STEP round trips. Direct constructions use the build123d document format and OCCT primitives. The cases measure dimension changes and deletion. They do not cover splitting or merging faces.
+The [initial 20-case measurements](geometry-baseline.md) describe the original linear checker before service integration.
