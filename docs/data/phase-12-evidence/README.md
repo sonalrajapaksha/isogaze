@@ -41,3 +41,13 @@ In a separate macOS window, the desktop exposed all four resource settings throu
 ## CalculiX thermal analyses
 
 A direct two-deck trial transferred all 785 nodal temperatures from the steady heat result into the linear static solve. The axial stress at every node was −201.592 MPa, within the preset 0.5% tolerance of −201.600 MPa. The first full CLI trial identified an incomplete initial temperature field, incorrect heat-source accounting at fixed-temperature nodes, and a solver setup that selected nonlinear mechanics. The connector now assigns temperatures to complete element connectivity, accounts for constrained loads once, and uses separate heat and linear static decks. [Transfer measurements](calculix-sequential-transfer.json) · [First trial](thermal-first-trial.json)
+
+The version 3 CLI ran the pinned CalculiX 2.23 image with 2 cores, 256 MiB of solver memory, 128 MiB of staging and a 30 s wall-time grant. Every known case verified within its preset tolerances. The measured orders are slopes of the reported quantities as the mesh or time step was refined. [Full measurements](thermal-measurements.json)
+
+| Capability | Known cases passed | Spatial order | Time-step order | Engine time | Maximum solver peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Steady conduction | 5/5 | 3.283 | — | 0.365–1.551 s | 43,237,376 bytes |
+| Transient conduction | 6/6 | 1.796 | 0.924 | 8.389–20.718 s | 23,375,872 bytes |
+| Thermal stress | 6/6 | 2.111 | — | 0.817–5.999 s | 194,424,832 bytes |
+
+Each capability flagged all three seeded mistakes. Six wrong numerical models failed the expected-value check. The other three cases were refused before solver launch for having no thermal sink, omitting density, or allowing rigid-body motion. The transient spatial fit used successive differences at one time step size, since comparing directly against the continuous-time reference also includes time error. The separate time-step study held the mesh fixed. A preceding 512 MiB request was refused by live host admission while other work was active. [Admission refusal](thermal-admission-refusal.json)
