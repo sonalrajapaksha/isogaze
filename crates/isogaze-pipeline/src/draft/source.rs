@@ -167,7 +167,7 @@ impl Part {
                         "the sketch lies on region {region}, which the part does not name"
                     ))
                 })?;
-                format!("Plane(ig_faces(\n{expression}\n)[0])")
+                format!("ig_region_plane(\"{region}\", ig_faces(\n{expression}\n))")
             }
         };
         composed.block(
