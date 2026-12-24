@@ -28,17 +28,25 @@ impl ElementLayout {
     }
 
     pub(super) fn append(self, mesh: &mut Mesh, input: &[u64]) -> Result<(), FormatError> {
+        self.append_to(input, |kind, indices| mesh.cell(kind, indices))
+    }
+
+    pub(super) fn append_to(
+        self,
+        input: &[u64],
+        insert: impl FnOnce(u8, &[u64]) -> Result<(), FormatError>,
+    ) -> Result<(), FormatError> {
         if input.len() != self.count() {
             return Err(FormatError::Malformed("incorrect number of element nodes"));
         }
         if self.order.is_empty() {
-            return mesh.cell(self.kind, input);
+            return insert(self.kind, input);
         }
         let mut ordered = [0; MAX_NODES];
         for (point, &index) in ordered.iter_mut().zip(self.order) {
             *point = input[index];
         }
-        mesh.cell(self.kind, &ordered[..input.len()])
+        insert(self.kind, &ordered[..input.len()])
     }
 }
 
