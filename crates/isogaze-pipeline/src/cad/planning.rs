@@ -324,6 +324,7 @@ mod tests {
             source: GeometrySource {
                 name: "plate.step".into(),
                 sha256: "a".repeat(64),
+                shape_sha256: "a".repeat(64),
                 format: SourceFormat::Step,
                 unit: LengthUnit::Metre,
                 metres_per_unit: 1.,
