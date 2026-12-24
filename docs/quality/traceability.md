@@ -35,7 +35,7 @@ Every item is planned unless a phase status records evidence for it. When implem
 | PROJ-02, VER-06 | [Architecture](../product/full-platform/architecture.md#1-product-model) | 12, 20 | B26, seeded changes across the three products |
 | CASE-02, CASE-03 | [Architecture](../product/full-platform/architecture.md#2-case-model-free-of-any-engine) | 12, 14 | Byte-identical input for existing templates, B27 |
 | MAT-01 | [Physics build-out](../product/full-platform/physics.md#materials) | 12, 14 | Sources for all values, refused use outside the range |
-| GEO-03, MESH-02 | [Architecture](../product/full-platform/architecture.md#5-meshing) | 13 | B29, regions kept through 100 changes |
+| GEO-03, MESH-02 | [Architecture](../product/full-platform/architecture.md#5-meshing) | 13 | [B29 visible evidence](geometry-release.md), regions kept through 100 changes |
 | GEO-04 | [Physics build-out](../product/full-platform/physics.md#from-design-to-part) | 20 | Part made by an outside workshop from the released files |
 | SOL-03, SOL-04 | [Architecture](../product/full-platform/architecture.md#3-engine-layer) | 12, 21 | B18 and B28 |
 | SOL-05 | [Architecture](../product/full-platform/architecture.md#bridges-to-commercial-solvers) | 14 | Legal review, shared cases at level 4 |
@@ -77,6 +77,10 @@ Every item is planned unless a phase status records evidence for it. When implem
 | B26 | 20 | P3 |
 | B27 | 14 | P3 |
 | B28 | 12, 21 | P3 |
-| B29 | 13 | P3 |
+| [B29](geometry-corpus.md) | 13 | P3 |
 
 The [archived complaint-to-benchmark map](../archive/paraview-alternative-master-spec.md) records how B01–B14 were first derived from ParaView user reports.
+
+## Phase 13 measurement
+
+The [30-second B29 release](geometry-release.md) at `56496111` measured 64/137 parts and 15/37 assemblies, 79/174 total. **The 95% target is not met.** The [paired file record](geometry-release.csv) lists hashes, repair decisions, measurements and first failures. The [phase status](../product/phase-13-status.md) compares the prior build and reserves the independent result for the coordinator.

@@ -6,6 +6,10 @@
 
 **Final level-2 count: ten of ten**, each for the quantities and ranges that `isogaze capability show` lists. Thirty [hidden problems](../../science/phase12-held-out.md) pass after repairs, and 25 of the first 30 passed at once. The ten subjects below are attempts. A failed check still consumes time. Use the Phase 12 stop rule before committing the next phase.
 
+## Phase 13 measurement after the forecast
+
+The [B29 visible record](../phase-13-status.md) at `56496111` missed the 95% target. The 30-second campaign gained four parts and lost one, from 61 to 64 of 137. Assemblies increased from 7 to 15 of 37. The total was 79 of 174 (45.40%). The [failure groups](../../quality/geometry-release.md) include 33 quality refusals and 30 timeouts. The Phase 12 cost estimates below retain their original basis. The reserved measurement is pending.
+
 ## Full team cost through the merge
 
 The six worktrees appear in `orca orchestration worker-list --run run_fa531018e248`. The listing lacks dispatch timestamps. I used the creation entry of each local branch from `git reflog show --date=iso --format='%h %gd %gs' <branch>` as the start of that worker slot. All six started from `a2834005`. The last individual commit is an activity check. Every slot runs through the same end, the merge `e0df0d63` at 00:34:38 on 25 December 2026 UTC+13. The first version of this page stopped at 22:19:43 on 24 December, before the review and its repairs. That keeps idle time, queue waits, failed runs, repairs, reviews, handovers, registry work, the general case model and coordination inside the six slots. A replacement in the same worktree counts once. There is no separate time record for an additional coordinator or for human review outside those slots.

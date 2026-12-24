@@ -1,6 +1,6 @@
 # B29 visible product results
 
-The [single-build campaign](geometry-final.md) supersedes this mixed-build intake.
+The [frozen 30-second release](geometry-release.md) is current. The [single-build debug run](geometry-final.md) followed this early intake.
 
 **34/174 (19.54%) passed at the declared 30-second gate.** The target is 95%. All 174 eligible files have a measured outcome. The numerator counts only primary passes. The diagnostic at 60 seconds does not enter the target.
 

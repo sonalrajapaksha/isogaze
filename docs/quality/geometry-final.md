@@ -1,4 +1,7 @@
-# B29 sequential visible run
+# B29 historical debug measurements
+
+The [frozen release at 56496111](geometry-release.md) supersedes this run. The table below preserves the earlier file outcomes.
+
 
 The debug binary from `0d282bc6` processed one file at a time. All 174 digests match the visible manifest. The 30-second deadline includes service import, accepted repairs, sizing, meshing and retry. Cleanup can extend elapsed time. The memory limit is 512 MiB. The target is 95%. Missing units count as failures. The [file ledger](geometry-final.csv) includes timings, mesh checks and accepted changes. Blank fields mean the runner had no measurement.
 
