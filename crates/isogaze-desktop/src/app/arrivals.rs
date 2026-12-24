@@ -87,8 +87,9 @@ impl DesktopApp {
                 });
                 self.give_up_opening();
                 if !self.jobs.is_opening() {
+                    let failed_path = retry.as_ref().map(|r| r.path.clone());
                     self.retry_source = retry;
-                    self.status_banner = Some((error, true));
+                    self.record_open_failure(failed_path.as_deref(), error);
                 }
                 None
             }
@@ -251,6 +252,19 @@ impl DesktopApp {
         );
     }
 
+    pub(super) fn record_open_failure(&mut self, path: Option<&Path>, error: String) {
+        let presented = transport::open_error_presentation(path, &error);
+        self.status_banner = Some((error, true));
+        if self.active_dataset.is_none() {
+            self.open_error = Some(presented);
+        } else {
+            self.report(
+                format!("{} {}", presented.summary, presented.guidance),
+                true,
+            );
+        }
+    }
+
     pub(super) fn load_source(
         &mut self,
         path: PathBuf,
@@ -259,7 +273,7 @@ impl DesktopApp {
     ) -> bool {
         self.retry_source = None;
         if let Err(error) = classify_source_path(&path) {
-            self.status_banner = Some((error, true));
+            self.record_open_failure(Some(&path), error);
             return false;
         }
         let selection = project
@@ -275,7 +289,7 @@ impl DesktopApp {
             }
             Ok(_) => self.jobs.submit_open_source(path.clone(), delay),
             Err(error) => {
-                self.status_banner = Some((error.to_string(), true));
+                self.record_open_failure(Some(&path), error.to_string());
                 return false;
             }
         };
@@ -290,7 +304,7 @@ impl DesktopApp {
                 true
             }
             Err(error) => {
-                self.status_banner = Some((format!("Failed to queue open job: {error}"), true));
+                self.record_open_failure(Some(&path), format!("Failed to queue open job: {error}"));
                 false
             }
         }

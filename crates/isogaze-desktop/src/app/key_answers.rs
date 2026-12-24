@@ -125,6 +125,26 @@ fn tuple_scalar(field: &Field, index: usize, display: VectorDisplay) -> Option<f
     }
 }
 
+fn find_field_preferring_cell<'a>(
+    dataset: &'a Dataset,
+    patterns: &[&str],
+    components: Option<usize>,
+) -> Option<&'a Field> {
+    for pattern in patterns {
+        if let Some(found) = dataset.fields.iter().find(|f| {
+            f.association == Association::Cell
+                && {
+                    let lower = f.name.to_ascii_lowercase();
+                    lower == *pattern || lower.contains(pattern)
+                }
+                && components.is_none_or(|c| f.components == c)
+        }) {
+            return Some(found);
+        }
+    }
+    find_field(dataset, patterns, components)
+}
+
 fn find_field<'a>(
     dataset: &'a Dataset,
     patterns: &[&str],
@@ -223,20 +243,40 @@ pub(crate) fn summarize_dataset(
 ) -> Vec<KeyAnswer> {
     let mut answers = Vec::new();
 
-    if let Some(speed) = find_field(dataset, &["speed", "mag(u)"], Some(1))
-        .or_else(|| find_field(dataset, &["velocity"], Some(3)))
+    if let Some(speed) = find_field_preferring_cell(dataset, &["speed", "mag(u)"], Some(1))
+        .or_else(|| find_field_preferring_cell(dataset, &["velocity"], Some(3)))
         && let Some(unit) = field_unit(&speed.name)
         && let Some(ext) = field_extremes(dataset, speed, VectorDisplay::Magnitude)
     {
-        answers.push(KeyAnswer {
-            label: "Highest speed".to_owned(),
-            value_text: wording::format_with_unit(ext.max, Some(unit)),
-            exact_tooltip: format!(
+        let other_note = if speed.association == Association::Cell {
+            dataset
+                .field(Association::Point, &speed.name)
+                .and_then(|point_field| {
+                    field_extremes(dataset, point_field, VectorDisplay::Magnitude)
+                })
+                .map(|point_ext| {
+                    format!(
+                        "Highest of the cell values, as solved ({}). Averaged at the points: {}.",
+                        wording::format_exact_with_unit(ext.max, Some(unit)),
+                        wording::format_with_unit(point_ext.max, Some(unit)),
+                    )
+                })
+        } else {
+            None
+        };
+        let exact_tooltip = match other_note {
+            Some(note) => format!("{note}{}", coord_tooltip(ext.max_pos)),
+            None => format!(
                 "{}: {}{}",
-                wording::field_display_name(&speed.name),
+                wording::field_display_label(dataset, speed.association, &speed.name),
                 wording::format_exact_with_unit(ext.max, Some(unit)),
                 coord_tooltip(ext.max_pos),
             ),
+        };
+        answers.push(KeyAnswer {
+            label: "Highest speed".to_owned(),
+            value_text: wording::format_with_unit(ext.max, Some(unit)),
+            exact_tooltip,
             location: ext.max_pos,
             field_binding: (speed.association, speed.name.clone()),
         });
@@ -666,5 +706,46 @@ mod review_tests {
                 .dataset
                 .ptr_eq(&Arc::downgrade(&model))
         );
+    }
+
+    #[test]
+    fn key_results_stay_fixed_when_coloring_switches_between_point_and_cell() {
+        let ds = Dataset {
+            schema_version: 1,
+            source_generation: 1,
+            points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into(),
+            cells: isogaze_core::CellBlock {
+                types: vec![5].into(),
+                offsets: vec![3].into(),
+                connectivity: vec![0, 1, 2].into(),
+            },
+            fields: vec![
+                isogaze_core::Field {
+                    name: "speed_m_s".into(),
+                    association: Association::Point,
+                    components: 1,
+                    values: isogaze_core::NumericBuffer::F64(
+                        vec![6.68032e-5, 0.008, 0.0168229].into(),
+                    ),
+                },
+                isogaze_core::Field {
+                    name: "speed_m_s".into(),
+                    association: Association::Cell,
+                    components: 1,
+                    values: isogaze_core::NumericBuffer::F64(vec![0.0174956].into()),
+                },
+            ]
+            .into(),
+        };
+        let point_active = (Association::Point, "speed_m_s".to_owned());
+        let cell_active = (Association::Cell, "speed_m_s".to_owned());
+        let point_answers = summarize_dataset(&ds, Some(&point_active), None);
+        let cell_answers = summarize_dataset(&ds, Some(&cell_active), None);
+        assert_eq!(point_answers[0].label, "Highest speed");
+        assert_eq!(point_answers[0].value_text, "0.0175 m/s");
+        assert_eq!(cell_answers[0].label, "Highest speed");
+        assert_eq!(cell_answers[0].value_text, "0.0175 m/s");
+        assert!(point_answers[0].exact_tooltip.contains("cell values"));
+        assert!(point_answers[0].exact_tooltip.contains("0.01682 m/s"));
     }
 }
