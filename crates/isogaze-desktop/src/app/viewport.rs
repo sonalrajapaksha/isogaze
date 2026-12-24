@@ -600,6 +600,7 @@ mod trust_tests {
             capability: "linear-static-solid".into(),
             engine: proven.engine.clone(),
             conditions: proven.conditions.clone().unwrap(),
+            outputs: Default::default(),
         }));
         assert_eq!(
             trust_state_for_verification(false, Some(&verified)),

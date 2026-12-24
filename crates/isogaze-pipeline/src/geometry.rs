@@ -31,6 +31,16 @@ pub(crate) fn unit(a: Vector) -> Option<Vector> {
     (length.is_finite() && length > 0.).then(|| scale(a, 1. / length))
 }
 
+pub(crate) fn bounds(points: &[Vector]) -> Option<(Vector, Vector)> {
+    let first = *points.first()?;
+    Some(points.iter().fold((first, first), |(low, high), point| {
+        (
+            std::array::from_fn(|axis| low[axis].min(point[axis])),
+            std::array::from_fn(|axis| high[axis].max(point[axis])),
+        )
+    }))
+}
+
 pub(crate) fn midpoint(a: Vector, b: Vector) -> Vector {
     scale(add(a, b), 0.5)
 }

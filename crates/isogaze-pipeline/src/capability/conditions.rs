@@ -1,5 +1,5 @@
 use crate::{
-    CaseDocument, PreparedCase, Provenance,
+    CaseDocument, Evidence, PreparedCase, Solution,
     capability::engine,
     flow::{FlowMesh, FlowSetup},
     flow_accuracy,
@@ -8,9 +8,11 @@ use crate::{
     verification::declared_volume_flow,
 };
 use isogaze_verify::{
-    Capability, CapabilityUse, Conditions, Covered, FlowElement, FlowPattern, Parameter,
+    Capability, CapabilityUse, Conditions, Covered, FlowElement, FlowPattern, Measure, Parameter,
     ReferenceBeam,
 };
+
+use std::collections::BTreeMap;
 
 impl PreparedCase {
     pub(crate) fn capability_id(&self) -> &'static str {
@@ -35,14 +37,34 @@ impl PreparedCase {
             capability: self.capability_id().into(),
             engine: self.solver().engine(),
             conditions: self.conditions(),
+            outputs: self.measures(),
         }
     }
 
-    pub(crate) fn capability_used_by(&self, provenance: &Provenance) -> CapabilityUse {
-        CapabilityUse {
+    pub(crate) fn capability_used_by(&self, solution: &Solution) -> CapabilityUse {
+        let provenance = &solution.provenance;
+        let mut used = CapabilityUse {
             engine: engine(provenance.solver, &provenance.version, &provenance.image),
             ..self.capability_use()
+        };
+        if let (Setup::General(connector), Evidence::General(evidence)) =
+            (&self.setup, &solution.evidence)
+        {
+            used.conditions
+                .parameters
+                .extend(connector.reached(evidence));
         }
+        used
+    }
+
+    fn measures(&self) -> BTreeMap<String, Measure> {
+        let CaseDocument::General(case) = &self.document else {
+            return BTreeMap::new();
+        };
+        case.outputs()
+            .iter()
+            .map(|output| (output.name.to_string(), output.quantity.measure()))
+            .collect()
     }
 }
 
@@ -57,7 +79,7 @@ fn conditions<const S: usize, const P: usize>(
         parameters: parameters
             .map(|(name, value, covered)| (name.into(), Parameter::new(value, "1", covered)))
             .into(),
-        not_comparable: None,
+        ..Conditions::default()
     }
 }
 
