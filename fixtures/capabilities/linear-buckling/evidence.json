@@ -1,5 +1,620 @@
 {
   "version": 1,
   "capability": "linear-buckling",
-  "cases": []
+  "cases": [
+    {
+      "name": "clamped-clamped-copper-tube",
+      "set": "known",
+      "case_sha256": "cd746deace8deafe2f9b45d08b36913c1bab98cf71d6500da5890a40b2bb1b7b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:23:05Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "sector of a hollow cylinder",
+          "steps": "buckling",
+          "supports": "clamped and guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 16.66666666666668,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 399.99999999999966,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 9.999999999999991,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9914448613738102,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "strain_at_buckling": {
+            "value": 0.0025452121559008042,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.06000000000000005,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/buckling_factor_mode_1/value",
+              "unit": "1",
+              "value": 5.397707,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler clamped-clamped copper tube (180 deg half, P0=5 kN)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "buckling_factor"
+            },
+            "measured": 5.333593932
+          }
+        ]
+      }
+    },
+    {
+      "name": "clamped-free-aluminum-column",
+      "set": "known",
+      "case_sha256": "3e957d459dd3a5a4bd250737714c63c58398a4632b4a55624573c5394bd2be77",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:23:09Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "buckling",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000004,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 50.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "strain_at_buckling": {
+            "value": 0.00008418780375358849,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999963,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/buckling_factor_mode_1/value",
+              "unit": "1",
+              "value": 3.264076,
+              "relative_tolerance": 0.015,
+              "source": "Exact Euler clamped-free square Al column (P0=1000 N)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "buckling_factor"
+            },
+            "measured": 3.271725631
+          }
+        ]
+      }
+    },
+    {
+      "name": "clamped-free-steel-column",
+      "set": "known",
+      "case_sha256": "b45af75c1749e9ff8022977e53568df10481b491b087436ae52e450d7d46e079",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:23:11Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "buckling",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.333333333333334,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "strain_at_buckling": {
+            "value": 0.000021848226872391907,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.48,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/buckling_factor_mode_1/value",
+              "unit": "1",
+              "value": 1.943078,
+              "relative_tolerance": 0.015,
+              "source": "Exact Euler clamped-free column (P0=1000 N)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "buckling_factor"
+            },
+            "measured": 1.945133342
+          },
+          {
+            "reference": {
+              "quantity": "outputs/buckling_factor_mode_2/value",
+              "unit": "1",
+              "value": 17.487705,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler clamped-free column (P0=1000 N)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "buckling_factor"
+            },
+            "measured": 17.49523667
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/buckling_factor_mode_1/value",
+          "measure": {
+            "kind": "buckling_factor"
+          },
+          "against": "differences",
+          "reference": 1.943078,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.125,
+              "measured": 1.961255615
+            },
+            {
+              "size": 0.0625,
+              "measured": 1.947252677
+            },
+            {
+              "size": 0.03125,
+              "measured": 1.945133342
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "clamped-pinned-titanium-column",
+      "set": "known",
+      "case_sha256": "cddc132fa0a9c0c198c9909e251790d76092f6ec174e736d31e38745735b33e0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:23:22Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "buckling",
+          "supports": "clamped and guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 9.000000000000007,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 90.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.342,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "strain_at_buckling": {
+            "value": 0.00021515217165300345,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.22222222222222204,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/buckling_factor_mode_1/value",
+              "unit": "1",
+              "value": 4.727788,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler clamped-pinned column (P0=1000 N)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "buckling_factor"
+            },
+            "measured": 4.730776132
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-applied-moment",
+      "set": "known",
+      "case_sha256": "724674707edb6e2192eb2687d09626bb3f7e2e4f72ce3013e73440f2584db977",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:23:25Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "An applied moment is used as the reference load in a buckling step.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step buckle cannot run: a buckling step does not accept the condition moment"
+      }
+    },
+    {
+      "name": "mistake-coarse-single-element-locking",
+      "set": "known",
+      "case_sha256": "f4b89f6bc025d46973ccd51bef7fe431f78943cef272c2051724a2962d591e03",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:23:25Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A linear brick mesh has only one element across the bending thickness and is refused by the quadratic element requirement.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: this step on elements without middle nodes is too stiff in bending. Use quadratic elements. The step with linear elements is not supported"
+      }
+    },
+    {
+      "name": "mistake-missing-buckling-constraint",
+      "set": "known",
+      "case_sha256": "5f9e632b8a09cc329cd296e2268ef5b4993a5818e371c6ccdd56a599a1367226",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:23:25Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Buckling step omits all fixed displacement supports, leaving a rigid-body mechanism that must be refused.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the constraints allow rigid body motion: the fixed regions and the supported bodies hold 0 of 6 rigid motions of one of the 1 bodies in the mesh. Elements form one body only where they share a face, so join the bodies over a face or fix each of them"
+      }
+    },
+    {
+      "name": "mistake-tensile-load-sign",
+      "set": "known",
+      "case_sha256": "192a2cfe81040e9ff3248327b77ae5fcd6cbc06192d0384b065b9c4106cb7ac2",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:23:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "buckling",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 16.666666666666668,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "strain_at_buckling": {
+            "value": 238.19992105154748,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.12,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Reference axial load applied in tension instead of compression, producing a negative or missing positive buckling load factor.",
+        "flagged_by": "buckling.load-direction",
+        "found": true,
+        "detail": "buckling.load-direction: A buckling factor is negative, so the structure buckles only when the load acts the other way. Check the sign of the load.; buckling.movement-before-buckling: The shape changes too much before buckling for a linear value. Use a static step with large displacement.; buckling.linear-value-alone: This is the buckling load of a perfect shape. Small imperfections can lower the real load, for thin shells to a fraction of it. Do not use the value alone to approve a design.; analysis.expected-values: buckling_factor_mode_1 is -2.225160e7 1 and 1.943078e0 was expected within 2%"
+      }
+    },
+    {
+      "name": "uniaxially-compressed-brass-square-plate",
+      "set": "known",
+      "case_sha256": "edfa8184ae26d6a5795624f915fcb5f8c70a1bbd04d3038fce468066ec01e7d7",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:23:26Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "buckling",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "strain_at_buckling": {
+            "value": 0.0005692392956281909,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.16,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/buckling_factor_mode_1/value",
+              "unit": "1",
+              "value": 10.229689,
+              "relative_tolerance": 0.02,
+              "source": "Exact Bryan simply supported square brass plate (P0=10 kN)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "buckling_factor"
+            },
+            "measured": 10.14263451
+          }
+        ]
+      }
+    }
+  ]
 }
