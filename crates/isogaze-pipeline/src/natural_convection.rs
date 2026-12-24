@@ -168,6 +168,34 @@ impl NaturalConvection {
         })
     }
 
+    fn thermal_resolution(&self, evidence: &GeneralEvidence) -> isogaze_verify::Conditions {
+        let mut conditions = self.conditions();
+        let Some(rayleigh) = conditions.parameters.get("rayleigh_number") else {
+            return conditions;
+        };
+        let nusselt = self
+            .case
+            .outputs()
+            .iter()
+            .filter(|output| matches!(output.quantity, Quantity::NusseltNumber { .. }))
+            .filter_map(|output| evidence.outputs.get(&output.name.to_string()))
+            .map(|output| output.value.abs())
+            .reduce(f64::max);
+        let factor = match nusselt {
+            Some(nu) => (1.3 + 2.4 * (nu.powi(2) - 1.).max(0.)).sqrt(),
+            None => {
+                10.4_f64.sqrt()
+                    * (rayleigh.value / 1e4)
+                        .max(1.)
+                        .powf(0.25)
+            }
+        };
+        if let Some(cells) = conditions.parameters.get_mut("effective_wall_cells") {
+            cells.value /= factor;
+        }
+        conditions
+    }
+
     fn iterations(&self) -> u32 {
         self.case
             .engine()
@@ -481,6 +509,14 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             finite_volume_mesh(Some(self.mesh.quality()), &FLOW_MESH_LIMITS)?,
             heat_balance(heat_imbalance)?,
             convergence,
+            crate::flow_range::resolution_check(
+                self.thermal_resolution(evidence),
+                evidence
+                    .outputs
+                    .values()
+                    .map(|output| output.relative_accuracy)
+                    .fold(1., f64::min),
+            )?,
             expected_values(&outputs)?,
         ])
     }
@@ -551,21 +587,30 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
         let rayleigh =
             gravity * self.expansion * (high - low).abs() * separation.powi(3) * self.prandtl
                 / self.viscosity.powi(2);
-        range(
-            "two-dimensional enclosure with opposing isothermal walls and insulated sides",
-            [
-                ("rayleigh_number", rayleigh),
-                ("prandtl_number", self.prandtl),
-                (
-                    "transverse_to_thermal_span",
-                    bounds.span(3 - axis - depth) / separation,
-                ),
-                (
-                    "hot_to_cold_gravity_cosine",
-                    (low - high).signum() * self.gravity[axis] / gravity,
-                ),
-            ],
+        crate::flow_range::resolved(
+            range(
+                "two-dimensional enclosure with opposing isothermal walls and insulated sides",
+                [
+                    ("rayleigh_number", rayleigh),
+                    ("prandtl_number", self.prandtl),
+                    (
+                        "transverse_to_thermal_span",
+                        bounds.span(3 - axis - depth) / separation,
+                    ),
+                    (
+                        "hot_to_cold_gravity_cosine",
+                        (low - high).signum() * self.gravity[axis] / gravity,
+                    ),
+                ],
+            ),
+            bounds.wall_cells(mesh, axis),
         )
+    }
+
+    fn reached(&self, evidence: &GeneralEvidence) -> BTreeMap<String, isogaze_verify::Parameter> {
+        let mut parameters = self.thermal_resolution(evidence).parameters;
+        parameters.retain(|key, _| key == "effective_wall_cells");
+        parameters
     }
 
     fn mesh_quality(&self) -> Option<MeshQuality> {
