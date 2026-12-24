@@ -37,6 +37,8 @@ import step
 from outcome import refuse
 
 WORK = Path("/work")
+ROUND_TRIPS = 4
+SETTLED = 1e-9
 WRITTEN_DIFFERENCE = 1e-6
 FULL_TURN = 2 * math.pi - 1e-3
 LARGEST_LIKELY = 10_000.0
@@ -477,29 +479,99 @@ def apply(model, proposed, decisions, allowed):
         if change["state"] != "accepted":
             continue
         body = bodies[change["bodies"][0]]
+        joined = set()
         first = measures(body)
         baseline = before.setdefault(body.id, list(first))
         if change["kind"] == "remove_duplicate_face":
             baseline[1] -= sum(area(body.faces[name])[0] for name in change["faces"])
-        make(model, body, change, allowed)
+        if not targets(change).isdisjoint({**body.faces, **body.edges}):
+            present = Topology(body)
+            joined = set(make(model, body, change, allowed))
+            joined -= set().union(*(targets(item) for item in proposed))
+            check_consent(body, present, change, proposed, joined)
         last = measures(body)
         change["effect"] = {
             "volume_before_m3": first[0] and first[0] * METRES**3,
             "volume_after_m3": last[0] and last[0] * METRES**3,
             "area_before_m2": first[1] * METRES**2,
             "area_after_m2": last[1] * METRES**2,
+            "joined_faces": sorted(joined),
         }
-        for index, name in enumerate(("volume", "area")):
-            start = baseline[index]
-            if start is None:
-                continue
-            moved = abs((last[index] or 0.0) - start) / start
-            if moved > allowed[name]:
-                refuse(
-                    f"{change['id']} changes the {name} of {body.id} by {moved:.3%} in total, "
-                    f"more than the declared {allowed[name]:.3%}. Nothing was changed"
-                )
+        check_deviation(change["id"], body, baseline, last, allowed)
+    for body in model.bodies:
+        before.setdefault(body.id, measures(body))
+    settle(model)
+    for body in model.bodies:
+        baseline, last = before[body.id], measures(body)
+        check_deviation("writing the STEP file", body, baseline, last, allowed)
+        made = [item for item in proposed if item["effect"] and item["bodies"][0] == body.id]
+        if made:
+            made[-1]["effect"]["volume_after_m3"] = last[0] and last[0] * METRES**3
+            made[-1]["effect"]["area_after_m2"] = last[1] * METRES**2
     return proposed
+
+
+def check_deviation(cause, body, baseline, last, allowed):
+    for name, start, end in zip(("volume", "area"), baseline, last):
+        moved = abs((end or 0.0) - start) / start if start else 0.0
+        if moved > allowed[name]:
+            refuse(
+                f"{cause} changes the {name} of {body.id} by {moved:.3%} in total, "
+                f"more than the declared {allowed[name]:.3%}. Nothing was changed"
+            )
+
+
+def settle(model):
+    path = WORK / "settled.step"
+    for _ in range(ROUND_TRIPS):
+        before = [measures(body) for body in model.bodies]
+        step.write(model, path)
+        shapes = step.reread(path)
+        path.unlink()
+        if len(shapes) != len(model.bodies):
+            refuse("writing the STEP file changes the number of bodies. Nothing was changed")
+        for body, written in zip(model.bodies, shapes):
+            take_written(model, body, written)
+        if all(
+            abs((new or 0.0) - (old or 0.0)) <= SETTLED * (old or 1.0)
+            for body, first in zip(model.bodies, before)
+            for old, new in zip(first, measures(body))
+        ):
+            return
+
+
+def take_written(model, body, written):
+    solids = list(explore(written, TopAbs_SOLID))
+    written = solids[0] if len(solids) == 1 else written
+    pairs = {}
+    for list_of in (faces_of, edges_of):
+        first, last = list_of(body.shape), list_of(written)
+        if len(first) != len(last) or body.solid != (len(solids) == 1):
+            refuse(f"writing {body.id} as a STEP file changes its faces. Nothing was changed")
+        pairs.update((hash(old), new) for old, new in zip(first, last))
+    model.replace(body, written, lambda old: [pairs[hash(old)]])
+
+
+def targets(change):
+    return set(change["edges" if change["kind"] == "remove_small_edge" else "faces"])
+
+
+def check_consent(body, before, change, proposed, joined):
+    accepted = set().union(*(targets(item) for item in proposed if item["state"] == "accepted"))
+    faces = before.edges.keys() - body.faces.keys()
+    around = {edge for face in faces for edge in before.edges[face]}
+    small = set().union(
+        *(item["edges"] for item in proposed if item["kind"] == "remove_small_edge")
+    )
+    edges = (before.faces.keys() & small) - body.edges.keys() - around
+    extra = sorted((faces | edges) - accepted - joined)
+    if extra:
+        others = [item["id"] for item in proposed if not targets(item).isdisjoint(extra)]
+        advice = f"Accept {', '.join(others)} too, or refuse" if others else "Refuse"
+        refuse(
+            f"{change['id']} also removes {', '.join(extra[:10])}, which nobody accepted. "
+            f"{advice} {change['id']}"
+        )
 
 
 def check_written(model, path):
@@ -509,7 +581,7 @@ def check_written(model, path):
         ("area", area, model.bodies),
     ):
         expected = sum(measure(body.shape)[0] for body in bodies)
-        found = measure(written)[0] if bodies else 0.0
+        found = sum(measure(shape)[0] for shape in written) if bodies else 0.0
         if abs(found - expected) > WRITTEN_DIFFERENCE * expected:
             refuse(f"the changed STEP file has another {name} than the shape. Nothing was changed")
 
@@ -520,9 +592,8 @@ def measures(body):
 
 def make(model, body, change, allowed):
     kind = change["kind"]
-    names = [*change["faces"], *change["edges"]]
     listed = {**body.faces, **body.edges}
-    if kind != "close_gap" and any(name not in listed for name in names):
+    if kind != "close_gap" and any(name not in listed for name in targets(change)):
         refuse(f"an earlier accepted change already removed what {change['id']} needs")
     if kind == "close_gap":
         shape, follow = sew(body.shape, allowed["gap_m"])
@@ -545,11 +616,10 @@ def make(model, body, change, allowed):
     if solids and not BRepCheck_Analyzer(result).IsValid():
         refuse(f"{change['id']} would leave an invalid shape")
     if set(change["faces"]) and kind not in ("close_gap", "remove_small_edge"):
-        left = {hash(face) for face in faces_of(result)}
-        if any(hash(body.faces[name]) in left for name in change["faces"]):
+        if len(list(faces_of(result))) > len(body.faces) - len(change["faces"]):
             refuse(f"OpenCASCADE did not remove all faces of {change['id']}")
     body.solid = bool(solids)
-    model.replace(body, result, follow)
+    return model.replace(body, result, follow)
 
 
 def defeature(body, names):
@@ -559,7 +629,8 @@ def defeature(body, names):
         tool.AddFaceToRemove(body.faces[name])
     tool.SetToFillHistory(True)
     tool.Build()
-    if not tool.IsDone():
+    left = {hash(face) for face in faces_of(tool.Shape())} if tool.IsDone() else set()
+    if not left or any(hash(body.faces[name]) in left for name in names):
         return None, None
 
     def follow(shape):
@@ -597,20 +668,10 @@ def sew(shape, tolerance):
     tool.Perform()
 
     sewn = as_solid(tool.SewedShape())
-    settled = step.as_written(sewn, WORK)
-    solids = list(explore(settled, TopAbs_SOLID))
-    settled = solids[0] if len(solids) == 1 else settled
-    pairs = {}
-    for list_of in (faces_of, edges_of):
-        first, last = list_of(sewn), list_of(settled)
-        if len(first) == len(last):
-            pairs.update((hash(old), new) for old, new in zip(first, last))
-
     def follow(old):
-        new = tool.ModifiedSubShape(old) if tool.IsModifiedSubShape(old) else old
-        return [pairs[hash(new)]] if hash(new) in pairs else []
+        return [tool.ModifiedSubShape(old) if tool.IsModifiedSubShape(old) else old]
 
-    return settled, follow
+    return sewn, follow
 
 
 def drop(body, names):

@@ -5,7 +5,7 @@ from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.Quantity import Quantity_Color
 from OCP.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
-from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader
 from OCP.TColStd import TColStd_SequenceOfAsciiString
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name, TDataStd_Real
@@ -328,20 +328,7 @@ def reread(path):
     reader = STEPControl_Reader()
     if reader.ReadFile(str(path)) != IFSelect_RetDone or not reader.TransferRoots():
         refuse("OpenCASCADE could not read the changed shape again")
-    return reader.OneShape()
-
-
-def as_written(shape, folder):
-    path = folder / "settled.step"
-    writer = STEPControl_Writer()
-    if (
-        writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone
-        or writer.Write(str(path)) != IFSelect_RetDone
-    ):
-        refuse("OpenCASCADE could not write the changed shape")
-    found = reread(path)
-    path.unlink()
-    return found
+    return [reader.Shape(index) for index in range(1, reader.NbShapes() + 1)]
 
 
 def write(model, path):
