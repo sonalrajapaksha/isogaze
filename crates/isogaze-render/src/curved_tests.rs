@@ -388,7 +388,7 @@ fn length(snapshot: &RenderSnapshot, edges: &[crate::RenderEdge]) -> f64 {
 
 #[test]
 fn a_clipped_curved_cell_shows_no_lines_between_its_straight_pieces() {
-    for kind in [25, 29] {
+    for (kind, height) in [(25, 0.5), (29, 0.5), (25, 0.47), (29, 0.47)] {
         let whole = shown(&two_curved_cubes(kind));
         let clip = isogaze_core::operators::Clip {
             shape: isogaze_core::operators::ClipShape::Plane {
@@ -401,7 +401,7 @@ fn a_clipped_curved_cell_shows_no_lines_between_its_straight_pieces() {
         let above = isogaze_core::operators::Clip {
             shape: isogaze_core::operators::ClipShape::Plane {
                 normal: [0.0, 0.0, 1.0],
-                offset: 0.5,
+                offset: height,
             },
             ..clip
         };
@@ -412,13 +412,13 @@ fn a_clipped_curved_cell_shows_no_lines_between_its_straight_pieces() {
         assert!(parents.contains(&0) && parents.contains(&1));
         let cut = shown(&Arc::new(cut));
         let floor = 2.0 * 2.09 + 3.0 * 1.015;
-        let uprights = 4.0 * 0.5 + 2.0 * 0.9;
+        let uprights = 4.0 * height + 2.0 * (height + 0.4);
         let cut_face = 2.0 * 2.0 + 3.0 * 1.015;
         let expected = floor + uprights + cut_face;
         let seen = length(&cut, &cut.edges);
         assert!(
             (seen / expected - 1.0).abs() < 0.02,
-            "{kind} {seen} {expected}"
+            "{kind} {height} {seen} {expected}"
         );
         let mut camera = Camera::default();
         camera.reset_to_bounds(cut.radius);

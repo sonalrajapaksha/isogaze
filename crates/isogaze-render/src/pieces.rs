@@ -1,48 +1,55 @@
 use crate::{RenderTri, dot3};
 use isogaze_core::Dataset;
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 const LEAST_COSINE: f32 = 0.82;
 
 struct Side {
+    ends: [u32; 2],
     cell: u32,
     normal: [f32; 3],
-    is_inside: bool,
 }
 
-pub(crate) struct SidesInside(HashMap<[u32; 2], Side>);
+pub(crate) struct SidesInside(HashSet<[u32; 2]>);
+
+fn is_inside_one_face(around: &[Side]) -> bool {
+    around.iter().all(|side| side.cell == around[0].cell)
+        && around.iter().enumerate().any(|(index, side)| {
+            around[..index]
+                .iter()
+                .any(|other| dot3(side.normal, other.normal).abs() > LEAST_COSINE)
+        })
+}
 
 impl SidesInside {
     pub(crate) fn of(dataset: &Dataset, triangles: &[RenderTri]) -> Option<Self> {
         let pieces_of = dataset.pieces_of.as_ref()?;
-        let mut sides: HashMap<[u32; 2], Side> = HashMap::new();
+        let mut sides = Vec::with_capacity(3 * triangles.len());
         for triangle in triangles {
             let Some(&cell) = pieces_of.get(triangle.source_cell_id as usize) else {
                 continue;
             };
-            let normal = triangle.normal;
-            for corner in 0..3 {
+            sides.extend((0..3).map(|corner| {
                 let a = triangle.vertices[corner];
                 let b = triangle.vertices[(corner + 1) % 3];
-                sides
-                    .entry([a.min(b), a.max(b)])
-                    .and_modify(|side| {
-                        side.is_inside =
-                            side.cell == cell && dot3(side.normal, normal).abs() > LEAST_COSINE;
-                    })
-                    .or_insert(Side {
-                        cell,
-                        normal,
-                        is_inside: false,
-                    });
-            }
+                Side {
+                    ends: [a.min(b), a.max(b)],
+                    cell,
+                    normal: triangle.normal,
+                }
+            }));
         }
-        Some(Self(sides))
+        sides.sort_unstable_by_key(|side| side.ends);
+        Some(Self(
+            sides
+                .chunk_by(|a, b| a.ends == b.ends)
+                .filter(|around| is_inside_one_face(around))
+                .map(|around| around[0].ends)
+                .collect(),
+        ))
     }
 
     pub(crate) fn contains(&self, a: u32, b: u32) -> bool {
-        self.0
-            .get(&[a.min(b), a.max(b)])
-            .is_some_and(|side| side.is_inside)
+        self.0.contains(&[a.min(b), a.max(b)])
     }
 }
