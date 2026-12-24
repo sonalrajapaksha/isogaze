@@ -169,6 +169,11 @@ impl MaterialValue {
         }
         self.valid_range.validate(&format!("{key}.valid_range"))?;
         self.provenance.validate(&format!("{key}.provenance"))?;
+        if self.provenance.rank == MaterialRank::Estimate && self.is_lower_bound {
+            return Err(MaterialError::Invalid(format!(
+                "property {key} has rank estimate and cannot be marked as a lower bound"
+            )));
+        }
         Ok(())
     }
 }
@@ -556,12 +561,20 @@ pub fn resolve_material(
         .get("yield_strength_pa")
         .copied()
         .or_else(|| yield_prop.map(|v| v.value));
-    let strength_is_lower_bound = yield_prop.map(|v| v.is_lower_bound);
-    if strength_is_lower_bound == Some(false) {
-        warnings.push(
-            "strength value is not marked as a lower bound; claims require lower-bound strength"
-                .into(),
-        );
+    let strength_is_lower_bound =
+        yield_prop.map(|v| v.is_lower_bound && v.provenance.rank != MaterialRank::Estimate);
+    if let Some(prop) = yield_prop {
+        if prop.provenance.rank == MaterialRank::Estimate {
+            warnings.push(
+                "strength value has rank estimate and cannot support a strength claim; supply verified lower-bound data"
+                    .into(),
+            );
+        } else if !prop.is_lower_bound {
+            warnings.push(
+                "strength value is not marked as a lower bound; claims require lower-bound strength"
+                    .into(),
+            );
+        }
     }
 
     let valid = if temp_range.is_some() || thickness_range.is_some() || plastic_range.is_some() {
@@ -704,24 +717,53 @@ mod tests {
     use isogaze_verify::Verdict;
 
     #[test]
-    fn builtin_library_records_are_valid_and_use_lower_bound_strength() {
+    fn builtin_library_records_are_valid_and_honest() {
         let records = builtin_library();
         assert!(records.len() >= 8);
         for record in &records {
             record.validate().expect("builtin record must validate");
             assert!(
-                record.license.contains("Public Domain"),
-                "builtin record {} must be redistributable public domain",
+                !record.license.contains("WebBook"),
+                "builtin record {} must not redistribute NIST WebBook SRD",
                 record.id
             );
-            if let Some(strength) = record.properties.get("yield_strength_pa") {
-                assert!(
-                    strength.is_lower_bound,
-                    "builtin record {} yield strength must be a lower bound",
-                    record.id
-                );
+            for (key, value) in &record.properties {
+                if value.provenance.rank == MaterialRank::Estimate {
+                    assert!(
+                        !value.is_lower_bound,
+                        "estimate property {key} on {} must not claim lower_bound",
+                        record.id
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn builtin_estimate_strength_warns_in_material_valid_range() {
+        let al = find_builtin("al-6061-t6").expect("al-6061-t6 exists");
+        let resolved = resolve_material(
+            &al,
+            &MaterialOperatingConditions {
+                operating_temperature_k: Some(293.0),
+                thickness_m: None,
+            },
+        )
+        .expect("resolve");
+        assert!(
+            resolved.warnings.iter().any(|w| w.contains("estimate")),
+            "expected estimate strength warning, got {:?}",
+            resolved.warnings
+        );
+        assert_eq!(resolved.origin.strength_is_lower_bound, Some(false));
+        let check = check_material_validity(&MaterialCheckInput {
+            origin: Some(resolved.origin),
+            observed_temperature_k: Some([290.0, 293.0]),
+            max_plastic_strain: None,
+            max_von_mises_pa: Some(50e6),
+        });
+        assert_eq!(check.outcome.verdict, Verdict::Warn);
+        assert!(check.outcome.reason.contains("lower bound"));
     }
 
     #[test]
@@ -730,24 +772,24 @@ mod tests {
         let in_range = resolve_material(
             &al,
             &MaterialOperatingConditions {
-                operating_temperature_k: Some(350.0),
-                thickness_m: Some(0.003),
+                operating_temperature_k: Some(200.0),
+                thickness_m: None,
             },
         )
         .expect("in-range resolve");
-        assert!(in_range.warnings.is_empty());
-        let e_at_350 = in_range.scalars["young_modulus_pa"];
-        assert!(e_at_350 < 68.9e9 && e_at_350 > 62.0e9);
+        let e_at_200 = in_range.scalars["young_modulus_pa"];
+        let e_at_293 = al.properties["young_modulus_pa"].value;
+        assert!(e_at_200 > e_at_293 && e_at_200 < 80e9);
 
         let out_of_range = resolve_material(
             &al,
             &MaterialOperatingConditions {
                 operating_temperature_k: Some(550.0),
-                thickness_m: Some(0.025),
+                thickness_m: None,
             },
         )
         .expect("out-of-range resolve");
-        assert!(out_of_range.warnings.len() >= 2);
+        assert!(!out_of_range.warnings.is_empty());
         let check = check_material_validity(&MaterialCheckInput {
             origin: Some(out_of_range.origin),
             observed_temperature_k: Some([294.0, 550.0]),
@@ -756,7 +798,6 @@ mod tests {
         });
         assert_eq!(check.outcome.verdict, Verdict::Warn);
         assert!(check.outcome.reason.contains("temperature"));
-        assert!(check.outcome.reason.contains("thickness"));
         assert!(check.outcome.reason.contains("plastic strain"));
     }
 

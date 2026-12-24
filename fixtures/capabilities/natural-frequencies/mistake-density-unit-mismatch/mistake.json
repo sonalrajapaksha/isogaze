@@ -1,4 +1,4 @@
 {
-  "mistake": "Density entered in kg/m^3 inside a mm-MPa-tonne model, shifting natural frequencies by 1e6.",
-  "flagged_by": "fea.reference-comparison"
+  "mistake": "Density entered in kg/m^3 inside a mm-MPa-tonne model, shifting natural frequencies far from expected.",
+  "flagged_by": "analysis.expected-values"
 }

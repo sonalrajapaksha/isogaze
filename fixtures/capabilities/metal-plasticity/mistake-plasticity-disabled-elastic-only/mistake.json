@@ -1,4 +1,4 @@
 {
   "mistake": "Purely linear elastic material used above yield, producing zero residual plastic strain on unload.",
-  "flagged_by": "fea.reference-comparison"
+  "flagged_by": "analysis.expected-values"
 }

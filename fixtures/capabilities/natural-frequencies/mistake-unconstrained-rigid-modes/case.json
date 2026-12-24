@@ -38,7 +38,12 @@
       "name": "first",
       "quantity": "natural_frequency",
       "mode": 1,
-      "relative_accuracy": 0.02
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 1293.0,
+        "relative_tolerance": 0.02,
+        "source": "Clamped 1 m steel bar fundamental axial frequency"
+      }
     }
   ]
 }

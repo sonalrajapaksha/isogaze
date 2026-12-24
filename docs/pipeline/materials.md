@@ -2,24 +2,24 @@
 
 [Physics build-out](../product/full-platform/physics.md#materials) · [Architecture](../product/full-platform/architecture.md#1-product-model) · [Traceability](../quality/traceability.md)
 
-Every material property and curve carries its source, license, condition, thickness range, temperature range, scatter, rank (`customer_measured`, `standard`, `supplier_sheet`, `estimate`), and valid operating range. Strength values used for claims are lower bounds (`is_lower_bound: true`).
+Every material property and curve carries its source, license, condition, optional thickness range, temperature range, scatter, rank (`customer_measured`, `standard`, `supplier_sheet`, `estimate`), and valid operating range. Strength values used to support claims must be verified lower bounds (`is_lower_bound: true` with rank other than `estimate`). An `estimate` cannot be marked as a lower bound and always triggers a warning when used in `material.valid-range`.
 
-## Built-in library and redistribution rights
+## Built-in library, sources, and licenses
 
-Only data from public-domain U.S. Government publications (17 U.S.C. 105) ships inside Isogaze:
+Each record states its own license and marks only values read from an opened primary source or computed from a published formula as `standard`. Every other property and curve (including all built-in yield/ultimate strengths and plasticity curves) is honestly marked `estimate` (`is_lower_bound: false`) and must not be used to support a strength claim without substituting verified lower-bound standard or customer-measured data.
 
-| ID | Material | Kind | Strength basis | Source |
-| --- | --- | --- | --- | --- |
-| `al-6061-t6` | Aluminum 6061-T6 | Solid | A-basis lower bound (241 MPa yield) | MIL-HDBK-5J (2003), Table 3.6.2.0(b1) & Figs. 3.6.2.1.1(a), 3.6.2.1.4(a) |
-| `al-7075-t6` | Aluminum 7075-T6 | Solid | A-basis lower bound (455 MPa yield) | MIL-HDBK-5J (2003), Table 3.7.4.0(b) & Fig. 3.7.4.1.4(a) |
-| `steel-4130-norm` | AISI 4130 Steel (Normalized) | Solid | S-basis minimum (483 MPa yield) | MIL-HDBK-5J (2003), Table 2.3.1.0(b1) |
-| `steel-a36` | Structural Steel A36 | Solid | Specification minimum (250 MPa yield) | FHWA-NHI-15-044 / NIST Technical Note 1907 |
-| `ss-304-annealed` | AISI 304 Stainless Steel (Annealed) | Solid | Specification minimum (205 MPa yield) | NIST Cryogenic Material Properties Database & MIL-HDBK-5J Ch. 2 |
-| `ti-6al-4v-annealed` | Ti-6Al-4V (Annealed) | Solid | A-basis lower bound (827 MPa yield) | MIL-HDBK-5J (2003), Table 5.4.1.0(b) |
-| `water-liquid` | Water (Liquid, 1 atm) | Fluid | N/A | NIST Chemistry WebBook (IAPWS-95 reference tables) |
-| `air-dry-std` | Dry Air (1 atm) | Fluid | N/A | U.S. Standard Atmosphere (1976, NOAA-S/T 76-1562) & NIST |
+No NIST Standard Reference Data (SRD / WebBook) is redistributed, because NIST claims copyright in SRD under the Standard Reference Data Act (15 U.S.C. 290e; see <https://www.nist.gov/open/license>).
 
-Each solid includes a temperature-dependence curve for Young's modulus (and yield strength for 6061-T6) plus a lower-bound isotropic plasticity curve (`plasticity_true_stress_strain`) with its valid plastic-strain range. Each fluid includes temperature-dependence curves for density and kinematic viscosity.
+| ID | Material | Kind | Verified (`standard`) properties | Unverified (`estimate`) properties | Record license |
+| --- | --- | --- | --- | --- | --- |
+| `al-6061-t6` | Aluminum 6061-T6 | Solid | `young_modulus_pa` (2–295 K, GPa→Pa, 1% fit error), `thermal_conductivity_w_mk` (4–300 K, 0.5% fit error), `specific_heat_j_kgk` (4–300 K, 5% fit error) from NIST Cryogenic Materials (<https://trc.nist.gov/cryogenics/materials/6061%20Aluminum/6061_T6Aluminum_rev.htm>) | `poisson_ratio`, `density_kg_m3`, `yield_strength_pa`, `ultimate_strength_pa`, `thermal_expansion_1_k`, `plasticity_true_stress_strain` | NIST non-SRD work (17 U.S.C. 105, not subject to copyright in the U.S.; foreign copyright may apply; <https://www.nist.gov/open/license>) |
+| `ss-304-annealed` | AISI 304 Stainless Steel (Annealed) | Solid | `young_modulus_pa` (57–293 K, GPa→Pa, 1% fit error), `thermal_conductivity_w_mk` (4–300 K, 2% fit error), `specific_heat_j_kgk` (4–300 K, 5% fit error) from NIST Cryogenic Materials (<https://trc.nist.gov/cryogenics/materials/304Stainless/304Stainless_rev.htm>) | `poisson_ratio`, `density_kg_m3`, `yield_strength_pa`, `ultimate_strength_pa`, `thermal_expansion_1_k`, `plasticity_true_stress_strain` | NIST non-SRD work (17 U.S.C. 105, not subject to copyright in the U.S.; foreign copyright may apply; <https://www.nist.gov/open/license>) |
+| `ti-6al-4v-annealed` | Ti-6Al-4V (Annealed) | Solid | `thermal_conductivity_w_mk` (23–300 K, 2% fit error) from NIST Cryogenic Materials (<https://trc.nist.gov/cryogenics/materials/Ti6Al4V/Ti6Al4V_rev.htm>) | `young_modulus_pa`, `poisson_ratio`, `density_kg_m3`, `yield_strength_pa`, `ultimate_strength_pa`, `specific_heat_j_kgk`, `thermal_expansion_1_k`, `plasticity_true_stress_strain` | NIST non-SRD work (17 U.S.C. 105, not subject to copyright in the U.S.; foreign copyright may apply; <https://www.nist.gov/open/license>) |
+| `al-7075-t6` | Aluminum 7075-T6 | Solid | None | All properties and plasticity curve | No third-party copyrighted data (unverified typical estimates only) |
+| `steel-4130-norm` | AISI 4130 Steel (Normalized) | Solid | None | All properties and plasticity curve | No third-party copyrighted data (unverified typical estimates only) |
+| `steel-a36` | Structural Steel A36 | Solid | None | All properties and plasticity curve | No third-party copyrighted data (unverified typical estimates only) |
+| `water-liquid` | Water (Liquid, 1 atm) | Fluid | `density_kg_m3` and `density_vs_temperature` (273.15–313.15 K, 0–40 °C) computed in code from CIPM formula, Tanaka et al., *Metrologia* 38(4):301–309 (2001) (<https://doi.org/10.1088/0026-1394/38/4/3>) | `kinematic_viscosity_m2_s`, `dynamic_viscosity_pa_s`, `thermal_conductivity_w_mk`, `specific_heat_j_kgk`, `thermal_expansion_1_k` | Density computed from published mathematical formula; other values are unverified typical estimates with no third-party copyrighted data |
+| `air-dry-std` | Dry Air (1 atm) | Fluid | `density_kg_m3`, `dynamic_viscosity_pa_s`, `kinematic_viscosity_m2_s`, `thermal_expansion_1_k`, and temperature curves (223.15–473.15 K) computed in code from U.S. Standard Atmosphere, 1976 (NASA-TM-X-74335 / NOAA-S/T 76-1562, <https://ntrs.nasa.gov/citations/19770009539>) ideal gas law and Sutherland's law | `thermal_conductivity_w_mk`, `specific_heat_j_kgk` | U.S. Government work (17 U.S.C. 105, NASA-TM-X-74335 / NOAA-S/T 76-1562); typical estimates carry no third-party copyrighted data |
 
 ## Case model integration
 
@@ -27,12 +27,12 @@ Version 3 cases store material values inline (scalars and curves) so solver inpu
 
 `isogaze_pipeline::materials::resolve_material` turns any built-in or customer `MaterialRecord` plus operating conditions into inline values and the `origin` block.
 
-## Verification warning for out-of-range use
+## Verification warning for out-of-range or estimate use
 
 `isogaze_pipeline::materials::check_material_validity` produces check `material.valid-range`:
 
 - Without an `origin` block, the verdict is `not-applicable` (never `pass`).
-- With an `origin` block, operating temperature, solved temperature extrema, thickness, and maximum plastic strain are checked against `valid`, and strength values are checked for `strength_is_lower_bound` and peak von Mises stress. Any violation yields `warn` with the measured and valid bounds in `evidence`.
+- With an `origin` block, operating temperature, solved temperature extrema, thickness, and maximum plastic strain are checked against `valid`. If `strength_pa` is present and `strength_is_lower_bound != Some(true)` (which includes all `estimate` strengths), or if peak von Mises stress exceeds `strength_pa`, the verdict is `warn` with measured and valid bounds in `evidence`.
 
 ## CLI and desktop usage
 
@@ -42,9 +42,10 @@ Version 3 cases store material values inline (scalars and curves) so solver inpu
   - `isogaze material resolve <id-or-file> [--temperature-k <K>] [--thickness-m <m>]`
   - `isogaze material custom --id <id> --name <name> --source <text> --condition <text> --scatter <text> --rank <rank> --young-modulus-pa <Pa> --poisson-ratio <v> --density-kg-m3 <kg/m3> [--yield-strength-pa <Pa>] [--lower-bound] [--thickness-range-m <min,max>] --temperature-range-k <min,max> --out <file.json>`
 - Desktop:
-  - Open **Set up -> Materials** to browse built-in materials, enter operating temperature and thickness, inspect provenance, curves, and range warnings, or add custom customer-supplied material records.
+  - Open **Set up -> Materials** to browse built-in materials, enter operating temperature and thickness, inspect provenance, curves, and range/estimate warnings, or add custom customer-supplied material records.
 
 ## Known limits
 
+- Built-in strength values and plasticity curves are `estimate` entries until verified against licensed or open primary standard tables; engineers making strength claims must enter verified lower-bound standard or customer-measured values.
 - Custom material entry in the desktop form creates scalar solid records in the current session; curve editing and fluid custom entry use JSON files via the CLI.
 - `check_general_case_materials` is wired into `Statics::checks`; future analysis connectors call the same function to emit `material.valid-range`.

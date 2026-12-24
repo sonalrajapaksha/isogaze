@@ -1,4 +1,4 @@
 {
-  "mistake": "Density and specific heat units mismatched on a mm mesh, shifting Fourier time scale by 1e6.",
-  "flagged_by": "fea.reference-comparison"
+  "mistake": "Specific heat unit mismatch shifts thermal diffusivity and transient centerline temperature far from expected.",
+  "flagged_by": "analysis.expected-values"
 }

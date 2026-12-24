@@ -4,9 +4,16 @@ Linear isotropic transient heat conduction ($\rho c_p \frac{\partial T}{\partial
 
 ## Declared valid range
 
-- **Physics:** Transient heat conduction with constant isotropic $k, \rho, c_p$ ($\alpha = k / (\rho c_p)$), uniform initial temperature, Dirichlet/Neumann/Robin boundary conditions.
-- **Fourier number:** $\text{Fo} = \alpha t / L^2 \in [0.005, 5.0]$.
-- **Biot number:** $\text{Bi} \in [10^{-4}, \infty)$.
+- **Physics:** Transient heat conduction with constant isotropic $k, \rho, c_p$ ($\alpha = k / (\rho c_p)$), uniform initial temperature, fixed-temperature, adiabatic, and convective boundary conditions.
+- **Materials:** Solids within $k \in [1.4, 385]\text{ W/(m·K)}$, $\rho \in [2300, 8960]\text{ kg/m}^3$, $c_p \in [385, 896]\text{ J/(kg·K)}$ (concrete, titanium, steel, aluminum, copper).
+- **Fourier and Biot numbers:** $\text{Fo} \in [0.02, 2.0]$, $\text{Bi} \in [0.001, \infty)$.
+
+## Not covered by these cases
+
+- **Shapes:** Solid cylinders (pending `solid_cylinder` mesh), solid spheres, hollow spheres, and multi-material assemblies.
+- **Loads & physics:** Time-varying boundary temperatures/fluxes, internal heat generation pulses, surface radiation, and phase change (Stefan problems).
+- **Materials:** Temperature-dependent $k(T)$ or $c_p(T)$ and anisotropic solids.
+- **Ranges:** Ultra-short thermal shock ($\text{Fo} < 0.02$) and long-time steady limits ($\text{Fo} > 2.0$).
 
 ## Mesh and time-step study specification
 
