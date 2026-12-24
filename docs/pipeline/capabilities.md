@@ -49,7 +49,7 @@ A folder with `mistake.json` holds a wrong analysis that the checks have to find
 {"mistake": "The outlet pressure is given in bar", "flagged_by": "cfd.reference-comparison"}
 ```
 
-`flagged_by` is the id of the check that must fail, or `refusal` when the case must be refused before a solver starts. The folder holds `case.json` and a mesh like a reference case. A mistake that a case file cannot express, such as a damaged solver result, uses `verification.json` with a verification request instead. A mistake that another check finds does not count.
+`flagged_by` is the id of the check that must fail or warn, or `refusal` when the case must be refused before a solver starts. The folder holds `case.json` and a mesh like a reference case. A mistake that a case file cannot express, such as a damaged solver result, uses `verification.json` with a verification request instead. A mistake that another check finds does not count. `analysis.expected-values` does not count either, because it works only for a user who knows the answer already. It may flag the mistake as well.
 
 ## Run the cases
 
@@ -77,7 +77,7 @@ isogaze capability show linear-static-solid
 | --- | --- |
 | 0 | No case ran from start to end |
 | 1 | A case ran, but a rule of level 2 is not met |
-| 2 | For one kind of analysis, at least five reference cases pass, five of them confirm the same quantity, one of them has a mesh study that shows its order, and no reference case fails inside the range. For the whole capability, at least three seeded mistakes are found and none is missed |
+| 2 | For one kind of analysis, at least five reference cases pass, five of them confirm the same quantity, one of them has a mesh study that shows its order, and no reference case fails inside the range. For the whole capability, at least three seeded mistakes are found by a refusal or by a check that needs no expected value, and none is missed |
 
 Levels 3 to 5 need experiments and shared cases with the reference tool. The registry cannot give them yet.
 

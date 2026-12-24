@@ -291,15 +291,15 @@ impl Runner<'_> {
         };
         let (found, detail) = match checked {
             Ok(report) => {
-                let failed = failed_checks(&report);
+                let flagged = checks_with(&report, is_flag);
                 let found = report
                     .checks
                     .iter()
-                    .any(|check| check.id == flagged_by && check.outcome.verdict == Verdict::Fail);
-                let detail = if failed.is_empty() {
-                    "no check failed".into()
+                    .any(|check| check.id == flagged_by && is_flag(check.outcome.verdict));
+                let detail = if flagged.is_empty() {
+                    "no check failed or warned".into()
                 } else {
-                    failed.join("; ")
+                    flagged.join("; ")
                 };
                 (found, detail)
             }
@@ -409,11 +409,19 @@ pub(crate) fn measure(solution: &Solution, quantity: &str) -> Option<f64> {
         .as_f64()
 }
 
+const fn is_flag(verdict: Verdict) -> bool {
+    matches!(verdict, Verdict::Warn | Verdict::Fail)
+}
+
 fn failed_checks(report: &VerificationReport) -> Vec<String> {
+    checks_with(report, |verdict| verdict == Verdict::Fail)
+}
+
+fn checks_with(report: &VerificationReport, wanted: impl Fn(Verdict) -> bool) -> Vec<String> {
     report
         .checks
         .iter()
-        .filter(|check| check.outcome.verdict == Verdict::Fail)
+        .filter(|check| wanted(check.outcome.verdict))
         .map(|check| format!("{}: {}", check.id, check.outcome.reason))
         .collect()
 }

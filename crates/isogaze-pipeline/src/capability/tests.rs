@@ -296,3 +296,20 @@ fn the_registry_holds_every_capability_once() {
     all.sort_unstable();
     assert_eq!(registered, all);
 }
+
+#[test]
+fn a_mistake_that_only_a_known_answer_reveals_does_not_count() {
+    let mut evidence = verified();
+    let used = used(20.);
+    assert_eq!(evidence.assess_use(&used).level, Level::Verified);
+    let found = evidence
+        .cases
+        .iter_mut()
+        .find_map(|case| match &mut case.outcome {
+            CaseOutcome::Mistake { flagged_by, .. } => Some(flagged_by),
+            CaseOutcome::Reference { .. } => None,
+        })
+        .unwrap();
+    *found = "analysis.expected-values".into();
+    assert_eq!(evidence.assess_use(&used).level, Level::Runs);
+}

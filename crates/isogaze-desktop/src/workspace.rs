@@ -584,7 +584,7 @@ mod tests {
             LayoutPreset::CompactConstrained,
         ] {
             let ds = build_dock_state(preset);
-            assert_eq!(ds.iter_all_tabs().count(), 10);
+            assert_eq!(ds.iter_all_tabs().count(), DockPane::ALL.len());
         }
     }
 

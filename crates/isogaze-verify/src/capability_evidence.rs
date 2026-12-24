@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::analysis::EXPECTED_VALUES_CHECK;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -296,7 +297,9 @@ impl CaseEvidence {
                         .as_ref()
                         .is_none_or(MeshStudy::shows_the_expected_order)
             }
-            CaseOutcome::Mistake { found, .. } => *found,
+            CaseOutcome::Mistake {
+                found, flagged_by, ..
+            } => *found && flagged_by != EXPECTED_VALUES_CHECK,
         }
     }
 
@@ -639,7 +642,12 @@ impl CapabilityEvidence {
             mistakes
                 .iter()
                 .filter(|case| !case.passed())
-                .map(|case| format!("the seeded mistake {} is not found", case.name)),
+                .map(|case| {
+                    format!(
+                        "no refusal and no check that works without an expected value finds the seeded mistake {}",
+                        case.name
+                    )
+                }),
         );
         gaps
     }

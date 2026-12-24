@@ -576,12 +576,29 @@ mod trust_tests {
 
     #[test]
     fn filter_edits_do_not_change_trust_state_but_a_changed_case_does() {
-        let current = Some(crate::verification_panel::ShownReport {
-            currency: isogaze_pipeline::ResultCurrency::Current,
-            report: Ok(sample_report(isogaze_verify::Verdict::Pass)),
-        });
+        let proven = isogaze_pipeline::RegisteredCapability::find("linear-static-solid")
+            .unwrap()
+            .evidence()
+            .cases
+            .iter()
+            .find(|case| case.name == "square-steel-beam")
+            .unwrap();
+        let mut report = sample_report(isogaze_verify::Verdict::Pass);
+        let mut trust = |capability| {
+            report.capability = capability;
+            let shown = crate::verification_panel::ShownReport {
+                currency: isogaze_pipeline::ResultCurrency::Current,
+                report: Ok(report.clone()),
+            };
+            trust_state_for_verification(false, Some(&shown))
+        };
+        assert_eq!(trust(None), TrustState::CheckedExperimental);
         assert_eq!(
-            trust_state_for_verification(false, current.as_ref()),
+            trust(Some(isogaze_verify::CapabilityUse {
+                capability: "linear-static-solid".into(),
+                engine: proven.engine.clone(),
+                conditions: proven.conditions.clone().unwrap(),
+            })),
             TrustState::CheckedCurrent
         );
         let stale_case = Some(crate::verification_panel::ShownReport {
