@@ -1,0 +1,399 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use eframe::egui;
+use isogaze_pipeline::draft::{Iteration, Parameter, Part};
+use isogaze_pipeline::{
+    ChangeId, ChangeKind, ChangeState, EdgeId, FaceId, GeometryDocument, GeometryView,
+};
+use serde_json::{Value, json};
+
+use super::agent::{AgentState, add_iteration};
+use super::drafts::{self, Progress, Verdict, differences, outcome};
+use super::model::{CadModel, DOCUMENT_FILE, OpenError, Picked, VIEW_FILE, number};
+use super::panels::between;
+use super::sketch::{Item, SketchEditor, Tool};
+use super::viewport::{CadView, Marks, Shown, ViewAction};
+use super::{StudioState, StudioTab};
+use crate::design::{FontSet, Theme, ViewportBackground};
+
+const SIZE: [f64; 3] = [0.04, 0.02, 0.01];
+
+fn block_json() -> (Value, Value) {
+    let [x, y, z] = SIZE;
+    let faces: [(&str, [f64; 3], [[f64; 3]; 4]); 6] = [
+        (
+            "face-1",
+            [0., 0., 1.],
+            [[0., 0., z], [x, 0., z], [x, y, z], [0., y, z]],
+        ),
+        (
+            "face-2",
+            [0., 0., -1.],
+            [[0., 0., 0.], [0., y, 0.], [x, y, 0.], [x, 0., 0.]],
+        ),
+        (
+            "face-3",
+            [1., 0., 0.],
+            [[x, 0., 0.], [x, y, 0.], [x, y, z], [x, 0., z]],
+        ),
+        (
+            "face-4",
+            [-1., 0., 0.],
+            [[0., 0., 0.], [0., 0., z], [0., y, z], [0., y, 0.]],
+        ),
+        (
+            "face-5",
+            [0., 1., 0.],
+            [[0., y, 0.], [0., y, z], [x, y, z], [x, y, 0.]],
+        ),
+        (
+            "face-6",
+            [0., -1., 0.],
+            [[0., 0., 0.], [x, 0., 0.], [x, 0., z], [0., 0., z]],
+        ),
+    ];
+    let bounds = |points: &[[f64; 3]]| {
+        let of = |pick: fn(f64, f64) -> f64| {
+            points
+                .iter()
+                .copied()
+                .reduce(|a, b| std::array::from_fn(|axis| pick(a[axis], b[axis])))
+        };
+        json!({"minimum_m": of(f64::min), "maximum_m": of(f64::max)})
+    };
+    let sides = [[x, y], [x, y], [y, z], [y, z], [x, z], [x, z]];
+    let change_ids = ["change-1", "change-2", "change-3"];
+    let document = json!({
+        "version": 1,
+        "source": {
+            "name": "block.step", "sha256": "ab", "format": "step", "unit": "millimetre",
+            "metres_per_unit": 0.001, "schema": null, "kernel": "test"
+        },
+        "parts": [{
+            "id": "part-1", "parent": null, "name": "Block", "colour": "#4080C0",
+            "placement": {
+                "rotation": [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                "translation_m": [0., 0., 0.]
+            }
+        }],
+        "bodies": [{
+            "id": "body-1", "part": "part-1", "kind": "solid", "volume_m3": x * y * z,
+            "area_m2": 2. * (x * y + y * z + x * z), "centre_m": [x / 2., y / 2., z / 2.],
+            "bounds": bounds(&[[0.; 3], SIZE]), "tolerance_m": 1e-7
+        }],
+        "faces": faces.iter().zip(sides).map(|((id, normal, points), [a, b])| json!({
+            "id": id, "body": "body-1", "surface": {"type": "plane"}, "area_m2": a * b,
+            "centre_m": std::array::from_fn::<_, 3, _>(|axis| {
+                points.iter().map(|point| point[axis]).sum::<f64>() / 4.
+            }),
+            "normal": normal, "bounds": bounds(points), "colour": null, "neighbours": []
+        })).collect::<Vec<_>>(),
+        "edges": [{
+            "id": "edge-1", "body": "body-1",
+            "curve": {"type": "line", "direction": [1., 0., 0.]},
+            "length_m": x, "ends_m": [[0., 0., z], [x, 0., z]], "centre_m": [x / 2., 0., z],
+            "join": "convex", "faces": ["face-1", "face-6"]
+        }],
+        "tolerances": [], "findings": [],
+        "changes": change_ids.iter().enumerate().map(|(at, id)| json!({
+            "id": id, "kind": if at < 2 { "remove_small_edge" } else { "remove_hole" },
+            "reason": "Too small to mesh", "size_m": 0.0002, "bodies": ["body-1"],
+            "faces": ["face-1"], "edges": ["edge-1"], "state": "proposed", "effect": null
+        })).collect::<Vec<_>>(),
+        "not_read": []
+    });
+    let view = json!({
+        "version": 1, "source_sha256": "ab", "deviation_m": 0.,
+        "faces": faces.iter().map(|(id, _, points)| json!({
+            "face": id, "points_m": points, "triangles": [[0, 1, 2], [0, 2, 3]]
+        })).collect::<Vec<_>>(),
+        "edges": [{"edge": "edge-1", "points_m": [[0., 0., z], [x, 0., z]]}]
+    });
+    (document, view)
+}
+
+fn block() -> CadModel {
+    let (document, view) = block_json();
+    CadModel::new(
+        PathBuf::from("geometry.json"),
+        GeometryDocument::parse(document.to_string().as_bytes()).unwrap(),
+        GeometryView::parse(view.to_string().as_bytes()).unwrap(),
+    )
+    .unwrap()
+}
+
+fn face(id: &str) -> FaceId {
+    FaceId(id.into())
+}
+
+fn change(id: &str) -> ChangeId {
+    ChangeId(id.into())
+}
+
+fn part(thickness: f64) -> Part {
+    Part {
+        source: "box".into(),
+        parameters: BTreeMap::from([(
+            "thickness".into(),
+            Parameter {
+                unit: "mm".into(),
+                min: 2.,
+                max: 20.,
+                value: thickness,
+            },
+        )]),
+        ..Part::default()
+    }
+}
+
+fn frame(
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+    mut show: impl FnMut(&mut egui::Ui),
+) -> egui::FullOutput {
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280., 800.),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| show(ui));
+    });
+    output.textures_delta.clear();
+    output
+}
+
+#[test]
+fn a_shape_without_the_geometry_service_is_refused_and_never_replaced_by_another() {
+    assert!(matches!(
+        CadModel::open(Path::new("part.STEP")),
+        Err(OpenError::NeedsGeometryService(_))
+    ));
+    assert!(matches!(
+        CadModel::open(Path::new("part.xyz")),
+        Err(OpenError::UnknownFormat(_))
+    ));
+    let (document, mut view) = block_json();
+    view["source_sha256"] = json!("cd");
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(DOCUMENT_FILE);
+    std::fs::write(&path, document.to_string()).unwrap();
+    std::fs::write(folder.path().join(VIEW_FILE), view.to_string()).unwrap();
+    assert!(matches!(
+        CadModel::open(&path),
+        Err(OpenError::OtherSource(_))
+    ));
+}
+
+#[test]
+fn measures_are_in_the_unit_of_the_file() {
+    let model = block();
+    let units = model.units();
+    assert_eq!(units.volume(model.volume_m3().unwrap()), "8000 mm³");
+    assert_eq!(
+        units.length(model.edge(&EdgeId("edge-1".into())).unwrap().length_m),
+        "40 mm"
+    );
+    let at = |id: &str| model.face(&face(id)).unwrap();
+    assert_eq!(
+        between(at("face-1"), at("face-2"), units),
+        Some(("Distance", "10 mm".into()))
+    );
+    assert_eq!(
+        between(at("face-1"), at("face-3"), units),
+        Some(("Angle", "90°".into()))
+    );
+    assert_eq!(number(0.123_456_78), "0.12346");
+    assert_eq!(number(-0.), "0");
+}
+
+#[test]
+fn a_click_picks_the_face_or_edge_in_front_and_not_one_behind_it() {
+    let model = block();
+    let ctx = egui::Context::default();
+    ctx.set_global_style(Theme::Light.style(&FontSet::default()));
+    let mut view = CadView::default();
+    view.camera.fit(&model);
+    let click = |view: &mut CadView, at: egui::Pos2| {
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut picked = None;
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![press(true)],
+            vec![press(false)],
+        ] {
+            let _ = frame(&ctx, events, |ui| {
+                let shown = Shown {
+                    model: &model,
+                    marks: Marks::default(),
+                    notice: None,
+                    background: ViewportBackground::Automatic,
+                };
+                if let Some(ViewAction::Pick { item, .. }) = view.ui(ui, "test", &shown) {
+                    picked = Some(item);
+                }
+            });
+        }
+        picked
+    };
+    view.camera.yaw = 0.;
+    view.camera.pitch = 0.;
+    assert_eq!(
+        click(&mut view, egui::pos2(640., 420.)),
+        Some(Picked::Face(face("face-3")))
+    );
+    view.camera.yaw = std::f64::consts::PI;
+    assert_eq!(
+        click(&mut view, egui::pos2(640., 420.)),
+        Some(Picked::Face(face("face-4")))
+    );
+    assert_eq!(click(&mut view, egui::pos2(20., 780.)), None);
+}
+
+#[test]
+fn repairs_are_decided_one_by_one_or_by_kind_and_the_document_stays_as_read() {
+    let mut model = block();
+    model.decide_kind(ChangeKind::RemoveSmallEdge, ChangeState::Accepted);
+    model.decide(&change("change-2"), ChangeState::Refused);
+    let states: Vec<_> = model
+        .document
+        .changes
+        .iter()
+        .map(|change| model.state_of(change))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ChangeState::Accepted,
+            ChangeState::Refused,
+            ChangeState::Proposed
+        ]
+    );
+    assert!(
+        model
+            .document
+            .changes
+            .iter()
+            .all(|change| change.state == ChangeState::Proposed)
+    );
+}
+
+#[test]
+fn a_region_keeps_the_properties_of_its_faces() {
+    let mut model = block();
+    assert!(model.name_region(" ", &[face("face-1")]).is_err());
+    assert!(model.name_region("load", &[]).is_err());
+    assert!(model.name_region("load", &[face("face-99")]).is_err());
+    model.name_region("load", &[face("face-1")]).unwrap();
+    model.name_region("load", &[face("face-2")]).unwrap();
+    assert_eq!(model.regions.len(), 1);
+    assert_eq!(model.regions[0].faces[0].normal, [0., 0., -1.]);
+}
+
+#[test]
+fn a_draft_is_asked_for_followed_changed_by_the_engineer_and_stopped() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project.json");
+    assert!(drafts::create(&project, "  ").is_err());
+    let first = drafts::create(&project, "A lighter bracket").unwrap();
+    let second = drafts::create(&project, "A stiffer bracket").unwrap();
+    assert_ne!(first, second);
+    let mut found = Vec::new();
+    assert!(drafts::refresh(&project, &mut found).unwrap());
+    assert!(!drafts::refresh(&project, &mut found).unwrap());
+    assert_eq!(found[0].progress(), Progress::Waiting);
+    let directory = found[0].directory.clone();
+    assert_eq!(add_iteration(&directory, part(12.), "start"), Ok(0));
+    assert_eq!(add_iteration(&directory, part(10.), "lighter"), Ok(1));
+    assert!(add_iteration(&directory, part(50.), "outside its range").is_err());
+    drafts::refresh(&project, &mut found).unwrap();
+    assert_eq!(found[0].iterations.len(), 2);
+    assert_eq!(found[0].progress(), Progress::Working);
+    found[0].request_stop().unwrap();
+    found[0].request_stop().unwrap();
+    let mut reread = Vec::new();
+    drafts::refresh(&project, &mut reread).unwrap();
+    assert_eq!(reread[0].progress(), Progress::Stopping);
+    let [before, after]: &[Iteration; 2] = reread[0].iterations.as_slice().try_into().unwrap();
+    let changes = differences(&before.part, &after.part);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].before, "12 mm");
+    assert_eq!(changes[0].after, "10 mm");
+}
+
+#[test]
+fn a_draft_result_is_met_only_with_a_margin_and_without_an_error() {
+    let verdict = |result: Value| outcome(&result).verdict;
+    assert_eq!(verdict(json!({"margin": 0.1})), Verdict::Met);
+    assert_eq!(verdict(json!({"margin": -0.1})), Verdict::Missed);
+    assert_eq!(verdict(json!({"value": 5})), Verdict::NotChecked);
+    assert_eq!(
+        verdict(json!({"margin": 1, "error": "missing solid"})),
+        Verdict::Failed
+    );
+}
+
+#[test]
+fn every_tab_draws_in_both_themes() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project.json");
+    drafts::create(&project, "A lighter bracket").unwrap();
+    for theme in [Theme::Light, Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_global_style(theme.style(&FontSet::default()));
+        let mut studio = StudioState::default();
+        studio.show_model(block());
+        studio.picked = vec![Picked::Face(face("face-1"))];
+        for (tab, _) in StudioTab::ALL {
+            studio.tab = tab;
+            let output = frame(&ctx, Vec::new(), |ui| {
+                studio.ui(ui, ViewportBackground::Automatic, Some(&project));
+            });
+            assert!(!output.shapes.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_drawn_rectangle_is_sized_and_saved_in_the_draft_and_an_open_line_is_not() {
+    let mut editor = SketchEditor::default();
+    editor.tool = Tool::Line;
+    editor.click([0., 0.]);
+    editor.click([5., 0.]);
+    assert!(editor.finished().is_err());
+    editor.undo();
+    editor.tool = Tool::Rectangle;
+    editor.click([0., 0.]);
+    editor.click([20., 10.]);
+    editor.selected = vec![Item::Curve(0)];
+    editor.set_dimension(32.);
+    let sketch = editor.finished().unwrap();
+    let length = sketch.points_mm[1][0] - sketch.points_mm[0][0];
+    assert!((length.abs() - 32.).abs() < 1e-6);
+    editor.selected = vec![Item::Curve(2)];
+    editor.delete_selected();
+    assert!(editor.finished().is_err());
+    editor.undo();
+
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project.json");
+    drafts::create(&project, "A plate").unwrap();
+    let mut agent = AgentState::default();
+    agent.set_project(Some(&project));
+    agent.poll(&egui::Context::default());
+    let mut found = Vec::new();
+    agent.add_sketch(sketch, "Base plate").unwrap();
+    drafts::refresh(&project, &mut found).unwrap();
+    let saved = found[0].iterations.last().unwrap();
+    assert_eq!(saved.part.sketch.as_ref().unwrap().curves.len(), 4);
+    assert!(saved.reason.contains("Base plate"));
+}
