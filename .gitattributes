@@ -10,3 +10,4 @@ studies/** text=auto eol=lf
 engines/recipes/*.sh text eol=lf
 crates/isogaze-pipeline/src/draft/start.vtu text eol=lf
 crates/isogaze-agent/src/modelling_guide.md text eol=lf
+fixtures/**/*.step -whitespace
