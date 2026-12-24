@@ -1,6 +1,9 @@
 use crate::{
-    SolveError, SolveLimits, Solver, checkpoint_calculix as ccx, docker::Staging,
-    publish_directory, stage_store::tree_sha256,
+    SolveError, SolveLimits, Solver,
+    checkpoint_calculix::{self as ccx, StepResults},
+    docker::Staging,
+    publish_directory,
+    stage_store::tree_sha256,
 };
 use isogaze_core::{
     project::{sha256_bytes, sha256_file},
@@ -187,7 +190,10 @@ impl<'a> Checkpoint<'a> {
         }
     }
 
-    pub(crate) fn require_completion(&self, work: &Path) -> Result<(), SolveError> {
+    pub(crate) fn complete(&self, work: &Path, disk_bytes: u64) -> Result<(), SolveError> {
+        if self.solver == Solver::Calculix && self.resumed.is_some() {
+            return StepResults::of_run(work, self.end, disk_bytes)?.save(work);
+        }
         if self.solver == Solver::OpenFoam
             && !work
                 .join(self.end.to_string())
@@ -245,12 +251,20 @@ impl<'a> Checkpoint<'a> {
                 }
             }
             Solver::Calculix => {
-                let to = work.join(ccx::RESUME);
-                ccx::copy(&source.join(ccx::RESTART), &to, remaining, iteration)?;
-                if manifest.fields.get(ccx::RESTART) != Some(&sha256_file(&to)?) {
-                    return Err(invalid(
-                        "the CalculiX restart data failed its integrity check",
-                    ));
+                let restart = work.join(ccx::RESUME);
+                remaining -= ccx::copy(&source.join(ccx::RESTART), &restart, remaining, iteration)?;
+                StepResults::restore(source, work, iteration, remaining)?;
+                let earlier = StepResults::earlier_folder(work);
+                for (name, copied) in [
+                    (ccx::RESTART, restart),
+                    (ccx::FIELDS, earlier.join(ccx::FIELDS)),
+                    (ccx::STATUS, earlier.join(ccx::STATUS)),
+                ] {
+                    if manifest.fields.get(name) != Some(&sha256_file(&copied)?) {
+                        return Err(invalid(
+                            "the CalculiX restart data failed its integrity check",
+                        ));
+                    }
                 }
             }
         }
@@ -279,15 +293,19 @@ impl<'a> Checkpoint<'a> {
                 ));
             }
             return publish_directory(target, |stage| {
-                let restart = stage.join(ccx::RESTART);
-                let bytes = ccx::copy(&source, &restart, disk_bytes, step)?;
-                self.write_manifest(
-                    stage,
-                    [(ccx::RESTART.into(), sha256_file(&restart)?)].into(),
-                    step,
-                    wall_ms,
-                    disk_bytes - bytes,
-                )
+                let bytes = ccx::copy(&source, &stage.join(ccx::RESTART), disk_bytes, step)?;
+                let remaining = disk_bytes - bytes;
+                let results = StepResults::of_run(work, step, disk_bytes)?;
+                results.require_steps(step)?;
+                let remaining = remaining
+                    .checked_sub(results.bytes())
+                    .ok_or_else(|| SolveError::Budget("checkpoint bytes".into()))?;
+                results.save(stage)?;
+                let digests = [ccx::RESTART, ccx::FIELDS, ccx::STATUS]
+                    .into_iter()
+                    .map(|name| Ok((name.into(), sha256_file(stage.join(name))?)))
+                    .collect::<Result<_, SolveError>>()?;
+                self.write_manifest(stage, digests, step, wall_ms, remaining)
             });
         }
         let mut candidates = fs::read_dir(work)?
