@@ -60,14 +60,14 @@ pub(crate) fn pressure_history(
 
 pub(crate) fn check(
     history: &BTreeMap<String, Vec<f64>>,
-    outputs: &BTreeMap<String, crate::general_evidence::OutputValue>,
+    outputs: &[crate::general::Output],
 ) -> Result<ReportCheck, ReportError> {
     let mut verdict = Verdict::NotApplicable;
     let mut reason =
         "This run has no monitored OpenFOAM pressure loss or wall heat flow.".to_string();
     let mut evidence = Vec::new();
     for (name, values) in history {
-        let Some(output) = outputs.get(name) else {
+        let Some(output) = outputs.iter().find(|o| o.name.as_str() == name) else {
             verdict = Verdict::Fail;
             reason = format!("Missing the final value for {name}.");
             continue;
@@ -125,21 +125,30 @@ pub(crate) fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::general_evidence::OutputValue;
+    use crate::{RegionName, general::Output};
+
+    fn requested(name: &str, relative_accuracy: f64) -> Output {
+        Output {
+            name: RegionName::new("name", name).unwrap(),
+            step: None,
+            expected: None,
+            quantity: Quantity::PressureDrop {
+                from: RegionName::new("from", "inlet").unwrap(),
+                to: RegionName::new("to", "outlet").unwrap(),
+            },
+            relative_accuracy,
+        }
+    }
 
     #[test]
     fn late_wall_flux_steps_fail_even_when_the_last_two_readings_match() {
-        let output = OutputValue {
-            unit: "1".into(),
-            value: 1.10976156,
-            relative_accuracy: 0.02,
-        };
+        let output = requested("Nu", 0.02);
         let history = [(
             "Nu".into(),
             vec![1.10346354, 1.10346354, 1.10976156, 1.10976156, 1.10976156],
         )]
         .into();
-        let result = check(&history, &[("Nu".into(), output)].into()).unwrap();
+        let result = check(&history, &[output]).unwrap();
         assert_eq!(result.outcome.verdict, Verdict::Fail);
     }
 
@@ -147,18 +156,8 @@ mod tests {
     fn pressure_loss_uses_the_requested_accuracy_and_the_entire_window() {
         let history = [("drop".into(), vec![100., 100., 100.4, 100., 100.])].into();
         for (accuracy, verdict) in [(0.01, Verdict::Fail), (0.02, Verdict::Pass)] {
-            let output = OutputValue {
-                unit: "Pa".into(),
-                value: 100.,
-                relative_accuracy: accuracy,
-            };
-            assert_eq!(
-                check(&history, &[("drop".into(), output)].into())
-                    .unwrap()
-                    .outcome
-                    .verdict,
-                verdict
-            );
+            let output = requested("drop", accuracy);
+            assert_eq!(check(&history, &[output]).unwrap().outcome.verdict, verdict);
         }
     }
 }

@@ -39,7 +39,7 @@ pub fn missing_modes(
     ReportCheck::new(
         "harmonic.missing-modes",
         1,
-        "Solve the same load as a static step and with the modes at almost zero frequency. The difference is the part that the missing modes carry. Divide it by the smallest requested response.",
+        "Solve the same load as a static step and with the modes at almost zero frequency. The difference is the part that the missing modes carry. Divide it by each requested response, but at least by a thousandth of the largest response of the body, and take the largest quotient.",
         limits.missing_part_of_response,
         check_outcome(
             missing_part.is_finite() && missing_part <= limits.missing_part_of_response,

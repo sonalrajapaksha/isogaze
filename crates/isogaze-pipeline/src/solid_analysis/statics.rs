@@ -5,7 +5,7 @@ use super::{
 };
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
-    GeneralCase, MeshQuality, Solution, SolveError,
+    GeneralCase, MeshQuality, Solution, SolveError, calculix,
     connector::{Connector, ConnectorResult},
     general::Quantity,
     general_evidence::{AnalysisEvidence, GeneralEvidence, StaticEvidence},
@@ -20,7 +20,7 @@ use isogaze_verify::{
         statics::{StaticLimits, elastic_yield, force_balance, small_displacement},
     },
 };
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 const LIMITS: StaticLimits = StaticLimits {
     force_balance_relative: 1.01e-4,
@@ -39,6 +39,16 @@ impl Statics {
         model.require_held_bodies(&case.steps()[0])?;
         model.require_places()?;
         Ok(Self { model })
+    }
+}
+
+impl Statics {
+    fn stress_in_bodies(&self, solution: &Solution) -> Result<BTreeMap<String, f64>, SolveError> {
+        let stress = calculix::point_field(&solution.dataset, "stress_pa", 6)?;
+        let at = |index| stress.values.value_f64(index).unwrap_or(f64::NAN);
+        Ok(self.model.largest_in_bodies(|node| {
+            results::von_mises(std::array::from_fn(|component| at(6 * node + component)))
+        }))
     }
 }
 
@@ -166,7 +176,7 @@ impl Connector for Statics {
                 &self.model.case,
                 None,
                 None,
-                Some(found.maximum_von_mises_stress_pa),
+                &self.stress_in_bodies(solution)?,
             ),
         ])
     }

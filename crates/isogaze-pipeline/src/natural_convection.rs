@@ -539,12 +539,12 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             finite_volume_mesh(Some(self.mesh.quality()), &FLOW_MESH_LIMITS)?,
             heat_balance(heat_imbalance)?,
             convergence,
-            crate::flow_settling::check(output_history, &evidence.outputs)?,
+            crate::flow_settling::check(output_history, self.case.outputs())?,
             crate::flow_range::resolution_check(
                 self.thermal_resolution(evidence),
-                evidence
-                    .outputs
-                    .values()
+                self.case
+                    .outputs()
+                    .iter()
                     .map(|output| output.relative_accuracy)
                     .fold(1., f64::min),
             )?,

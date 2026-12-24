@@ -220,6 +220,24 @@ impl SolidModel {
         masses
     }
 
+    pub(crate) fn largest_in_bodies(&self, value: impl Fn(usize) -> f64) -> BTreeMap<String, f64> {
+        let elements: Vec<_> = self.mesh.elements.iter().collect();
+        self.case
+            .bodies()
+            .iter()
+            .zip(&self.bodies)
+            .map(|(body, parts)| {
+                let largest = parts
+                    .elements
+                    .iter()
+                    .flat_map(|&element| elements[element])
+                    .map(|&node| value(node))
+                    .fold(0., f64::max);
+                (body.name.to_string(), largest)
+            })
+            .collect()
+    }
+
     pub(crate) fn volume_above_strength(&self, stress_pa: impl Fn(usize) -> f64) -> Option<f64> {
         let volumes = self.mesh.element_volumes();
         let elements: Vec<_> = self.mesh.elements.iter().collect();

@@ -942,8 +942,51 @@ mod tests {
         });
         let parsed = crate::GeneralCase::parse(case_json.to_string().as_bytes())
             .expect("general case with resolved material must parse");
-        let check = check_general_case_materials(&parsed, None, None, Some(100e6));
+        let check =
+            check_general_case_materials(&parsed, None, None, &[("beam".into(), 100e6)].into());
         assert_eq!(check.outcome.verdict, Verdict::Warn);
         assert!(check.outcome.reason.contains("temperature"));
+    }
+
+    fn two_bodies() -> crate::GeneralCase {
+        let material = |name: &str, strength_pa: f64| {
+            serde_json::json!({
+                "name": name,
+                "elastic": {"young_modulus_pa": 1e11, "poisson_ratio": 0.3},
+                "origin": {"strength_pa": strength_pa, "strength_is_lower_bound": true}
+            })
+        };
+        let case = serde_json::json!({
+            "version": 3,
+            "intent": "Load a strong and a weak part.",
+            "materials": [material("strong", 9e8), material("weak", 1e8)],
+            "bodies": [
+                {"name": "bolt", "regions": ["bolt"], "material": "strong"},
+                {"name": "plate", "regions": ["plate"], "material": "weak"}
+            ],
+            "interactions": [{"kind": "bonded", "bodies": ["bolt", "plate"]}],
+            "steps": [{
+                "name": "load",
+                "analysis": "static",
+                "displacement": "small",
+                "conditions": [
+                    {"region": "root", "condition": "fixed", "axes": ["x", "y", "z"]},
+                    {"region": "tip", "condition": "surface_force", "force_n": [0.0, 0.0, -100.0]}
+                ]
+            }]
+        });
+        crate::GeneralCase::parse(case.to_string().as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn the_stress_of_a_strong_body_is_not_compared_with_a_weak_one() {
+        let check = |bolt_pa: f64, plate_pa: f64| {
+            let peaks = BTreeMap::from([("bolt".into(), bolt_pa), ("plate".into(), plate_pa)]);
+            check_general_case_materials(&two_bodies(), None, None, &peaks).outcome
+        };
+        assert_eq!(check(5e8, 5e7).verdict, Verdict::Pass);
+        for (bolt_pa, plate_pa) in [(5e8, 2e8), (1e9, 5e7)] {
+            assert_eq!(check(bolt_pa, plate_pa).verdict, Verdict::Warn);
+        }
     }
 }
