@@ -30,6 +30,8 @@ pub enum AnalysisEvidence {
         patches: Vec<crate::Patch>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         velocity_change: Option<isogaze_verify::analysis::flow::VelocityChange>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        output_history: BTreeMap<String, Vec<f64>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         elmer_residual: Option<f64>,
     },
@@ -38,6 +40,8 @@ pub enum AnalysisEvidence {
         peak_velocity_components_m_s: [f64; 3],
         #[serde(default, skip_serializing_if = "Option::is_none")]
         velocity_change: Option<isogaze_verify::analysis::flow::VelocityChange>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        output_history: BTreeMap<String, Vec<f64>>,
     },
 }
 

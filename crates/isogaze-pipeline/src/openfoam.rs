@@ -206,15 +206,21 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
         .patches
         .iter()
         .find(|patch| matches!(patch.role, PatchRole::Outlet { .. }));
+    let iterations = setup.numerics.iterations;
     let mut functions = String::new();
     for patch in setup.patches.iter().map(|patch| &patch.name) {
         for (operation, field) in [("areaAverage", "p"), ("sum", "phi")] {
-            let write_control =
-                if outlet.is_some_and(|outlet| patch == &outlet.name) && field == "phi" {
-                    "timeStep; writeInterval 1"
-                } else {
-                    "writeTime"
-                };
+            let pressure_tracking = format!(
+                "timeStep; writeInterval 1; timeStart {}",
+                iterations - iterations / 4
+            );
+            let write_control = if field == "p" {
+                pressure_tracking.as_str()
+            } else if outlet.is_some_and(|outlet| patch == &outlet.name) && field == "phi" {
+                "timeStep; writeInterval 1"
+            } else {
+                "writeTime"
+            };
             functions.push_str(&format!(
                 r#"
 {patch}_{field} {{
@@ -232,7 +238,6 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
             ));
         }
     }
-    let iterations = setup.numerics.iterations;
     functions.push_str(&crate::openfoam_velocity_check::function(iterations));
     dictionary(
         root,

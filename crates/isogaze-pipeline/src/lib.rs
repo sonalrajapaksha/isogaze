@@ -22,6 +22,7 @@ mod flow;
 mod flow_accuracy;
 mod flow_outputs;
 mod flow_range;
+mod flow_settling;
 mod general_evidence;
 mod general_flow;
 mod geometry;

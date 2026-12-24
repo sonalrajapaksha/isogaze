@@ -191,6 +191,44 @@ impl NaturalConvection {
         conditions
     }
 
+    fn thermal_outputs(
+        &self,
+        flux: &BTreeMap<String, (f64, f64)>,
+    ) -> BTreeMap<String, OutputValue> {
+        self.case
+            .outputs()
+            .iter()
+            .map(|output| {
+                let value = match &output.quantity {
+                    Quantity::NusseltNumber {
+                        region,
+                        length_m,
+                        temperature_difference_k,
+                    } => {
+                        let (gradient_integral, area) = flux[region.as_str()];
+                        gradient_integral.abs() / area * length_m / temperature_difference_k
+                    }
+                    Quantity::HeatFlow { region, .. } => {
+                        let (integral, area) = flux[region.as_str()];
+                        output.quantity.heat_flow_value(
+                            integral * self.conductivity.expect("checked before writing"),
+                            area,
+                        )
+                    }
+                    _ => unreachable!("unsupported outputs were refused before solve"),
+                };
+                (
+                    output.name.to_string(),
+                    OutputValue {
+                        unit: output.quantity.unit().into(),
+                        value,
+                        relative_accuracy: output.relative_accuracy,
+                    },
+                )
+            })
+            .collect()
+    }
+
     fn iterations(&self) -> u32 {
         self.case
             .engine()
@@ -251,8 +289,11 @@ impl NaturalConvection {
                                 patch.name
                             )));
                         }
-                        integral +=
-                            size * (wall_temperature - f64::from(temperatures[owner])) / distance;
+                        integral += size
+                            * (wall_temperature
+                                - self.reference_temperature
+                                - f64::from(temperatures[owner]))
+                            / distance;
                     }
                 }
                 Ok((patch.name.to_string(), (integral, area)))
@@ -274,7 +315,7 @@ impl Connector for NaturalConvection {
             "dictionary",
             &format!(
                 "transportModel Newtonian; nu {:e}; beta {:e}; TRef {:e}; Pr {:e}; Prt 0.85;",
-                self.viscosity, self.expansion, self.reference_temperature, self.prandtl,
+                self.viscosity, self.expansion, 0., self.prandtl,
             ),
         )?;
         dictionary(
@@ -292,18 +333,17 @@ impl Connector for NaturalConvection {
             "dictionary",
             "simulationType laminar;",
         )?;
-        self.field(
-            directory,
-            "T",
-            "0 0 0 1 0 0 0",
-            &format!("{:e}", self.reference_temperature),
-            |wall| {
-                wall.temperature.map_or_else(
-                    || "type zeroGradient;".into(),
-                    |temperature| format!("type fixedValue; value uniform {temperature:e};"),
-                )
-            },
-        )?;
+        self.field(directory, "T", "0 0 0 1 0 0 0", "0", |wall| {
+            wall.temperature.map_or_else(
+                || "type zeroGradient;".into(),
+                |temperature| {
+                    format!(
+                        "type fixedValue; value uniform {:e};",
+                        temperature - self.reference_temperature
+                    )
+                },
+            )
+        })?;
         self.field(directory, "U", "0 1 -1 0 0 0 0", "(0 0 0)", |wall| {
             if wall.slip {
                 "type slip;".into()
@@ -319,7 +359,8 @@ impl Connector for NaturalConvection {
         })?;
         let settings = self.case.engine().open_foam;
         let iterations = self.iterations();
-        let convergence = openfoam_velocity_check::function(iterations);
+        let convergence = openfoam_velocity_check::function(iterations)
+            + &crate::flow_settling::temperature_writes(iterations);
         dictionary(directory, "system/controlDict", "dictionary", &format!(
             "application buoyantBoussinesqSimpleFoam; startFrom startTime; startTime 0; stopAt endTime; endTime {iterations};
             deltaT 1; writeControl timeStep; writeInterval {iterations}; writeFormat ascii; writePrecision 12; runTimeModifiable false; functions {{ {convergence} }}"
@@ -403,38 +444,31 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
         }
         let temperature = read("T", 1)?;
         let flux = self.heat_flux(&temperature)?;
-        let outputs = self
-            .case
-            .outputs()
-            .iter()
-            .map(|output| {
-                let value = match &output.quantity {
-                    Quantity::NusseltNumber {
-                        region,
-                        length_m,
-                        temperature_difference_k,
-                    } => {
-                        let (gradient_integral, area) = flux[region.as_str()];
-                        gradient_integral.abs() / area * length_m / temperature_difference_k
-                    }
-                    Quantity::HeatFlow { region, .. } => {
-                        let (integral, area) = flux[region.as_str()];
-                        output.quantity.heat_flow_value(
-                            integral * self.conductivity.expect("checked before writing"),
-                            area,
-                        )
-                    }
-                    _ => unreachable!("unsupported outputs were refused before solve"),
-                };
-                (
-                    output.name.to_string(),
-                    OutputValue {
-                        unit: output.quantity.unit().into(),
-                        value,
-                        relative_accuracy: output.relative_accuracy,
-                    },
-                )
-            })
+        let outputs = self.thermal_outputs(&flux);
+        let mut output_history = BTreeMap::<String, Vec<f64>>::new();
+        for time in crate::flow_settling::samples(self.iterations()) {
+            let file = work.join(time.to_string()).join("T");
+            let text = fs::read_to_string(&file)?;
+            let values = internal_field(&text)
+                .or_else(|| uniform_field(&text, 1, self.mesh.cell_count()))
+                .filter(|v| v.len() == self.mesh.cell_count() && v.iter().all(|t| t.is_finite()))
+                .ok_or_else(|| {
+                    SolveError::Failed(format!("invalid cavity temperature at iteration {time}"))
+                })?;
+            hashes.push_str(&sha256_file(file)?);
+            for (name, output) in self.thermal_outputs(&self.heat_flux(&values)?) {
+                output_history.entry(name).or_default().push(output.value);
+            }
+        }
+        for (name, output) in &outputs {
+            output_history
+                .entry(name.clone())
+                .or_default()
+                .push(output.value);
+        }
+        let temperature: Vec<f32> = temperature
+            .into_iter()
+            .map(|value| (self.reference_temperature + f64::from(value)) as f32)
             .collect();
         let total: f64 = flux.values().map(|entry| entry.0.abs()).sum();
         let heat_imbalance = if total == 0. {
@@ -461,6 +495,7 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
                 outputs,
                 details: AnalysisEvidence::NaturalConvection {
                     heat_imbalance,
+                    output_history,
                     peak_velocity_components_m_s,
                     velocity_change: openfoam_velocity_check::sample(
                         work,
@@ -479,6 +514,7 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
     ) -> Result<Vec<ReportCheck>, SolveError> {
         let AnalysisEvidence::NaturalConvection {
             heat_imbalance,
+            ref output_history,
             velocity_change,
             ..
         } = evidence.details
@@ -504,6 +540,7 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             finite_volume_mesh(Some(self.mesh.quality()), &FLOW_MESH_LIMITS)?,
             heat_balance(heat_imbalance)?,
             convergence,
+            crate::flow_settling::check(output_history, &evidence.outputs)?,
             crate::flow_range::resolution_check(
                 self.thermal_resolution(evidence),
                 evidence

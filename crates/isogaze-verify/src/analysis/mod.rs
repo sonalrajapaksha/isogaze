@@ -94,9 +94,11 @@ impl Capability {
                 "analysis.flow-mass-balance",
                 "analysis.flow-convergence",
                 "flow.mesh-resolution",
+                "flow.output-settled",
             ],
             Self::NaturalConvection => &[
                 "flow.mesh-resolution",
+                "flow.output-settled",
                 "analysis.convection-heat-balance",
                 "analysis.convection-convergence",
             ],

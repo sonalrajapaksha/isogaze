@@ -78,3 +78,33 @@ The registry excludes flux at a prescribed velocity inlet and the total flux at 
 A `pipe_wedge` mesh is a 5° sector that OpenFOAM's `blockMesh` builds from the sizes in the mesh request. The two sector faces meet on the axis, so the cells there have edges without length. Isogaze accepts this only for a mesh that it builds as a pipe wedge. `checkMesh` measures the cells during the run and `cfd.mesh-quality` judges them. A solid mesh with such an edge is refused as before. An exported flow mesh with such an edge is refused when it is read. Before this change it was accepted.
 
 Pressure drops are read from the patches. Volume flows are scaled from the sector to the whole pipe. The report has the checks of a version 1 pipe, and also compares the expected values of the case and checks its materials.
+
+
+## Small temperature differences and steady outputs
+
+In the Ra = 1000 square cavity, multiplying all lengths by five and dividing the imposed temperature difference by 125 preserves Ra, Pr and the number of cells. The wall gradient is sensitive to rounding because it subtracts two near-equal temperatures. For the 0.1 m cavity the wall difference is 0.00969117457 K. At 300 K one binary32 step is 0.00003052 K. The first wall-to-centre difference is only about 0.000136 K.
+
+Before changing the equations, I ran the public 40 × 40 cavity in OpenFOAM 2412 with the original 300 K reference and 14 significant digits written. These are hot-wall mean Nusselt numbers from the ASCII fields, the sum of local continuity errors in that SIMPLE step and the linear iteration counts. The two pressure columns correspond to the pressure solve and its nonorthogonal correction.
+
+| Step | Mean Nu | Local continuity | Ux, Uy, Uz, T | Pressure iterations |
+|---:|---:|---:|---|---|
+| 200 | 1.12775344 | 2.653e-10 | 1, 1, 1, 1 | 47, 21 |
+| 600 | 1.11013274 | 1.522e-11 | 1, 1, 1, 1 | 49, 17 |
+| 1000 | 1.11861714 | 2.993e-13 | 1, 1, 1, 1 | 48, 20 |
+| 1200 | 1.11870984 | 1.011e-13 | 1, 1, 1, 1 | 41, 17 |
+| 1800 | 1.11872202 | 1.140e-13 | 1, 1, 1, 1 | 28, 30 |
+| 2400 | 1.11872446 | 6.316e-14 | 1, 1, 1, 1 | 18, 1 |
+
+At step 1000 the original read path rounded the field to binary32 before calculating wall flux, giving 1.109762. At steps 752, 814, 876, 938 and 1000 with 12 output digits that path gave 1.103464, 1.103464, 1.109762, 1.109762 and 1.109762. The range is 0.568%, exceeding the 0.5% stability allowance even though the last two values agree. The pressure and temperature equations solved for the same number of iterations to within a few pressure corrections with the reference removed. The larger long-run drift seen in another box did not reproduce in the double-precision fields here.
+
+OpenFOAM now advances T − Tref in kelvin, with zero buoyancy reference and each prescribed wall shifted by Tref. The wall integral uses the same offset. Only the displayed temperature field has Tref added back. The solver tolerances and relaxation factors are unchanged. A repeat with the same air properties, reference 300 K and 1200 iterations gave:
+
+| Side (m) | Wall difference (K) | Mean Nu |
+|---:|---:|---:|
+| 0.02 | 1.2113968213 | 1.1187097551 |
+| 0.05 | 0.0775293966 | 1.1187096259 |
+| 0.1 | 0.0096911746 | 1.1187096257 |
+
+The relative spread is below 0.00002%, within the 0.2% similarity requirement. Reproduce the third size from the [small-difference case](../../fixtures/capabilities/natural-convection/small-temperature-difference-ra1e3/README.md) by scaling the mesh, output length and wall difference together.
+
+For each requested OpenFOAM pressure drop, Nusselt number or wall heat flow, `flow.output-settled` samples the final iteration and four preceding iterations spaced by floor(iterations / 16). Divide the largest minus the smallest reading by the largest absolute reading. Five zero readings have zero spread. The check fails when the spread exceeds one quarter of the requested relative accuracy, or the five samples are unavailable. It uses the pressure difference of simultaneous patch means, so a common pressure shift cancels. The five values are retained in `output_history`. The [600-iteration case](../../fixtures/capabilities/natural-convection/mistake-unsettled-heat-transfer/README.md) has no reference and fails this check. A steady bias still requires a mesh study or independent physical check.

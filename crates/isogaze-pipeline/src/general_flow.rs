@@ -269,6 +269,11 @@ impl Connector for GeneralFlow {
                     self.setup.numerics.iterations,
                     self.mesh().cell_count(),
                 )?,
+                output_history: crate::flow_settling::pressure_history(
+                    &self.case,
+                    work,
+                    self.setup.numerics.iterations,
+                )?,
                 elmer_residual: None,
             },
         )
@@ -291,6 +296,7 @@ impl Connector for GeneralFlow {
             AnalysisEvidence::Flow {
                 patches: result.patches,
                 velocity_change: None,
+                output_history: Default::default(),
                 elmer_residual: Some(result.residual),
             },
         )
@@ -305,6 +311,7 @@ impl Connector for GeneralFlow {
             patches,
             velocity_change,
             elmer_residual,
+            output_history,
         } = &evidence.details
         else {
             return Err(SolveError::Failed("missing general flow evidence".into()));
@@ -401,6 +408,7 @@ impl Connector for GeneralFlow {
             finite_volume_mesh(Some(self.quality()), &FLOW_MESH_LIMITS)?,
             mass_balance(imbalance, inflow_error, wrong_direction)?,
             convergence,
+            crate::flow_settling::check(output_history, &evidence.outputs)?,
             crate::flow_range::resolution_check(
                 self.conditions(),
                 evidence
