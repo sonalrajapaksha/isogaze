@@ -234,16 +234,27 @@ def mesh_solids(volumes, retry):
         for face in faces:
             gmsh.model.mesh.setAlgorithm(2, face, MESH_ADAPT)
         gmsh.model.mesh.generate(3)
-    if not retry:
+    missing = [(3, tag) for tag in volumes if not len(gmsh.model.mesh.getElementTypes(3, tag))]
+    if retry:
+        selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
+        if len(selected) != 1:
+            stop(INVALID_REQUEST, "the failed cell must belong to exactly one solid")
+        if selected[0] not in missing:
+            missing.extend(selected)
+    if not missing:
         return
-    selected = [(3, tag) for tag in volumes if gmsh.model.isInside(3, tag, retry)]
-    if len(selected) != 1:
-        stop(INVALID_REQUEST, "the failed cell must belong to exactly one solid")
-    gmsh.model.mesh.clear(selected)
-    gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 1)
-    gmsh.option.setNumber("Mesh.Algorithm3D", 4)
-    gmsh.model.mesh.generate(3)
-    gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
+    algorithm = gmsh.option.getNumber("Mesh.Algorithm3D")
+    try:
+        gmsh.model.mesh.clear(missing)
+        gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 1)
+        gmsh.option.setNumber("Mesh.Algorithm3D", 4)
+        gmsh.model.mesh.generate(3)
+    finally:
+        gmsh.option.setNumber("Mesh.MeshOnlyEmpty", 0)
+        gmsh.option.setNumber("Mesh.Algorithm3D", algorithm)
+    empty = [tag for _, tag in missing if not len(gmsh.model.mesh.getElementTypes(3, tag))]
+    if empty:
+        stop(INVALID_REQUEST, f"no tetrahedra after volume retry in {empty}")
 
 
 def local_sizes(job, boundary_regions, volume_regions):
