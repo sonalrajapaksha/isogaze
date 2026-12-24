@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "stress_outside_support_zone_pa",
+    "unit": "Pa",
+    "limit": { "at_most": 45000000.0 },
+    "load_case": "150 N on the lid",
+    "safety_factor": 2.0,
+    "source": "Request: must not break. 45 MPa is a usual tensile strength of printed PA12, an estimate to confirm with the printer"
+  },
+  {
+    "quantity": "maximum_displacement_m",
+    "unit": "m",
+    "limit": { "at_most": 0.0015 },
+    "load_case": "150 N on the lid",
+    "safety_factor": 1.0,
+    "source": "Request: the lid gives way by at most 1.5 mm"
+  },
+  {
+    "quantity": "mass_kg",
+    "unit": "kg",
+    "limit": { "at_most": 0.3 },
+    "load_case": "enclosure with fan and board",
+    "safety_factor": 1.0,
+    "source": "Request: at most 300 g"
+  }
+]

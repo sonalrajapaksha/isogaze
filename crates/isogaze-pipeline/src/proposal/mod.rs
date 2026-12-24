@@ -6,6 +6,7 @@ mod store;
 
 use crate::engineer_override::alters_display;
 pub use conflict::{ApprovalConflict, ConflictInput, InputState, KeptVersion};
+pub(crate) use design::Replacement;
 pub use error::ProposalError;
 pub use parameter::{ChangeRequest, DesignParameter, DesignValue, ParameterValue, ProposedChange};
 use schemars::JsonSchema;

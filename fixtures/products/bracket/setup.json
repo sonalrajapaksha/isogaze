@@ -1,0 +1,37 @@
+{
+  "case": {
+    "version": 3,
+    "intent": "A wall bracket of 6061-T6 carries 50 kg at 80 mm from the wall and hangs on four M6 bolts.",
+    "materials": [
+      {
+        "name": "al-6061-t6",
+        "density_kg_m3": 2700.0,
+        "elastic": { "young_modulus_pa": 68900000000.0, "poisson_ratio": 0.33 }
+      }
+    ],
+    "bodies": [{ "name": "bracket", "regions": ["part"], "material": "al-6061-t6" }],
+    "steps": [
+      {
+        "name": "hang",
+        "analysis": "static",
+        "displacement": "small",
+        "conditions": [
+          { "region": "bolts", "condition": "fixed", "axes": ["x", "y", "z"] },
+          { "region": "load", "condition": "surface_force", "force_n": [0.0, 0.0, -490.5] }
+        ]
+      }
+    ]
+  },
+  "interfaces": {
+    "bolts": [
+      { "centre_mm": [1.0, -20.0, -30.0], "direction": [1.0, 0.0, 0.0], "radius_mm": 3.3 },
+      { "centre_mm": [1.0, 20.0, -30.0], "direction": [1.0, 0.0, 0.0], "radius_mm": 3.3 },
+      { "centre_mm": [1.0, -20.0, 30.0], "direction": [1.0, 0.0, 0.0], "radius_mm": 3.3 },
+      { "centre_mm": [1.0, 20.0, 30.0], "direction": [1.0, 0.0, 0.0], "radius_mm": 3.3 }
+    ],
+    "load": [
+      { "centre_mm": [80.0, 0.0, 9.0], "direction": [0.0, 0.0, 1.0], "radius_mm": 5.0 }
+    ]
+  },
+  "support_zone_mm": 6.0
+}

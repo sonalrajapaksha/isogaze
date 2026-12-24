@@ -71,6 +71,8 @@ pub struct MeshRequest {
     pub sweep: Option<Sweep>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges_per_turn: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joins_bodies: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -132,6 +134,10 @@ pub enum BoundarySelector {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VolumeSelector {
+    Body {
+        volume_m3: f64,
+        centre_m: [f64; 3],
+    },
     Box {
         minimum_m: [f64; 3],
         maximum_m: [f64; 3],
@@ -253,7 +259,7 @@ impl MeshRequest {
                             minimum_m,
                             maximum_m,
                         } => Some((minimum_m, maximum_m)),
-                        VolumeSelector::Remaining {} => None,
+                        VolumeSelector::Remaining {} | VolumeSelector::Body { .. } => None,
                     }),
             );
         for (minimum, maximum) in boxes {
@@ -291,6 +297,7 @@ impl MeshRequest {
 pub enum GeometryFormat {
     Step,
     GmshGeo,
+    Part,
 }
 
 impl GeometryFormat {
@@ -302,22 +309,23 @@ impl GeometryFormat {
         match extension.as_deref() {
             Some("step" | "stp") => Ok(Self::Step),
             Some("geo") => Ok(Self::GmshGeo),
+            Some("part") => Ok(Self::Part),
             _ => Err(SolveError::Unsupported(
-                "geometry must be a .step, .stp or .geo file".into(),
+                "geometry must be a .step, .stp, .geo or .part file".into(),
             )),
         }
     }
 
     const fn staged_name(self) -> &'static str {
         match self {
-            Self::Step => "geometry.step",
+            Self::Step | Self::Part => "geometry.step",
             Self::GmshGeo => "geometry.geo",
         }
     }
 
     pub(crate) const fn byte_limit(self) -> u64 {
         match self {
-            Self::Step => MAX_STEP_BYTES,
+            Self::Step | Self::Part => MAX_STEP_BYTES,
             Self::GmshGeo => MAX_GEO_BYTES,
         }
     }
@@ -355,8 +363,12 @@ impl MeshJob {
         let source = resolve_geometry(&request.geometry, geometry_root)?;
         let bytes = read_bounded(&source, format.byte_limit())?;
         let source_sha256 = sha256_bytes(&bytes);
+        let bytes = match format {
+            GeometryFormat::Part => crate::draft::PartDocument::step(&bytes)?,
+            _ => bytes,
+        };
         let (staged, mut boundary_names, mut volume_names) = match format {
-            GeometryFormat::Step => {
+            GeometryFormat::Step | GeometryFormat::Part => {
                 if !bytes.trim_ascii_start().starts_with(b"ISO-10303-21;") {
                     return Err(SolveError::InvalidMesh(
                         "geometry is not a STEP file: it lacks the ISO-10303-21 header".into(),
@@ -546,6 +558,7 @@ impl MeshJob {
             size_floor_m: Option<f64>,
             refinement_centre_m: Option<[f64; 3]>,
             edges_per_turn: Option<u32>,
+            joins_bodies: bool,
         }
         let job = StagedJob {
             gmsh_version: REPORTED_GMSH_VERSION,
@@ -566,6 +579,7 @@ impl MeshJob {
             size_floor_m: self.size_floor_m,
             refinement_centre_m: self.refinement_centre_m,
             edges_per_turn: self.request.edges_per_turn,
+            joins_bodies: self.request.joins_bodies,
         };
         fs::write(input.join(self.format.staged_name()), &self.staged)?;
         fs::write(input.join("mesh.py"), MESHER)?;
