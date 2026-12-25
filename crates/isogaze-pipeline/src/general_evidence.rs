@@ -97,10 +97,12 @@ pub struct FrequencyEvidence {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StaticEvidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stress_peak: Option<crate::StressPeak>,
+    pub stress_peak: Option<Box<crate::StressPeak>>,
     pub applied_force_n: [f64; 3],
     pub reaction_force_n: [f64; 3],
     pub force_scale_n: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_residual_n: Option<f64>,
     pub moment_balance: MomentBalance,
     pub maximum_displacement_m: f64,
     pub maximum_von_mises_stress_pa: f64,

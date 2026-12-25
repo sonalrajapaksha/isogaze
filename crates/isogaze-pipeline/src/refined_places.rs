@@ -30,6 +30,7 @@ const FLAT_EDGE: f64 = 0.2;
 const MEMORY_SHARE: f64 = 0.9;
 const MEMORY_GROWTH: f64 = 1.25;
 const USUAL_BYTES_PER_CELL: f64 = 25_000.;
+const ITERATIVE_BYTES_PER_CELL: f64 = 12_000.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +89,10 @@ pub(crate) fn affordable_cells(cells: usize, peak_bytes: Option<u64>, allowed_by
         Some(peak) => cells as f64 * (allowed / peak as f64).powf(1. / MEMORY_GROWTH),
         None => allowed / USUAL_BYTES_PER_CELL,
     }
+}
+
+pub(crate) fn iterative_cells(allowed_bytes: u64) -> f64 {
+    allowed_bytes as f64 * MEMORY_SHARE / ITERATIVE_BYTES_PER_CELL
 }
 
 pub(crate) fn first_cells(allowed_bytes: u64) -> f64 {
