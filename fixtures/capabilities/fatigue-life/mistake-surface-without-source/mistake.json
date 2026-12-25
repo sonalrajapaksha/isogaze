@@ -1,0 +1,4 @@
+{
+  "mistake": "Surface finish factor given without a source",
+  "flagged_by": "fatigue.surface-size-source"
+}

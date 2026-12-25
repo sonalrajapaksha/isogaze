@@ -52,6 +52,47 @@ impl ModeTable {
         Self::parse(&fs::read_to_string(work.join("beam.dat"))?, modes)
     }
 
+    pub(crate) fn read_frequencies_only(
+        work: &Path,
+        modes: usize,
+        shapes: &[ModeShape],
+    ) -> Result<Self, SolveError> {
+        let text = fs::read_to_string(work.join("beam.dat"))?;
+        let frequencies_hz = numbered(section(&text, "E I G E N V A L U E   O U T P U T")?, modes)?
+            .into_iter()
+            .map(|row| match row[..] {
+                [_, _, cycles, growth] => Ok(if growth == 0. {
+                    cycles
+                } else {
+                    -growth.abs() / std::f64::consts::TAU
+                }),
+                [_, _, _, cycles, growth] => Ok(if growth == 0. {
+                    cycles
+                } else {
+                    -growth.abs() / std::f64::consts::TAU
+                }),
+                _ => Err(malformed()),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let table = Self {
+            frequencies_hz,
+            effective_mass_kg: vec![[0.0; 3]; modes],
+            moving_mass_kg: [0.0; 3],
+        };
+        table.with_more_digits(shapes)
+    }
+
+    pub(crate) fn read_participation(work: &Path, modes: usize) -> Result<Vec<Vector>, SolveError> {
+        let text = fs::read_to_string(work.join("beam.dat"))?;
+        numbered(
+            section(&text, "P A R T I C I P A T I O N   F A C T O R S")?,
+            modes,
+        )?
+        .iter()
+        .map(|row| first_three(row))
+        .collect()
+    }
+
     fn parse(text: &str, modes: usize) -> Result<Self, SolveError> {
         let frequencies_hz = numbered(section(text, "E I G E N V A L U E   O U T P U T")?, modes)?
             .into_iter()
@@ -193,6 +234,12 @@ impl Blocks {
 
     pub(crate) fn first_stress(&self, points: usize) -> Result<Vec<[f64; 6]>, SolveError> {
         results::tensors(self.nth("STRESS", 0)?, points)
+    }
+
+    pub(crate) fn stresses(&self, points: usize) -> Result<Vec<Vec<[f64; 6]>>, SolveError> {
+        self.of("STRESS")
+            .map(|block| results::tensors(block, points))
+            .collect()
     }
 }
 

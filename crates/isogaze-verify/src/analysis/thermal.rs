@@ -18,6 +18,8 @@ pub struct ThermalEvidence {
     pub balance_start_time_s: Option<f64>,
     pub has_material_temperature_range: bool,
     pub inside_material_temperature_range: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stress_free_temperatures_k: Vec<f64>,
 }
 
 pub fn checks(found: &ThermalEvidence) -> Result<Vec<ReportCheck>, ReportError> {
@@ -104,6 +106,50 @@ pub fn checks(found: &ThermalEvidence) -> Result<Vec<ReportCheck>, ReportError> 
                 vec![
                     measurement("net_force", "N", net),
                     measurement("force_scale", "N", scale),
+                ],
+            ),
+        )?);
+    }
+    if !found.stress_free_temperatures_k.is_empty() {
+        let min_ref = found
+            .stress_free_temperatures_k
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let max_delta = found
+            .stress_free_temperatures_k
+            .iter()
+            .map(|&t_ref| {
+                (found.maximum_k - t_ref)
+                    .abs()
+                    .max((found.minimum_k - t_ref).abs())
+            })
+            .fold(0.0, f64::max);
+        let check_verdict = if min_ref < 100.0 {
+            Verdict::Fail
+        } else if max_delta > 2000.0 {
+            Verdict::Warn
+        } else {
+            Verdict::Pass
+        };
+        let reason = if min_ref < 100.0 {
+            "A stress-free reference temperature below 100 K was given. Check whether degrees Celsius were entered instead of Kelvin."
+        } else if max_delta > 2000.0 {
+            "The temperature change from the stress-free reference exceeds 2000 K. Confirm the reference temperature and constant expansion coefficient."
+        } else {
+            "Stress-free reference temperatures are physically plausible in Kelvin."
+        };
+        checks.push(ReportCheck::new(
+            "thermal.reference-temperature",
+            1,
+            "Check that stress-free reference temperatures are in Kelvin and consistent with the thermal field.",
+            100.0,
+            outcome(
+                check_verdict,
+                reason,
+                vec![
+                    measurement("min_reference_temperature", "K", min_ref),
+                    measurement("max_temperature_change", "K", max_delta),
                 ],
             ),
         )?);

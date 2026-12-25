@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/life_cycles/value",
+  "against": "reference",
+  "expected_order": 0.0,
+  "order_tolerance": 0.5,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 0.25
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 0.125
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.0625
+    }
+  ]
+}

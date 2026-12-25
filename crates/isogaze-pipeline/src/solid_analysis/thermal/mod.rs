@@ -1,6 +1,7 @@
 mod balance;
 mod deck;
 mod elmer;
+pub mod map;
 
 use super::{
     SolidModel,
@@ -361,6 +362,11 @@ impl Thermal {
                     balance_start_time_s: transient.then(|| frames[0].time),
                     has_material_temperature_range: !body_bounds.is_empty(),
                     inside_material_temperature_range,
+                    stress_free_temperatures_k: model
+                        .bodies
+                        .iter()
+                        .filter_map(|b| b.material.expansion.map(|e| e.stress_free_temperature_k))
+                        .collect(),
                 }),
             },
             sources,

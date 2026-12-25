@@ -1,0 +1,113 @@
+{
+  "version": 3,
+  "intent": "Find fundamental prestressed natural frequency of tensioned-steel-strip-low.",
+  "materials": [
+    {
+      "name": "mat",
+      "density_kg_m3": 7850.0,
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "preload",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "ymin",
+          "condition": "free"
+        },
+        {
+          "region": "ymax",
+          "condition": "free"
+        },
+        {
+          "region": "zmin",
+          "condition": "free"
+        },
+        {
+          "region": "zmax",
+          "condition": "free"
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            5000.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "modes",
+      "after": "preload",
+      "analysis": "frequency",
+      "modes": 4,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "ymin",
+          "condition": "free"
+        },
+        {
+          "region": "ymax",
+          "condition": "free"
+        },
+        {
+          "region": "zmin",
+          "condition": "free"
+        },
+        {
+          "region": "zmax",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "first_mode",
+      "step": "modes",
+      "quantity": "natural_frequency",
+      "mode": 1,
+      "relative_accuracy": 0.04,
+      "expected": {
+        "value": 14.614433962938385,
+        "relative_tolerance": 0.04,
+        "source": "Rayleigh-Ritz tensioned cantilever beam frequency"
+      }
+    }
+  ]
+}

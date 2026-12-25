@@ -1,6 +1,6 @@
 # General case model (version 3)
 
-[Connectors](connectors.md) · [Add an analysis](add-an-analysis.md) · [Capability registry](capabilities.md) · [Architecture](../product/full-platform/architecture.md#2-case-model-free-of-any-engine)
+[Connectors](connectors.md) · [Add an analysis](add-an-analysis.md) · [Capability registry](capabilities.md) · [Dynamics, fatigue and hand calculations](dynamics-fatigue-handcalc.md) · [Architecture](../product/full-platform/architecture.md#2-case-model-free-of-any-engine)
 
 A version 3 case describes physics in the words of an engineer. It names no engine, except in the optional `engine` settings. The types are in `crates/isogaze-pipeline/src/case/general/`.
 
