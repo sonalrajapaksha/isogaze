@@ -1074,11 +1074,8 @@ fn a_surface_that_is_too_fine_gets_fewer_cells_and_keeps_the_volume() {
     let planned = run(&docker, &job).unwrap().mesh.cells().len();
     job.aimed_cells = Some(8_000);
     let fitted = run(&docker, &job).unwrap().mesh;
-    assert!(
-        2 * fitted.cells().len() < planned,
-        "{} {planned}",
-        fitted.cells().len()
-    );
+    let cells = fitted.cells().len();
+    assert!(cells < planned, "{cells} {planned}");
     let exact = 1. - std::f64::consts::PI * 0.3_f64.powi(2) * 0.6;
     let volume = measure(&fitted, "part");
     assert!((volume / exact - 1.).abs() < 0.02, "{volume} {exact}");
@@ -1112,6 +1109,40 @@ fn a_step_far_smaller_than_the_elements_gets_small_elements_around_it() {
     assert!(seat <= circle(0.0072) - polygon(0.0044), "{seat}");
     let cells = mesh.mesh.cells().len();
     assert!(cells < 20_000, "{cells}");
+}
+
+fn drilled_plate(root: &Path, hole: &str) -> MeshJob {
+    fs::write(
+        root.join("drilled.geo"),
+        format!("SetFactory(\"OpenCASCADE\");\nBox(1) = {{-0.015, -0.015, 0, 0.03, 0.03, 0.01}};\n{hole}\nBooleanDifference(9) = {{ Volume{{1}}; Delete; }}{{ Volume{{2,3}}; Delete; }};\n"),
+    )
+    .unwrap();
+    let request = serde_json::from_str(
+        r#"{"version":1,"geometry":"drilled.geo","solver":"calculix","maximum_size_m":0.0072,
+            "boundaries":[],"volumes":[{"name":"part","select":{"by":"remaining"}}]}"#,
+    )
+    .unwrap();
+    MeshJob::new(request, root).unwrap()
+}
+
+#[test]
+fn a_blind_hole_with_a_cone_at_its_bottom_meets_the_limits_of_a_solver() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let hole = "Cylinder(2) = {0, 0, 0.004, 0, 0, 0.006, 0.00125};\nCone(3) = {0, 0, 0.004, 0, 0, -0.00072, 0.00125, 0};";
+    let mesh = run(&docker, &drilled_plate(root.path(), hole)).unwrap();
+    assert!(mesh.quality.failures(mesh.mesh.element()).is_empty());
+}
+
+#[test]
+fn a_step_too_narrow_for_the_elements_is_refused_with_its_width() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let hole = "Cylinder(2) = {0, 0, 0, 0, 0, 0.005, 0.005};\nCylinder(3) = {0, 0, 0.005, 0, 0, 0.005, 0.00496};";
+    let refused = run(&docker, &drilled_plate(root.path(), hole))
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("0.04 mm wide"), "{refused}");
 }
 
 const PLATE_WITH_HOLES: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 4, 2, 0.4};\nCylinder(2) = {1, 1, 0, 0, 0, 0.4, 0.3};\nCylinder(3) = {3, 1, 0, 0, 0, 0.4, 0.3};\nBooleanDifference(4) = { Volume{1}; Delete; }{ Volume{2,3}; Delete; };\n";

@@ -140,16 +140,34 @@ When a corner moves, the middle nodes of its edges are computed again. A version
 
 ### Steps that are much smaller than the elements
 
-A step of 0.2 mm has edges of 0.2 mm. Every cell at such an edge needs its other edges below about 0.8 mm, because an angle below 15° fails the skew limit. If the first mesh of a solver job fails, the mesher looks for faces that are narrower than a third of the element size. The width of a face is twice its area divided by the length of its edges. Around the edges of such a face the elements are three times as long as the face is wide, and they grow by 0.8 mm for each mm of distance. This second mesh also has at least 12 edges per turn. A face that needs elements below 1% of the element size is left to the local repair.
+A step of 0.2 mm has edges of 0.2 mm. Every cell at such an edge needs short other edges as well, because an angle below 15° fails the skew limit. A solver job therefore works in this order. Each step runs only if the mesh still misses the limits.
 
-Measured on 26 December 2026 with one core on a busy computer. Both assemblies have two loose bodies and spotfaces that are 0.2 mm deep.
+1. Repair the first mesh as described above, unless more than 3% of its cells are bad. In every measured case above 2% this repair failed.
+2. Make small elements around the narrow faces that touch bad cells, with at least 12 edges per turn, and repair again. The width of a face is twice its area divided by the length of its edges. If its shortest edge is smaller, that edge counts, but at least half of the average width. The elements are three times as long as the face is wide, for two layers. After that they grow by 1.2 mm for each mm of distance. A short edge on a wide face gets small elements in the same way.
+3. Do it once more with elements twice as long as the width at the faces that still have bad cells, and with at least 16 edges per turn.
+4. Try the other surface method, and move nodes if at most 10% of the cells are bad.
+5. Refuse the job, and name the width and the place of the narrowest face.
 
-| Assembly | Elements | Before | Cells | Time |
-| --- | ---: | --- | ---: | ---: |
-| Bracket on a plate, 2 bolts | 16.4 mm | failed after 179 s | 19,523 | 6.7 s |
-| Flange, 8 bolts | 14.7 mm | stopped after 300 s | 66,952 | 15.9 s |
+If three times the width is below 2% of the element size, the job is refused at once. A step of 0.04 mm around a 5 mm hole needed 146,000 cells and kept 1,300 bad ones. After an error in the tetrahedra step Gmsh makes no more meshes in the same process, so the mesher then starts a new process and begins with step 2.
 
-Most of these cells are at the steps. Remove a step from the geometry if it does not matter for the result, and the mesh has a tenth of the cells.
+B29 accepts much flatter cells. Its second attempt uses only the width of the faces and leaves the edges per turn as planned.
+
+The straight edges of a cone that meet in its tip can make Gmsh fail with "Impossible to mesh periodic surface", because it splits them again and again. The mesher then fixes the number of elements on these edges, so that they are as long as those on the rim. It also limits the repeated splitting to three rounds.
+
+Measured on 26 December 2026 with one core on a busy computer. All shapes are assemblies of public parts with loose bodies.
+
+| Assembly | Detail | Before | Result | Cells | Time | Peak memory |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| Bracket on a plate | spotfaces 0.2 mm deep | failed after 179 s | meshed | 24,306 | 3.6 s | below 330 MB |
+| Flange | spotfaces 0.2 mm deep | stopped after 300 s | meshed | 96,606 | 12.5 s | 329 MB |
+| Clamp | spotfaces 0.2 mm deep | outside the limits after 18 s | meshed | 25,902 | 9.8 s | 121 MB |
+| Assembly 021 | cone of a drill hole | failed after 85 s | meshed | 73,126 | 28.1 s | below 330 MB |
+| Assembly extra-006 | pin in a sleeve | above 419 MB | meshed | 16,147 | 2.7 s | 95 MB |
+| Assembly 014 | 94 narrow places | above 419 MB | meshed | 176,788 | 24.4 s | 628 MB |
+| Assembly 004 | step 0.04 mm wide | failed after 1.5 s | refused with the place | | 2.6 s | |
+| Assembly 005 | step 0.04 mm wide | above 419 MB | refused with the place | | 2.6 s | |
+
+Most of the cells are at the steps. Remove a step from the geometry if it does not matter for the result.
 
 ### Surface meshes that do not fit the plan
 

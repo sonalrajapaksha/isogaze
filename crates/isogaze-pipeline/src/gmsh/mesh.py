@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import sys
 import time
 
@@ -14,11 +15,19 @@ CELLS_PER_TRIANGLE = 2.5
 MOST_VOLUME_CHANGE = 0.015
 ROUND_EDGES_PER_TURN = 24
 EDGES_TO_WIDTH = 3
+FINER_EDGES_TO_WIDTH = 2
 SMALLEST_NARROW_SIZE = 0.01
+SMALLEST_NARROW_SHARE = 0.02
 ELEMENTS_IN_NARROW = 2
+MOST_BAD_CELLS = 0.1
+MOST_BAD_SOLVER_CELLS = 0.03
+MOST_RETRIES = 3
+TIP = "Unknown"
+AFTER_A_CRASH = "ISOGAZE_AFTER_A_CRASH"
 MOST_SAMPLES = 400
-GROWTH = 0.8
-LEAST_EDGES_PER_TURN = 12
+GROWTH = 1.2
+SMALL_LAYERS = 2
+NARROW_EDGES_PER_TURN = (12, 16)
 MOST_STRAIGHT_EDGES = 0.01
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
@@ -328,6 +337,27 @@ def rebuild_as_sweep(job, boundary_regions, volume_regions, tolerance):
     return regions, {name: volume for name in volume_regions}, largest_edge
 
 
+def fix_edges_to_tips():
+    count = 0
+    for _, face in gmsh.model.getEntities(2):
+        if gmsh.model.getType(2, face) != "Cone":
+            continue
+        kinds = {
+            abs(edge): gmsh.model.getType(1, abs(edge))
+            for _, edge in gmsh.model.getBoundary([(2, face)], combined=False, oriented=False)
+        }
+        straight = [edge for edge, kind in kinds.items() if kind == "Line"]
+        rim = [edge for edge, kind in kinds.items() if kind not in ("Line", TIP)]
+        elements = sum(len(gmsh.model.mesh.getElementsByType(1, edge)[0]) for edge in rim)
+        if TIP not in kinds.values() or not elements:
+            continue
+        size = sum(gmsh.model.occ.getMass(1, edge) for edge in rim) / elements
+        for edge in straight:
+            gmsh.model.mesh.setTransfiniteCurve(edge, math.ceil(gmsh.model.occ.getMass(1, edge) / size) + 1)
+        count += 1
+    return count
+
+
 def generate(dimension):
     try:
         gmsh.model.mesh.generate(dimension)
@@ -337,6 +367,15 @@ def generate(dimension):
         faces = [tag for dim, tag in gmsh.model.mesh.getLastEntityError() if dim == 2]
         if not periodic and not faces:
             raise
+    if periodic and (tips := fix_edges_to_tips()):
+        print(f"isogaze_fixed_tips {tips}", flush=True)
+        gmsh.model.mesh.clear()
+        try:
+            gmsh.model.mesh.generate(dimension)
+            return
+        except Exception as error:
+            if "impossible to mesh periodic surface" not in str(error).lower():
+                raise
     gmsh.model.mesh.clear()
     if periodic:
         gmsh.option.setNumber("Mesh.IgnorePeriodicity", 1)
@@ -407,39 +446,52 @@ def local_sizes(job, boundary_regions, volume_regions):
     return fields
 
 
+def edges_around(face):
+    return [abs(edge) for _, edge in gmsh.model.getBoundary([(2, face)], combined=False, oriented=False)]
+
+
 def width_of(face):
-    edges = gmsh.model.getBoundary([(2, face)], combined=False, oriented=False)
-    around = sum(gmsh.model.occ.getMass(1, abs(edge)) for _, edge in edges)
+    around = sum(gmsh.model.occ.getMass(1, edge) for edge in edges_around(face))
     return 2 * gmsh.model.occ.getMass(2, face) / around if around else math.inf
 
 
 def swap_edges_on_narrow_curved_faces(volumes, largest_size):
     for _, face in gmsh.model.getBoundary([(3, volume) for volume in volumes], oriented=False):
-        if gmsh.model.getType(2, face) != "Plane" and width_of(face) < ELEMENTS_IN_NARROW * largest_size:
+        if (
+            gmsh.model.getType(2, face) != "Plane"
+            and width_of(face) < ELEMENTS_IN_NARROW * largest_size
+            and TIP not in {gmsh.model.getType(1, edge) for edge in edges_around(face)}
+        ):
             gmsh.model.mesh.setAlgorithm(2, face, MESH_ADAPT)
 
 
-def narrow_faces(surfaces, largest_size):
-    found = []
-    for tag in surfaces:
-        width = width_of(tag)
-        if SMALLEST_NARROW_SIZE * largest_size < EDGES_TO_WIDTH * width < largest_size:
-            found.append((tag, EDGES_TO_WIDTH * width))
-    return found
+def narrow_places(faces, largest_size, finer, strict):
+    found, short = [], {}
+    needs_small = lambda length: SMALLEST_NARROW_SIZE * largest_size < EDGES_TO_WIDTH * length < largest_size
+    for face in faces:
+        stretch = FINER_EDGES_TO_WIDTH if face in finer else EDGES_TO_WIDTH
+        width, edges = width_of(face), edges_around(face)
+        lengths = {edge: gmsh.model.occ.getMass(1, edge) for edge in edges if gmsh.model.getType(1, edge) != TIP}
+        narrowest = max(min(width, *lengths.values()), width / 2) if strict else width
+        if needs_small(narrowest):
+            found.append((face, edges, stretch * narrowest))
+        for edge, length in lengths.items():
+            if strict and needs_small(length) and length < narrowest:
+                short[edge] = (face, [edge], stretch * length)
+    return found + list(short.values())
 
 
-def narrow_sizes(faces, largest_size):
+def narrow_sizes(places, largest_size):
     fields = []
-    for tag, size in faces:
-        edges = [abs(edge) for _, edge in gmsh.model.getBoundary([(2, tag)], combined=False, oriented=False)]
+    for _, edges, size in places:
         longest = max(gmsh.model.occ.getMass(1, edge) for edge in edges)
         near = gmsh.model.mesh.field.add("Distance")
         gmsh.model.mesh.field.setNumbers(near, "CurvesList", edges)
-        gmsh.model.mesh.field.setNumber(near, "Sampling", min(math.ceil(longest / size), MOST_SAMPLES))
+        gmsh.model.mesh.field.setNumber(near, "Sampling", min(math.ceil(longest / size) + 1, MOST_SAMPLES))
         field = gmsh.model.mesh.field.add("Threshold")
         for key, value in {
             "InField": near, "SizeMin": size, "SizeMax": largest_size,
-            "DistMin": size, "DistMax": size + (largest_size - size) / GROWTH,
+            "DistMin": SMALL_LAYERS * size, "DistMax": SMALL_LAYERS * size + (largest_size - size) / GROWTH,
         }.items():
             gmsh.model.mesh.field.setNumber(field, key, value)
         fields.append(field)
@@ -577,12 +629,14 @@ def generate_cells(surface_algorithm, volumes, job):
     gmsh.option.setNumber("Mesh.MeshSizeFactor", job.get("size_factor", 1))
     gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
     gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)
+    gmsh.option.setNumber("Mesh.MaxRetries", MOST_RETRIES)
     retry = job.get("refinement_centre_m")
     heavy = job.get("solid_quality") and len(volumes) == 1 and gmsh.model.occ.getMass(3, volumes[0]) > 10_000 * job["maximum_size_m"] ** 3
     gmsh.option.setNumber("Mesh.Algorithm3D", 10 if heavy else 1)
     try:
         started = time.monotonic()
-        swap_edges_on_narrow_curved_faces(volumes, job["maximum_size_m"])
+        if job.get("solid_quality"):
+            swap_edges_on_narrow_curved_faces(volumes, job["maximum_size_m"])
         if job.get("aimed_cells"):
             fit_surface(volumes, job["aimed_cells"])
         mesh_solids(volumes, retry)
@@ -657,6 +711,10 @@ def volume_to_area(points, cells, sides):
     return volume / (np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2)
 
 
+def faces_under(cells, sheets):
+    return [tag for tag, triangles in sheets.items() if (np.isin(cells, triangles).sum(axis=1) > 1).any()]
+
+
 def write_repaired(volume_regions, job, boundary_regions, work):
     volumes = [tag for tags in volume_regions.values() for tag in tags]
     limits = job.get("solid_quality")
@@ -680,6 +738,13 @@ def write_repaired(volume_regions, job, boundary_regions, work):
         uses[np.unique(cells[:, :4])] += 1
     shared = np.flatnonzero(uses > 1).tolist()
     diagonal = np.linalg.norm(np.ptp(points, axis=0))
+    bad = [cells[scored(points[cells[:, :4]], limits) < 1, :4] for cells in before]
+    most_bad = MOST_BAD_CELLS if job.get("solid_quality") else MOST_BAD_SOLVER_CELLS
+    if sum(map(len, bad)) > most_bad * sum(map(len, before)):
+        return faces_under(np.concatenate(bad), {
+            tag: of_kind(9, tag, 6)[:, :3]
+            for _, tag in gmsh.model.getBoundary([(3, volume) for volume in volumes], oriented=False)
+        })
     solids, surfaces, changes, moved, first = [], [], 0, 0.0, points
     started = time.monotonic()
     for volume, cells in zip(volumes, before):
@@ -710,7 +775,7 @@ def write_repaired(volume_regions, job, boundary_regions, work):
     labels = np.concatenate([labels for _, labels in surfaces])
     poor = corners[scored(points[corners], limits) < 1]
     if len(poor):
-        return np.unique(labels[np.isin(faces, poor).any(axis=1)]).tolist()
+        return faces_under(poor, {label: faces[labels == label] for label in np.unique(labels).tolist()})
     started = time.monotonic()
     changed = np.flatnonzero((points[: len(first)] != first).any(axis=1))
     points, cells = with_middles(points, np.concatenate(before), corners, faces, labels, closest_on, changed)
@@ -745,25 +810,52 @@ def write_repaired(volume_regions, job, boundary_regions, work):
     return None
 
 
-def mesh_one_solid(volume_regions, job, boundary_regions, work):
-    volumes = [tag for tags in volume_regions.values() for tag in tags]
-    write = lambda: write_repaired(volume_regions, job, boundary_regions, work)
+def refined_at_narrow(faces, sizes, largest_size, remesh, write, strict=True):
+    left = ()
+    for edges_per_turn in NARROW_EDGES_PER_TURN if strict else (0,):
+        narrow = narrow_places(faces, largest_size, left, strict)
+        if not narrow:
+            return False
+        try:
+            left = meshed_with_narrow(narrow, sizes, largest_size, edges_per_turn, remesh, write)
+        except Exception as error:
+            print(f"isogaze_narrow_failed {error}", flush=True)
+            return False
+        if left is None:
+            return True
+        faces = sorted({*faces, *left})
+    return False
+
+
+def meshed_with_narrow(narrow, sizes, largest_size, edges_per_turn, remesh, write):
+    smallest = min(size for _, _, size in narrow)
+    print(f"isogaze_narrow_faces {len(narrow)} {smallest:.6g}", flush=True)
+    names = ("Mesh.MeshSizeMin", "Mesh.MeshSizeFromCurvature")
+    planned = [gmsh.option.getNumber(name) for name in names]
+    fields = set(gmsh.model.mesh.field.list())
+    use_smallest(sizes + narrow_sizes(narrow, largest_size))
+    for name, value in zip(names, (min(planned[0], smallest), max(planned[1], edges_per_turn))):
+        gmsh.option.setNumber(name, value)
+    try:
+        gmsh.model.mesh.clear()
+        remesh()
+        return write()
+    finally:
+        for name, value in zip(names, planned):
+            gmsh.option.setNumber(name, value)
+        for field in set(gmsh.model.mesh.field.list()) - fields:
+            gmsh.model.mesh.field.remove(field)
+        use_smallest(sizes)
+
+
+def mesh_one_solid(volumes, sizes, job, write, work):
     generate_cells(FRONTAL_DELAUNAY, volumes, job)
     open(f"{work}/{FIRST_MESH}", "w").close()
     if (left := write()) is None:
         return
-    if narrow := narrow_faces(left, job["maximum_size_m"]):
-        print(f"isogaze_narrow_faces {len(narrow)} {min(size for _, size in narrow):.6g}", flush=True)
-        fields, smallest = gmsh.model.mesh.field.list(), gmsh.option.getNumber("Mesh.MeshSizeMin")
-        use_smallest(narrow_sizes(narrow, gmsh.option.getNumber("Mesh.MeshSizeMax")))
-        gmsh.option.setNumber("Mesh.MeshSizeMin", min(smallest, *(size for _, size in narrow)))
-        gmsh.model.mesh.clear()
-        generate_cells(FRONTAL_DELAUNAY, volumes, {**job, "aimed_cells": None})
-        if write() is None:
-            return
-        gmsh.option.setNumber("Mesh.MeshSizeMin", smallest)
-        for field in set(gmsh.model.mesh.field.list()) - set(fields):
-            gmsh.model.mesh.field.remove(field)
+    remesh = lambda: generate_cells(FRONTAL_DELAUNAY, volumes, {**job, "aimed_cells": None})
+    if refined_at_narrow(left, sizes, gmsh.option.getNumber("Mesh.MeshSizeMax"), remesh, write, strict=False):
+        return
     gmsh.model.mesh.clear()
     generate_cells(MESH_ADAPT, volumes, {**job, "size_factor": FINER_ATTEMPT})
     if write() is None:
@@ -775,6 +867,72 @@ def mesh_one_solid(volume_regions, job, boundary_regions, work):
     if write() is None:
         return
     stop(DISTORTED, "the repair left cells outside the quality limits")
+
+
+def bad_share():
+    tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    order = np.argsort(tags)
+    cells = np.searchsorted(tags[order], gmsh.model.mesh.getElementsByType(11)[1]).reshape(-1, 10)
+    return (score(coordinates.reshape(-1, 3)[order][cells[:, :4]], SOLVER_LIMITS) < 1).mean()
+
+
+def narrowest(faces):
+    return min(((width_of(face), face) for face in faces), default=(math.inf, None))
+
+
+def refuse_narrow(faces, largest_size):
+    width, face = narrowest(faces)
+    if EDGES_TO_WIDTH * width >= largest_size:
+        return
+    place = ", ".join(f"{1e3 * value:.2f}" for value in gmsh.model.occ.getCenterOfMass(2, face))
+    stop(
+        INVALID_REQUEST,
+        "the cells at narrow faces stay outside the limits of the solver. The narrowest of these faces is "
+        f"{1e3 * width:.3g} mm wide, around ({place}) mm, and the elements are {1e3 * largest_size:.3g} mm. "
+        "Remove such steps from the geometry, or use smaller elements",
+    )
+
+
+def mesh_for_solver(volumes, surfaces, sizes, job, write):
+    largest_size, left = job["maximum_size_m"], surfaces
+    remesh = lambda method: (gmsh.model.mesh.clear(), mesh_with(method, volumes, job))
+    too_narrow = lambda faces: EDGES_TO_WIDTH * narrowest(faces)[0] < SMALLEST_NARROW_SHARE * largest_size
+    if AFTER_A_CRASH in os.environ:
+        if too_narrow(surfaces):
+            refuse_narrow(surfaces, largest_size)
+        if refined_at_narrow(surfaces, sizes, largest_size, lambda: mesh_with(FRONTAL_DELAUNAY, volumes, job), write):
+            return True
+        refuse_narrow(surfaces, largest_size)
+    for method in (FRONTAL_DELAUNAY, MESH_ADAPT):
+        try:
+            remesh(method)
+        except Exception as error:
+            if AFTER_A_CRASH in os.environ:
+                raise
+            print(f"isogaze_fresh_start {error}", flush=True)
+            os.environ[AFTER_A_CRASH] = "1"
+            os.execv(sys.executable, sys.orig_argv)
+        if mesh_accepted(job):
+            return False
+        if (left := write()) is None:
+            return True
+        if too_narrow(left):
+            refuse_narrow(left, largest_size)
+        if method == FRONTAL_DELAUNAY and refined_at_narrow(
+            left, sizes, largest_size, lambda: mesh_with(method, volumes, job), write
+        ):
+            return True
+        remesh(method)
+        if bad_share() > MOST_BAD_CELLS:
+            continue
+        move_nodes(job)
+        if mesh_accepted(job):
+            return False
+        print(f"isogaze_settled {settle_curved_cells(gmsh.model, visits=REPAIR_VISITS)}", flush=True)
+        if mesh_accepted(job):
+            return False
+    refuse_narrow(left, largest_size)
+    return False
 
 
 def accept_with_straight_edges(job):
@@ -869,31 +1027,25 @@ def mesh_in(input, work):
         use_smallest(sizes)
         if job.get("refined_places"):
             gmsh.model.mesh.setSizeCallback(size_near(job["refined_places"]))
+        write = lambda: write_repaired(volume_regions, job, boundary_regions, work)
         if job.get("size_floor_m") and job.get("solid_quality") and len(volumes) == 1:
-            mesh_one_solid(volume_regions, job, boundary_regions, work)
+            mesh_one_solid(volumes, sizes, job, write, work)
             gmsh.finalize()
             return
+        if job["element_order"] == 2 and not job.get("solid_quality"):
+            if mesh_for_solver(volumes, surfaces, sizes, job, write):
+                gmsh.finalize()
+                return
+            methods = ()
+        else:
+            methods = (FRONTAL_DELAUNAY, MESH_ADAPT)
         straight = None
-        for method in (FRONTAL_DELAUNAY, MESH_ADAPT):
+        for method in methods:
             gmsh.model.mesh.clear()
             mesh_with(method, volumes, job)
             if job["element_order"] == 1 or mesh_accepted(job):
                 break
-            if not job.get("solid_quality"):
-                if method == FRONTAL_DELAUNAY and (narrow := narrow_faces(surfaces, largest_edge)):
-                    print(f"isogaze_narrow_faces {len(narrow)} {min(size for _, size in narrow):.6g}", flush=True)
-                    use_smallest(sizes + narrow_sizes(narrow, largest_edge))
-                    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", max(job["edges_per_turn"] or 0, LEAST_EDGES_PER_TURN))
-                    gmsh.model.mesh.clear()
-                    mesh_with(method, volumes, job)
-                    if mesh_accepted(job):
-                        break
-                if write_repaired(volume_regions, job, boundary_regions, work) is None:
-                    gmsh.finalize()
-                    return
             move_nodes(job)
-            if not job.get("solid_quality") and not mesh_accepted(job):
-                print(f"isogaze_settled {settle_curved_cells(gmsh.model, visits=REPAIR_VISITS)}", flush=True)
             straight = accept_with_straight_edges(job)
             if mesh_accepted(job):
                 break

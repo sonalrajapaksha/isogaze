@@ -700,6 +700,8 @@ impl Docker {
                 .map(|solid| estimate(&plan, solid))
                 .sum::<u64>()
                 .max(1);
+            let least_cells =
+                (CELL_BUDGET / (2 * read.solids.len().max(1) as u64)).max(LEAST_CELLS);
             let mut jobs = Vec::new();
             for solid in &read.solids {
                 if solid.uses.is_empty()
@@ -714,7 +716,7 @@ impl Docker {
                 let (mut job, floor) = solid_job(document, &plan, solid, limits, staging_root)?;
                 let cells = estimate(&plan, solid);
                 let allowance = CELL_BUDGET.saturating_mul(cells) / total;
-                job.cell_limit = Some(allowance.max(LEAST_CELLS));
+                job.cell_limit = Some(allowance.max(least_cells));
                 let aimed = AIMED_CELLS_PER_TARGET.saturating_mul(first_target) * cells / distinct;
                 job.aimed_cells = Some(aimed.max(LEAST_CELLS));
                 simplifications.extend(floor);
