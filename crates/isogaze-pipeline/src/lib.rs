@@ -47,12 +47,12 @@ mod geometry;
 mod gmsh;
 mod interior_drop;
 pub mod materials;
-pub mod model_import;
 mod mesh;
 mod mesh_budget;
 mod mesh_export;
 mod mesh_parts;
 mod mesh_quality;
+pub mod model_import;
 mod native_engine;
 mod natural_convection;
 mod openfoam;
@@ -93,8 +93,8 @@ mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use b29::{
-    B29Comparison, B29FailureCause, B29FailureGroup, B29FailureOwner, B29FileResult, B29Limits,
-    B29Metrics, B29Options, B29Report, B29Simplification, B29StageTimes, B29Summary,
+    B29Clock, B29Comparison, B29FailureCause, B29FailureGroup, B29FailureOwner, B29FileResult,
+    B29Limits, B29Metrics, B29Options, B29Report, B29Simplification, B29StageTimes, B29Summary,
     DEFAULT_B29_AREA_DEVIATION, DEFAULT_B29_MAX_ASPECT_RATIO, DEFAULT_B29_MIN_SCALED_JACOBIAN,
     DEFAULT_B29_TARGET_PASS_RATE, DEFAULT_B29_VOLUME_DEVIATION, DEFAULT_B29_WALL_TIME_SECS,
     build_report, discover_step_files, evaluate_metrics,

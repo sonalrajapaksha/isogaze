@@ -45,6 +45,8 @@ def shape_and_lengths(a, b, c, d):
     cd = minus(d, c)
     lab, lac, lad, lbc, lbd, lcd = (dot(edge, edge) for edge in (ab, ac, ad, bc, bd, cd))
     largest = max(lab * lac * lad, lab * lbc * lbd, lac * lbc * lcd, lad * lbd * lcd)
+    if not min(lab, lac, lad, lbc, lbd, lcd) or not largest:
+        return None
     return determinant, determinant / sqrt(largest), (ab, ac, ad, bc, bd, cd), (lab, lac, lad, lbc, lbd, lcd), first
 
 
@@ -628,12 +630,14 @@ def edge_keys(cells, count):
     return ends[..., 0] * count + ends[..., 1]
 
 
-def with_middles(points, before, cells, faces, labels, place):
+def with_middles(points, before, cells, faces, labels, place, moved=()):
     count = len(points)
+    has_moved = np.zeros(count, dtype=bool)
+    has_moved[moved] = True
     known, at = np.unique(edge_keys(before, count), return_index=True)
     middles = before[:, 4:].ravel()[at]
     keys, owner = np.unique(edge_keys(cells, count), return_inverse=True)
-    is_known = np.isin(keys, known)
+    is_known = np.isin(keys, known) & ~has_moved[keys // count] & ~has_moved[keys % count]
     nodes = np.zeros(len(keys), dtype=int)
     nodes[is_known] = middles[np.searchsorted(known, keys[is_known])]
     fresh = keys[~is_known]

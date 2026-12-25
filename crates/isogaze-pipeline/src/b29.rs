@@ -19,13 +19,18 @@ use std::{
 };
 
 const REPORT_VERSION: u32 = 3;
+const LEAST_CELLS: u64 = 5_000;
+const AIMED_CELLS_PER_TARGET: u64 = 2;
 const REPAIRS: [ChangeKind; 4] = [
     ChangeKind::CloseGap,
     ChangeKind::RemoveDuplicateFace,
     ChangeKind::RemoveSmallEdge,
     ChangeKind::RemoveSliverFace,
 ];
+mod clock;
 mod solids;
+pub use clock::B29Clock;
+use clock::Meter;
 use solids::SolidResult;
 
 const CELL_BUDGET: u64 = 500_000;
@@ -58,6 +63,8 @@ pub struct B29Limits {
     pub max_volume_relative_deviation: f64,
     pub max_area_relative_deviation: f64,
     pub wall_time_limit_secs: u64,
+    #[serde(default)]
+    pub clock: B29Clock,
     pub memory_limit_bytes: u64,
     pub target_pass_rate: f64,
 }
@@ -70,6 +77,7 @@ impl Default for B29Limits {
             max_volume_relative_deviation: DEFAULT_B29_VOLUME_DEVIATION,
             max_area_relative_deviation: DEFAULT_B29_AREA_DEVIATION,
             wall_time_limit_secs: DEFAULT_B29_WALL_TIME_SECS,
+            clock: B29Clock::Wall,
             memory_limit_bytes: MEMORY_BYTES * 2,
             target_pass_rate: DEFAULT_B29_TARGET_PASS_RATE,
         }
@@ -224,6 +232,8 @@ pub struct B29FileResult {
     pub solid_results: Vec<SolidResult>,
     pub wall_ms: u64,
     pub compute_wall_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub processor_ms: Option<u64>,
     pub peak_memory_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure_cause: Option<B29FailureCause>,
@@ -570,19 +580,7 @@ impl Docker {
         let mut remaining = SolveLimits::from(WallTime::from_seconds(limits.wall_time_limit_secs)?);
         remaining.memory_bytes = NonZeroU64::new(limits.memory_limit_bytes)
             .ok_or_else(|| SolveError::Budget("B29 needs a positive memory limit".into()))?;
-        let deadline = remaining.wall_time;
-        let budget = || {
-            let wall_time = deadline
-                .checked_sub(started.elapsed())
-                .filter(|time| !time.is_zero())
-                .ok_or(SolveError::WallTimeExceeded {
-                    seconds: deadline.as_secs_f64(),
-                })?;
-            Ok::<_, SolveError>(SolveLimits {
-                wall_time,
-                ..remaining
-            })
-        };
+        let meter = Meter::start(limits.clock, remaining);
         let mut cause = B29FailureCause::StepImportError;
         let mut simplifications = Vec::new();
         let mut peak_memory_bytes = None;
@@ -602,11 +600,12 @@ impl Docker {
                 self.geometry(
                     &GeometryJob::prepare(path, &REPAIRS, geometry_limits)?,
                     staging_root,
-                    budget()?,
+                    meter.budget()?.limits,
                     cancellation,
                 )
             })?;
             peak_memory_bytes = read.container_peak_bytes;
+            meter.add(read.container_cpu);
             if read.document.source.sha256 != digest {
                 return Err(SolveError::Geometry("STEP changed during import".into()));
             }
@@ -695,6 +694,12 @@ impl Docker {
                 .map(|solid| solid.uses.len() as u64 * estimate(&plan, solid))
                 .sum::<u64>()
                 .max(1);
+            let distinct = read
+                .solids
+                .iter()
+                .map(|solid| estimate(&plan, solid))
+                .sum::<u64>()
+                .max(1);
             let mut jobs = Vec::new();
             for solid in &read.solids {
                 if solid.uses.is_empty()
@@ -707,8 +712,11 @@ impl Docker {
                     return Err(SolveError::Geometry("Invalid solid export".into()));
                 }
                 let (mut job, floor) = solid_job(document, &plan, solid, limits, staging_root)?;
-                let allowance = CELL_BUDGET.saturating_mul(estimate(&plan, solid)) / total;
-                job.cell_limit = Some(allowance);
+                let cells = estimate(&plan, solid);
+                let allowance = CELL_BUDGET.saturating_mul(cells) / total;
+                job.cell_limit = Some(allowance.max(LEAST_CELLS));
+                let aimed = AIMED_CELLS_PER_TARGET.saturating_mul(first_target) * cells / distinct;
+                job.aimed_cells = Some(aimed.max(LEAST_CELLS));
                 simplifications.extend(floor);
                 jobs.push(SolidJob {
                     job,
@@ -717,16 +725,19 @@ impl Docker {
             }
             let envelope_mesher = EnginePackages::open(ENVELOPE_MESHER)?;
             let made = timed(&mut stages.mesh_ms, || {
+                let budget = meter.budget()?;
                 self.mesh_solids(
                     &jobs,
                     Some(&envelope_mesher),
                     staging_root,
-                    budget()?,
+                    budget.limits,
+                    budget.processor_time,
                     cancellation,
                 )
             })?;
             stages.capture(&made.log);
             peak_memory_bytes = peak_memory_bytes.max(made.container_peak_bytes);
+            meter.add(made.container_cpu);
             compute_wall_ms = Some(made.compute_wall_ms);
             for (solid, mesh) in read.solids.iter().zip(made.meshes) {
                 let sizing = sizing_of(&plan, solid)?;
@@ -772,17 +783,18 @@ impl Docker {
             if covered.len() != document.bodies.len() {
                 return Err(SolveError::Geometry("Incomplete solid export".into()));
             }
-            budget()?;
+            meter.budget()?;
             solids::combine(&solid_results, source.volume_m3, source.area_m2)
         })();
         let wall_ms = started.elapsed().as_millis() as u64;
+        let processor_ms = meter.processor_time().map(|time| time.as_millis() as u64);
         let metrics = match attempt {
             Ok(metrics) => metrics,
             Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
             Err(error) => {
                 let (category, detail) =
                     solids::first_failure(&solid_results).unwrap_or_else(|| {
-                        let category = if started.elapsed() >= deadline {
+                        let category = if meter.is_over() {
                             B29FailureCause::WallTimeExceeded
                         } else {
                             cause.classify_error(&error)
@@ -800,6 +812,7 @@ impl Docker {
                     detail,
                 );
                 failed.stages = stages;
+                failed.processor_ms = processor_ms;
                 failed.solid_results = solid_results;
                 failed.simplifications = simplifications;
                 failed.refused_repair = refused_repair;
@@ -831,6 +844,7 @@ impl Docker {
             solid_results,
             wall_ms,
             compute_wall_ms,
+            processor_ms,
             peak_memory_bytes,
             failure_cause,
             failure_owner,
@@ -1052,6 +1066,7 @@ fn failed_file(
         solid_results: Vec::new(),
         wall_ms,
         compute_wall_ms,
+        processor_ms: None,
         peak_memory_bytes,
         failure_cause: Some(cause),
         failure_owner: Some(cause.owner()),

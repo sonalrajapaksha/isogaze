@@ -92,6 +92,7 @@ pub struct Analysed {
     pub solver: EquationSolver,
     pub mesh_check: Option<MeshCheck>,
     pub repaired_cells: Option<crate::RepairedCells>,
+    pub straight_edges: Option<crate::StraightEdges>,
     pub(super) files: [(&'static str, String); 3],
     pub failed_checks: Vec<String>,
 }
@@ -405,7 +406,7 @@ impl Analysis<'_> {
                 }
                 Err(why) => {
                     solved.mesh_check = Some(MeshCheck {
-                        reason: format!("{why}. {}", check.reason),
+                        reason: format!("{}. {}", why.trim_end_matches('.'), check.reason),
                         ..check
                     });
                     return Ok(solved);
@@ -723,6 +724,7 @@ impl Analysis<'_> {
             mesh_size_mm,
             mesh_check: None,
             repaired_cells: mesh.repaired_cells,
+            straight_edges: mesh.straight_edges,
             files,
             failed_checks,
         })

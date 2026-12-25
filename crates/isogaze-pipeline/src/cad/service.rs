@@ -17,7 +17,7 @@ use std::{
     io::Write,
     num::{NonZeroU32, NonZeroU64},
     path::Path,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 pub const GEOMETRY_GRANT: SolveGrant = SolveGrant {
@@ -125,6 +125,7 @@ pub struct GeometryResult {
     pub regions: BTreeMap<String, Vec<FaceId>>,
     pub packages: EngineDigest,
     pub container_peak_bytes: Option<u64>,
+    pub container_cpu: Option<Duration>,
     pub solids: Vec<SolidFile>,
     pub(crate) prepared: Option<Prepared>,
 }
@@ -405,6 +406,7 @@ impl Docker {
             regions,
             packages: packages.digest,
             container_peak_bytes: run.container_peak_bytes,
+            container_cpu: run.container_cpu,
             prepared: if job.operation == Operation::Prepare {
                 let bytes = read_bounded(&output.join("prepared.json"), DISK_BYTES)?;
                 Some(

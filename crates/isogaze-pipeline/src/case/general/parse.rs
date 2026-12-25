@@ -476,7 +476,9 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     v.within(0., 1e6)
                 })?,
                 cyclic_symmetry: optional(fields, "cyclic_symmetry", cyclic_symmetry)?,
-                mass_scaling_time_s: optional(fields, "mass_scaling_time_s", |v| v.within(1e-15, 1.0))?,
+                mass_scaling_time_s: optional(fields, "mass_scaling_time_s", |v| {
+                    v.within(1e-15, 1.0)
+                })?,
             },
             AnalysisName::Buckling => Analysis::Buckling {
                 modes: modes(fields)?,
