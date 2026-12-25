@@ -6,9 +6,9 @@ use super::{
 };
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
-    GeneralCase, MeshQuality, Solution, SolveError, Solver, calculix,
+    CaseError, GeneralCase, MeshQuality, Solution, SolveError, Solver, calculix,
     connector::{Connector, ConnectorResult},
-    general::Quantity,
+    general::{JointCriterion, Quantity},
     general_evidence::{AnalysisEvidence, GeneralEvidence, StaticEvidence},
     geometry::*,
     solid_mesh::SolidMesh,
@@ -36,6 +36,18 @@ pub(crate) struct Statics {
 
 impl Statics {
     pub(crate) fn new(case: &GeneralCase, mesh: SolidMesh) -> Result<Self, SolveError> {
+        let order = if matches!(mesh.elements, crate::solid::Elements::Hexahedra(_)) {
+            1
+        } else {
+            2
+        };
+        if case
+            .bodies()
+            .iter()
+            .any(|body| body.solid_order.is_some_and(|requested| requested != order))
+        {
+            return Err(SolveError::InvalidMesh("The order of the solid mesh differs from the requested solid_order. Regenerate the mesh with the requested order.".into()));
+        }
         let model = SolidModel::new(case, mesh);
         model.require_held_bodies(&case.steps()[0])?;
         model.require_places()?;
@@ -76,6 +88,31 @@ impl Statics {
             })
         };
         let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::JointUtilization{face,law}=>{
+                let area=&model.mesh.surface(face)?.measure;
+                let refuse=|reason:&str| CaseError::UnsuitableRegion{region:face.to_string(),detail:reason.into()};
+                if area.area<=0. || norm(area.outward_area)<area.area*(1.-1e-7) {
+                    return Err(refuse("Choose one flat weld throat or bond plane with consistent outward normals. Split curved faces into planar patches."));
+                }
+                let normal=scale(area.outward_area,1./area.area);
+                let traction=area.node_share.iter().fold([0.;3],|sum,(&node,&weight)|{
+                    let [xx,yy,zz,xy,yz,zx]=stress[node];
+                    let t=[[xx,xy,zx],[xy,yy,yz],[zx,yz,zz]].map(|row|dot(row,normal));
+                    add(sum,scale(t,weight))
+                });
+                let opening=dot(traction,normal);
+                let shear=norm(subtract(traction,scale(normal,opening)));
+                match *law{
+                    JointCriterion::Weld{allowable_pa}=>Ok(opening.hypot(3_f64.sqrt()*shear)/allowable_pa),
+                    JointCriterion::Adhesive{peel_strength_pa,shear_strength_pa}=>Ok((opening.max(0.)/peel_strength_pa).hypot(shear/shear_strength_pa)),
+                    JointCriterion::Gasket{minimum_pa,maximum_pa}=>{
+                        if opening>=0. || shear>0.01*opening.abs(){
+                            return Err(refuse("The gasket is open or carries significant shear. Check preload and use a contact model for slip or lift-off."));
+                        }
+                        Ok((minimum_pa/(-opening)).max(-opening/maximum_pa))
+                    }
+                }
+            }
             Quantity::ModeI { .. } => model.crack_opening(&output.quantity, &displacement),
             Quantity::Displacement { place, component } => model.at(place, |node| {
                 vector_component(*component, displacement[node])

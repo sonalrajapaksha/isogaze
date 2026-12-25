@@ -235,6 +235,10 @@ pub struct Body {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub solid_order: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plies: Vec<crate::Ply>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_temperature_k: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orientation: Option<MaterialOrientation>,
@@ -557,6 +561,20 @@ pub struct Expected {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "quantity", rename_all = "snake_case")]
 pub enum Quantity {
+    JointUtilization {
+        face: RegionName,
+        law: JointCriterion,
+    },
+    VoidGrowth {
+        #[serde(flatten)]
+        place: Place,
+        critical_radius_ratio: f64,
+    },
+    CylinderStrength {
+        bore: RegionName,
+        outside: RegionName,
+        shakedown: bool,
+    },
     ModeI {
         upper_face: RegionName,
         lower_face: RegionName,
@@ -716,9 +734,33 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "joint", rename_all = "snake_case")]
+pub enum JointCriterion {
+    Weld {
+        allowable_pa: f64,
+    },
+    Adhesive {
+        peel_strength_pa: f64,
+        shear_strength_pa: f64,
+    },
+    Gasket {
+        minimum_pa: f64,
+        maximum_pa: f64,
+    },
+}
+
 impl Quantity {
     pub fn measure(&self) -> Measure {
         let (kind, place) = match self {
+            Self::JointUtilization { .. } => ("joint_utilization", None),
+            Self::VoidGrowth { place, .. } => ("void_growth", Some(place)),
+            Self::CylinderStrength {
+                shakedown: true, ..
+            } => ("shakedown_pressure", None),
+            Self::CylinderStrength {
+                shakedown: false, ..
+            } => ("limit_pressure", None),
             Self::ModeI {
                 release_rate: true, ..
             } => ("energy_release_rate", None),
@@ -787,7 +829,9 @@ impl Quantity {
             Self::NaturalFrequency { .. }
             | Self::ResonanceFrequency { .. }
             | Self::CriticalSpeed { .. } => "Hz",
-            Self::BucklingFactor { .. }
+            Self::JointUtilization { .. }
+            | Self::VoidGrowth { .. }
+            | Self::BucklingFactor { .. }
             | Self::PlasticStrain { .. }
             | Self::Strain { .. }
             | Self::CreepStrain { .. }
@@ -800,7 +844,8 @@ impl Quantity {
             | Self::TransientDisplacement { .. }
             | Self::RmsDisplacement { .. }
             | Self::SpectrumDisplacement { .. } => "m",
-            Self::Stress { .. }
+            Self::CylinderStrength { .. }
+            | Self::Stress { .. }
             | Self::TransientStress { .. }
             | Self::RmsStress { .. }
             | Self::SpectrumStress { .. }

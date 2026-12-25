@@ -1,0 +1,5 @@
+# steel
+
+The quarter cylinder has plane strain end supports. The load cycles from zero to internal pressure. The plastic load follows integration of the radial equilibrium equation with constant hoop minus radial stress of twice the yield stress divided by sqrt(3). The ideal cyclic bound uses the smaller of twice the first yield pressure and the plastic load. The analytical pressure bounds must agree to one part per million. The computed bore stress must agree with the elastic solution within four percent at the specified service pressure. Geometry and case follow the project licence.
+
+The first 20 by 72 by 4 refinement exhausted the default container memory. The revised study halves the radial and angular spacing twice from three by nine cells. The 3 mm axial slice has a single layer because both ends enforce plane strain and the solution is invariant along the cylinder. The bore hoop stress tests the recovered boundary stress against Lamé. The order target and tolerances are unchanged. The closed-form pressure bounds have no spatial discretisation error.

@@ -43,6 +43,10 @@ macro_rules! capabilities {
 
 capabilities! {
     LinearStaticSolid, "linear-static-solid", Calculix;
+    CrackOpening, "crack-opening", Calculix;
+    LimitPressure, "limit-pressure", Calculix;
+    DuctileGrowth, "ductile-growth", Calculix;
+    JointTraction, "joint-traction", Calculix;
     NaturalFrequencies, "natural-frequencies", Calculix;
     PrestressedModes, "prestressed-modes", Calculix;
     LinearBuckling, "linear-buckling", Calculix;
@@ -55,6 +59,8 @@ capabilities! {
     FatigueLife, "fatigue-life", Calculix;
     FatigueAdvanced, "fatigue-advanced", Calculix;
     ReducedSections, "reduced-sections", Calculix;
+    SolidElements, "solid-elements", Calculix;
+    LayeredComposites, "layered-composites", Calculix;
     SteadyConduction, "steady-conduction", Calculix;
     TransientConduction, "transient-conduction", Calculix;
     ThermalStress, "thermal-stress", Calculix;

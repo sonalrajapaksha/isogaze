@@ -352,6 +352,8 @@ fn body(value: Value) -> Result<Body, CaseError> {
             regions: some(fields.required("regions")?, NAMES, region)?,
             material: region(fields.required("material")?)?,
             section: optional(fields, "section", section)?,
+            plies: any(fields, "plies", 256, ply)?,
+            solid_order: optional(fields, "solid_order", |v| v.integer(1, 2).map(|n| n as u8))?,
             initial_temperature_k: optional(fields, "initial_temperature_k", temperature)?,
             orientation: optional(fields, "orientation", materials::parse_orientation)?,
         })
@@ -937,6 +939,9 @@ fn components(value: Value) -> Result<[Option<f64>; 3], CaseError> {
 
 #[derive(Clone, Copy)]
 enum QuantityName {
+    JointUtilization,
+    VoidGrowth,
+    CylinderStrength,
     ModeI,
     NaturalFrequency,
     BucklingFactor,
@@ -1009,6 +1014,9 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("displacement", QuantityName::Displacement),
             ("stress", QuantityName::Stress),
             ("mode_i", QuantityName::ModeI),
+            ("cylinder_strength", QuantityName::CylinderStrength),
+            ("void_growth", QuantityName::VoidGrowth),
+            ("joint_utilization", QuantityName::JointUtilization),
             ("plastic_strain", QuantityName::PlasticStrain),
             ("strain", QuantityName::Strain),
             ("creep_strain", QuantityName::CreepStrain),
@@ -1046,6 +1054,41 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             QuantityName::Displacement => Quantity::Displacement {
                 place: place(fields)?,
                 component: vector_component(fields)?,
+            },
+            QuantityName::JointUtilization => Quantity::JointUtilization {
+                face: region(fields.required("face")?)?,
+                law: object(fields.required("law")?, |law| {
+                    let joint = law.required("joint")?.choice(&[
+                        ("weld", 0),
+                        ("adhesive", 1),
+                        ("gasket", 2),
+                    ])?;
+                    let mut pressure = |key: &'static str| law.required(key)?.between(1., 1e13);
+                    Ok(match joint {
+                        0 => JointCriterion::Weld {
+                            allowable_pa: pressure("allowable_pa")?,
+                        },
+                        1 => JointCriterion::Adhesive {
+                            peel_strength_pa: pressure("peel_strength_pa")?,
+                            shear_strength_pa: pressure("shear_strength_pa")?,
+                        },
+                        _ => JointCriterion::Gasket {
+                            minimum_pa: pressure("minimum_pa")?,
+                            maximum_pa: pressure("maximum_pa")?,
+                        },
+                    })
+                })?,
+            },
+            QuantityName::VoidGrowth => Quantity::VoidGrowth {
+                place: place(fields)?,
+                critical_radius_ratio: fields
+                    .required("critical_radius_ratio")?
+                    .between(1.000001, 1e6)?,
+            },
+            QuantityName::CylinderStrength => Quantity::CylinderStrength {
+                bore: region(fields.required("bore")?)?,
+                outside: region(fields.required("outside")?)?,
+                shakedown: fields.required("shakedown")?.flag()?,
             },
             QuantityName::ModeI => Quantity::ModeI {
                 upper_face: region(fields.required("upper_face")?)?,
@@ -1304,6 +1347,28 @@ fn section(value: Value) -> Result<Section, CaseError> {
                     expected: "shell, membrane, beam or truss",
                 });
             }
+        })
+    })
+}
+
+fn ply(value: Value) -> Result<crate::Ply, CaseError> {
+    object(value, |fields| {
+        let strength = |v: Value| v.within(1., 1e15);
+        Ok(crate::Ply {
+            thickness_m: fields.required("thickness_m")?.within(1e-12, 1e4)?,
+            angle_deg: fields.required("angle_deg")?.within(-360., 360.)?,
+            e1_pa: strength(fields.required("e1_pa")?)?,
+            e2_pa: strength(fields.required("e2_pa")?)?,
+            g12_pa: strength(fields.required("g12_pa")?)?,
+            nu12: fields.required("nu12")?.within(-1., 1.)?,
+            xt_pa: strength(fields.required("xt_pa")?)?,
+            xc_pa: strength(fields.required("xc_pa")?)?,
+            yt_pa: strength(fields.required("yt_pa")?)?,
+            yc_pa: strength(fields.required("yc_pa")?)?,
+            shear_pa: strength(fields.required("shear_pa")?)?,
+            interaction: fields
+                .required("interaction")?
+                .within(-0.999999, 0.999999)?,
         })
     })
 }

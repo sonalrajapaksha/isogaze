@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/opening/value",
+  "unit": "J/m^2",
+  "value": 0.7124331362793157,
+  "relative_tolerance": 0.08,
+  "source": "Irwin centre crack in a wide plate under uniform tension, width 8a",
+  "set": "known"
+}

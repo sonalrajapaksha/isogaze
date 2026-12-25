@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/extension/value",
+    "unit": "m",
+    "value": 6e-08,
+    "relative_tolerance": 0.0001,
+    "source": "Prismatic patch PL/(EA)",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/axial_stress/value",
+    "unit": "Pa",
+    "value": 16000.0,
+    "relative_tolerance": 0.001,
+    "source": "Uniform end traction P/A",
+    "set": "known"
+  }
+]

@@ -144,6 +144,10 @@ pub fn builtin_library() -> Vec<MaterialRecord> {
         steel_a36(),
         ss_304_annealed(),
         ti_6al_4v_annealed(),
+        cfrp_ud_estimate(),
+        elastomer_neohooke_estimate(),
+        polymer_foam_estimate(),
+        ni_alloy_creep_estimate(),
         water_liquid(),
         air_dry_std(),
     ]
@@ -1071,5 +1075,120 @@ fn air_dry_std() -> MaterialRecord {
         rank: MaterialRank::Estimate,
         properties,
         curves,
+    }
+}
+
+fn cfrp_ud_estimate() -> MaterialRecord {
+    let cond = "Unidirectional carbon/epoxy laminate, typical estimate";
+    let t_range = [253.15, 393.15];
+    let p_est = est_prov(cond, t_range);
+    let tr = ValidRange::new(t_range[0], t_range[1], "K");
+    let mut properties = BTreeMap::new();
+    for (k, v, u) in [
+        ("e1_pa", 1.4e11, "Pa"),
+        ("e2_pa", 1.0e10, "Pa"),
+        ("e3_pa", 1.0e10, "Pa"),
+        ("nu12", 0.30, "1"),
+        ("nu13", 0.30, "1"),
+        ("nu23", 0.40, "1"),
+        ("g12_pa", 5.0e9, "Pa"),
+        ("g13_pa", 5.0e9, "Pa"),
+        ("g23_pa", 3.5e9, "Pa"),
+        ("density_kg_m3", 1580.0, "kg/m^3"),
+    ] {
+        properties.insert(k.into(), val(v, u, false, tr.clone(), p_est.clone()));
+    }
+    MaterialRecord {
+        id: "cfrp-ud-estimate".into(),
+        name: "CFRP Unidirectional (Orthotropic Estimate)".into(),
+        kind: MaterialKind::Solid,
+        default_condition: cond.into(),
+        source_summary: ESTIMATE_SOURCE.into(),
+        license: LICENSE_ESTIMATE_ONLY.into(),
+        rank: MaterialRank::Estimate,
+        properties,
+        curves: Vec::new(),
+    }
+}
+
+fn elastomer_neohooke_estimate() -> MaterialRecord {
+    let cond = "Natural rubber elastomer (~60 Shore A), Neo-Hooke typical estimate";
+    let t_range = [253.15, 353.15];
+    let p_est = est_prov(cond, t_range);
+    let tr = ValidRange::new(t_range[0], t_range[1], "K");
+    let mut properties = BTreeMap::new();
+    for (k, v, u) in [
+        ("c10_pa", 5.0e5, "Pa"),
+        ("d1_per_pa", 2.0e-8, "1/Pa"),
+        ("density_kg_m3", 1100.0, "kg/m^3"),
+    ] {
+        properties.insert(k.into(), val(v, u, false, tr.clone(), p_est.clone()));
+    }
+    MaterialRecord {
+        id: "elastomer-neohooke-estimate".into(),
+        name: "Elastomer 60A (Neo-Hooke Estimate)".into(),
+        kind: MaterialKind::Solid,
+        default_condition: cond.into(),
+        source_summary: ESTIMATE_SOURCE.into(),
+        license: LICENSE_ESTIMATE_ONLY.into(),
+        rank: MaterialRank::Estimate,
+        properties,
+        curves: Vec::new(),
+    }
+}
+
+fn polymer_foam_estimate() -> MaterialRecord {
+    let cond = "Closed-cell polyurethane foam, Hyperfoam N=1 typical estimate";
+    let t_range = [253.15, 343.15];
+    let p_est = est_prov(cond, t_range);
+    let tr = ValidRange::new(t_range[0], t_range[1], "K");
+    let mut properties = BTreeMap::new();
+    for (k, v, u) in [
+        ("hyperfoam_mu1_pa", 5.0e5, "Pa"),
+        ("hyperfoam_alpha1", 2.0, "1"),
+        ("hyperfoam_beta1", 0.25, "1"),
+        ("density_kg_m3", 80.0, "kg/m^3"),
+    ] {
+        properties.insert(k.into(), val(v, u, false, tr.clone(), p_est.clone()));
+    }
+    MaterialRecord {
+        id: "polymer-foam-estimate".into(),
+        name: "Polymer Foam (Hyperfoam Estimate)".into(),
+        kind: MaterialKind::Solid,
+        default_condition: cond.into(),
+        source_summary: ESTIMATE_SOURCE.into(),
+        license: LICENSE_ESTIMATE_ONLY.into(),
+        rank: MaterialRank::Estimate,
+        properties,
+        curves: Vec::new(),
+    }
+}
+
+fn ni_alloy_creep_estimate() -> MaterialRecord {
+    let cond = "Nickel-base high-temperature alloy, Norton creep typical estimate";
+    let t_range = [773.15, 1073.15];
+    let p_est = est_prov(cond, t_range);
+    let tr = ValidRange::new(t_range[0], t_range[1], "K");
+    let mut properties = BTreeMap::new();
+    for (k, v, u) in [
+        ("young_modulus_pa", 1.7e11, "Pa"),
+        ("poisson_ratio", 0.31, "1"),
+        ("density_kg_m3", 8190.0, "kg/m^3"),
+        ("creep_norton_a", 1.0e-29, "Pa^-n/s"),
+        ("creep_norton_n", 3.0, "1"),
+        ("creep_norton_m", 0.0, "1"),
+    ] {
+        properties.insert(k.into(), val(v, u, false, tr.clone(), p_est.clone()));
+    }
+    MaterialRecord {
+        id: "ni-alloy-creep-estimate".into(),
+        name: "Nickel Alloy (Norton Creep Estimate)".into(),
+        kind: MaterialKind::Solid,
+        default_condition: cond.into(),
+        source_summary: ESTIMATE_SOURCE.into(),
+        license: LICENSE_ESTIMATE_ONLY.into(),
+        rank: MaterialRank::Estimate,
+        properties,
+        curves: Vec::new(),
     }
 }

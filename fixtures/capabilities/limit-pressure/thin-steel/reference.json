@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "outputs/collapse/value",
+    "unit": "Pa",
+    "value": 91470712.48762354,
+    "relative_tolerance": 1e-06,
+    "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/repeated/value",
+    "unit": "Pa",
+    "value": 91470712.48762354,
+    "relative_tolerance": 1e-06,
+    "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/check/value",
+    "unit": "Pa",
+    "value": 104174978.11090459,
+    "relative_tolerance": 0.04,
+    "source": "Lame inner hoop stress",
+    "set": "known"
+  }
+]

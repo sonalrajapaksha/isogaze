@@ -1,0 +1,56 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake with inadmissible Poisson ratios.",
+  "materials": [
+    {
+      "name": "bad",
+      "orthotropic": {
+        "e1_pa": 10000000000.0,
+        "e2_pa": 10000000000.0,
+        "e3_pa": 10000000000.0,
+        "nu12": 0.9,
+        "nu13": 0.9,
+        "nu23": 0.9,
+        "g12_pa": 5000000000.0,
+        "g13_pa": 5000000000.0,
+        "g23_pa": 5000000000.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "bad"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            100.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ]
+}
