@@ -1,12 +1,13 @@
 use crate::{CliError, EXIT_INVALID_INPUT, EXIT_RUNTIME_IO};
 use isogaze_pipeline::materials::{
     CustomSolidInput, MaterialError, MaterialOperatingConditions, MaterialRank, MaterialRecord,
-    build_custom_solid_record, builtin_library, find_builtin, resolve_material,
+    TestDataset, build_custom_solid_record, builtin_library, find_builtin, fit_test_data,
+    import_structure_file, resolve_material,
 };
 use serde::Serialize;
 use std::{fs, path::Path};
 
-const MATERIAL_USAGE: &str = "usage: isogaze material list | show <id-or-file> | resolve <id-or-file> [--temperature-k <K>] [--thickness-m <m>] | custom --id <id> --name <name> --source <text> --condition <text> --scatter <text> --rank <customer_measured|standard|supplier_sheet|estimate> --young-modulus-pa <Pa> --poisson-ratio <v> --density-kg-m3 <kg/m3> [--yield-strength-pa <Pa>] [--lower-bound] [--thickness-range-m <min,max>] --temperature-range-k <min,max> --out <file.json>";
+const MATERIAL_USAGE: &str = "usage: isogaze material list | show <id-or-file> | resolve <id-or-file> [--temperature-k <K>] [--thickness-m <m>] | fit <test-data.json> | import <model.inp|model.cdb> | custom ...";
 
 pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -14,9 +15,27 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         ["list"] => list(),
         ["show", target] => show(target),
         ["resolve", target, rest @ ..] => resolve(target, rest),
+        ["fit", target] => fit(target),
+        ["import", target] => import_model(target),
         ["custom", rest @ ..] => custom(rest),
         _ => Err(CliError::invalid(MATERIAL_USAGE)),
     }
+}
+
+fn fit(target: &str) -> Result<(), CliError> {
+    let raw = fs::read_to_string(target).map_err(|error| CliError {
+        code: EXIT_RUNTIME_IO,
+        message: error.to_string(),
+    })?;
+    let dataset: TestDataset = serde_json::from_str(&raw)
+        .map_err(|error| CliError::invalid(format!("invalid test dataset: {error}")))?;
+    let result = fit_test_data(&dataset).map_err(map_error)?;
+    print_json(&result)
+}
+
+fn import_model(target: &str) -> Result<(), CliError> {
+    let imported = import_structure_file(Path::new(target)).map_err(map_error)?;
+    print_json(&imported)
 }
 
 fn map_error(error: MaterialError) -> CliError {

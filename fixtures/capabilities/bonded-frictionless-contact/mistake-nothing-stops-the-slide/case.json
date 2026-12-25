@@ -1,0 +1,84 @@
+{
+  "version": 3,
+  "intent": "Push a block sideways on a table without friction.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "lower",
+      "regions": [
+        "lower"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "upper",
+      "regions": [
+        "upper"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "seat",
+      "bodies": [
+        "lower",
+        "upper"
+      ],
+      "surfaces": [
+        "lower_top",
+        "upper_foot"
+      ],
+      "behaviour": "frictionless"
+    }
+  ],
+  "steps": [
+    {
+      "name": "press",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "upper_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "head",
+          "condition": "pressure",
+          "pressure_pa": 1000000.0
+        },
+        {
+          "region": "upper_x",
+          "condition": "surface_force",
+          "force_n": [
+            1.0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": []
+}

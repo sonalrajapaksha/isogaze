@@ -1,6 +1,6 @@
 use crate::{
     AdmittedCase, Continuation, MEMORY_BYTES, Progress, ProgressParser, Provenance, Solution,
-    SolveError, SolveLimits, Solver, calculix, checkpoint::Checkpoint,
+    SolveError, SolveLimits, Solver, calculix, checkpoint::Checkpoint, convergence,
     interior_drop::behind_uniform_inlet, openfoam, prepared::Setup, verification::ResultSources,
 };
 use crate::{CaseDocument, Evidence, flow_outputs};
@@ -366,14 +366,14 @@ impl Docker {
             None,
             engine.map(|engine| &engine.digest),
         ));
-        let run = match docker {
+        let mut attempt = || match docker {
             None => engine.expect("a direct solve has a stored engine").run(
                 solver,
                 &staging,
                 limits,
                 started,
                 cancellation,
-                report,
+                &mut report,
             ),
             Some(docker) => {
                 let mut live = ProgressParser::default();
@@ -391,11 +391,11 @@ impl Docker {
                     },
                     cancellation,
                     |line| live.line(line),
-                    report,
+                    &mut report,
                 )
             }
-        }
-        .map_err(|error| match &checkpoint {
+        };
+        let mut run = attempt().map_err(|error| match &checkpoint {
             Some(checkpoint)
                 if matches!(
                     error,
@@ -411,6 +411,20 @@ impl Docker {
             }
             _ => error,
         })?;
+        let mut repairs = Vec::new();
+        if run.exit_code != 0
+            && checkpoint.is_none()
+            && solver == Solver::Calculix
+            && let Setup::General(connector) = &case.setup
+        {
+            (run, repairs) = convergence::repair(
+                run,
+                &staging,
+                limits,
+                |index| connector.contact_name(index),
+                attempt,
+            )?;
+        }
         if run.exit_code != 0 {
             return Err(run.failure(limits));
         }
@@ -506,6 +520,7 @@ impl Docker {
                 staging_limit_bytes: limits.disk_bytes.get(),
                 staging_peak_bytes: Some(staging_peak_bytes),
                 continuation: checkpoint.and_then(Checkpoint::continued_run),
+                repairs,
                 wall_time_limit_ms: limits.wall_time.as_millis() as u64,
                 case: case.document.clone(),
                 mesh_sha256: case.mesh_sha256.clone(),

@@ -1,0 +1,90 @@
+{
+  "version": 3,
+  "intent": "Move a beam on a slider across another beam.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "arm",
+      "regions": [
+        "arm"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "reach",
+      "regions": [
+        "reach"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "joint",
+      "name": "link",
+      "bodies": [
+        "arm",
+        "reach"
+      ],
+      "surfaces": [
+        "arm_end",
+        "reach_root"
+      ],
+      "joint": "slider",
+      "axis": [
+        1,
+        0,
+        0
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "shift",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "arm_root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "reach_end",
+          "condition": "displacement",
+          "displacement_m": [
+            5e-05,
+            0,
+            -0.0001
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "force",
+      "quantity": "reaction_force",
+      "region": "reach_end",
+      "component": "z",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": -410.15625,
+        "relative_tolerance": 0.02,
+        "source": "Timoshenko beam with guided ends"
+      }
+    }
+  ]
+}

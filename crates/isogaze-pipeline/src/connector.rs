@@ -1,18 +1,25 @@
 use crate::{
-    BuiltMesh, CaseError, GeneralCase, MeshQuality, Solution, SolveError, SolvedDataset, Solver,
+    BuiltMesh, CaseError, GeneralCase, MeshQuality, RegionName, Solution, SolveError,
+    SolvedDataset, Solver,
     flow::FlowSetup,
-    general::{ConditionKind, Target},
+    general::{ConditionKind, Interaction, Target},
     general_evidence::GeneralEvidence,
     mesh_budget::MeshBudget,
     polymesh::PolyMesh,
     prepared::Setup,
+    solid::bodies_joined_by_faces,
     solid_analysis,
     solid_mesh::SolidMesh,
     verification::{FLOW_MESH_LIMITS, ResultSources},
 };
 use isogaze_core::graph::CancellationToken;
 use isogaze_verify::{Capability, Conditions, MeshFailure, Parameter, ReportCheck};
-use std::{collections::BTreeMap, fmt::Debug, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Debug,
+    path::Path,
+    sync::Arc,
+};
 
 pub(crate) struct ConnectorResult {
     pub(crate) dataset: SolvedDataset,
@@ -38,6 +45,10 @@ pub(crate) trait Connector: Debug + Send + Sync {
     fn limits(&self) -> serde_json::Value;
 
     fn limitations(&self) -> Vec<String>;
+
+    fn contact_name(&self, _index: usize) -> Option<String> {
+        None
+    }
 
     fn require_storable_result(&self, _solver: Solver, _limit: u64) -> Result<(), SolveError> {
         Ok(())
@@ -119,18 +130,24 @@ pub(crate) fn connect(
             let mesh = SolidMesh::read(mesh, token)?;
             case.check_regions(&mesh.regions())?;
             require_areas(case, &mesh)?;
+            require_shared_faces(case, &mesh)?;
             let sha256 = mesh.sha256.clone();
             let connector: Arc<dyn Connector> = match case.capability() {
                 Capability::LinearStaticSolid
                 | Capability::SolidElements
                 | Capability::CrackOpening
+                | Capability::ConcreteStrength
+                | Capability::SoilStrength
+                | Capability::PorousStrength
                 | Capability::JointTraction => Arc::new(solid_analysis::Statics::new(case, mesh)?),
                 Capability::LargeDisplacement
                 | Capability::MetalPlasticity
                 | Capability::DuctileGrowth
-                | Capability::LimitPressure => {
-                    Arc::new(solid_analysis::Nonlinear::new(case, mesh)?)
-                }
+                | Capability::LimitPressure
+                | Capability::LinearStaticAssembly
+                | Capability::BondedFrictionlessContact
+                | Capability::FrictionContact
+                | Capability::BoltedJoints => Arc::new(solid_analysis::Nonlinear::new(case, mesh)?),
                 Capability::HarmonicResponse => {
                     Arc::new(solid_analysis::Harmonic::new(case, mesh)?)
                 }
@@ -238,6 +255,45 @@ fn require_areas(case: &GeneralCase, mesh: &SolidMesh) -> Result<(), CaseError> 
                 condition: condition.kind.name(),
                 region: region.to_string(),
             });
+        }
+    }
+    Ok(())
+}
+
+fn require_shared_faces(case: &GeneralCase, mesh: &SolidMesh) -> Result<(), SolveError> {
+    let mut known = None;
+    for interaction in case.interactions() {
+        let Interaction::Bonded { bodies } = interaction else {
+            continue;
+        };
+        let (elements, pieces) = known.get_or_insert_with(|| {
+            let elements: Vec<_> = mesh.elements.iter().collect();
+            (elements, bodies_joined_by_faces(&mesh.elements))
+        });
+        let holds = |piece: &BTreeSet<usize>, name: &RegionName| {
+            case.bodies()
+                .iter()
+                .filter(|body| body.name == *name)
+                .flat_map(|body| {
+                    mesh.volumes
+                        .iter()
+                        .filter(|(region, _)| body.regions.contains(region))
+                })
+                .flat_map(|(_, cells)| cells)
+                .any(|&cell| elements[cell].iter().all(|node| piece.contains(node)))
+        };
+        if !pieces
+            .iter()
+            .any(|piece| bodies.iter().all(|name| holds(piece, name)))
+        {
+            return Err(SolveError::InvalidMesh(format!(
+                "the bodies {} are bonded in the case, but their meshes share no face. Mesh them with joins_bodies, or join them with a contact of the behaviour bonded",
+                bodies
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            )));
         }
     }
     Ok(())

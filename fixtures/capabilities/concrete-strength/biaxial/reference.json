@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/index/value",
+  "unit": "1",
+  "value": 0.26666666666666666,
+  "relative_tolerance": 0.002,
+  "source": "Rankine tension and compression limits. The maximum tensile stress and the magnitude of compression are divided by their respective strengths.",
+  "set": "known"
+}

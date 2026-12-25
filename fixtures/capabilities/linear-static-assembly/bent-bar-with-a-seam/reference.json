@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/end_movement/value",
+    "unit": "m",
+    "value": 3.527336860670195e-05,
+    "relative_tolerance": 0.01,
+    "source": "Beam theory, M L\u00b2/(2 E I)",
+    "set": "known"
+  }
+]

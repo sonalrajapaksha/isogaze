@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/index/value",
+  "against": "reference",
+  "expected_order": 1.0,
+  "order_tolerance": 0.25,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 0.0033333333333333335
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.0016666666666666668
+    },
+    {
+      "mesh": "mesh-fine.json",
+      "size": 0.0008333333333333334
+    }
+  ]
+}

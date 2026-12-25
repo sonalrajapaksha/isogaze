@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/throat/value",
+  "unit": "1",
+  "value": 0.5,
+  "relative_tolerance": 0.02,
+  "source": "Equilibrium of a half cylinder gives mean seam tension p times inner radius divided by wall width, with zero shear on the symmetry plane",
+  "set": "known"
+}

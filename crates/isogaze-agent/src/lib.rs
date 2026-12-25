@@ -173,6 +173,10 @@ record!(ContactProposeArgs {
     choices: Vec<isogaze_pipeline::ContactChoice>,
     wall_time_s: Option<u64>,
 });
+record!(ContactDraftArgs {
+    friction_coefficient: Option<f64>,
+    wall_time_s: Option<u64>,
+});
 record!(FluidArgs {
     request: isogaze_pipeline::FluidRequest,
     destination: PathBuf,
@@ -378,6 +382,7 @@ tools! {
     RegionPropose: RegionProposeArgs, "region_propose", Bounded, WritesOutputs, isogaze_pipeline::ProductEntry;
     ContactRead: ProjectArgs, "contact_read", Bounded, None, ContactReadResult;
     ContactPropose: ContactProposeArgs, "contact_propose", Long, StartsProcess, JobHandle;
+    ContactDraft: ContactDraftArgs, "contact_draft", Long, StartsProcess, JobHandle;
     Fluid: FluidArgs, "fluid_extract", Long, StartsProcess, JobHandle;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;

@@ -1,0 +1,113 @@
+{
+  "version": 3,
+  "intent": "Push a pressed block with less force than the friction can hold.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "table",
+      "regions": [
+        "table"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "slider",
+      "regions": [
+        "slider"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "seat",
+      "bodies": [
+        "slider",
+        "table"
+      ],
+      "surfaces": [
+        "slider_foot",
+        "table_top"
+      ],
+      "behaviour": "friction",
+      "friction_coefficient": 0.3
+    }
+  ],
+  "steps": [
+    {
+      "name": "press",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "slider_top",
+          "condition": "pressure",
+          "pressure_pa": 10000000.0
+        }
+      ]
+    },
+    {
+      "name": "push",
+      "analysis": "static",
+      "displacement": "small",
+      "after": "press",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "slider_top",
+          "condition": "pressure",
+          "pressure_pa": 10000000.0
+        },
+        {
+          "region": "slider_top",
+          "condition": "surface_force",
+          "force_n": [
+            1500.0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "friction_x",
+      "quantity": "contact_force",
+      "contact": "seat",
+      "component": "x",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": -1500.0,
+        "relative_tolerance": 0.01,
+        "source": "Balance of forces"
+      }
+    }
+  ]
+}

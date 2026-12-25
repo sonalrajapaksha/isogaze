@@ -155,6 +155,28 @@ pub(super) fn nonzero_vector(value: Value, limit: f64) -> Result<[f64; 3], CaseE
 
 fn material(value: Value) -> Result<Material, CaseError> {
     object(value, |fields| {
+        for (key, reason) in [
+            (
+                "mfront",
+                "a user MFront library. The offline receipt has runtime libraries only. Choose a built-in material with a verified parameter range",
+            ),
+            (
+                "concrete_damage",
+                "crack softening in concrete. Use continuum_index for the elastic onset check or a validated damage law with fracture energy and element length",
+            ),
+            (
+                "soil_plasticity",
+                "history-dependent soil yield. Choose a drained stress assessment or supply a calibrated flow rule in a solver that supports compaction",
+            ),
+            (
+                "pore_flow",
+                "transient pore flow. The porous strength check accepts a prescribed uniform pore pressure. Flow needs a hydraulic field and drainage conditions",
+            ),
+        ] {
+            if fields.optional(key).is_some() {
+                return Err(CaseError::UnsupportedAnalysis(reason.into()));
+            }
+        }
         Ok(Material {
             name: region(fields.required("name")?)?,
             density_kg_m3: optional(fields, "density_kg_m3", |v| v.within(1e-3, 3e4))?,
@@ -435,6 +457,7 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     ("large", DisplacementTheory::Large),
                 ])?,
                 increments: optional(fields, "increments", increments)?,
+                dynamic_start_s: optional(fields, "dynamic_start_s", |v| v.within(1e-9, 1e4))?,
             },
             AnalysisName::Visco => Analysis::Visco {
                 displacement: fields.required("displacement")?.choice(&[
@@ -939,8 +962,10 @@ fn components(value: Value) -> Result<[Option<f64>; 3], CaseError> {
 
 #[derive(Clone, Copy)]
 enum QuantityName {
+    ContinuumIndex,
     JointUtilization,
     VoidGrowth,
+    PerforatedPlateLimit,
     CylinderStrength,
     ModeI,
     NaturalFrequency,
@@ -1014,8 +1039,10 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("displacement", QuantityName::Displacement),
             ("stress", QuantityName::Stress),
             ("mode_i", QuantityName::ModeI),
+            ("perforated_plate_limit", QuantityName::PerforatedPlateLimit),
             ("cylinder_strength", QuantityName::CylinderStrength),
             ("void_growth", QuantityName::VoidGrowth),
+            ("continuum_index", QuantityName::ContinuumIndex),
             ("joint_utilization", QuantityName::JointUtilization),
             ("plastic_strain", QuantityName::PlasticStrain),
             ("strain", QuantityName::Strain),
@@ -1055,6 +1082,39 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
                 place: place(fields)?,
                 component: vector_component(fields)?,
             },
+            QuantityName::ContinuumIndex => Quantity::ContinuumIndex {
+                place: place(fields)?,
+                law: object(fields.required("law")?, |law| {
+                    let kind = law.required("criterion")?.choice(&[
+                        ("concrete", 0),
+                        ("soil", 1),
+                        ("porous", 2),
+                    ])?;
+                    if kind == 0 {
+                        return Ok(ContinuumLaw::Concrete {
+                            tension_pa: law.required("tension_pa")?.between(1., 1e13)?,
+                            compression_pa: law.required("compression_pa")?.between(1., 1e13)?,
+                        });
+                    }
+                    let cohesion_pa = law.required("cohesion_pa")?.between(1., 1e13)?;
+                    let friction_deg = law.required("friction_deg")?.between(0., 75.)?;
+                    if kind == 1 {
+                        Ok(ContinuumLaw::Soil {
+                            cohesion_pa,
+                            friction_deg,
+                        })
+                    } else {
+                        Ok(ContinuumLaw::Porous {
+                            cohesion_pa,
+                            friction_deg,
+                            biot: law.required("biot")?.between(0., 1.)?,
+                            pore_pressure_pa: law
+                                .required("pore_pressure_pa")?
+                                .between(0., 1e13)?,
+                        })
+                    }
+                })?,
+            },
             QuantityName::JointUtilization => Quantity::JointUtilization {
                 face: region(fields.required("face")?)?,
                 law: object(fields.required("law")?, |law| {
@@ -1085,6 +1145,9 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
                     .required("critical_radius_ratio")?
                     .between(1.000001, 1e6)?,
             },
+            QuantityName::PerforatedPlateLimit => {
+                return Err(CaseError::UnsupportedAnalysis("a perforated plate collapse or shakedown bound. Supply a net-section mechanism and a statically admissible residual field for the actual hole and restraints. The radial cylinder formula has no such field for a flat plate".into()));
+            }
             QuantityName::CylinderStrength => Quantity::CylinderStrength {
                 bore: region(fields.required("bore")?)?,
                 outside: region(fields.required("outside")?)?,

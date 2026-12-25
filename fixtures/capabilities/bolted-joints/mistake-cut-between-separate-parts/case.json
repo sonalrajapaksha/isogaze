@@ -1,0 +1,113 @@
+{
+  "version": 3,
+  "intent": "Put the cut of the bolt between two parts that do not share a mesh.",
+  "materials": [
+    {
+      "name": "plate_steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    },
+    {
+      "name": "bolt_steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "origin": {
+        "strength_pa": 640000000.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "lower",
+      "regions": [
+        "lower"
+      ],
+      "material": "plate_steel"
+    },
+    {
+      "name": "upper",
+      "regions": [
+        "upper"
+      ],
+      "material": "plate_steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "joint",
+      "bodies": [
+        "lower",
+        "upper"
+      ],
+      "surfaces": [
+        "lower_top",
+        "upper_foot"
+      ],
+      "behaviour": "frictionless"
+    },
+    {
+      "kind": "bolt",
+      "name": "m10",
+      "model": "detailed",
+      "bodies": [
+        "upper",
+        "lower"
+      ],
+      "preload_n": 20000.0
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "nut_seat",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "head_seat",
+          "condition": "free"
+        },
+        {
+          "region": "lower_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "upper_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "lower_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "upper_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": []
+}

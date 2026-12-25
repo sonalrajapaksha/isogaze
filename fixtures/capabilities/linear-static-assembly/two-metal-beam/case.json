@@ -1,0 +1,111 @@
+{
+  "version": 3,
+  "intent": "Load the tip of a beam made of a steel strip and an aluminium strip bonded along their length.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    },
+    {
+      "name": "aluminium",
+      "elastic": {
+        "young_modulus_pa": 70000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "sheet",
+      "regions": [
+        "sheet"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "cover",
+      "regions": [
+        "cover"
+      ],
+      "material": "aluminium"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "bond",
+      "bodies": [
+        "sheet",
+        "cover"
+      ],
+      "surfaces": [
+        "sheet_top",
+        "cover_foot"
+      ],
+      "behaviour": "bonded"
+    }
+  ],
+  "steps": [
+    {
+      "name": "bend",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "sheet_root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "cover_root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "sheet_tip",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            -120.0
+          ]
+        },
+        {
+          "region": "cover_tip",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            -80.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_movement",
+      "quantity": "displacement",
+      "region": "sheet_tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.025,
+      "expected": {
+        "value": -0.00035164835164835164,
+        "relative_tolerance": 0.025,
+        "source": "Beam theory for two materials, F L\u00b3/(3 E I)"
+      }
+    }
+  ]
+}

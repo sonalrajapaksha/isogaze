@@ -1,5 +1,1007 @@
 {
   "version": 1,
   "capability": "bolted-joints",
-  "cases": []
+  "cases": [
+    {
+      "name": "hinged-beam",
+      "set": "known",
+      "case_sha256": "7f62803da180e884efec64482df5b89d2e03775a82971156c26122437bffd2d0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:52:59Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "hinge",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped and guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.666666666666669,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00003078323134623175,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.000017917481321573857,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.1999999999999984,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/far_support/value",
+              "unit": "N",
+              "value": 50.0,
+              "relative_tolerance": 0.01,
+              "source": "Balance of the second beam",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "reaction_force"
+            },
+            "measured": 50.00008
+          }
+        ]
+      }
+    },
+    {
+      "name": "joint-diagram",
+      "set": "known",
+      "case_sha256": "46fb67072f2cab2200125fc5f3e70f8a8b1a132bb3f82411e4ab20b65ddd3e42",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:05:21Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact and simple bolt",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00006662550000000126,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00006607237967754978,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bolt/value",
+              "unit": "N",
+              "value": 20484.342379958245,
+              "relative_tolerance": 0.01,
+              "source": "Joint diagram",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "bolt_force"
+            },
+            "measured": 20488.13
+          },
+          {
+            "reference": {
+              "quantity": "outputs/clamp/value",
+              "unit": "N",
+              "value": -12484.342379958245,
+              "relative_tolerance": 0.01,
+              "source": "Joint diagram",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_force"
+            },
+            "measured": -12488.13
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/bolt/value",
+          "measure": {
+            "kind": "bolt_force"
+          },
+          "against": "reference",
+          "reference": 20484.342379958245,
+          "expected_order": 1.0,
+          "order_tolerance": 0.3,
+          "points": [
+            {
+              "size": 1.0,
+              "measured": 20488.13
+            },
+            {
+              "size": 0.5,
+              "measured": 20486.24
+            },
+            {
+              "size": 0.3333,
+              "measured": 20485.61
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mistake-cut-between-separate-parts",
+      "set": "known",
+      "case_sha256": "2b452850112429be4fc3f8ad736bf99e1c83a8fc416cdb22e257854926cfaa60",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:53:14Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The cut is not inside the bolt",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: bolt m10 cannot run: bodies upper and lower do not share a face of the mesh. Split the shank of the bolt into two bodies that share the mesh at the cut"
+      }
+    },
+    {
+      "name": "mistake-overloaded-bolt",
+      "set": "known",
+      "case_sha256": "4411b7aace16121df30c77837378e2b2cb23e08264f3dc5db7902c753cdb1722",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:53:14Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact and simple bolt",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00028003000000001606,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0002777038678557175,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The preload is larger than the bolt can carry",
+        "flagged_by": "bolt.strength",
+        "found": true,
+        "detail": "bolt.strength: The mean stress in bolt m10 is above the strength of its material. Use a larger bolt, a stronger one or less preload."
+      }
+    },
+    {
+      "name": "mistake-preload-in-kilonewtons",
+      "set": "known",
+      "case_sha256": "dbc08fa6245a5228a89649637f92305a8380fb88a4ffb0959fb9d24cd8d98f06",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:53:24Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact and simple bolt",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0006550650000000316,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 2.415745983051258e-9,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The preload is given in kilonewtons",
+        "flagged_by": "contact.open-pairs",
+        "found": true,
+        "detail": "contact.open-pairs: These contacts never touch: joint. The parts may be in the wrong place or the load may pull them apart. Correct that, or set may_stay_open if the gap is intended."
+      }
+    },
+    {
+      "name": "opened-joint",
+      "set": "known",
+      "case_sha256": "a9992c5b24c1cdae80f6677a3f76dd58b0f400d3bbb677adde2209ca3a90f3a4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:53:29Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact and simple bolt",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00030380750000001466,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 1.1203742611703862e-9,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bolt/value",
+              "unit": "N",
+              "value": 25000.0,
+              "relative_tolerance": 0.01,
+              "source": "Joint diagram",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "bolt_force"
+            },
+            "measured": 24999.99
+          }
+        ]
+      }
+    },
+    {
+      "name": "preload-kept-in-later-steps",
+      "set": "known",
+      "case_sha256": "02683dbd1a59d19f55ad4e3aa010b09467acadd6bdc345197a0a4c9bf9c6261f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:53:36Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact and simple bolt",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00010670200000000202,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00010581574329115363,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bolt_loaded/value",
+              "unit": "N",
+              "value": 20908.141962421712,
+              "relative_tolerance": 0.01,
+              "source": "Joint diagram",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "bolt_force"
+            },
+            "measured": 20915.25
+          },
+          {
+            "reference": {
+              "quantity": "outputs/bolt_released/value",
+              "unit": "N",
+              "value": 20000.0,
+              "relative_tolerance": 0.01,
+              "source": "The preload",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "bolt_force"
+            },
+            "measured": 20000.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "pressed-joint",
+      "set": "known",
+      "case_sha256": "08d75a1b7a75e34a1f3433c9f412b2166ea69b0d53838aa918cf67210a11aeb5",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:53:44Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact and simple bolt",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00022016775000000417,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00021833956966276443,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bolt/value",
+              "unit": "N",
+              "value": 29273.48643006263,
+              "relative_tolerance": 0.01,
+              "source": "Joint diagram",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "bolt_force"
+            },
+            "measured": 29267.8
+          },
+          {
+            "reference": {
+              "quantity": "outputs/clamp/value",
+              "unit": "N",
+              "value": -41273.48643006263,
+              "relative_tolerance": 0.01,
+              "source": "Joint diagram",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_force"
+            },
+            "measured": -41267.8
+          }
+        ]
+      }
+    },
+    {
+      "name": "rigid-link-between-beams",
+      "set": "known",
+      "case_sha256": "96e22936e5006bed3137e1d58cf96599934ffae3c7b8f5198a3cecda698a2a74",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:53:52Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "rigid link",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000018,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0006342198438057024,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0000893739996688417,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.9999999999999991,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_movement/value",
+              "unit": "m",
+              "value": -0.00015773809523809528,
+              "relative_tolerance": 0.02,
+              "source": "Beam theory with a rigid part",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.00015829799999999997
+          }
+        ]
+      }
+    },
+    {
+      "name": "sliding-guide",
+      "set": "known",
+      "case_sha256": "704d83745233279d84a26a3f86155e4a5b959caf0b56ba8971f5c32642725c66",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:28Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "slider",
+          "loads": "displacement along no side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000018,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0005590169943749474,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0001470731444666649,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.9999999999999991,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/force/value",
+              "unit": "N",
+              "value": -410.15625,
+              "relative_tolerance": 0.02,
+              "source": "Timoshenko beam with guided ends",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "reaction_force"
+            },
+            "measured": -410.41693999999995
+          }
+        ]
+      }
+    },
+    {
+      "name": "solid-bolt-between-stiff-plates",
+      "set": "known",
+      "case_sha256": "c526a5102b612ea31a0499f5bdfd747e37225e8289c3f501a0c0bd0aebc65ed7",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:37Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded surfaces and detailed bolt and frictionless contact and shared mesh",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000013,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0030698017165957867,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.000000000000005,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 6.000000000000003,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 95.23809523809524,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.005470882778425294,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.24999999999999986,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bolt/value",
+              "unit": "N",
+              "value": 34000.0,
+              "relative_tolerance": 0.03,
+              "source": "Bars side by side between stiff plates",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "bolt_force"
+            },
+            "measured": 34024.09
+          }
+        ]
+      }
+    }
+  ]
 }

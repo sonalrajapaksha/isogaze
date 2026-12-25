@@ -67,7 +67,11 @@ fn the_interactions_decide_the_capability_and_survive_writing() {
         ),
         (json!([hinge]), Capability::BoltedJoints),
     ] {
-        let document = stacked(interactions);
+        let is_sliding = interactions[0]["sliding"] == "large";
+        let mut document = stacked(interactions);
+        if is_sliding {
+            document["steps"][0]["displacement"] = json!("large");
+        }
         let case = parse(&document).unwrap();
         assert_eq!(case.capability(), capability);
         let written = serde_json::to_value(&case).unwrap();
@@ -85,6 +89,8 @@ fn unsuitable_interactions_are_refused_with_the_reason() {
     let mut turned = contact("frictionless");
     turned["name"] = json!("again");
     turned["surfaces"] = json!(["plate_top", "block_bottom"]);
+    let mut far = contact("frictionless");
+    far["sliding"] = json!("large");
     let mut unknown = contact("frictionless");
     unknown["bodies"] = json!(["block", "lid"]);
     for (interactions, reason) in [
@@ -94,10 +100,24 @@ fn unsuitable_interactions_are_refused_with_the_reason() {
             json!([contact("frictionless"), turned]),
             "would count twice",
         ),
+        (json!([far]), "surfaces must follow the movement"),
         (json!([unknown]), "refers to lid"),
         (json!([]), "no bonded interaction, contact, bolt or joint"),
     ] {
         let error = parse(&stacked(interactions)).expect_err(reason).to_string();
         assert!(error.contains(reason), "{reason}: {error}");
     }
+}
+
+#[test]
+fn a_start_with_inertia_needs_large_displacement_and_densities() {
+    let mut document = stacked(json!([contact("frictionless")]));
+    document["steps"][0]["dynamic_start_s"] = json!(0.05);
+    let refusal = |document: &Value| parse(document).unwrap_err().to_string();
+    assert!(refusal(&document).contains("jumps"));
+    document["steps"][0]["displacement"] = json!("large");
+    assert!(refusal(&document).contains("density"));
+    document["materials"][0]["density_kg_m3"] = json!(7850.0);
+    let written = serde_json::to_value(parse(&document).unwrap()).unwrap();
+    assert_eq!(written["steps"][0]["dynamic_start_s"], json!(0.05));
 }

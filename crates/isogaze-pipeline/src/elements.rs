@@ -134,7 +134,8 @@ impl ReducedMesh {
             step.analysis,
             Analysis::Static {
                 displacement: DisplacementTheory::Small,
-                increments: None
+                increments: None,
+                dynamic_start_s: None,
             }
         ) || material.plastic.is_some()
             || !case.interactions().is_empty()

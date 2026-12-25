@@ -32,7 +32,8 @@ impl EndBlock {
             step.analysis,
             Analysis::Static {
                 displacement: DisplacementTheory::Small,
-                increments: None
+                increments: None,
+                dynamic_start_s: None,
             }
         ) || block.section.is_some()
             || size_m != [self.depth_m, self.width_m]

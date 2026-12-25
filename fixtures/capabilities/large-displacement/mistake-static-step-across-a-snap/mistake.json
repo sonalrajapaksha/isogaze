@@ -1,0 +1,4 @@
+{
+  "mistake": "A static step has to carry a clamped arch across a snap, where no static path leads.",
+  "flagged_by": "stop"
+}

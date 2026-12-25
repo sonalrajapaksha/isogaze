@@ -1,0 +1,171 @@
+{
+  "version": 3,
+  "intent": "Pull a shaft out of a press fit.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "shaft",
+      "regions": [
+        "shaft"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "ring",
+      "regions": [
+        "ring"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "fit",
+      "bodies": [
+        "shaft",
+        "ring"
+      ],
+      "surfaces": [
+        "shaft_side",
+        "ring_bore"
+      ],
+      "behaviour": "friction",
+      "friction_coefficient": 0.12,
+      "clearance_m": -2e-05
+    }
+  ],
+  "steps": [
+    {
+      "name": "press",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "shaft_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "shaft_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "ring_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ring_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "shaft_z",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "ring_z",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "shaft_bore",
+          "condition": "free"
+        },
+        {
+          "region": "ring_side",
+          "condition": "free"
+        }
+      ]
+    },
+    {
+      "name": "pull",
+      "analysis": "static",
+      "displacement": "small",
+      "after": "press",
+      "conditions": [
+        {
+          "region": "shaft_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "shaft_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "ring_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ring_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "shaft_z",
+          "condition": "displacement",
+          "displacement_m": [
+            null,
+            null,
+            2e-05
+          ]
+        },
+        {
+          "region": "ring_z",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "friction_z",
+      "quantity": "contact_force",
+      "contact": "fit",
+      "component": "z",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": -1855.5031610264723,
+        "relative_tolerance": 0.03,
+        "source": "Lam\u00e9 and Coulomb"
+      }
+    }
+  ]
+}

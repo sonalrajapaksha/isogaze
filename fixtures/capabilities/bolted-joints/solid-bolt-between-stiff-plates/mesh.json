@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "parts": [
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0,
+            0,
+            0
+          ],
+          "size_m": [
+            0.05,
+            0.03,
+            0.005
+          ],
+          "divisions": [
+            5,
+            2
+          ],
+          "layers": [
+            {
+              "name": "base",
+              "divisions": 1
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "z_min": "base_foot",
+            "z_max": "base_top"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0,
+            0,
+            0.005
+          ],
+          "size_m": [
+            0.02,
+            0.03,
+            0.04
+          ],
+          "divisions": [
+            2,
+            2
+          ],
+          "layers": [
+            {
+              "name": "left",
+              "divisions": 2
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "z_min": "left_foot",
+            "z_max": "left_top"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0.03,
+            0,
+            0.005
+          ],
+          "size_m": [
+            0.02,
+            0.03,
+            0.04
+          ],
+          "divisions": [
+            2,
+            2
+          ],
+          "layers": [
+            {
+              "name": "right",
+              "divisions": 2
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "z_min": "right_foot",
+            "z_max": "right_top"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0.02,
+            0,
+            0.005
+          ],
+          "size_m": [
+            0.01,
+            0.03,
+            0.04
+          ],
+          "divisions": [
+            1,
+            3
+          ],
+          "layers": [
+            {
+              "name": "shank_nut",
+              "divisions": 1
+            },
+            {
+              "name": "shank_head",
+              "divisions": 1
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "z_min": "shank_foot",
+            "z_max": "shank_top"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0,
+            0,
+            0.045
+          ],
+          "size_m": [
+            0.05,
+            0.03,
+            0.005
+          ],
+          "divisions": [
+            5,
+            2
+          ],
+          "layers": [
+            {
+              "name": "cap",
+              "divisions": 1
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "z_min": "cap_foot",
+            "z_max": "cap_top"
+          }
+        }
+      }
+    }
+  ]
+}

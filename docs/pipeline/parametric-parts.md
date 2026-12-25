@@ -49,7 +49,7 @@ part = assembly.compound()
 
 Each mate moves the part that is named first. `face_to_face` turns it until the two faces look at each other. If both look the same way, the part ends up reversed. Choose its opposite face and a negative `gap` instead. Take the faces from the shapes as you added them. `compound` checks every mate again. It refuses mates that contradict each other, a second part without a mate, and parts that overlap by more than 0.01 mm³.
 
-A load case with several bodies names each part as a region. Isogaze joins parts that touch, so that they share the mesh at their common face. Such parts behave as one piece. Bolts, sliding and lifting are not modelled, because contact is not supported yet.
+A load case with several bodies names each part as a region. Isogaze joins parts that touch, so that they share the mesh at their common face. Such parts behave as one piece. The load cases of a draft do not model bolts, sliding or lifting. For these, write a case with [contact, bolts and joints](assemblies.md).
 
 ## The load case is fixed
 

@@ -316,6 +316,13 @@ impl GeneralCase {
             })
     }
 
+    pub(crate) fn is_stressed_before_any_load(&self) -> bool {
+        self.bolts().next().is_some()
+            || self
+                .contacts()
+                .any(|contact| contact.clearance_m.is_some_and(|gap| gap < 0.))
+    }
+
     pub fn is_assembly(&self) -> bool {
         self.interactions
             .iter()
@@ -397,6 +404,25 @@ impl GeneralCase {
                     });
                 }
             }
+        }
+        let is_small = self.steps.iter().any(|step| {
+            matches!(
+                step.analysis,
+                Analysis::Static {
+                    displacement: DisplacementTheory::Small,
+                    ..
+                }
+            )
+        });
+        if is_small
+            && let Some(contact) = self
+                .contacts()
+                .find(|contact| contact.sliding == Sliding::Large)
+        {
+            return Err(CaseError::InvalidStep {
+                step: format!("contact {}", contact.name),
+                detail: "large sliding needs steps with \"displacement\": \"large\", because the surfaces must follow the movement".into(),
+            });
         }
         let pairs: Vec<_> = self
             .contacts()

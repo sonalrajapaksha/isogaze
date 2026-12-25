@@ -4,8 +4,9 @@ use crate::{
 };
 use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
 use isogaze_pipeline::{
-    ContactSearch, Docker, FaceId, FaceOrigins, FluidRequest, GeometryDocument, Region,
-    RegionDocument, SolveError, SolveLimits, contact_states, read_origins, region_views,
+    ContactReport, ContactSearch, Docker, FaceId, FaceOrigins, FluidRequest, GeometryDocument,
+    Region, RegionDocument, SolveError, SolveLimits, contact_states, found_contacts, read_origins,
+    region_views,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -24,6 +25,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         )?),
         "contacts" => contacts(&Arguments::parse(args, &["--cad", "--reach"])?),
         "show" => show(&Arguments::parse(args, &[])?),
+        "draft-contacts" => draft_contacts(&Arguments::parse(
+            args,
+            &["--friction", "--contacts", "--model"],
+        )?),
         "propose-contacts" => propose_contacts(&Arguments::parse(args, &["--reach"])?),
         "fluid" => fluid(&Arguments::parse(args, &["--cad", "--request", "--out"])?),
         _ => Err(CliError::invalid(USAGE)),
@@ -231,6 +236,49 @@ fn propose_contacts(arguments: &Arguments) -> Result<(), CliError> {
             .map(|update| &update.entry)
             .collect::<Vec<_>>(),
     );
+    Ok(())
+}
+
+fn draft_contacts(arguments: &Arguments) -> Result<(), CliError> {
+    let [source] = arguments.files()?;
+    let friction = arguments
+        .option("--friction")
+        .map(|text| {
+            text.parse()
+                .map_err(|_| CliError::invalid("--friction needs a number"))
+        })
+        .transpose()?;
+    let model = arguments
+        .option("--model")
+        .map(|text| serde_json::from_value(json!(text)))
+        .transpose()
+        .map_err(|_| CliError::invalid("--model is bonded or contact"))?;
+    let draft = match (arguments.option("--contacts"), model) {
+        (Some(path), model) => {
+            let report: ContactReport =
+                serde_json::from_slice(&std::fs::read(path).map_err(runtime)?)
+                    .map_err(|error| CliError::invalid(format!("{path}: {error}")))?;
+            isogaze_pipeline::draft_contacts(
+                &geometry(source)?,
+                &found_contacts(&report, model),
+                friction,
+            )
+            .map_err(|error| CliError::invalid(error.to_string()))?
+        }
+        (None, Some(_)) => {
+            return Err(CliError::invalid(
+                "--model works with --contacts. In a project, the engineer chooses the model",
+            ));
+        }
+        (None, None) => docker()?
+            .draft_contacts(
+                &source.canonicalize().map_err(runtime)?,
+                friction,
+                &CancellationToken::default(),
+            )
+            .map_err(CliError::from_case)?,
+    };
+    print(&draft);
     Ok(())
 }
 

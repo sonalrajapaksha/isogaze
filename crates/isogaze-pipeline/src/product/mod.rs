@@ -1,3 +1,4 @@
+mod contact_draft;
 mod contacts;
 mod judge;
 mod region_change;
@@ -5,6 +6,9 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub use contact_draft::{
+    ChosenContact, ContactDraft, accepted_contacts, draft_contacts, found_contacts,
+};
 pub use contacts::{
     AssemblyContact, ContactChoice, ContactView, contact_views, require_solvable_contacts,
 };
