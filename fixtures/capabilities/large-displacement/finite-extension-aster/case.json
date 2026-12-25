@@ -1,0 +1,90 @@
+{
+  "version": 3,
+  "intent": "Extend a guided block with finite kinematics under a fixed end force.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bottom",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "back",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            401200799.9999896,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "free"
+        },
+        {
+          "region": "front",
+          "condition": "free"
+        }
+      ],
+      "increments": {
+        "first": 0.1,
+        "smallest": 0.001,
+        "largest": 0.25,
+        "limit": 100
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "name": "extension",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 0.002,
+        "relative_tolerance": 0.005,
+        "source": "Saint Venant Kirchhoff nominal traction E times stretch times Green strain at stretch 1.002"
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/extension/value",
+  "unit": "m",
+  "value": 0.002,
+  "relative_tolerance": 0.005,
+  "source": "Saint Venant Kirchhoff nominal traction E times stretch times Green strain at stretch 1.002",
+  "set": "known"
+}
