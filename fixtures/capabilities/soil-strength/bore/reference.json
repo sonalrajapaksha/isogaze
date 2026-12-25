@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/index/value",
+  "unit": "1",
+  "value": 0.8792689273747033,
+  "relative_tolerance": 0.025,
+  "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive. The Lam\u00e9 bore principal compressions are the internal pressure, the negative hoop stress and Poisson ratio times their sum.",
+  "set": "known"
+}

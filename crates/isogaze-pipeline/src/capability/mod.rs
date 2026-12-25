@@ -46,6 +46,9 @@ capabilities! {
     CrackOpening, "crack-opening", Calculix;
     LimitPressure, "limit-pressure", Calculix;
     DuctileGrowth, "ductile-growth", Calculix;
+    ConcreteStrength, "concrete-strength", Calculix;
+    SoilStrength, "soil-strength", Calculix;
+    PorousStrength, "porous-strength", Calculix;
     JointTraction, "joint-traction", Calculix;
     NaturalFrequencies, "natural-frequencies", Calculix;
     PrestressedModes, "prestressed-modes", Calculix;

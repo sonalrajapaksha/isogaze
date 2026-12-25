@@ -1,7 +1,8 @@
 mod aster;
 mod buckling;
 mod conditions;
-pub(crate) mod deck;
+pub(crate) mod continuum;
+mod deck;
 mod element_weights;
 mod fatigue;
 mod fracture;

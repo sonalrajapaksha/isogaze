@@ -10,6 +10,9 @@ pub enum Capability {
     CrackOpening,
     LimitPressure,
     DuctileGrowth,
+    ConcreteStrength,
+    SoilStrength,
+    PorousStrength,
     JointTraction,
     LaminarDuctFlow,
     NaturalFrequencies,
@@ -42,11 +45,14 @@ pub enum Capability {
 }
 
 impl Capability {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 36] = [
         Self::LinearStaticSolid,
         Self::CrackOpening,
         Self::LimitPressure,
         Self::DuctileGrowth,
+        Self::ConcreteStrength,
+        Self::SoilStrength,
+        Self::PorousStrength,
         Self::JointTraction,
         Self::LaminarDuctFlow,
         Self::NaturalFrequencies,
@@ -84,6 +90,9 @@ impl Capability {
             Self::CrackOpening => "crack-opening",
             Self::LimitPressure => "limit-pressure",
             Self::DuctileGrowth => "ductile-growth",
+            Self::ConcreteStrength => "concrete-strength",
+            Self::SoilStrength => "soil-strength",
+            Self::PorousStrength => "porous-strength",
             Self::JointTraction => "joint-traction",
             Self::LaminarDuctFlow => "laminar-duct-flow",
             Self::NaturalFrequencies => "natural-frequencies",
@@ -122,6 +131,9 @@ impl Capability {
             Self::CrackOpening => "Mode I stress intensity and energy release",
             Self::LimitPressure => "Cylinder limit load and shakedown",
             Self::DuctileGrowth => "Ductile void growth under proportional tension",
+            Self::ConcreteStrength => "Elastic concrete tensile and crushing checks",
+            Self::SoilStrength => "Drained soil shear strength",
+            Self::PorousStrength => "Porous effective stress with imposed pore pressure",
             Self::JointTraction => "Weld, adhesive and gasket tractions",
             Self::LaminarDuctFlow => "Laminar duct flow",
             Self::NaturalFrequencies => "Natural frequencies",
