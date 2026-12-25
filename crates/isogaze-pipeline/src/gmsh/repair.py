@@ -7,6 +7,7 @@ import numpy as np
 LONGEST_RING = 7
 LEAST_GAIN = 1e-3
 ENOUGH = 1.05
+RETRIES = 3
 NORMAL_AGREEMENT = 0.2
 SAME_VOLUME = 1e-6
 SPACE_DIRECTIONS = [tuple(way) for way in directions_in_space().tolist()]
@@ -537,6 +538,7 @@ class Repair:
         waiting = [(self.value(cell), cell) for cell in poor if self.value(cell) < ENOUGH]
         heapq.heapify(waiting)
         queued = {cell for _, cell in waiting}
+        tries = {}
         while waiting and visits:
             visits -= 1
             _, cell = heapq.heappop(waiting)
@@ -549,6 +551,15 @@ class Repair:
             if not found and self.value(cell) < 1:
                 found = [option for option in self.last_options(cell) if option is not None]
             if not found:
+                if self.value(cell) < 1 and tries.get(cell, 0) < RETRIES:
+                    tries[cell] = tries.get(cell, 0) + 1
+                    around = {near for node in self.cells[cell] for near in self.star(node)} - queued
+                    for near in around - {cell}:
+                        if self.value(near) < self.goal:
+                            queued.add(near)
+                            heapq.heappush(waiting, (self.value(near), near))
+                    queued.add(cell)
+                    heapq.heappush(waiting, (self.goal, cell))
                 continue
             _, moved, old, new, old_sides, new_sides, place, fresh = max(
                 found, key=lambda option: (option[0], -option[1])
