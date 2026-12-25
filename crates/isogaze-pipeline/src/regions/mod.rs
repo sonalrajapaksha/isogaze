@@ -557,6 +557,7 @@ impl RegionInputs {
                         .map(|face| FacePlace {
                             area_m2: face.area_m2,
                             centre_m: face.centre_m,
+                            body: None,
                         })
                         .collect();
                     (region.name, places)

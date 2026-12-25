@@ -15,6 +15,8 @@ python3 tools/engine_store.py rebuild geometry-0.12.0-aarch64 --container dolfin
 
 On an Intel or AMD computer, use `geometry-0.12.0-x86_64`. The first command needs a network connection. The second one runs without a network. The installation uses about 360 MB.
 
+The B29 runner also needs the [envelope mesher](sizes-and-refinement.md#envelope-mesh). Install it the same way, with `ftetwild-8118f810` as the name.
+
 Isogaze refuses to start the service when the packages are missing, and prints the commands above. Before each run, the service compares every package file with the checksums that were recorded at installation. It names a file that is missing, changed or added, and stops before it loads any package.
 
 ## Run the service
@@ -46,11 +48,11 @@ isogaze geometry repair part.step --reviewed reviewed/geometry.json \
 
 ### State the unit of a file
 
-Some files from the 1990s do not name a length unit. The service refuses them and never guesses. An engineer can state the unit with `--unit inch --engineer 'A. Engineer'` for `read` and `faults`, or a program with `GeometryJob::with_stated_unit`. The document then has `unit_stated: true`, which marks the unit as an assumption. The service adds the unit to a copy of the file and takes angles in radians, because such a file does not name an angle unit either. `shape` is this copy, and `sha256` stays the checksum of the original. A later repair uses the unit of the reviewed document. A unit cannot be stated for a file that names its own.
+Some files from the 1990s do not name a length unit. The service refuses them and never guesses. If the file has round faces or edges, the refusal names the likely unit and its reason: the unit in which the middle one of the round diameters is closest to 8 mm. On the 158 files of the visible B29 corpus that name their unit and have round shapes, this hint is right for 129. So it is a hint for an engineer, and the program never applies it. An engineer can state the unit with `--unit inch --engineer 'A. Engineer'` for `read` and `faults`, or a program with `GeometryJob::with_stated_unit`. The document then has `unit_stated: true`, which marks the unit as an assumption. The service adds the unit to a copy of the file and takes angles in radians, because such a file does not name an angle unit either. `shape` is this copy, and `sha256` stays the checksum of the original. A later repair uses the unit of the reviewed document. A unit cannot be stated for a file that names its own.
 
 ### Get one file for each distinct solid
 
-`GeometryJob::with_solids` fills `solids` in the result. Each entry is a STEP file with one solid in its own frame, and a list of the bodies that are this solid. Each use has the placement that moves the solid into the model, and the ids of its faces in the order of the file. The mesher uses this to mesh equal bodies once.
+`GeometryJob::with_solids` fills `solids` in the result. Each entry is a STEP file with one solid in its own frame, and a list of the bodies that are this solid. Each use has the placement that moves the solid into the model, and the ids of its faces in the order of the file. The mesher uses this to mesh equal bodies once. `skin` is a compressed NumPy file with the triangles of the solid in metres, the face of each triangle, the largest distance to the true surface, and the volume and area of the solid. The envelope mesher starts from it.
 
 ### Build a part from source
 

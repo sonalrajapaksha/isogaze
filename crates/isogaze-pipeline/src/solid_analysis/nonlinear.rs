@@ -12,8 +12,7 @@ use crate::{
     connector::{Connector, ConnectorResult},
     faces::integrate,
     general::{
-        Analysis, ConditionKind, DisplacementTheory, Hardening, Increments, Plastic, Quantity,
-        Sliding, Step,
+        Analysis, ConditionKind, DisplacementTheory, Increments, Plastic, Quantity, Sliding, Step,
     },
     general_evidence::{AnalysisEvidence, GeneralEvidence, NonlinearEvidence, StepEvidence},
     geometry::*,
@@ -36,7 +35,6 @@ use isogaze_verify::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write,
     path::Path,
 };
 
@@ -114,6 +112,11 @@ impl Nonlinear {
             }
         }
         connector.model.require_places()?;
+        for output in case.outputs() {
+            if matches!(output.quantity, Quantity::CylinderStrength { .. }) {
+                connector.model.cylinder_strength(&output.quantity)?;
+            }
+        }
         connector.require_loads_without_moments()?;
         connector.require_more_than_a_single_row()?;
         Ok(connector)
@@ -121,6 +124,10 @@ impl Nonlinear {
 
     fn is_plastic(&self) -> bool {
         self.model.case.has_plastic_material()
+            || matches!(
+                self.model.case.capability(),
+                Capability::DuctileGrowth | Capability::LimitPressure
+            )
     }
 
     fn is_large(&self) -> bool {
@@ -537,19 +544,8 @@ fn dynamic_start(step: &Step) -> Option<f64> {
 }
 
 fn plastic_cards(law: &Plastic) -> String {
-    let mut cards = String::from(match law.hardening {
-        Hardening::Isotropic => "*PLASTIC\n",
-        Hardening::Kinematic => "*PLASTIC,HARDENING=KINEMATIC\n",
-        Hardening::Combined => "*PLASTIC,HARDENING=COMBINED\n",
-    });
-    for point in &law.curve {
-        writeln!(
-            cards,
-            "{:.10e},{:.10e}",
-            point.true_stress_pa, point.plastic_strain
-        )
-        .unwrap();
-    }
+    let mut cards = String::new();
+    super::material_cards::write_plastic_cards(&mut cards, law);
     cards
 }
 
@@ -701,6 +697,22 @@ impl Connector for Nonlinear {
                 Quantity::Displacement { place, component } => model.at(place, |node| {
                     vector_component(*component, state.displacement[node])
                 }),
+                Quantity::VoidGrowth { place, critical_radius_ratio } => {
+                    let equivalent = state.plastic_strain.as_ref().ok_or_else(||CaseError::InvalidStep {
+                        step: step.name.to_string(),
+                        detail:"Select an isotropic metal plasticity model to evaluate void growth.".into()
+                    })?;
+                    let weights=model.weights(place)?;
+                    let values=weights.keys().map(|&node| {
+                        let index=void_growth(state.stress[node],equivalent[node],*critical_radius_ratio).ok_or_else(||CaseError::InvalidStep {
+                            step:step.name.to_string(),
+                            detail:"Void growth requires tensile triaxiality between zero and three. Check the loading direction and use a different law for compression or shear.".into()
+                        })?;
+                        Ok((node,index))
+                    }).collect::<Result<BTreeMap<_,_>,CaseError>>()?;
+                    model.at(place,|node|values[&node])
+                }
+                Quantity::CylinderStrength { .. } => model.cylinder_strength(&output.quantity),
                 Quantity::Stress { place, component } => model.at(place, |node| {
                     stress_component(*component, state.stress[node])
                 }),
@@ -869,5 +881,37 @@ mod tests {
     fn only_accepted_increments_are_counted() {
         let status = "SUMMARY OF JOB INFORMATION\n  STEP      INC     ATT  ITRS     TOT TIME     STEP TIME      INC TIME\n     1          1     1     2  0.100000E+00  0.100000E+00  0.100000E+00\n     1          2     1U    4  0.100000E+00  0.100000E+00  0.100000E+00\n     1          2     2     3  0.125000E+00  0.125000E+00  0.250000E-01\n     2          1     1     2  0.120000E+01  0.200000E+00  0.200000E+00\n";
         assert_eq!(increments_of(status), [(1, 2), (2, 1)].into());
+    }
+}
+
+fn void_growth(stress: [f64; 6], plastic_strain: f64, critical_radius_ratio: f64) -> Option<f64> {
+    if !plastic_strain.is_finite()
+        || plastic_strain < 0.
+        || critical_radius_ratio <= 1.
+        || !critical_radius_ratio.is_finite()
+    {
+        return None;
+    }
+    if plastic_strain == 0. {
+        return Some(0.);
+    }
+    let mean = (stress[0] + stress[1] + stress[2]) / 3.;
+    let triaxiality = mean / results::von_mises(stress);
+    if triaxiality <= 0. || triaxiality > 3. || !triaxiality.is_finite() {
+        return None;
+    }
+    let index = 0.283 * (1.5 * triaxiality).exp() * plastic_strain / critical_radius_ratio.ln();
+    index.is_finite().then_some(index)
+}
+
+#[cfg(test)]
+mod growth_tests {
+    use super::void_growth;
+
+    #[test]
+    fn uniaxial_tension_opens_voids_and_compression_requires_a_different_law() {
+        let growth = void_growth([200e6, 0., 0., 0., 0., 0.], 0.01, 2.).unwrap();
+        assert!((growth - 0.283 * std::f64::consts::E.sqrt() * 0.01 / 2_f64.ln()).abs() < 1e-12);
+        assert_eq!(void_growth([-200e6, 0., 0., 0., 0., 0.], 0.01, 2.), None);
     }
 }

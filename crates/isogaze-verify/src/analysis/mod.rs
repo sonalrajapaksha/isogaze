@@ -5,6 +5,7 @@ pub mod fatigue;
 pub mod flow;
 pub mod frequency;
 pub mod harmonic;
+pub mod materials;
 pub mod nonlinear;
 mod shared;
 pub mod statics;
@@ -58,6 +59,8 @@ impl Capability {
                 "nonlinear.mesh-resolution",
                 "large-displacement.small-strain",
             ],
+            Self::ImperfectCollapse => &["collapse.bracket", "collapse.imperfection"],
+            Self::SectionSolidJoints => &["joints.cut-force", "joints.equilibrium"],
             Self::ReducedSections | Self::LayeredComposites => {
                 &["sections.support-reaction", "sections.section-match"]
             }

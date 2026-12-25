@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_displacement/value",
+    "unit": "m",
+    "value": 2.4e-05,
+    "relative_tolerance": 0.01,
+    "source": "Exact linear upper endpoint of E(T)",
+    "set": "known"
+  }
+]

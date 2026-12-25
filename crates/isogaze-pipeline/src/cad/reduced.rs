@@ -8,6 +8,7 @@ pub enum ReducedMesh {
         points_m: Vec<[f64; 3]>,
         triangles: Vec<[usize; 3]>,
         skins: Vec<[super::FaceId; 2]>,
+        borders: std::collections::BTreeMap<String, Vec<usize>>,
         thickness_m: f64,
     },
     Shell {

@@ -1,18 +1,24 @@
 use crate::{
     BuiltMesh, CaseError, GeneralCase, MeshQuality, Solution, SolveError, SolvedDataset, Solver,
     flow::FlowSetup,
-    general::{ConditionKind, Target},
+    general::{ConditionKind, Interaction, Target},
     general_evidence::GeneralEvidence,
     mesh_budget::MeshBudget,
     polymesh::PolyMesh,
     prepared::Setup,
+    solid::bodies_joined_by_faces,
     solid_analysis,
     solid_mesh::SolidMesh,
     verification::{FLOW_MESH_LIMITS, ResultSources},
 };
 use isogaze_core::graph::CancellationToken;
 use isogaze_verify::{Capability, Conditions, MeshFailure, Parameter, ReportCheck};
-use std::{collections::BTreeMap, fmt::Debug, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Debug,
+    path::Path,
+    sync::Arc,
+};
 
 pub(crate) struct ConnectorResult {
     pub(crate) dataset: SolvedDataset,
@@ -21,6 +27,10 @@ pub(crate) struct ConnectorResult {
 }
 
 pub(crate) trait Connector: Debug + Send + Sync {
+    fn fatigue_refinement(&self) -> Result<Option<crate::PreparedCase>, SolveError> {
+        Ok(None)
+    }
+
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError>;
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError>;
@@ -115,16 +125,21 @@ pub(crate) fn connect(
             unreachable!("the digest selects Elmer after preparing the case")
         }
         Solver::Calculix => {
+            let mesh_path = mesh;
             let mesh = SolidMesh::read(mesh, token)?;
             case.check_regions(&mesh.regions())?;
             require_areas(case, &mesh)?;
+            require_shared_faces(case, &mesh)?;
             let sha256 = mesh.sha256.clone();
             let connector: Arc<dyn Connector> = match case.capability() {
-                Capability::LinearStaticSolid | Capability::SolidElements => {
-                    Arc::new(solid_analysis::Statics::new(case, mesh)?)
-                }
+                Capability::LinearStaticSolid
+                | Capability::SolidElements
+                | Capability::CrackOpening
+                | Capability::JointTraction => Arc::new(solid_analysis::Statics::new(case, mesh)?),
                 Capability::LargeDisplacement
                 | Capability::MetalPlasticity
+                | Capability::DuctileGrowth
+                | Capability::LimitPressure
                 | Capability::LinearStaticAssembly
                 | Capability::BondedFrictionlessContact
                 | Capability::FrictionContact
@@ -145,7 +160,12 @@ pub(crate) fn connect(
                     Arc::new(solid_analysis::ResponseSpectrum::new(case, mesh)?)
                 }
                 Capability::FatigueLife | Capability::FatigueAdvanced => {
-                    Arc::new(solid_analysis::FatigueAnalysis::new(case, mesh)?)
+                    let built = if BuiltMesh::is_document(mesh_path) {
+                        Some(BuiltMesh::read_hashed(mesh_path)?.0)
+                    } else {
+                        None
+                    };
+                    Arc::new(solid_analysis::FatigueAnalysis::new(case, mesh, built)?)
                 }
                 Capability::LinearBuckling => Arc::new(solid_analysis::Buckling::new(case, mesh)?),
                 Capability::NaturalFrequencies => {
@@ -154,6 +174,12 @@ pub(crate) fn connect(
                 Capability::SteadyConduction
                 | Capability::TransientConduction
                 | Capability::ThermalStress => Arc::new(solid_analysis::Thermal::new(case, mesh)?),
+                Capability::OrthotropicThermalElasticity
+                | Capability::CreepAndRateDependence
+                | Capability::RubberFoamViscoelastic
+                | Capability::UserMaterialLaws => {
+                    Arc::new(solid_analysis::MaterialLaws::new(case, mesh)?)
+                }
                 other => return Err(without_connector(other)),
             };
             Ok((Setup::General(connector), sha256))
@@ -225,6 +251,41 @@ fn require_areas(case: &GeneralCase, mesh: &SolidMesh) -> Result<(), CaseError> 
                 condition: condition.kind.name(),
                 region: region.to_string(),
             });
+        }
+    }
+    Ok(())
+}
+
+fn require_shared_faces(case: &GeneralCase, mesh: &SolidMesh) -> Result<(), SolveError> {
+    let mut known = None;
+    for interaction in case.interactions() {
+        let Interaction::Bonded { bodies } = interaction else {
+            continue;
+        };
+        let (elements, pieces) = known.get_or_insert_with(|| {
+            let elements: Vec<_> = mesh.elements.iter().collect();
+            (elements, bodies_joined_by_faces(&mesh.elements))
+        });
+        let holds = |piece: &BTreeSet<usize>, name: &str| {
+            case.bodies()
+                .iter()
+                .filter(|body| body.name == name)
+                .flat_map(|body| {
+                    mesh.volumes
+                        .iter()
+                        .filter(|(region, _)| body.regions.contains(region))
+                })
+                .flat_map(|(_, cells)| cells)
+                .any(|&cell| elements[cell].iter().all(|node| piece.contains(node)))
+        };
+        if !pieces
+            .iter()
+            .any(|piece| bodies.iter().all(|name| holds(piece, name)))
+        {
+            return Err(SolveError::InvalidMesh(format!(
+                "the bodies {} are bonded in the case, but their meshes share no face. Mesh them with joins_bodies, or join them with a contact of the behaviour bonded",
+                bodies.join(" and ")
+            )));
         }
     }
     Ok(())

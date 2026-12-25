@@ -109,6 +109,53 @@ fn a_direct_solve_passes_and_an_under_converged_solve_fails() {
     }
 }
 
+#[test]
+fn a_refined_iterative_solve_agrees_with_the_direct_solve() {
+    let root = tempfile::tempdir().unwrap();
+    let mesh = test_meshes::template_beam_mesh(root.path());
+    let direct = CaseDocument::parse(Template::LinearCantilever.document().as_bytes())
+        .unwrap()
+        .to_general()
+        .unwrap()
+        .case;
+    let iterative = direct.clone().with_iterative_solver().unwrap();
+    let mut displacements = Vec::new();
+    for case in [direct, iterative] {
+        let case = PreparedCase::new(
+            CaseDocument::General(case),
+            Some(&mesh),
+            &Default::default(),
+        )
+        .unwrap();
+        let Some(result) = solve(&case) else { return };
+        let report = &result.verification_report;
+        assert!(
+            report
+                .checks
+                .iter()
+                .all(|check| check.outcome.verdict != Verdict::Fail),
+            "{report:?}"
+        );
+        let refined = report
+            .checks
+            .iter()
+            .any(|check| check.id == "statics.node-equilibrium");
+        assert_eq!(refined, displacements.len() == 1);
+        displacements.push(
+            serde_json::to_value(&result.solution.evidence).unwrap()["maximum_displacement_m"]
+                .as_f64()
+                .unwrap(),
+        );
+    }
+    let [direct, iterative] = displacements[..] else {
+        unreachable!()
+    };
+    assert!(
+        (iterative - direct).abs() < 1e-5 * direct,
+        "{direct} {iterative}"
+    );
+}
+
 fn equilibrium_forces(setup: &SolidSetup) -> Vec<Vector> {
     let mut forces = vec![[0.; 3]; setup.points.len()];
     let mut total = [0.; 3];

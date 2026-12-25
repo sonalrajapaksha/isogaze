@@ -1,8 +1,8 @@
 use super::SolidModel;
 use crate::{
-    SolveError,
+    EquationSolver, SolveError,
     calculix::{PRINTED_NODES, SCRIPT, write_mesh, write_set},
-    general::{ConditionKind, Material, Step},
+    general::{CalculixSettings, ConditionKind, Material, Step},
     geometry::*,
     solid::Support,
     solid_mesh::SolidSurface,
@@ -91,8 +91,21 @@ pub(crate) fn fixed(deck: &mut String, supports: &[Support]) {
 pub(crate) fn equation_solver(model: &SolidModel) -> &'static str {
     match model.case.engine().calculix {
         None => "",
-        Some(_) => ",SOLVER=SPOOLES",
+        Some(CalculixSettings {
+            equation_solver: EquationSolver::Direct,
+        }) => ",SOLVER=SPOOLES",
+        Some(CalculixSettings {
+            equation_solver: EquationSolver::Iterative,
+        }) => ",SOLVER=ITERATIVE CHOLESKY",
     }
+}
+
+pub(crate) fn is_iterative(model: &SolidModel) -> bool {
+    model
+        .case
+        .engine()
+        .calculix
+        .is_some_and(|settings| settings.equation_solver == EquationSolver::Iterative)
 }
 
 pub(crate) fn displacements(deck: &mut String, model: &SolidModel, step: &Step) {

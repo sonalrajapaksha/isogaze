@@ -1,5 +1,6 @@
 pub(crate) mod geo;
 mod msh;
+pub(crate) mod solids;
 #[cfg(test)]
 mod tests;
 
@@ -42,15 +43,14 @@ const MAX_SWEEP_LAYERS: u32 = 10_000;
 const EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 6..=10_000;
 const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;
 pub(crate) const INVALID_REQUEST_EXIT: i32 = 65;
-const MESHER: &str = concat!(
-    include_str!("gmsh/relocate.py"),
-    "\n",
-    include_str!("gmsh/curved.py"),
-    "\n",
-    include_str!("gmsh/places.py"),
-    "\n",
-    include_str!("gmsh/mesh.py")
-);
+const RELOCATE: &str = include_str!("gmsh/relocate.py");
+const CURVED: &str = include_str!("gmsh/curved.py");
+const REPAIR: &str = include_str!("gmsh/repair.py");
+const PLACES: &str = include_str!("gmsh/places.py");
+const MESH: &str = include_str!("gmsh/mesh.py");
+const ENVELOPE: &str = include_str!("gmsh/envelope.py");
+const SINGLE: &str = include_str!("gmsh/single.py");
+const MESHER: [&str; 6] = [RELOCATE, CURVED, REPAIR, PLACES, MESH, SINGLE];
 const SCRIPT: &str = r#"
 TIMEFORMAT="isogaze_compute_seconds %R"
 time python3 -I /input/mesh.py
@@ -112,6 +112,15 @@ pub struct VolumeSelection {
 #[serde(deny_unknown_fields)]
 pub struct FacePlace {
     pub area_m2: f64,
+    pub centre_m: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<BodyPlace>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BodyPlace {
+    pub volume_m3: f64,
     pub centre_m: [f64; 3],
 }
 
@@ -258,6 +267,24 @@ impl MeshRequest {
                 return Err(SolveError::InvalidMesh(
                     "A CAD face needs a positive area and a finite centre".into(),
                 ));
+            }
+            if let BoundarySelector::Faces { faces } = &region.select {
+                for body in faces.iter().filter_map(|face| face.body) {
+                    if self.joins_bodies {
+                        return Err(SolveError::InvalidMesh(format!(
+                            "region {} names the body of a face, which needs joins_bodies: false",
+                            region.name
+                        )));
+                    }
+                    if !body.volume_m3.is_finite()
+                        || body.volume_m3 <= 0.
+                        || body.centre_m.iter().any(|x| !x.is_finite())
+                    {
+                        return Err(SolveError::InvalidMesh(
+                            "The body of a face needs a positive volume and a finite centre".into(),
+                        ));
+                    }
+                }
             }
         }
         let boxes = self
@@ -632,7 +659,6 @@ impl MeshJob {
             joins_bodies: self.request.joins_bodies,
         };
         fs::write(input.join(self.format.staged_name()), &self.staged)?;
-        fs::write(input.join("mesh.py"), MESHER)?;
         fs::write(
             input.join("job.json"),
             serde_json::to_vec(&job).map_err(|error| SolveError::Failed(error.to_string()))?,
@@ -758,6 +784,8 @@ pub struct MeshResult {
     pub progress: Vec<MeshProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub straight_edges: Option<StraightEdges>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repaired_cells: Option<RepairedCells>,
     pub log: String,
     pub mesh: VolumeMesh,
 }
@@ -771,16 +799,38 @@ pub struct StraightEdges {
 
 impl StraightEdges {
     fn from_log(log: &str) -> Option<Self> {
-        let (edges, largest) = log
-            .lines()
-            .find_map(|line| line.strip_prefix("isogaze_straight_edges "))?
-            .split_once(' ')?;
-        let found = Self {
-            edges: edges.parse().ok()?,
-            largest_move_m: largest.trim().parse().ok()?,
-        };
-        (found.edges > 0).then_some(found)
+        let (edges, largest_move_m) = count_and_move(log, "isogaze_straight_edges ")?;
+        Some(Self {
+            edges,
+            largest_move_m,
+        })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepairedCells {
+    pub changes: u64,
+    pub largest_move_m: f64,
+}
+
+impl RepairedCells {
+    fn from_log(log: &str) -> Option<Self> {
+        let (changes, largest_move_m) = count_and_move(log, "isogaze_repaired_cells ")?;
+        Some(Self {
+            changes,
+            largest_move_m,
+        })
+    }
+}
+
+fn count_and_move(log: &str, label: &str) -> Option<(u64, f64)> {
+    let (count, largest) = log
+        .lines()
+        .find_map(|line| line.strip_prefix(label))?
+        .split_once(' ')?;
+    let count = count.parse().ok()?;
+    (count > 0).then_some((count, largest.trim().parse().ok()?))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -894,6 +944,7 @@ impl Docker {
         self.discover_gmsh(cancellation)?;
         let staging = Staging::new(staging_root, "isogaze-mesh-")?;
         job.write(&staging.input())?;
+        fs::write(staging.input().join("mesh.py"), MESHER.join("\n"))?;
         let platform = native_platform();
         let mut live = ProgressParser::default();
         let run = self.run_container(
@@ -932,6 +983,9 @@ impl Docker {
             &job.boundary_names,
             &job.volume_names,
         )?;
+        if job.request.solver == Solver::OpenFoam {
+            mesh.require_one_body()?;
+        }
         let quality = MeshQuality::of(job.request.solver, &mesh)?;
         let mut parser = ProgressParser::default();
         let progress = run
@@ -971,6 +1025,7 @@ impl Docker {
             quality,
             progress,
             straight_edges: StraightEdges::from_log(&run.log),
+            repaired_cells: RepairedCells::from_log(&run.log),
             log: run.log,
             mesh,
         })

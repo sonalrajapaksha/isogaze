@@ -1,0 +1,56 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: positive Norton time exponent.",
+  "materials": [
+    {
+      "name": "alloy",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "creep": {
+        "law": "norton",
+        "coefficient_a": 1e-29,
+        "stress_exponent_n": 3.0,
+        "time_exponent_m": 0.5
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "part"
+      ],
+      "material": "alloy"
+    }
+  ],
+  "steps": [
+    {
+      "name": "hold",
+      "analysis": "visco",
+      "displacement": "small",
+      "duration_s": 10.0,
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            100.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ]
+}

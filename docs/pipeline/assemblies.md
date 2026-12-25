@@ -2,7 +2,7 @@
 
 [Case model](case-model.md) · [Named regions and contacts](regions.md) · [Capability registry](capabilities.md) · [Add an analysis](add-an-analysis.md) · [The set of 50 assemblies](assembly-set.md)
 
-Bodies of an assembly can be meshed separately. Their meshes do not have to match. The `interactions` of a version 3 case say how the bodies hold each other. They need `static` steps.
+Bodies of an assembly can be meshed separately. Their meshes do not have to match. Each body needs its own volume region in the mesh request, and `joins_bodies` stays `false`. A volume region with two separate bodies is refused, and so is a flow mesh of separate pieces. A `bonded` interaction joins bodies that share faces in the mesh. If they share none, the case is refused and the message names a contact with the behaviour `bonded` as the way out. The `interactions` of a version 3 case say how the bodies hold each other. They need `static` steps.
 
 ## Contact
 

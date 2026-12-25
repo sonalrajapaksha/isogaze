@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/life_cycles/value",
+    "unit": "cycles",
+    "value": 3343371.897432303,
+    "relative_tolerance": 0.05,
+    "source": "Exact Basquin + goodman + scatter formula",
+    "set": "known"
+  }
+]

@@ -6,9 +6,9 @@ use super::{
 };
 use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
-    GeneralCase, MeshQuality, Solution, SolveError, Solver, calculix,
+    CaseError, GeneralCase, MeshQuality, Solution, SolveError, Solver, calculix,
     connector::{Connector, ConnectorResult},
-    general::Quantity,
+    general::{JointCriterion, Quantity},
     general_evidence::{AnalysisEvidence, GeneralEvidence, StaticEvidence},
     geometry::*,
     solid_mesh::SolidMesh,
@@ -18,7 +18,9 @@ use isogaze_verify::{
     Conditions, MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_element_mesh, moment_balance, solver_finished,
-        statics::{StaticLimits, elastic_yield, force_balance, small_displacement},
+        statics::{
+            StaticLimits, elastic_yield, force_balance, node_equilibrium, small_displacement,
+        },
     },
 };
 use std::{collections::BTreeMap, path::Path};
@@ -28,6 +30,8 @@ pub(super) const LIMITS: StaticLimits = StaticLimits {
     displacement_to_size: 0.1,
     volume_above_strength: 0.01,
 };
+
+const UNREACHABLE_YIELD: &str = "*PLASTIC\n1.e20,0.\n";
 
 #[derive(Debug)]
 pub(crate) struct Statics {
@@ -88,6 +92,31 @@ impl Statics {
             })
         };
         let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::JointUtilization{face,law}=>{
+                let area=&model.mesh.surface(face)?.measure;
+                let refuse=|reason:&str| CaseError::UnsuitableRegion{region:face.to_string(),detail:reason.into()};
+                if area.area<=0. || norm(area.outward_area)<area.area*(1.-1e-7) {
+                    return Err(refuse("Choose one flat weld throat or bond plane with consistent outward normals. Split curved faces into planar patches."));
+                }
+                let normal=scale(area.outward_area,1./area.area);
+                let traction=area.node_share.iter().fold([0.;3],|sum,(&node,&weight)|{
+                    let [xx,yy,zz,xy,yz,zx]=stress[node];
+                    let t=[[xx,xy,zx],[xy,yy,yz],[zx,yz,zz]].map(|row|dot(row,normal));
+                    add(sum,scale(t,weight))
+                });
+                let opening=dot(traction,normal);
+                let shear=norm(subtract(traction,scale(normal,opening)));
+                match *law{
+                    JointCriterion::Weld{allowable_pa}=>Ok(opening.hypot(3_f64.sqrt()*shear)/allowable_pa),
+                    JointCriterion::Adhesive{peel_strength_pa,shear_strength_pa}=>Ok((opening.max(0.)/peel_strength_pa).hypot(shear/shear_strength_pa)),
+                    JointCriterion::Gasket{minimum_pa,maximum_pa}=>{
+                        if opening>=0. || shear>0.01*opening.abs(){
+                            return Err(refuse("The gasket is open or carries significant shear. Check preload and use a contact model for slip or lift-off."));
+                        }
+                        Ok((minimum_pa/(-opening)).max(-opening/maximum_pa))
+                    }
+                }
+            }
             Quantity::ModeI { .. } => model.crack_opening(&output.quantity, &displacement),
             Quantity::Displacement { place, component } => model.at(place, |node| {
                 vector_component(*component, displacement[node])
@@ -106,13 +135,28 @@ impl Statics {
         })?;
         let force_scale_n = model.largest_region_force(step, reaction);
         let reactions = held.keys().map(|&node| (node, reaction(node))).collect();
+        let node_residual_n = deck::is_iterative(model).then(|| {
+            (0..model.mesh.points.len())
+                .flat_map(|node| {
+                    let load = applied.get(&node).copied().unwrap_or_default();
+                    let axes = held.get(&node).copied().unwrap_or_default();
+                    (0..3)
+                        .filter(move |&axis| !axes[axis])
+                        .map(move |axis| (node, axis, load[axis]))
+                })
+                .map(|(node, axis, load)| (internal[node][axis] - load).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        });
         let evidence = StaticEvidence {
+            node_residual_n,
             stress_peak: crate::StressPeak::locate(
                 &model.mesh,
                 &stress,
                 |node| held.contains_key(&node),
                 |node| applied.contains_key(&node),
-            ),
+            )
+            .map(Box::new),
             moment_balance: model.moment_balance(
                 &model.mesh.points,
                 &applied,
@@ -155,7 +199,10 @@ impl Connector for Statics {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let step = &self.model.case.steps()[0];
         let supports = self.model.supports(step);
-        let mut text = deck::model(&self.model, deck::MaterialCards::default());
+        let refined = deck::is_iterative(&self.model);
+        let mut text = deck::model_with(&self.model, deck::MaterialCards::default(), |_| {
+            refined.then(|| UNREACHABLE_YIELD.to_owned())
+        });
         deck::node_sets(&mut text, &self.model, &supports);
         deck::fixed(&mut text, &supports);
         text.push_str(&format!(
@@ -257,7 +304,19 @@ impl Connector for Statics {
                 &self.stress_in_bodies(solution)?,
             ),
         ];
-        if let Some(hand_check) = super::hand_estimate::cantilever_static_check(
+        if let Some(residual) = found.node_residual_n {
+            checks.push(node_equilibrium(residual, found.force_scale_n, &LIMITS)?);
+        }
+        let step = &self.model.case.steps()[0];
+        if let Some(hand_check) = super::hand_estimate::axial_bar_check(
+            &self.model,
+            step,
+            step,
+            found.maximum_displacement_m,
+            None,
+        )? {
+            checks.push(hand_check);
+        } else if let Some(hand_check) = super::hand_estimate::cantilever_static_check(
             &self.model,
             &self.model.case.steps()[0],
             found.maximum_displacement_m,

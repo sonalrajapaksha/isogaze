@@ -8,7 +8,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, "/input")
-from outcome import ALTERED_PACKAGES, REFUSED, refuse
+from outcome import ALTERED_PACKAGES, REFUSED, Refusal, refuse
 
 ENGINE = Path("/engine")
 INPUT = Path("/input")
@@ -130,6 +130,36 @@ def match_regions(model, path):
     return regions
 
 
+def prepare(model, given, job, limits):
+    import repair
+    import step
+
+    before = [repair.measures(body) for body in model.bodies]
+    changes = repair.examine(model, limits, review=False)[1]
+    for change in changes:
+        change["state"] = "accepted" if change["kind"] in job["repairs"] else "refused"
+    refused = None
+    if any(change["state"] == "accepted" for change in changes):
+        decisions = {change["id"]: dict(change) for change in changes}
+        try:
+            repair.apply(model, changes, decisions, limits, True)
+            step.write(model, WORK / "shape.step")
+            repair.check_written(model, WORK / "shape.step")
+            model.source["shape_sha256"] = checksum(WORK / "shape.step")
+        except Refusal as refusal:
+            refused = refusal.message
+            source = job["source"]
+            model = step.read(given, source["name"], source["sha256"])
+            changes = repair.examine(model, limits, review=False)[1]
+    prepared = {
+        "volume_m3": sum(volume or 0.0 for volume, _ in before) * repair.METRES**3,
+        "area_m2": sum(area for _, area in before) * repair.METRES**2,
+        "refused": refused,
+    }
+    write("prepared.json", prepared)
+    return model, changes
+
+
 def main():
     job = json.loads((INPUT / "job.json").read_text())
     verify_packages(json.loads((INPUT / "packages.json").read_text()))
@@ -162,7 +192,11 @@ def main():
         if job["stated_unit"]:
             model.source["shape_sha256"] = checksum(shape)
     limits = repair.limits(model, job["limits"])
-    findings, changes = repair.examine(model, limits)
+    if job["operation"] == "prepare":
+        findings = []
+        model, changes = prepare(model, given, job, limits)
+    else:
+        findings, changes = repair.examine(model, limits)
     if building:
         changes = []
         write("regions.json", match_regions(model, WORK / "built.json"))
@@ -173,7 +207,8 @@ def main():
         repair.check_written(model, shape)
         model.source["shape_sha256"] = checksum(shape)
     write("geometry.json", measure.document(model, findings, changes))
-    write("view.json", measure.view(model))
+    bodies = [] if job["operation"] == "prepare" else model.bodies
+    write("view.json", measure.view(model, bodies))
     if job["solids"]:
         (WORK / "solids").mkdir()
         write("solids.json", step.write_solids(model, WORK / "solids"))

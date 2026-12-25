@@ -100,6 +100,22 @@ impl TransientResponse {
         })
     }
 
+    fn direct_work_available(&self) -> bool {
+        self.model.bodies.len() == 1
+            && self.base_acceleration.is_none()
+            && self.rayleigh_alpha_per_s.unwrap_or(0.0) == 0.0
+            && self.rayleigh_beta_s.unwrap_or(0.0) == 0.0
+            && self.transient_step().conditions.iter().all(|condition| {
+                matches!(
+                    condition.kind,
+                    crate::general::ConditionKind::SurfaceForce { .. }
+                        | crate::general::ConditionKind::Moment { .. }
+                        | crate::general::ConditionKind::Fixed { .. }
+                        | crate::general::ConditionKind::Free
+                )
+            })
+    }
+
     fn support_step(&self) -> &Step {
         &self.model.case.steps()[0]
     }
@@ -251,6 +267,9 @@ impl Connector for TransientResponse {
                         )
                         .unwrap();
                     }
+                }
+                if self.direct_work_available() {
+                    text.push_str("*EL PRINT,ELSET=SECTION0,TOTALS=ONLY\nELSE,ELKE\n");
                 }
                 text.push_str("*NODE FILE\nU\n*EL FILE\nS\n*END STEP\n");
             }
@@ -457,6 +476,33 @@ impl Connector for TransientResponse {
                     ));
                 }
                 let times_s: Vec<f64> = disp_frames.iter().map(|f| f.printed_value).collect();
+                let energy_balance_relative_error = if self.direct_work_available() {
+                    let step = self.transient_step();
+                    let mut work_history = vec![0.0; times_s.len()];
+                    for condition in &step.conditions {
+                        let mut single = step.clone();
+                        single.conditions = vec![condition.clone()];
+                        let forces = model.nodal_forces(&single);
+                        let mut previous = 0.0;
+                        let mut previous_factor = eval_history(&condition.history, 0.0);
+                        let mut work_j = 0.0;
+                        for (i, frame) in disp_frames.iter().enumerate() {
+                            let projection = forces
+                                .iter()
+                                .map(|(&node, force)| dot(*force, frame.movement[node]))
+                                .sum::<f64>();
+                            let factor = eval_history(&condition.history, times_s[i]);
+                            work_j += 0.5 * (previous_factor + factor) * (projection - previous);
+                            work_history[i] += work_j;
+                            previous = projection;
+                            previous_factor = factor;
+                        }
+                    }
+                    let dat = std::fs::read_to_string(work.join("beam.dat"))?;
+                    Some(direct_work_error(&dat, &times_s, &work_history)?)
+                } else {
+                    None
+                };
                 let outputs = model.outputs(|output| match &output.quantity {
                     Quantity::TransientDisplacement {
                         place,
@@ -530,7 +576,7 @@ impl Connector for TransientResponse {
                     time_step_s: self.time_step_s,
                     duration_s: self.duration_s,
                     peak_displacement_m,
-                    energy_balance_relative_error: None,
+                    energy_balance_relative_error,
                     is_modal: false,
                 };
                 Ok(ConnectorResult {
@@ -557,13 +603,23 @@ impl Connector for TransientResponse {
         let model = &self.model;
         let highest_hz = found.frequencies_hz.last().copied().unwrap_or(1.0);
         let first_hz = found.frequencies_hz.first().copied().unwrap_or(1.0);
-        let damping_val = self
-            .damping_ratio
-            .or(self.rayleigh_beta_s)
-            .or(self.rayleigh_alpha_per_s)
-            .unwrap_or(0.0);
+        let omega = std::f64::consts::TAU * first_hz;
+        let damping_val = self.damping_ratio.unwrap_or_else(|| {
+            0.5 * (self.rayleigh_alpha_per_s.unwrap_or(0.0) / omega
+                + self.rayleigh_beta_s.unwrap_or(0.0) * omega)
+        });
         let modes_check = if found.is_modal {
-            modes_cover_range_check("transient.modes-cover-range", highest_hz, first_hz, 1.0)?
+            let target_hz = self
+                .transient_step()
+                .conditions
+                .iter()
+                .map(|condition| condition.history.as_slice())
+                .chain([self.base_history.as_slice()])
+                .flat_map(|history| history.windows(2))
+                .filter(|pair| pair[0].factor != pair[1].factor)
+                .map(|pair| 0.5 / (pair[1].time_s - pair[0].time_s))
+                .fold(1.0 / self.duration_s, f64::max);
+            modes_cover_range_check("transient.modes-cover-range", highest_hz, target_hz, 1.0)?
         } else {
             ReportCheck::new(
                 "transient.modes-cover-range",
@@ -577,13 +633,13 @@ impl Connector for TransientResponse {
                 },
             )?
         };
-        Ok(vec![
+        let mut checks = vec![
             solver_finished(
                 results::finished(&solution.log),
                 "CalculiX did not finish the transient step.",
             )?,
             finite_element_mesh(model.quality(), &model.mesh_limits())?,
-            transient_time_step(found.time_step_s, first_hz, MIN_STEPS_PER_PERIOD)?,
+            transient_time_step(found.time_step_s, highest_hz, MIN_STEPS_PER_PERIOD)?,
             damping_source_check(
                 "transient.damping-source",
                 damping_val,
@@ -598,8 +654,7 @@ impl Connector for TransientResponse {
                     (),
                     isogaze_verify::CheckOutcome {
                         verdict: isogaze_verify::Verdict::NotApplicable,
-                        reason: "Direct integration returned displacement and stress frames only."
-                            .into(),
+                        reason: "The work check requires one undamped body with nodal loads and no base motion.".into(),
                         evidence: Vec::new(),
                     },
                 )?,
@@ -612,7 +667,22 @@ impl Connector for TransientResponse {
                 AMPLITUDE_TO_SIZE,
             )?,
             expected_values(&model.case.expected_values(&evidence.outputs))?,
-        ])
+        ];
+        if self.base_acceleration.is_none()
+            && self.damping_ratio.unwrap_or(0.0) == 0.0
+            && self.rayleigh_alpha_per_s.unwrap_or(0.0) == 0.0
+            && self.rayleigh_beta_s.unwrap_or(0.0) == 0.0
+            && let Some(check) = super::hand_estimate::axial_bar_check(
+                model,
+                self.support_step(),
+                self.transient_step(),
+                found.peak_displacement_m,
+                Some(self.duration_s),
+            )?
+        {
+            checks.push(check);
+        }
+        Ok(checks)
     }
 
     fn conditions(&self) -> Conditions {
@@ -654,4 +724,55 @@ fn nearest_time_index(times: &[f64], target: f64) -> usize {
         .min_by(|(_, a), (_, b)| (*a - target).abs().total_cmp(&(*b - target).abs()))
         .map(|(i, _)| i)
         .unwrap_or(0)
+}
+
+fn direct_work_error(dat: &str, times: &[f64], work: &[f64]) -> Result<f64, SolveError> {
+    let missing =
+        || SolveError::Failed("Direct transient energy frames are missing or misaligned".into());
+    let mut stored = vec![0.0; times.len()];
+    for label in ["total internal energy", "total kinetic energy"] {
+        let mut lines = dat.lines().filter(|line| !line.trim().is_empty());
+        for (i, &time) in times.iter().enumerate() {
+            let header = lines
+                .find(|line| line.trim_start().starts_with(label))
+                .ok_or_else(missing)?;
+            let printed = header
+                .split_whitespace()
+                .last()
+                .and_then(|v| v.parse::<f64>().ok())
+                .ok_or_else(missing)?;
+            let energy = lines
+                .next()
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .ok_or_else(missing)?;
+            if !energy.is_finite()
+                || !printed.is_finite()
+                || (printed - time).abs() > time.abs() * 1e-5
+            {
+                return Err(missing());
+            }
+            stored[i] += energy;
+        }
+    }
+    let mut scale = 0.0_f64;
+    let mut residual = 0.0_f64;
+    for (energy, &input) in stored.into_iter().zip(work) {
+        scale = scale.max(energy.abs()).max(input.abs());
+        residual = residual.max((energy - input).abs());
+    }
+    Ok(residual / scale.max(f64::MIN_POSITIVE))
+}
+
+#[cfg(test)]
+mod direct_energy_tests {
+    use super::*;
+
+    #[test]
+    fn direct_fields_reject_energy_loss_even_if_final_energy_recovers() {
+        let dat = "total internal energy for set SECTION0 and time 0.1\n3.0\ntotal kinetic energy for set SECTION0 and time 0.1\n1.0\ntotal internal energy for set SECTION0 and time 0.2\n5.0\ntotal kinetic energy for set SECTION0 and time 0.2\n0.0";
+        let times = [0.1, 0.2];
+        assert_eq!(direct_work_error(dat, &times, &[4., 5.]).unwrap(), 0.0);
+        assert_eq!(direct_work_error(dat, &times, &[2., 5.]).unwrap(), 0.4);
+        assert!(direct_work_error(dat, &[0.1, 0.3], &[4., 5.]).is_err());
+    }
 }

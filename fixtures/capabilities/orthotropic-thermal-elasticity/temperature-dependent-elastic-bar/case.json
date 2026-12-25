@@ -1,0 +1,89 @@
+{
+  "version": 3,
+  "intent": "Verify temperature-dependent Young modulus interpolation at 443 K.",
+  "materials": [
+    {
+      "name": "hot_steel",
+      "elastic_temperature": [
+        {
+          "temperature_k": 293.0,
+          "young_modulus_pa": 210000000000.0,
+          "poisson_ratio": 0.3
+        },
+        {
+          "temperature_k": 593.0,
+          "young_modulus_pa": 150000000000.0,
+          "poisson_ratio": 0.3
+        }
+      ]
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "part"
+      ],
+      "material": "hot_steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "body": "bar",
+          "condition": "uniform_temperature",
+          "temperature_k": 443.0
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            28800.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_displacement",
+      "quantity": "displacement",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 2e-05,
+        "relative_tolerance": 0.01,
+        "source": "Exact linear interpolation of E(T)"
+      }
+    }
+  ]
+}

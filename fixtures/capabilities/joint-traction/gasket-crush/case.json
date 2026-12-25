@@ -1,0 +1,87 @@
+{
+  "version": 3,
+  "intent": "Measure the section-mean traction on the named planar joint in an elastic coupon.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bottom",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "back",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            -1800.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "free"
+        },
+        {
+          "region": "front",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "utilization",
+      "quantity": "joint_utilization",
+      "face": "tip",
+      "law": {
+        "joint": "gasket",
+        "minimum_pa": 1200.0,
+        "maximum_pa": 2100.0
+      },
+      "relative_accuracy": 0.002,
+      "expected": {
+        "value": 0.8571428571428571,
+        "relative_tolerance": 0.002,
+        "source": "Uniform stress in a guided unit area coupon under an axial end force"
+      }
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 use super::{ContactView, ProductError};
 use crate::{
-    BoundarySelection, BoundarySelector, ContactModel, ContactPair, ContactReport, ContactState,
-    FacePlace, VolumeSelection, VolumeSelector,
+    BodyPlace, BoundarySelection, BoundarySelector, ContactModel, ContactPair, ContactReport,
+    ContactState, FacePlace, VolumeSelection, VolumeSelector,
     cad::{BodyId, FaceId, GeometryDocument},
 };
 use schemars::JsonSchema;
@@ -148,7 +148,7 @@ pub fn draft_contacts(
         }
         interactions.push(interaction);
     }
-    let place = |id: &FaceId| {
+    let place = |id: &FaceId, body: Option<BodyPlace>| {
         geometry
             .faces
             .iter()
@@ -156,16 +156,30 @@ pub fn draft_contacts(
             .map(|face| FacePlace {
                 area_m2: face.area_m2,
                 centre_m: face.centre_m,
+                body,
             })
             .ok_or_else(|| ProductError::Invalid(format!("the shape has no face {id}")))
     };
     let mut boundaries = Vec::new();
     for (body, known) in &seats.0 {
+        let owner = geometry
+            .bodies
+            .iter()
+            .find(|candidate| candidate.id == *body)
+            .and_then(|found| {
+                Some(BodyPlace {
+                    volume_m3: found.volume_m3?,
+                    centre_m: found.centre_m,
+                })
+            });
         for (index, faces) in known.iter().enumerate() {
             boundaries.push(BoundarySelection {
                 name: seat_name(body, index),
                 select: BoundarySelector::Faces {
-                    faces: faces.iter().map(place).collect::<Result<_, _>>()?,
+                    faces: faces
+                        .iter()
+                        .map(|id| place(id, owner))
+                        .collect::<Result<_, _>>()?,
                 },
             });
         }

@@ -153,3 +153,99 @@ pub(crate) fn cantilever_frequency_check(
     }
     Ok(None)
 }
+
+pub(crate) fn axial_bar_check(
+    model: &SolidModel,
+    supports: &Step,
+    loads: &Step,
+    displacement_m: f64,
+    duration_s: Option<f64>,
+) -> Result<Option<ReportCheck>, SolveError> {
+    let [body] = model.bodies.as_slice() else {
+        return Ok(None);
+    };
+    let (Some(shape), Some(elastic)) = (Shape::of(&model.mesh), body.material.elastic) else {
+        return Ok(None);
+    };
+    let [length, width, depth] = shape.sizes;
+    if shape.class != "block" || length < 5.0 * width || elastic.young_modulus_pa <= 0.0 {
+        return Ok(None);
+    }
+    let mut forces = model.on_surfaces(loads).filter_map(|(surface, condition)| {
+        if let ConditionKind::SurfaceForce { force_n } = condition.kind {
+            Some((surface, force_n))
+        } else {
+            None
+        }
+    });
+    let Some((tip, force)) = forces.next() else {
+        return Ok(None);
+    };
+    if forces.next().is_some()
+        || loads.conditions.iter().any(|condition| {
+            !condition.history.is_empty()
+                || !matches!(
+                    condition.kind,
+                    ConditionKind::SurfaceForce { .. }
+                        | ConditionKind::Fixed { .. }
+                        | ConditionKind::Free
+                )
+        })
+    {
+        return Ok(None);
+    }
+    let Some(axis) = shape.along_axes.iter().position(|&size| size == length) else {
+        return Ok(None);
+    };
+    if force[axis] == 0.0 || force[axis].abs() != norm(force) {
+        return Ok(None);
+    }
+    let held = model.held_axes(supports);
+    let mut roots = held
+        .iter()
+        .filter(|(_, axes)| axes[axis])
+        .map(|(&node, _)| model.mesh.points[node][axis]);
+    let Some(root) = roots.next() else {
+        return Ok(None);
+    };
+    if roots.any(|x| (x - root).abs() > length * 1e-8)
+        || tip.measure.nodes.iter().any(|&node| {
+            ((model.mesh.points[node][axis] - root).abs() - length).abs() > length * 1e-8
+        })
+    {
+        return Ok(None);
+    }
+    let mut estimate = force[axis].abs() * length / (elastic.young_modulus_pa * width * depth);
+    let mut formula = "FL/(EA)";
+    if let Some(duration) = duration_s {
+        let Some(density) = body.material.density_kg_m3 else {
+            return Ok(None);
+        };
+        let travel = length * (density / elastic.young_modulus_pa).sqrt();
+        if duration < 2.0 * travel {
+            return Ok(None);
+        }
+        estimate *= 2.0;
+        formula = "2FL/(EA)";
+    }
+    let difference = (displacement_m - estimate).abs() / estimate;
+    let verdict = if difference > HAND_WARN_RELATIVE {
+        isogaze_verify::Verdict::Warn
+    } else {
+        isogaze_verify::Verdict::Pass
+    };
+    Ok(Some(ReportCheck::new(
+        "hand.axial-bar",
+        1,
+        "Compare peak displacement with the uniform elastic rod solution.",
+        HAND_WARN_RELATIVE,
+        isogaze_verify::CheckOutcome {
+            verdict,
+            reason: format!(
+                "The axial rod formula {formula} gives {estimate:.5e} m. The computed peak is {displacement_m:.5e} m, a {:.2}% difference. This assumes a slender uniform elastic bar loaded across its end. Local end restraint, lateral inertia and modal truncation can change the peak.",
+                100.0 * difference
+            ),
+            evidence: Vec::new(),
+        },
+    )?))
+}

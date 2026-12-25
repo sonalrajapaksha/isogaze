@@ -1,0 +1,95 @@
+{
+  "version": 3,
+  "intent": "Verify material orientation rotates orthotropic stiffness by 90 degrees.",
+  "materials": [
+    {
+      "name": "cfrp",
+      "orthotropic": {
+        "e1_pa": 140000000000.0,
+        "e2_pa": 10000000000.0,
+        "e3_pa": 10000000000.0,
+        "nu12": 0.3,
+        "nu13": 0.3,
+        "nu23": 0.4,
+        "g12_pa": 5000000000.0,
+        "g13_pa": 5000000000.0,
+        "g23_pa": 3500000000.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "cfrp",
+      "orientation": {
+        "axis_1": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "axis_2": [
+          -1.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            100000.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_displacement",
+      "quantity": "displacement",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 0.0001,
+        "relative_tolerance": 0.01,
+        "source": "Exact rotated orthotropic elasticity"
+      }
+    }
+  ]
+}

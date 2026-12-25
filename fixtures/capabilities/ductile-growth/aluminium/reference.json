@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/void_index/value",
+  "unit": "1",
+  "value": 0.005590389113086661,
+  "relative_tolerance": 0.005,
+  "source": "Rice and Tracey 1969, uniform tension with stress triaxiality 1/3 and bilinear elastic-plastic uniaxial strain",
+  "set": "known"
+}

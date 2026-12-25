@@ -2,7 +2,7 @@ use super::{SolidModel, assembly::Assembly, shape::Shape};
 use crate::{
     general::{
         Analysis, BoltModel, Condition, ConditionKind, ContactBehaviour, DisplacementTheory,
-        Elastic, Expansion, Hardening, Interaction, JointMotion, Material, Sliding, Step, Thermal,
+        Expansion, Hardening, Interaction, JointMotion, Material, Sliding, Step, Thermal,
     },
     general_evidence::{AnalysisEvidence, GeneralEvidence},
     geometry::{norm, subtract},
@@ -337,15 +337,14 @@ fn contrast(values: impl Iterator<Item = f64> + Clone) -> f64 {
 }
 
 fn mechanical_numbers(numbers: &mut Numbers, model: &SolidModel) {
-    let laws: Vec<Elastic> = materials(model).filter_map(|known| known.elastic).collect();
-    numbers.add(
-        "poisson_ratio",
-        largest(laws.iter().map(|law| law.poisson_ratio)),
-        Covered::Between,
-    );
+    let poisson = largest(materials(model).filter_map(|known| known.reference_poisson_ratio()));
+    let moduli: Vec<f64> = materials(model)
+        .filter_map(|known| known.reference_young_modulus_pa())
+        .collect();
+    numbers.add("poisson_ratio", poisson, Covered::Between);
     numbers.add(
         "stiffness_contrast",
-        contrast(laws.iter().map(|law| law.young_modulus_pa)),
+        contrast(moduli.into_iter()),
         Covered::AtMostLargest,
     );
 }
@@ -419,8 +418,8 @@ pub(super) fn reached(model: &SolidModel, found: &GeneralEvidence) -> Parameters
     let mut numbers = Numbers(Parameters::new());
     let strain = |stresses: &BTreeMap<String, f64>| {
         largest(model.case.bodies().iter().filter_map(|body| {
-            let law = model.case.material_of(body).elastic?;
-            Some(stresses.get(body.name.as_str())? / law.young_modulus_pa)
+            let modulus = model.case.material_of(body).reference_young_modulus_pa()?;
+            Some(stresses.get(body.name.as_str())? / modulus)
         }))
     };
     match &found.details {
