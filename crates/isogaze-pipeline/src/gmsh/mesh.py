@@ -17,7 +17,6 @@ MOST_ELASTIC_CELLS = 40_000
 ANY_SKEW = 0.999
 REPAIR_VISITS = 400
 REPAIR_GOAL = 1.5
-CELL_VISITS = 1000
 FIRST_MESH = "first-mesh"
 REPAIR_REACH = 3e-3
 REPAIR_REACH_TO_THICKNESS = 0.2
@@ -537,7 +536,7 @@ def write_repaired(volume_regions, job, boundary_regions, work):
             shared,
         )
         poor = np.flatnonzero(scored(points[cells[:, :4]], limits) < goal).tolist()
-        points, corners, faces, labels = repair.run(poor, CELL_VISITS).result()
+        points, corners, faces, labels = repair.run(poor).result()
         solids.append(corners)
         surfaces.append((faces, labels))
         changes += repair.changes
@@ -581,15 +580,9 @@ def write_repaired(volume_regions, job, boundary_regions, work):
 
 def mesh_one_solid(volume_regions, job, boundary_regions, work):
     volumes = [tag for tags in volume_regions.values() for tag in tags]
-    trouble = None
     for method, factor in ((FRONTAL_DELAUNAY, 1), (MESH_ADAPT, FINER_ATTEMPT)):
         gmsh.model.mesh.clear()
-        try:
-            generate_cells(method, volumes, {**job, "size_factor": factor})
-        except Exception as error:
-            print(f"isogaze_attempt_failed {error}", flush=True)
-            trouble = error
-            continue
+        generate_cells(method, volumes, {**job, "size_factor": factor})
         open(f"{work}/{FIRST_MESH}", "w").close()
         if write_repaired(volume_regions, job, boundary_regions, work):
             return
@@ -599,8 +592,6 @@ def mesh_one_solid(volume_regions, job, boundary_regions, work):
         record_mesh_stage("netgen", started)
         if write_repaired(volume_regions, job, boundary_regions, work):
             return
-    if trouble:
-        raise trouble
     stop(DISTORTED, "the repair left cells outside the quality limits")
 
 

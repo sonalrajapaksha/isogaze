@@ -124,7 +124,7 @@ In all these meshes most bad cells had good corners and failed only because a cu
 
 The steps above only move nodes. Some cells stay bad for every position of their nodes, for example a flat cell on a face that is narrower than the cell size. `gmsh/repair.py` changes how the cells are connected. It takes the worst cells first and tries these changes on each one: merge two nodes, remove an edge, swap a face, move a node, and split an edge. A node on a CAD curve moves only along that curve, a node on a face only along the face, and a CAD corner stays. It accepts a change only if the worst cell in the changed group gets better, so no cell can turn over. It stops when every cell is 5% better than the limits. When no change helps a cell, it first improves the cells around it and then tries again, up to three times. After that it splits the longest edge of the cell, even if the cells get worse for the moment. A long triangle on a narrow strip needs two such splits before it gets better. At most 60 of these splits are allowed in one mesh, and the final check of all cells is the same.
 
-The repair remembers each surface point that it removes or moves, and the middle of each surface edge that it replaces. After every change, each of these points must be close to the new surface. A new triangle takes the name of the old face that its centre is closest to, so a tiny face cannot spread over its neighbours. The largest allowed distance is the smaller of the two in the table. The repair ends after 1,000 visits to a cell and not after a time, so a busy computer gives the same mesh. The mesh must then meet the limits of its job.
+The repair remembers each surface point that it removes or moves, and the middle of each surface edge that it replaces. After every change, each of these points must be close to the new surface. A new triangle takes the name of the old face that its centre is closest to, so a tiny face cannot spread over its neighbours. The largest allowed distance is the smaller of the two in the table. The repair ends after 200 visits plus 4 for each poor cell, and not after a time, so a busy computer gives the same mesh. The mesh must then meet the limits of its job.
 
 | Job | Share of the diagonal | Share of volume divided by area |
 | --- | ---: | ---: |
@@ -133,7 +133,7 @@ The repair remembers each surface point that it removes or moves, and the middle
 
 Nodes that two bodies share stay where they are. The log line `isogaze_repaired_cells` gives the number of changes and the largest distance of such a point to the new surface. `MeshResult.repaired_cells` has both numbers. The B29 report lists them as a simplification, and the answer to a draft solve has them under `mesh`.
 
-Measured on 26 December 2026 on the first Gmsh mesh of 21 public parts that failed the B29 limits, with 3,394 to 54,370 cells. The repair removed all bad cells in 19 of them and needed 0.1 to 1.7 s of processor time. Part 056 kept 13 bad cells of 332 and part 055 kept 14 of 197. An earlier version did not check the middles of the edges and could cut off a piece of a sharp edge without noticing it.
+Measured on 26 December 2026 on the first Gmsh mesh of 29 public parts that failed the B29 limits, with 3,394 to 130,005 cells. The repair removed all bad cells in 26 of them and needed 0.1 to 2.8 s of processor time. Parts 055, 056 and 074 kept a few. An earlier version did not check the middles of the edges and could cut off a piece of a sharp edge without noticing it.
 
 ### Envelope mesh
 

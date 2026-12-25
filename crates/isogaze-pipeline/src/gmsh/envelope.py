@@ -87,7 +87,7 @@ def mesh_in_envelope(input, work, digest):
         points, cells, faces, np.zeros(len(faces), dtype=int), within_solid_limits(limits), REPAIR_GOAL, reach
     )
     poor = np.flatnonzero(solid_score(points[cells], limits) < REPAIR_GOAL).tolist()
-    points, cells, faces, labels = repair.run(poor, CELL_VISITS).result()
+    points, cells, faces, labels = repair.run(poor).result()
     print(f"isogaze_mesh_stage repair {round((time.monotonic() - started) * 1000)} {len(cells)}", flush=True)
     if solid_score(points[cells], limits).min() < 1:
         stop(DISTORTED, "the repair left cells outside the quality limits")

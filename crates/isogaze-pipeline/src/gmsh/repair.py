@@ -8,6 +8,8 @@ LONGEST_RING = 7
 LEAST_GAIN = 1e-3
 ENOUGH = 1.05
 RETRIES = 3
+LEAST_VISITS = 200
+VISITS_PER_CELL = 4
 MOST_FORCED = 60
 WORSE_FOR_NOW = 0.4
 NORMAL_AGREEMENT = 0.2
@@ -566,11 +568,12 @@ class Repair:
 
         return self.split(*max(edges, key=length), forced=True)
 
-    def run(self, poor, visits):
+    def run(self, poor):
         waiting = [(self.value(cell), cell) for cell in poor if self.value(cell) < ENOUGH]
         heapq.heapify(waiting)
         queued = {cell for _, cell in waiting}
         tries = {}
+        visits = LEAST_VISITS + VISITS_PER_CELL * len(waiting)
         forced = MOST_FORCED
         while waiting and visits:
             visits -= 1
