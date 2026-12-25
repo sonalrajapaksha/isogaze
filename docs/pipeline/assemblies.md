@@ -18,7 +18,7 @@ Bodies of an assembly can be meshed separately. Their meshes do not have to matc
 | --- | --- |
 | `bodies`, `surfaces` | The two bodies and one boundary region of each, in the same order. One body and one surface describe a surface that touches itself |
 | `behaviour` | `bonded` never opens or slides. `frictionless` presses only. `friction` also needs `friction_coefficient` |
-| `sliding` | `small` is the default. Use `large` when a surface slides by more than a small part of an element |
+| `sliding` | `small` is the default. Use `large` when a surface slides by more than a small part of an element. The steps then need `"displacement": "large"` |
 | `clearance_m` | Replaces the measured distance between the surfaces. Zero means that they just touch. A negative value is an interference, as in a press fit. Without it, the shapes of the meshes decide |
 | `may_stay_open` | Says that this pair does not have to touch. Without it, a pair that carries no force is reported |
 

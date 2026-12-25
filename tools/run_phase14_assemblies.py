@@ -2,12 +2,13 @@
 import argparse
 import json
 import math
+import os
 import subprocess
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROGRAM = ROOT / "target" / "debug" / "isogaze"
+PROGRAM = Path(os.environ.get("ISOGAZE", ROOT / "target" / "debug" / "isogaze"))
 MOST_SOLIDS, MOST_FACES = 12, 150
 MATERIALS = {
     "steel": (2.1e11, 0.3),
@@ -17,6 +18,8 @@ MATERIALS = {
 }
 BOLT = {"name": "bolt_steel", "elastic": {"young_modulus_pa": 2.1e11, "poisson_ratio": 0.3}, "origin": {"strength_pa": 6.4e8}}
 WALL_S = 300
+TEMPLATE = ROOT / "fixtures/phase12/engine-comparison/project-conduction"
+STAGES = (("mesh", "mesh"), ("case", "case"), ("solve", "solver"))
 
 
 class Stopped(Exception):
@@ -190,15 +193,26 @@ def solve(name, shape, plan, folder):
     }
     (folder / "mesh.json").write_text(json.dumps(mesh, indent=1))
     (folder / "case.json").write_text(json.dumps(case, indent=1))
-    program("case", "case", "write", folder / "case.json", "--mesh", folder / "mesh.json", "--out", folder / "deck")
+    template = json.loads((TEMPLATE / "project.json").read_text())
+    template["name"] = name
+    template["pipeline"] = {
+        "version": 1,
+        "mesh": "mesh.json",
+        "case": "case.json",
+        "wall_time_s": WALL_S,
+        "solve_resources": {"cores": 2, "memory_bytes": 4 * 1024**3, "disk_bytes": 8 * 1024**3},
+    }
+    (folder / "cube.vtu").write_bytes((TEMPLATE / "cube.vtu").read_bytes())
+    (folder / "project.json").write_text(json.dumps(template, indent=1))
     done = subprocess.run(
-        [str(PROGRAM), "solve", str(folder / "case.json"), "--mesh", str(folder / "mesh.json"), "--cores", "2",
-         "--memory-bytes", str(4 * 1024**3), "--wall-time", str(WALL_S), "--out", str(folder / "result.json")],
+        [str(PROGRAM), "run", str(folder / "project.json"), "--out", str(folder / "result.json")],
         capture_output=True, text=True,
     )
     (folder / "solve.log").write_text(done.stdout + done.stderr)
     if not (folder / "result.json").exists():
-        raise Stopped("solver", done.stderr.strip()[-900:])
+        finished = {path.name for path in folder.glob("*/*") if path.is_dir()}
+        stage = next((words for name, words in STAGES if name not in finished), "solver")
+        raise Stopped(stage, done.stderr.strip()[-900:])
     return json.loads((folder / "result.json").read_text())
 
 

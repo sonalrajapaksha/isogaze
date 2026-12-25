@@ -20,10 +20,12 @@ The solver does not say which contact changes. Isogaze takes the one whose surfa
 | ---: | --- | --- | --- |
 | 1 | A smaller first step | Isogaze | The first part of the load is ten times smaller, and the solver may use more and smaller parts. The model and the full load stay the same |
 | 2 | Contact settled before the load | Isogaze, if the case has contact | In the first step, 1% of the load acts first and closes the contacts. The rest follows. The full load stays the same |
-| 3 | A better mesh at that place | You or the agent | The message names the place. Add it to `refined_places` in the [mesh request](sizes-and-refinement.md) |
+| 3 | A better mesh at that place | Isogaze in `isogaze run`. You or the agent in `isogaze solve` | The elements at the place of the stop get half their size, through `refined_places` in the [mesh request](sizes-and-refinement.md). The shape and the loads stay the same |
 | 4 | A start with inertia | An engineer approves it | The case gets `dynamic_start_s`. This changes the physics on the way to the result |
 
-Repairs 1 and 2 build on each other. All tries share the wall time of the solve. The result lists each repair with its reason and the message of the stop before it, under `provenance.repairs`. A result without that list needed none.
+Repairs 1 and 2 build on each other. Repair 3 starts again from the original load steps on the new mesh. All tries share the wall time of the solve. The result lists each repair with its reason and the message of the stop before it, under `provenance.repairs`. A result without that list needed none.
+
+Repair 3 does not change your mesh request. Another `isogaze run` of the same project therefore starts with the original mesh and repeats the repair. To avoid that, copy the place into `refined_places`. The repair needs a mesh request that takes `refined_places`, so a swept mesh is not refined, and neither is a run with an accuracy goal.
 
 Isogaze does not repair a run that continues from a checkpoint. It also does not repair a case with an amplitude of its own by settling the contact.
 

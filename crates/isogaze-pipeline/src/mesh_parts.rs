@@ -159,21 +159,27 @@ fn append(mut first: SolidMesh, second: SolidMesh) -> Result<SolidMesh, CaseErro
                     .collect(),
             )
         }));
-    first
-        .surfaces
-        .extend(second.surfaces.into_iter().map(|mut surface| {
-            for (element, _) in &mut surface.sides {
-                *element += cells;
-            }
-            let shifted = std::mem::take(&mut surface.measure.node_share);
-            let measure = &mut surface.measure;
-            measure.nodes = measure.nodes.iter().map(|node| node + nodes).collect();
-            measure.node_share = shifted
-                .into_iter()
-                .map(|(node, share)| (node + nodes, share))
-                .collect();
-            surface
-        }));
+    for mut surface in second.surfaces {
+        for (element, _) in &mut surface.sides {
+            *element += cells;
+        }
+        let known = first
+            .surfaces
+            .iter_mut()
+            .find(|known| known.name == surface.name && !known.sides.is_empty());
+        if let Some(known) = known.filter(|_| !surface.sides.is_empty()) {
+            known.sides.append(&mut surface.sides);
+            continue;
+        }
+        let shifted = std::mem::take(&mut surface.measure.node_share);
+        let measure = &mut surface.measure;
+        measure.nodes = measure.nodes.iter().map(|node| node + nodes).collect();
+        measure.node_share = shifted
+            .into_iter()
+            .map(|(node, share)| (node + nodes, share))
+            .collect();
+        first.surfaces.push(surface);
+    }
     Ok(first)
 }
 

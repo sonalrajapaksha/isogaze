@@ -113,6 +113,13 @@ def bodies_of(parts, materials):
     return [{"name": name, "regions": [name], "material": known} for name, known in materials.items()]
 
 
+def save_bodies(capability, name, bodies):
+    path = ROOT / capability / name / "case.json"
+    document = json.loads(path.read_text())
+    document["bodies"] = bodies
+    write(path, document)
+
+
 def write(path, document):
     path.write_text(json.dumps(document, indent=2) + "\n")
 
@@ -435,7 +442,7 @@ def smooth_contact():
         outer = 2 * found * b * b * c / (laws[1][0] * (c * c - b * b))
         n = 2 if study else 1
         counts = [2 * n, 2 * n, 8 * n, 1]
-        half = [1, 1, 4, 1]
+        half = [2, 2, 8, 1]
         fine = [6, 6, 24, 1]
         save(
             kind,
@@ -475,8 +482,8 @@ def smooth_contact():
 
         def model(n):
             return [
-                sector("roller", bore, radius, 90, thick, [n, n, 1], {"start_angle": "roller_middle", "end_angle": "roller_top", "bottom": "roller_near", "top": "roller_far", "outer": "roller_side"}, grading=[-3, 3, 1]),
-                block("bed", [radius, 0, 0], [reach, reach, thick], [n, n + n // 4, 1], {"x_min": "bed_top", "x_max": "bed_foot", "y_min": "bed_middle", "z_min": "bed_near", "z_max": "bed_far"}, grading=[3, 3, 1]),
+                sector("roller", bore, radius, 90, thick, [n, n, 1], {"start_angle": "roller_middle", "end_angle": "roller_top", "bottom": "roller_near", "top": "roller_far", "outer": "roller_side"}, grading=[-1.5, 1.5, 1]),
+                block("bed", [radius, 0, 0], [reach, reach, thick], [n, n + n // 4, 1], {"x_min": "bed_top", "x_max": "bed_foot", "y_min": "bed_middle", "z_min": "bed_near", "z_max": "bed_far"}, grading=[1.5, 1.5, 1]),
             ]
 
         flat = [fixed(region, "z") for region in ("roller_near", "roller_far", "bed_near", "bed_far")]
@@ -489,13 +496,13 @@ def smooth_contact():
                 f"After Hertz, the largest pressure is sqrt(F' E*/(pi R)) = {peak:.6e} Pa and the contact is {half_width:.4e} m wide to each side. "
                 "The roller has a bore of a fifth of its radius, and the bed is as deep as the radius. Both are far away from the contact.",
             ),
-            model(24),
+            model(28),
             [material("roller_metal", *laws[0]), material("bed_metal", *laws[1])],
             {"roller": "roller_metal", "bed": "bed_metal"},
             [contact("line", ("roller", "roller_side"), ("bed", "bed_top"), "frictionless")],
             [static("press", [*flat, fixed("roller_middle", "y"), fixed("bed_middle", "y"), fixed("bed_foot", "x"), force("roller_top", [line_load * thick / 2, 0, 0])])],
             [output("peak", "contact_pressure", peak, 0.04, "Hertz, line contact", region="bed_top", statistic="maximum")],
-            study=("peak", "differences", 2.0, 1.2, [("coarse", 1.5, model(16)), (None, 1.0, None), ("fine", 0.666667, model(36))]) if study else None,
+            study=("peak", "differences", 2.0, 1.2, [("coarse", 1.4, model(20)), (None, 1.0, None), ("fine", 0.7, model(40))]) if study else None,
         )
 
     hertz("roller-on-a-bed", "Press a steel roller on a steel bed", 0.01, 1e6, (steel, steel), study=True)
@@ -740,6 +747,49 @@ def rough_contact():
     )
 
 
+def self_contact():
+    kind = "friction-contact"
+    length, width, gap, push = 0.04, 0.01, 1e-5, 4e-5
+    modulus = 2.1e11
+    area = width * width
+
+    def slit_bar():
+        half = (length - gap) / 2
+        sides = {"x_min": "back", "y_min": "side"}
+        return [
+            block("rail", [0, 0, 0], [width, width, length], [2, 2, 4], {**sides, "z_min": "foot", "z_max": "head"}),
+            block("stump", [2 * width, 0, 0], [width, width, half], [2, 2, 2], {"z_min": "foot", "z_max": "slit", "y_min": "side", "x_min": "stump_back"}),
+            block("plunger", [2 * width, 0, half + gap], [width, width, half], [3, 3, 2], {"z_min": "slit", "z_max": "head", "y_min": "side", "x_min": "plunger_back"}),
+        ]
+
+    def slit(name, title, behaviour, large, **more):
+        rail = modulus * area * push / length
+        column = modulus * area * (push - gap) / (length - gap)
+        save(
+            kind,
+            name,
+            (
+                title,
+                f"One body has a rail and a column with a slit of {gap * 1e3:g} mm. The head moves down by {push * 1e3:g} mm. "
+                f"The slit closes, and then its two sides press on each other. They belong to one region of one body. "
+                f"The rail carries E A u/L = {rail:.6e} N and the column E A (u - g)/(L - g) = {column:.6e} N, with a Poisson ratio of 0.",
+            ),
+            slit_bar(),
+            [material("steel", modulus, 0.0)],
+            "steel",
+            [{"kind": "contact", "name": "slit", "bodies": ["bar"], "surfaces": ["slit"], "behaviour": behaviour, **more}],
+            [static("press", [fixed("foot", "xyz"), fixed("back", "x"), fixed("stump_back", "x"), fixed("plunger_back", "x"), fixed("side", "y"), moved("head", [None, None, -push])], large)],
+            [
+                output("foot_force", "reaction_force", rail + column, 0.01, "Two bars side by side, E A u/L + E A (u - g)/(L - g)", region="foot", component="z"),
+                output("slit_force", "contact_force", column, 0.01, "E A (u - g)/(L - g)", contact="slit", component="magnitude"),
+            ],
+        )
+        save_bodies(kind, name, [{"name": "bar", "regions": ["rail", "stump", "plunger"], "material": "steel"}])
+
+    slit("slit-that-closes", "Press a bar until its slit closes", "frictionless", False)
+    slit("slit-that-closes-with-friction", "Press a bar until its slit closes, with friction and large displacement", "friction", True, friction_coefficient=0.2, sliding="large")
+
+
 def bolts():
     kind = "bolted-joints"
     a, height = 0.03, 0.02
@@ -853,15 +903,15 @@ def bolts():
         total = shank + 2 * sleeve
         return [
             block("base", [0, 0, 0], [total, a, plate], [5 * n, 2 * n, n], {"z_min": "base_foot", "z_max": "base_top"}),
-            block("left", [0, 0, plate], [sleeve, a, long], [2 * n, 2 * n, 4 * n], {"z_min": "left_foot", "z_max": "left_top"}),
-            block("right", [sleeve + shank, 0, plate], [sleeve, a, long], [2 * n, 2 * n, 4 * n], {"z_min": "right_foot", "z_max": "right_top"}),
+            block("left", [0, 0, plate], [sleeve, a, long], [2 * n, 2 * n, 2 * n], {"z_min": "left_foot", "z_max": "left_top"}),
+            block("right", [sleeve + shank, 0, plate], [sleeve, a, long], [2 * n, 2 * n, 2 * n], {"z_min": "right_foot", "z_max": "right_top"}),
             block(
                 "shank",
                 [sleeve, 0, plate],
                 [shank, a, long],
-                [n, 3 * n, 4 * n],
+                [n, 3 * n, 2 * n],
                 {"z_min": "shank_foot", "z_max": "shank_top"},
-                layers=[{"name": "shank_nut", "divisions": 2 * n}, {"name": "shank_head", "divisions": 2 * n}],
+                layers=[{"name": "shank_nut", "divisions": n}, {"name": "shank_head", "divisions": n}],
             ),
             block("cap", [0, 0, plate + long], [total, a, plate], [5 * n, 2 * n, n], {"z_min": "cap_foot", "z_max": "cap_top"}),
         ]
@@ -1020,5 +1070,6 @@ if __name__ == "__main__":
     assemblies()
     smooth_contact()
     rough_contact()
+    self_contact()
     bolts()
     sys.stdout.write("wrote the contact cases\n")

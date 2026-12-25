@@ -126,16 +126,16 @@ impl Assembly {
             if let Some(friction) = friction {
                 writeln!(deck, "*FRICTION\n{friction:.10e},{sticking:.10e}").unwrap();
             }
-            writeln!(
-                deck,
-                "*CONTACT PAIR,INTERACTION=_I{index},TYPE=SURFACE TO SURFACE\n_C{index}S,_C{index}M"
-            )
-            .unwrap();
             let clearance = if pair.contact.is_bonded() {
                 Some(0.)
             } else {
                 pair.contact.clearance_m
             };
+            writeln!(
+                deck,
+                "*CONTACT PAIR,INTERACTION=_I{index},TYPE=SURFACE TO SURFACE\n_C{index}S,_C{index}M"
+            )
+            .unwrap();
             if let Some(clearance) = clearance {
                 writeln!(
                     deck,

@@ -230,7 +230,7 @@ pub fn penetration(
             .collect(),
     )
     .unwrap_or((0., String::new()));
-    let is_deep = !(depth.0 <= limits.penetration_to_edge);
+    let is_deep = depth.0.is_nan() || depth.0 > limits.penetration_to_edge;
     let detail = if is_deep {
         format!(
             "The surfaces of {} pass through each other after the solve. Use a finer mesh there, or large sliding.",
@@ -388,7 +388,7 @@ pub fn bolt_strength(steps: &[AssemblyStep]) -> Result<ReportCheck, ReportError>
     let loose = listed(
         bolts
             .iter()
-            .filter(|bolt| !(bolt.force_n > 0.))
+            .filter(|bolt| bolt.force_n.is_nan() || bolt.force_n <= 0.)
             .map(|bolt| bolt.name.clone()),
     );
     let outcome = if bolts.is_empty() {

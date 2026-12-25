@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
-const FIRST_STEP_FACTOR: f64 = 0.1;
+const FIRST_STEP_DIVISOR: f64 = 10.;
 const SMALLEST_FIRST_STEP: f64 = 1e-3;
 const SMALLEST_INCREMENT: f64 = 1e-8;
 const LEAST_INCREMENTS: u32 = 1000;
@@ -16,6 +16,7 @@ const SETTLING_CURVE: &str = "0.,0.,0.2,0.01,1.,1.\n";
 pub enum Repair {
     SmallerFirstStep,
     SettledContact,
+    BetterMesh,
 }
 
 impl Repair {
@@ -25,6 +26,7 @@ impl Repair {
         match self {
             Self::SmallerFirstStep => "a smaller first step",
             Self::SettledContact => "contact settled before the load",
+            Self::BetterMesh => "a better mesh at that place",
         }
     }
 
@@ -36,6 +38,9 @@ impl Repair {
             Self::SettledContact => {
                 "The parts touched and were loaded at the same time. Now 1% of the load closes the contacts first, and the rest follows. The full load at the end stays the same."
             }
+            Self::BetterMesh => {
+                "The solver stopped at one place, and other load steps did not help. The mesh got elements of half the size there. The shape, the loads and the materials stay the same."
+            }
         }
     }
 
@@ -43,6 +48,7 @@ impl Repair {
         match self {
             Self::SmallerFirstStep => smaller_first_step(deck),
             Self::SettledContact => settled_contact(deck),
+            Self::BetterMesh => None,
         }
     }
 }
@@ -88,7 +94,7 @@ fn smaller_first_step(deck: &str) -> Option<String> {
                 .map_while(|word| word.trim().parse().ok())
                 .collect();
             if let [first, total, ..] = numbers[..] {
-                let next = (first * FIRST_STEP_FACTOR).max(SMALLEST_FIRST_STEP * total);
+                let next = (first / FIRST_STEP_DIVISOR).max(SMALLEST_FIRST_STEP * total);
                 if next < first {
                     let smallest = numbers.get(2).map_or(SMALLEST_INCREMENT * total, |given| {
                         given.min(SMALLEST_INCREMENT * total)

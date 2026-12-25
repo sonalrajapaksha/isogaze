@@ -41,6 +41,14 @@ impl Capability {
                 "frequency.enough-modes",
                 "frequency.mesh-resolution",
             ],
+            Self::PrestressedModes => &[
+                "frequency.rigid-body-modes",
+                "frequency.effective-mass",
+                "frequency.enough-modes",
+                "frequency.mesh-resolution",
+                "prestressed.preload-equilibrium",
+                "prestressed.critical-speed-margin",
+            ],
             Self::LargeDisplacement => &[
                 "nonlinear.force-balance",
                 "nonlinear.moment-balance",
@@ -48,6 +56,7 @@ impl Capability {
                 "nonlinear.mesh-resolution",
                 "large-displacement.small-strain",
             ],
+            Self::ReducedSections => &["sections.support-reaction", "sections.section-match"],
             Self::MetalPlasticity => &[
                 "nonlinear.force-balance",
                 "nonlinear.moment-balance",
@@ -63,6 +72,33 @@ impl Capability {
                 "harmonic.mesh-resolution",
                 "harmonic.damping-source",
                 "harmonic.small-amplitude",
+            ],
+            Self::TransientResponse => &[
+                "transient.time-step",
+                "transient.damping-source",
+                "transient.energy-balance",
+                "transient.modes-cover-range",
+                "transient.small-displacement",
+            ],
+            Self::RandomVibration => &[
+                "frequency.effective-mass",
+                "random.modes-cover-range",
+                "random.damping-source",
+                "random.psd-positive",
+                "random.small-amplitude",
+            ],
+            Self::ResponseSpectrum => &[
+                "frequency.effective-mass",
+                "spectrum.modes-cover-range",
+                "spectrum.damping-source",
+                "spectrum.effective-mass-fraction",
+                "spectrum.small-amplitude",
+            ],
+            Self::FatigueLife | Self::FatigueAdvanced => &[
+                "fatigue.singular-corner",
+                "fatigue.curve-source",
+                "fatigue.surface-size-source",
+                "fatigue.scatter-reported",
             ],
             Self::LinearBuckling => &[
                 "buckling.load-direction",
@@ -130,6 +166,30 @@ impl Capability {
                 "contact.small-sliding",
                 "bolt.preload",
                 "bolt.strength",
+            ],
+            Self::OrthotropicThermalElasticity => &[
+                "statics.force-balance",
+                "statics.moment-balance",
+                "statics.small-displacement",
+                "material.elastic-stability",
+            ],
+            Self::CreepAndRateDependence => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "creep.time-resolution",
+            ],
+            Self::RubberFoamViscoelastic => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "hyperelastic.stability",
+            ],
+            Self::UserMaterialLaws => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "user-material.sandbox",
             ],
             _ => &[],
         }

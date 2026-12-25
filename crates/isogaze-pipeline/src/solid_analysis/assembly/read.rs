@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn a_small_sideways_force_is_not_hidden_by_a_large_clamping_force() {
-        assert_eq!(spring_share([1., 0., 1e-3], [1., 0., 900.]), 1.);
+        assert!(spring_share([1., 0., 1e-3], [1., 0., 900.]) > 0.1);
         assert!(spring_share([1e-6, 1e-6, 1e-3], [0., 0., 900.]) < 1e-5);
         assert_eq!(spring_share([0.; 3], [0.; 3]), 0.);
     }

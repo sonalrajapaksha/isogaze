@@ -1,4 +1,4 @@
-use crate::{calculix, geometry::*, solid::extent};
+use crate::{RefinedPlace, calculix, geometry::*, solid::extent};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -31,6 +31,8 @@ pub struct RemainingForce {
     pub axis: char,
     pub at_m: [f64; 3],
     pub node: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element_size_m: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -174,6 +176,23 @@ impl DeckModel {
             .collect()
     }
 
+    fn element_size(&self, nodes: &[usize]) -> f64 {
+        let corners: Vec<Vector> = nodes
+            .iter()
+            .take(if nodes.len() == 10 { 4 } else { 8 })
+            .filter_map(|node| self.points.get(node).copied())
+            .collect();
+        extent(&corners) / 3_f64.sqrt()
+    }
+
+    fn element_size_at(&self, node: usize) -> Option<f64> {
+        self.elements
+            .values()
+            .filter(|nodes| nodes.contains(&node))
+            .map(|nodes| self.element_size(nodes))
+            .reduce(f64::min)
+    }
+
     fn size(&self) -> f64 {
         let points: Vec<Vector> = self.points.values().copied().collect();
         extent(&points)
@@ -247,7 +266,7 @@ impl DeckModel {
                 Some(FoldingElement {
                     element,
                     at_m: centroid(corners.iter().copied())?,
-                    size_m: extent(&corners) / 3_f64.sqrt(),
+                    size_m: self.element_size(nodes),
                     shape_before,
                     shape_now,
                 })
@@ -346,6 +365,7 @@ pub(crate) fn diagnose(
             axis: *['x', 'y', 'z'].get(found.axis.checked_sub(1)?)?,
             at_m: *model.points.get(&found.node)?,
             node: found.node,
+            element_size_m: model.element_size_at(found.node),
         })
     });
     let counts = numbers_after(files.log, "Number of contact spring elements=");
@@ -379,6 +399,24 @@ pub(crate) fn diagnose(
         changing_contact,
         folding_element: model.folding_element(files.fields),
     })
+}
+
+impl Diagnosis {
+    pub(crate) fn finer_place(&self) -> Option<RefinedPlace> {
+        if self.cause == StopCause::RunsAway {
+            return None;
+        }
+        let (at_m, size) = match (&self.folding_element, &self.remaining_force) {
+            (Some(element), _) => (element.at_m, element.size_m),
+            (None, Some(force)) => (force.at_m, force.element_size_m?),
+            (None, None) => return None,
+        };
+        Some(RefinedPlace {
+            at_m,
+            reach_m: 2. * size,
+            size_m: size / 2.,
+        })
+    }
 }
 
 fn place([x, y, z]: Vector) -> String {
@@ -458,14 +496,18 @@ mod tests {
         assert_eq!((found.solver_step, found.load_reached), (1, 0.3125));
         let force = found.remaining_force.as_ref().unwrap();
         assert_eq!((force.axis, force.at_m), ('z', [1., 0., 6.]));
+        let finer = found.finer_place().unwrap();
+        assert_eq!(finer.at_m, [1., 0., 6.]);
+        assert!((finer.size_m - 0.5).abs() < 1e-12);
         let contact = found.changing_contact.as_ref().unwrap();
         assert_eq!(contact.contact, "lid");
         assert_eq!((contact.fewest_points, contact.most_points), (508, 700));
         assert_eq!(found.folding_element, None);
         assert!(diagnose(&files(" Job finished\n", ""), names).is_none());
         let away = LOG.replace("disp= 1.0e-03", "disp= 4.9e+08");
-        let cause = diagnose(&files(&away, ""), names).unwrap().cause;
-        assert_eq!(cause, StopCause::RunsAway);
+        let found = diagnose(&files(&away, ""), names).unwrap();
+        assert_eq!(found.cause, StopCause::RunsAway);
+        assert_eq!(found.finer_place(), None);
     }
 
     #[test]

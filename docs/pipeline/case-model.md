@@ -121,7 +121,7 @@ A case takes one of these with `--mesh`:
 
 Both shapes take a `grading` of three numbers between 1 and 6, or between -1 and -6. A positive number makes the elements smaller towards the low end of that direction, a negative one towards the high end. 1 keeps equal sizes.
 
-A mesh file can hold several `parts`, which do not share nodes. Each one has a `mesh` with a `block` or a `cylinder_sector`, a list of `turns` (`about` an axis by `angle_deg`) and a `move_m`. The turns come first. The names of regions must differ between the parts. See [assemblies](assemblies.md).
+A mesh file can hold several `parts`, which do not share nodes. Each one has a `mesh` with a `block` or a `cylinder_sector`, a list of `turns` (`about` an axis by `angle_deg`) and a `move_m`. The turns come first. Volume regions need a name of their own. Faces of several parts with the same name form one region. See [assemblies](assemblies.md).
 
 ```json
 {"version": 1, "parts": [
@@ -146,7 +146,7 @@ The check `frequency.effective-mass` compares the moving mass of the solver with
 
 ## Balance of a static step
 
-The report adds up the loads and the reactions of every static step. `statics.force-balance` compares their forces, and `statics.moment-balance` their moments about the middle of the supports. The moments may differ by 1 %. A step whose forces are close to zero, such as a release, is measured against the largest force of all steps. `nonlinear.force-balance` and `nonlinear.moment-balance` do the same at the end of each nonlinear step, on the deformed shape for large displacement. Only the moment shows when a solver stops too early in a slender part, because the forces can balance there while the part is still far from equilibrium. A step that couples temperature with stress has no moment balance. A body that expands freely has no forces at all, so the check would only compare rounding errors.
+The report adds up the loads and the reactions of every static step. `statics.force-balance` compares their forces, and `statics.moment-balance` their moments about the middle of the supports. The moments may differ by 1 %. A step whose forces are close to zero, such as a release, is measured against the largest force of all steps. A step without any load, such as a prescribed movement between two supports, has no moment of a load to compare with. Its moments are measured against half of the sum of the moments of all support forces, each without its sign. Without this, the rounding of the result file alone failed the check. `nonlinear.force-balance` and `nonlinear.moment-balance` do the same at the end of each nonlinear step, on the deformed shape for large displacement. Only the moment shows when a solver stops too early in a slender part, because the forces can balance there while the part is still far from equilibrium. A step that couples temperature with stress has no moment balance. A body that expands freely has no forces at all, so the check would only compare rounding errors.
 
 ## Large displacement and plasticity
 
@@ -193,3 +193,11 @@ Free motions, a phase as an output, and a different damping for each mode are no
 - A `static` step for a linear body holds one load case.
 - Prestress in frequency and buckling steps, shells and beams are not supported.
 - Steps with small and large displacement cannot be mixed.
+
+See [reduced static sections](reduced-sections.md) for the optional body section, its CAD mesh and the expanded integration points.
+
+### Mode I crack opening
+
+A version 3 small-displacement static case can request `"quantity": "mode_i"`. Use one homogeneous isotropic body with a straight crack front parallel to z and a crack growing in positive x. Name the two separate free surfaces `upper_face` and `lower_face`. Set `tip_m` to a shared front node and `distance_m` to the distance r behind it. Each face must have its own node at x = tip_x − r and x = tip_x − 2r, at the tip's y and z. Select the middle of the thickness, away from a free edge. Check that the face normals and the load open the crack along y.
+
+The output returns stress intensity in Pa sqrt(m) with `release_rate` set to false. With true it returns energy per new crack area in J/m². Set `plane_strain` to true for constrained thickness or false for plane stress. The displacement correlation follows the Irwin solution. For each opening δ, compute K(r) = E′ δ sqrt(2π/r) / 8. E′ = E/(1 − ν²) in plane strain and E′ = E in plane stress. Extrapolate 2K(r) − K(2r) and use G = K²/E′. The two estimates must agree within ten percent of the closer estimate. The route refuses closed faces, tangential jumps above five percent of opening and shared nodes behind the tip. Refine and compare several sampling distances before using a value. This method assumes a small yielding zone and straight, aligned faces. It does not model crack advance or contact.

@@ -6,7 +6,7 @@ use diagnosis::{StoppedFiles, diagnose};
 pub use repair::Repair;
 
 use crate::{
-    SolveError, SolveLimits,
+    RefinedPlace, SolveError, SolveLimits,
     checkpoint_calculix::{DECK, FIELDS, STATUS},
     docker::{ContainerRun, Staging},
 };
@@ -34,31 +34,56 @@ impl std::fmt::Display for StoppedSolve {
             let names: Vec<_> = self.tried.iter().map(|tried| tried.repair.name()).collect();
             write!(text, " Tried without success: {}.", names.join(", then "))?;
         }
-        write!(text, " {}", self.diagnosis.next_step())
+        write!(text, " {}", self.next_step())
     }
 }
 
-impl Diagnosis {
+impl StoppedSolve {
     fn next_step(&self) -> String {
-        if self.cause == StopCause::RunsAway {
+        if self.diagnosis.cause == StopCause::RunsAway {
             return "Next: add the support, contact or friction that holds this part.".into();
         }
-        let place = self
-            .folding_element
-            .as_ref()
-            .map(|element| element.at_m)
-            .or(self.remaining_force.as_ref().map(|force| force.at_m));
-        let mesh = place.map_or(String::new(), |[x, y, z]| {
-            format!(
-                "Next: use elements of half the size around ({x:.4}, {y:.4}, {z:.4}) m, with refined_places in the mesh request. If that fails too, "
-            )
-        });
         let other = "a start with inertia can carry the model over an unstable place. That changes the physics of the step, so it needs the approval of an engineer.";
-        if mesh.is_empty() {
-            format!("Next: {other}")
-        } else {
-            format!("{mesh}{other}")
+        let is_refined = self
+            .tried
+            .iter()
+            .any(|tried| tried.repair == Repair::BetterMesh);
+        match self.diagnosis.finer_place().filter(|_| !is_refined) {
+            Some(finer) => {
+                let [x, y, z] = finer.at_m;
+                format!(
+                    "Next: use elements of {:.2e} m around ({x:.4}, {y:.4}, {z:.4}) m, with refined_places in the mesh request. If that fails too, {other}",
+                    finer.size_m
+                )
+            }
+            None => format!("Next: {other}"),
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct BetterMesh {
+    pub(crate) place: RefinedPlace,
+    pub(crate) records: Vec<RepairRecord>,
+}
+
+impl StoppedSolve {
+    pub(crate) fn better_mesh(&self) -> Option<BetterMesh> {
+        let mut records = self.tried.clone();
+        records.push(RepairRecord {
+            repair: Repair::BetterMesh,
+            reason: Repair::BetterMesh.reason().into(),
+            stopped: self.diagnosis.clone(),
+        });
+        Some(BetterMesh {
+            place: self.diagnosis.finer_place()?,
+            records,
+        })
+    }
+
+    pub(crate) fn after(mut self, better: BetterMesh) -> Self {
+        self.tried.splice(0..0, better.records);
+        self
     }
 }
 
@@ -115,5 +140,43 @@ pub(crate) fn repair(
             }
             Err(error) => return Err(error),
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stop() -> StoppedSolve {
+        StoppedSolve {
+            diagnosis: Diagnosis {
+                cause: StopCause::NoEquilibrium,
+                solver_step: 1,
+                load_reached: 0.4,
+                remaining_force: Some(RemainingForce {
+                    force_n: 12.,
+                    axis: 'z',
+                    at_m: [0.1, 0.2, 0.3],
+                    node: 7,
+                    element_size_m: Some(4e-3),
+                }),
+                changing_contact: None,
+                folding_element: None,
+            },
+            tried: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_better_mesh_halves_the_elements_and_is_not_advised_twice() {
+        let better = stop().better_mesh().unwrap();
+        assert_eq!(better.place.at_m, [0.1, 0.2, 0.3]);
+        assert_eq!((better.place.reach_m, better.place.size_m), (8e-3, 2e-3));
+        assert!(stop().to_string().contains("refined_places"));
+        let later = stop().after(better);
+        assert_eq!(later.tried[0].repair, Repair::BetterMesh);
+        let message = later.to_string();
+        assert!(!message.contains("refined_places"), "{message}");
+        assert!(message.contains("a better mesh at that place"), "{message}");
     }
 }

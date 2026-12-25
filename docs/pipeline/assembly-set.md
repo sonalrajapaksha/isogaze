@@ -24,7 +24,7 @@ It does not name the contacts, because the program must find them.
 1. It reads the STEP file and lets the program propose the contacts.
 2. It accepts every proposal. In a generated assembly it chooses contact with a friction coefficient of 0.15, because no part is glued. In a public assembly it keeps the model that the program proposes.
 3. It takes the surfaces and contacts from the program, and adds the supports, loads and bolts of the plan.
-4. It meshes each body on its own and solves the case once.
+4. It writes a project with the mesh request and the case, and calls `isogaze run` once. Each body gets its own mesh.
 
 A public assembly has no plan. Every part is steel. The runner holds the lowest flat face of the largest body, and it puts 100 N, straight down, on the highest flat face that looks up. It leaves out faces that belong to a contact, because a support or a load there would act on a covered face.
 

@@ -73,6 +73,7 @@ fn draft(
             material: material.name.clone(),
             section: None,
             initial_temperature_k: None,
+            orientation: None,
         })
         .collect();
     let interactions = if bodies.len() > 1 {
@@ -107,7 +108,17 @@ fn solid_material(index: usize, young_modulus_pa: f64, poisson_ratio: f64) -> Ma
         thermal: None,
         expansion: None,
         fluid: None,
+        fatigue: None,
         origin: None,
+        elastic_temperature: None,
+        orthotropic: None,
+        anisotropic: None,
+        creep: None,
+        rate_dependent: None,
+        hyperelastic: None,
+        hyperfoam: None,
+        viscoelastic: None,
+        user_law: None,
     }
 }
 
@@ -124,7 +135,17 @@ fn fluid_material(density_kg_m3: f64, kinematic_viscosity_m2_s: f64) -> Material
             prandtl_number: None,
             volume_expansion_per_k: None,
         }),
+        fatigue: None,
         origin: None,
+        elastic_temperature: None,
+        orthotropic: None,
+        anisotropic: None,
+        creep: None,
+        rate_dependent: None,
+        hyperelastic: None,
+        hyperfoam: None,
+        viscoelastic: None,
+        user_law: None,
     }
 }
 

@@ -1,0 +1,1 @@
+Original rectangular axial patch. With zero Poisson ratio a uniform stress P/A gives extension PL/(EA). The tolerance includes text output rounding. Apply equal loads to the two end nodes of a single row of quadrilaterals or the single end of a line.

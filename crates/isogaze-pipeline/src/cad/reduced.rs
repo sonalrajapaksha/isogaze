@@ -22,22 +22,6 @@ pub enum ReducedMesh {
     },
 }
 
-impl ReducedMesh {
-    pub fn require_solver(&self) -> Result<(), SolveError> {
-        Err(SolveError::Unsupported(
-            match self {
-                Self::Shell { .. } | Self::Sheet { .. } => {
-                    "The static connector has no shell formulation. Use solid elements."
-                }
-                Self::Beam { .. } => {
-                    "The static connector has no beam formulation. Use solid elements."
-                }
-            }
-            .into(),
-        ))
-    }
-}
-
 impl GeometryDocument {
     pub fn reduce_block(&self, plan: &SizePlan, budget: u64) -> Result<ReducedMesh, SolveError> {
         let block = self

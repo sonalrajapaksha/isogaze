@@ -54,7 +54,7 @@
           "layers": [
             {
               "name": "left",
-              "divisions": 12
+              "divisions": 6
             }
           ],
           "element": "hexahedron20",
@@ -86,7 +86,7 @@
           "layers": [
             {
               "name": "right",
-              "divisions": 12
+              "divisions": 6
             }
           ],
           "element": "hexahedron20",
@@ -118,11 +118,11 @@
           "layers": [
             {
               "name": "shank_nut",
-              "divisions": 6
+              "divisions": 3
             },
             {
               "name": "shank_head",
-              "divisions": 6
+              "divisions": 3
             }
           ],
           "element": "hexahedron20",

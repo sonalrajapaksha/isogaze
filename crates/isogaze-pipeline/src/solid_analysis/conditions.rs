@@ -238,6 +238,7 @@ fn features(model: &SolidModel, shape: &Shape, parts: &[Shape]) -> BTreeMap<Stri
         .map(|plastic| match plastic.hardening {
             Hardening::Isotropic => "isotropic",
             Hardening::Kinematic => "kinematic",
+            Hardening::Combined => "combined",
         })
         .collect();
     if !hardening.is_empty() {
@@ -267,9 +268,21 @@ const fn describe(step: &Step) -> &'static str {
             displacement: DisplacementTheory::Large,
             ..
         } => "static with large displacement",
+        Analysis::Visco {
+            displacement: DisplacementTheory::Small,
+            ..
+        } => "visco with small displacement",
+        Analysis::Visco {
+            displacement: DisplacementTheory::Large,
+            ..
+        } => "visco with large displacement",
         Analysis::Frequency { .. } => "natural frequencies",
         Analysis::Buckling { .. } => "buckling",
         Analysis::Harmonic { .. } => "harmonic response",
+        Analysis::Transient { .. } => "transient response",
+        Analysis::RandomVibration { .. } => "random vibration",
+        Analysis::ResponseSpectrum { .. } => "response spectrum",
+        Analysis::Fatigue { .. } => "fatigue",
         Analysis::SteadyHeat => "steady heat",
         Analysis::TransientHeat { .. } => "transient heat",
         Analysis::SteadyFlow | Analysis::NaturalConvection { .. } => "flow",
@@ -391,6 +404,11 @@ fn step_numbers(numbers: &mut Numbers, model: &SolidModel, step: &Step, thinnest
             );
         }
         Analysis::Static { .. }
+        | Analysis::Visco { .. }
+        | Analysis::Transient { .. }
+        | Analysis::RandomVibration { .. }
+        | Analysis::ResponseSpectrum { .. }
+        | Analysis::Fatigue { .. }
         | Analysis::SteadyHeat
         | Analysis::SteadyFlow
         | Analysis::NaturalConvection { .. } => {}
