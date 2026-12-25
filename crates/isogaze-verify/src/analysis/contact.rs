@@ -25,6 +25,8 @@ pub struct ContactResult {
     pub pressing_force_n: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pressure_error_relative: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure_against_stress_relative: Option<f64>,
     pub largest_pressure_pa: f64,
     pub largest_slip_m: f64,
     pub penetration_m: f64,
@@ -69,6 +71,7 @@ pub struct ContactLimits {
     pub initial_overlap_to_edge: f64,
     pub small_slip_to_edge: f64,
     pub pressure_error_relative: f64,
+    pub pressure_against_stress_relative: f64,
     pub preload_relative: f64,
 }
 
@@ -342,7 +345,16 @@ pub fn pressure_resolution(
     let found = steps
         .iter()
         .flat_map(|step| &step.found.contacts)
-        .filter_map(|contact| Some((contact.pressure_error_relative?, contact.name.clone())))
+        .filter_map(|contact| {
+            let (error, limit) = contact
+                .pressure_error_relative
+                .map(|error| (error, limits.pressure_error_relative))
+                .or_else(|| {
+                    let error = contact.pressure_against_stress_relative?;
+                    Some((error, limits.pressure_against_stress_relative))
+                })?;
+            Some((error / limit, (error, contact.name.clone())))
+        })
         .collect();
     let outcome = match worst(found) {
         None => CheckOutcome {
@@ -350,8 +362,8 @@ pub fn pressure_resolution(
             reason: "No contact has a pressure that can be compared with its force.".into(),
             evidence: Vec::new(),
         },
-        Some((error, name)) => {
-            let is_resolved = error.is_finite() && error <= limits.pressure_error_relative;
+        Some((share_of_limit, (error, name))) => {
+            let is_resolved = share_of_limit.is_finite() && share_of_limit <= 1.;
             CheckOutcome {
                 verdict: if is_resolved {
                     Verdict::Pass
@@ -359,10 +371,10 @@ pub fn pressure_resolution(
                     Verdict::Warn
                 },
                 reason: if is_resolved {
-                    "The contact pressure adds up to the contact force.".into()
+                    "The contact pressure adds up to the force between the parts.".into()
                 } else {
                     format!(
-                        "The contact pressure of {name} does not add up to the contact force, so do not use this pressure. The force and the movement of the parts can still be right. Use smaller elements on both surfaces, above all along curves."
+                        "The contact pressure of {name} does not add up to the force between the parts, so do not use this pressure. The force and the movement of the parts can still be right. Use smaller elements on both surfaces, above all along curves."
                     )
                 },
                 evidence: vec![measurement("largest_pressure_error_relative", "1", error)],
@@ -372,8 +384,11 @@ pub fn pressure_resolution(
     ReportCheck::new(
         "contact.pressure-resolution",
         1,
-        "Add up the pressure at the nodes over each contact surface and compare the result with the contact force of the solver along the same direction. Skip bonded contacts, curved surfaces with friction and surfaces that enclose a part, where this force is zero.",
-        limits.pressure_error_relative,
+        "Add up the pressure at the nodes over each contact surface and compare the result with the contact force of the solver along the same direction. A curved surface with friction and a surface that encloses a part have no such force. There, compare the pressure with the normal stress of the material below the surface, with the wider limit. Skip bonded contacts.",
+        [
+            limits.pressure_error_relative,
+            limits.pressure_against_stress_relative,
+        ],
         outcome,
     )
 }
@@ -481,6 +496,7 @@ mod tests {
         initial_overlap_to_edge: 0.02,
         small_slip_to_edge: 0.5,
         pressure_error_relative: 0.1,
+        pressure_against_stress_relative: 0.25,
         preload_relative: 1e-3,
     };
 
@@ -494,6 +510,7 @@ mod tests {
                 force_on_first_n: [0., 0., 100.],
                 pressing_force_n: 100.,
                 pressure_error_relative: Some(0.01),
+                pressure_against_stress_relative: None,
                 largest_pressure_pa: 1e6,
                 largest_slip_m: 1e-6,
                 penetration_m: 1e-6,

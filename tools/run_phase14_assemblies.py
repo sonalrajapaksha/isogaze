@@ -146,6 +146,8 @@ def sizes(geometry, draft):
         smaller = min(of_body[body] for body in interaction["bodies"])
         for name in interaction["surfaces"]:
             found[name] = min(found.get(name, smaller), smaller)
+    for name, size in draft["region_sizes_m"].items():
+        found[name] = min(found[name], max(size, extent / 60))
     return found
 
 
@@ -228,12 +230,16 @@ def is_host_full(message):
     return any(sign in message for sign in ("but the host has", "bytes of decode memory but only", "bytes of staging disk but only"))
 
 
-def failing(result):
+def found(result, verdict):
     checks = result["verification_report"]["checks"]
-    found = [f"{check['id']}: {check['reason']}" for check in checks if check["verdict"] == "fail"]
-    if not found and result["verification_verdict"] != "pass":
-        found = [f"verdict: {result['verification_verdict']}"]
-    return found
+    return [f"{check['id']}: {check['reason']}" for check in checks if check["verdict"] == verdict]
+
+
+def failing(result):
+    failed = found(result, "fail")
+    if not failed and result["verification_verdict"] not in ("pass", "warn"):
+        failed = [f"verdict: {result['verification_verdict']}"]
+    return failed
 
 
 def measured(name, shape, plan, folder, memory_gb):
@@ -243,6 +249,7 @@ def measured(name, shape, plan, folder, memory_gb):
         result = solve(name, shape, plan, folder, memory_gb)
         checks = failing(result)
         entry.update(solved=not checks, stage="checks" if checks else "done", reason="; ".join(checks))
+        entry["warnings"] = found(result, "warn")
         entry["repairs"] = [record["repair"] for record in result["provenance"].get("repairs", [])]
     except Stopped as stop:
         entry.update(solved=False, stage=stop.stage, reason=str(stop))

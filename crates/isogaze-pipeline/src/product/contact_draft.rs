@@ -2,7 +2,7 @@ use super::{ContactView, ProductError};
 use crate::{
     BodyPlace, BoundarySelection, BoundarySelector, ContactModel, ContactPair, ContactReport,
     ContactState, FacePlace, VolumeSelection, VolumeSelector,
-    cad::{BodyId, FaceId, GeometryDocument},
+    cad::{BodyId, FaceId, GeometryDocument, Surface},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,17 @@ pub struct ContactDraft {
     pub interactions: Vec<Value>,
     pub boundaries: Vec<BoundarySelection>,
     pub volumes: Vec<VolumeSelection>,
+    pub region_sizes_m: BTreeMap<String, f64>,
+}
+
+const ELEMENTS_AROUND_A_SEAT: f64 = 24.;
+
+fn smallest_radius(surface: &Surface) -> Option<f64> {
+    match *surface {
+        Surface::Cylinder { radius_m, .. } | Surface::Sphere { radius_m, .. } => Some(radius_m),
+        Surface::Torus { minor_radius_m, .. } => Some(minor_radius_m),
+        Surface::Plane {} | Surface::Cone { .. } | Surface::Freeform { .. } => None,
+    }
 }
 
 #[derive(Default)]
@@ -184,6 +195,24 @@ pub fn draft_contacts(
             });
         }
     }
+    let region_sizes_m = seats
+        .0
+        .iter()
+        .flat_map(|(body, known)| {
+            known.iter().enumerate().filter_map(|(index, faces)| {
+                let radius = geometry
+                    .faces
+                    .iter()
+                    .filter(|face| faces.contains(&face.id))
+                    .filter_map(|face| smallest_radius(&face.surface))
+                    .reduce(f64::min)?;
+                Some((
+                    seat_name(body, index),
+                    std::f64::consts::TAU * radius / ELEMENTS_AROUND_A_SEAT,
+                ))
+            })
+        })
+        .collect();
     let volumes = geometry
         .bodies
         .iter()
@@ -201,6 +230,7 @@ pub fn draft_contacts(
         interactions,
         boundaries,
         volumes,
+        region_sizes_m,
     })
 }
 

@@ -1,9 +1,11 @@
 use super::{Assembly, BoltSetup, Opposite, Pair, deepest_overlap, node_normals, nodes_of};
 use crate::{
     CaseError, SolveError, calculix,
+    faces::integrate,
     general::{BoltModel, ContactBehaviour, Place, Quantity, Sliding},
     geometry::*,
     solid_analysis::{SolidModel, outputs::vector_component},
+    solid_mesh::side_nodes,
 };
 use isogaze_verify::analysis::contact::{
     AssemblyEvidence, BoltResult, ContactResult, PartBalance, PartOverlap,
@@ -95,6 +97,7 @@ pub(crate) struct StepForces<'a> {
     pub(crate) end: f64,
     pub(crate) shape: &'a [Vector],
     pub(crate) displacement: &'a [Vector],
+    pub(crate) stress: &'a [[f64; 6]],
     pub(crate) applied: &'a BTreeMap<usize, Vector>,
     pub(crate) reaction: &'a BTreeMap<usize, Vector>,
     pub(crate) volume_above_strength: Option<f64>,
@@ -180,7 +183,7 @@ impl Assembly {
                 let force = printed.contact(index, step.end);
                 push(pair.parts[0], force);
                 push(pair.parts[1], scale(force, -1.));
-                self.contact_result(model, pair, force, step.shape, &at)
+                self.contact_result(model, pair, force, step.shape, step.stress, &at)
             })
             .collect();
         let bolts = self
@@ -282,6 +285,7 @@ impl Assembly {
         pair: &Pair,
         force: Vector,
         shape: &[Vector],
+        stress: &[[f64; 6]],
         at: &impl Fn(usize, usize) -> f64,
     ) -> ContactResult {
         let nodes = self.own_nodes(model, pair);
@@ -297,20 +301,32 @@ impl Assembly {
                 Some(scale(normal, share * at(node, PRESSURE)))
             })
             .collect();
+        let pressing_force_n = measure
+            .node_share
+            .iter()
+            .map(|(&node, share)| measure.area * share * at(node, PRESSURE))
+            .sum::<f64>()
+            .max(0.);
+        let error = pressure_error(&pair.contact.behaviour, &pushes, force);
         ContactResult {
             name: pair.contact.name.to_string(),
             bonded: pair.contact.is_bonded(),
             small_sliding: pair.contact.sliding == Sliding::Small,
             may_stay_open: pair.contact.may_stay_open,
             force_on_first_n: scale(force, if pair.slave_is_first { 1. } else { -1. }),
-            pressing_force_n: measure.area
-                * measure
-                    .node_share
-                    .iter()
-                    .map(|(&node, share)| share * at(node, PRESSURE))
-                    .sum::<f64>()
-                    .max(0.),
-            pressure_error_relative: pressure_error(&pair.contact.behaviour, &pushes, force),
+            pressing_force_n,
+            pressure_error_relative: error,
+            pressure_against_stress_relative: (error.is_none()
+                && !pair.contact.is_bonded()
+                && pressing_force_n > 0.)
+                .then(|| {
+                    let faces = pair
+                        .slave
+                        .iter()
+                        .map(|&(element, side)| side_nodes(&model.mesh.elements, element, side));
+                    let below = push_of_stress(shape, faces, stress);
+                    (pressing_force_n - below).abs() / pressing_force_n.max(below)
+                }),
             largest_pressure_pa,
             largest_slip_m: largest(&|node| {
                 if at(node, PRESSURE) > 0. {
@@ -448,6 +464,32 @@ pub(crate) fn output(state: &AssemblyState, quantity: &Quantity) -> Option<f64> 
     }
 }
 
+fn push_of_stress(
+    shape: &[Vector],
+    faces: impl Iterator<Item = Vec<usize>>,
+    stress: &[[f64; 6]],
+) -> f64 {
+    let mut push = 0.;
+    for face in faces {
+        integrate(shape, &face, |point| {
+            let [xx, yy, zz, xy, yz, zx] = std::array::from_fn(|part| {
+                face.iter()
+                    .zip(point.shape)
+                    .map(|(&node, share)| share * stress[node][part])
+                    .sum::<f64>()
+            });
+            let area = point.area;
+            let pull = [
+                dot([xx, xy, zx], area),
+                dot([xy, yy, yz], area),
+                dot([zx, yz, zz], area),
+            ];
+            push -= dot(pull, area) / norm(area);
+        });
+    }
+    push
+}
+
 fn pressure_error(
     behaviour: &ContactBehaviour,
     pushes: &[Vector],
@@ -488,6 +530,14 @@ mod tests {
         assert_eq!(printed.bolt(141, 2.), 19943.19);
         assert_eq!(printed.bolt(143, 2.), -5e3);
         assert!(printed.bolt(141, 1.).is_nan());
+    }
+
+    #[test]
+    fn the_stress_below_a_surface_gives_its_push() {
+        let square = [[0., 0., 0.], [2., 0., 0.], [2., 3., 0.], [0., 3., 0.]];
+        let stress = [[7., 5., -4., 1., 2., 3.]; 4];
+        let push = push_of_stress(&square, [vec![0, 1, 2, 3]].into_iter(), &stress);
+        assert!((push - 24.).abs() < 1e-12);
     }
 
     #[test]

@@ -28,7 +28,7 @@ It does not name the contacts, because the program must find them.
 
 A public assembly has no plan. Every part is steel. The runner holds the lowest flat face of the largest body, and it puts 100 N, straight down, on the highest flat face that looks up. It leaves out faces that belong to a contact, because a support or a load there would act on a covered face.
 
-The mesh size follows one rule for all assemblies. Each body gets a third of the cube root of its volume, between 1/60 and 1/8 of the size of the assembly. The two surfaces of a contact get the smaller size of their bodies.
+The mesh size follows one rule for all assemblies. Each body gets a third of the cube root of its volume, between 1/60 and 1/8 of the size of the assembly. The two surfaces of a contact get the smaller size of their bodies. A curved contact surface gets the size that the program suggests for it, if that is smaller, but never less than 1/60 of the size of the assembly.
 
 Each solve may use 300 s, 4 GB of memory, 1 GB of disk and 2 cores. `--memory-gb` gives it less on a busy computer, which only makes the test harder. When the computer itself has too little free memory or disk, the runner tries again for a minute. Then it stops and does not count that assembly. `--only` runs some assemblies by name. `report.json` keeps the last result of each one, so the set can run in small batches.
 
@@ -38,7 +38,7 @@ All of these must hold:
 
 - No person changed anything between the STEP file and the result. Repairs of the program itself are allowed, because they are part of the product.
 - The solver finished every step with the full load.
-- No check of the report has the verdict `fail`.
+- No check of the report has the verdict `fail`. A warning does not count against the assembly, and `report.json` lists it.
 
 Every other end counts as not solved, also when the program refuses with a good reason. The report names the stage where it stopped: reading, contact search, mesh, case, solver or checks.
 
@@ -48,3 +48,7 @@ Every other end counts as not solved, also when the program refuses with a good 
 - The share for contact alone. It counts the assemblies that reached the solver with at least one contact that is not bonded. Below 80%, the plan starts an own contact engine early.
 
 An assembly never leaves the set because it fails. A change of a rule needs a reason on this page.
+
+## Changes of the rules
+
+- 2026-12-26, after the first press fit: the runner uses the element size that `draft-contacts` suggests for a curved contact surface. The program did not suggest one before. With 11 elements around the seat, the solver found contact on a fifth of the surface and a pressure ten times too high, and every check passed. The program now warns about such a pressure too.

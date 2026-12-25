@@ -52,6 +52,7 @@ const CONTACT_LIMITS: ContactLimits = ContactLimits {
     initial_overlap_to_edge: 0.02,
     small_slip_to_edge: 0.5,
     pressure_error_relative: 0.1,
+    pressure_against_stress_relative: 0.25,
     preload_relative: 1e-3,
 };
 const STRONGEST_DAMPING: f64 = -0.3333;
@@ -419,6 +420,7 @@ impl Nonlinear {
                     end: print.end,
                     shape: &self.deformed(&displacement),
                     displacement: &displacement,
+                    stress: &stress,
                     applied: &applied,
                     reaction: &reaction,
                     volume_above_strength: model
