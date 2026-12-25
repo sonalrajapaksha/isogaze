@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:46Z",
+      "recorded_at": "2026-12-25T13:56:48Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -101,7 +101,66 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:49Z",
+      "recorded_at": "2026-12-25T13:56:49Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.20705416066643045,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.25,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.20293040000000032,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -114,11 +173,12 @@
               "source": "CalculiX hyperfoam potential with zero transverse traction",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": -253663.0
           }
-        ],
-        "failures": [
-          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.170\nisogaze_container_peak_bytes 16666624"
         ]
       }
     },
@@ -131,7 +191,66 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:50Z",
+      "recorded_at": "2026-12-25T13:56:51Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.05129501468248938,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.25,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.04593224000000045,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -144,11 +263,12 @@
               "source": "CalculiX hyperfoam potential with zero transverse traction",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": 57415.30000000001
           }
-        ],
-        "failures": [
-          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.174\nisogaze_container_peak_bytes 17022976"
         ]
       }
     },
@@ -161,7 +281,66 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:51Z",
+      "recorded_at": "2026-12-25T13:56:52Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.10245351961011392,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.25,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.09056320000000062,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -174,11 +353,12 @@
               "source": "CalculiX hyperfoam potential with zero transverse traction",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": 113204.0
           }
-        ],
-        "failures": [
-          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.150\nisogaze_container_peak_bytes 16699392"
         ]
       }
     },
@@ -191,7 +371,66 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:52Z",
+      "recorded_at": "2026-12-25T13:56:53Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.10309052634495566,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.25,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.09686400000000037,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -204,11 +443,12 @@
               "source": "CalculiX hyperfoam potential with zero transverse traction",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": -121080.0
           }
-        ],
-        "failures": [
-          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.189\nisogaze_container_peak_bytes 16998400"
         ]
       }
     },
@@ -221,7 +461,66 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:54Z",
+      "recorded_at": "2026-12-25T13:56:54Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.051453111186417086,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.25,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.04749264000000023,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -234,11 +533,12 @@
               "source": "CalculiX hyperfoam potential with zero transverse traction",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": -59365.799999999996
           }
-        ],
-        "failures": [
-          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.214\nisogaze_container_peak_bytes 16752640"
         ]
       }
     },
@@ -251,7 +551,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:56Z",
+      "recorded_at": "2026-12-25T13:56:55Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Hyperelastic rubber used with small displacement theory.",
@@ -269,7 +569,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:56Z",
+      "recorded_at": "2026-12-25T13:56:55Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Prony relaxation weights sum to 1.1 >= 1, giving negative long-term modulus.",
@@ -287,7 +587,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:56Z",
+      "recorded_at": "2026-12-25T13:56:55Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -364,7 +664,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:14:58Z",
+      "recorded_at": "2026-12-25T13:56:57Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -454,7 +754,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:15:01Z",
+      "recorded_at": "2026-12-25T13:56:59Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -544,7 +844,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:15:03Z",
+      "recorded_at": "2026-12-25T13:57:00Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -634,7 +934,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:15:06Z",
+      "recorded_at": "2026-12-25T13:57:01Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -724,7 +1024,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:15:07Z",
+      "recorded_at": "2026-12-25T13:57:02Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -839,7 +1139,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:15:33Z",
+      "recorded_at": "2026-12-25T13:57:17Z",
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -869,7 +1169,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:15:33Z",
+      "recorded_at": "2026-12-25T13:57:17Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

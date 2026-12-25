@@ -5,13 +5,13 @@
     {
       "name": "cyclic-combined-hysteresis-bar",
       "set": "known",
-      "case_sha256": "b4cfecd7b68b5350186b37fba4a6faecb912994af1a0ac074b8ad7582d43fa89",
+      "case_sha256": "a77abf5562bc4bbb55db2934611f5720cfcf6710087b7d2c62f55259d2230ccd",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:11:59Z",
+      "recorded_at": "2026-12-25T13:54:03Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -21,7 +21,7 @@
           "hardening": "combined",
           "loads": "displacement along the longest side",
           "shape": "block",
-          "steps": "static with small displacement, then static with small displacement, then static with small displacement",
+          "steps": "static with large displacement, then static with large displacement, then static with large displacement",
           "supports": "guided"
         },
         "parameters": {
@@ -31,7 +31,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.005044733010204008,
+            "value": 0.005039223990513619,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -46,7 +46,7 @@
             "covered": "between"
           },
           "plastic_strain": {
-            "value": 0.0106359,
+            "value": 0.00906048,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -66,7 +66,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.0012057850000000171,
+            "value": 0.0013636350000269112,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -93,7 +93,7 @@
               "kind": "stress",
               "place": "mean"
             },
-            "measured": -241156999.99999994
+            "measured": -181761999.99999997
           },
           {
             "reference": {
@@ -108,24 +108,21 @@
               "kind": "stress",
               "place": "mean"
             },
-            "measured": 130050000.0
+            "measured": 272727000.0
           }
-        ],
-        "failures": [
-          "analysis.expected-values: unload_stress is -2.411570e8 Pa and -1.818182e8 was expected within 2%; reload_stress is 1.300500e8 Pa and 2.727273e8 was expected within 2%"
         ]
       }
     },
     {
       "name": "cyclic-kinematic-hysteresis-bar",
       "set": "known",
-      "case_sha256": "eab4b11a2a4a06f16bd4de766267d1a526e2d47f6a33110b55d1a122f3eac02b",
+      "case_sha256": "16ba924ffdc2c37783dc2c95f4c113e2c9c99ffb87db9eb118fb1152c79e0e44",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:02Z",
+      "recorded_at": "2026-12-25T13:54:06Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -135,7 +132,7 @@
           "hardening": "kinematic",
           "loads": "displacement along the longest side",
           "shape": "block",
-          "steps": "static with small displacement, then static with small displacement, then static with small displacement",
+          "steps": "static with large displacement, then static with large displacement, then static with large displacement",
           "supports": "guided"
         },
         "parameters": {
@@ -145,7 +142,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.005044733010204008,
+            "value": 0.005039223990513619,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -160,7 +157,7 @@
             "covered": "between"
           },
           "plastic_strain": {
-            "value": 0.0106359,
+            "value": 0.00906048,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -180,7 +177,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.0012057850000000171,
+            "value": 0.0013636350000269112,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -207,7 +204,7 @@
               "kind": "stress",
               "place": "mean"
             },
-            "measured": -241156999.99999994
+            "measured": -181761999.99999997
           },
           {
             "reference": {
@@ -222,11 +219,8 @@
               "kind": "stress",
               "place": "mean"
             },
-            "measured": 130050000.0
+            "measured": 272727000.0
           }
-        ],
-        "failures": [
-          "analysis.expected-values: unload_stress is -2.411570e8 Pa and -1.818182e8 was expected within 2%; reload_stress is 1.300500e8 Pa and 2.727273e8 was expected within 2%"
         ]
       }
     },
@@ -239,7 +233,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:05Z",
+      "recorded_at": "2026-12-25T13:54:08Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -350,7 +344,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:11Z",
+      "recorded_at": "2026-12-25T13:54:15Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -446,7 +440,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:06Z",
+      "recorded_at": "2026-12-25T13:55:00Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Isotropic hardening modulus entered as negative value outside valid J2 hardening range.",
@@ -464,7 +458,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:06Z",
+      "recorded_at": "2026-12-25T13:55:00Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -531,7 +525,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:08Z",
+      "recorded_at": "2026-12-25T13:55:02Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -614,7 +608,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:09Z",
+      "recorded_at": "2026-12-25T13:55:05Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -725,7 +719,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:14:10Z",
+      "recorded_at": "2026-12-25T13:55:48Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -846,7 +840,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:14:25Z",
+      "recorded_at": "2026-12-25T13:55:55Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -957,7 +951,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:14:28Z",
+      "recorded_at": "2026-12-25T13:55:56Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

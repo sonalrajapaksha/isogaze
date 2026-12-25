@@ -103,3 +103,47 @@ pub fn user_material_sandbox(
         ),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elastic_checks_require_both_stiffness_and_temperature_coverage() {
+        for (positive, covered, expected) in [
+            (true, true, Verdict::Pass),
+            (false, true, Verdict::Fail),
+            (true, false, Verdict::Fail),
+        ] {
+            let report = elastic_stability(positive, covered, None, None).unwrap();
+            assert_eq!(report.outcome.verdict, expected);
+        }
+    }
+
+    #[test]
+    fn accepts_the_minimum_creep_resolution_and_rejects_one_less() {
+        assert_eq!(
+            creep_time_resolution(5, 0.001, 5).unwrap().outcome.verdict,
+            Verdict::Pass
+        );
+        assert_eq!(
+            creep_time_resolution(4, 0.001, 5).unwrap().outcome.verdict,
+            Verdict::Fail
+        );
+    }
+
+    #[test]
+    fn stable_energy_cannot_make_an_unsuitable_element_pass() {
+        let check = hyperelastic_stability(true, false, "Volumetric locking").unwrap();
+        assert_eq!(check.outcome.verdict, Verdict::Fail);
+        assert_eq!(check.outcome.reason, "Volumetric locking");
+    }
+
+    #[test]
+    fn source_size_alone_cannot_prove_isolation() {
+        assert_eq!(
+            user_material_sandbox(false, 128).unwrap().outcome.verdict,
+            Verdict::Fail
+        );
+    }
+}

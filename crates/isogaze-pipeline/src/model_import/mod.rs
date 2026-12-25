@@ -1,9 +1,15 @@
-use super::MaterialError;
+use crate::materials::MaterialError;
+mod archive;
+pub use archive::Geometry;
+pub(crate) mod convert;
+mod inventory;
+pub use convert::UnitSystem;
+pub use inventory::{Card, Deck, Disposition, inspect, inspect_file};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
-const MAX_IMPORT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_IMPORT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_IMPORT_LINES: usize = 2_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -152,37 +158,17 @@ pub struct ImportedModel {
 }
 
 pub fn import_structure_file(path: &Path) -> Result<ImportedModel, MaterialError> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    let format = match ext.as_str() {
-        "inp" => ImportFormat::AbaqusInp,
-        "cdb" => ImportFormat::AnsysCdb,
-        _ => {
-            return Err(MaterialError::Invalid(format!(
-                "unsupported structure import extension .{ext}; expected .inp or .cdb"
-            )));
-        }
-    };
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_IMPORT_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_IMPORT_BYTES {
-        return Err(MaterialError::TooLarge {
-            limit: MAX_IMPORT_BYTES,
-        });
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    match format {
-        ImportFormat::AbaqusInp => import_abaqus_inp(&text),
-        ImportFormat::AnsysCdb => import_ansys_cdb(&text),
-    }
+    inspect_file(path, None).map(|deck| deck.model)
 }
 
 pub fn import_abaqus_inp(text: &str) -> Result<ImportedModel, MaterialError> {
+    if text.len() as u64 > MAX_IMPORT_BYTES
+        || text.lines().take(MAX_IMPORT_LINES + 1).count() > MAX_IMPORT_LINES
+    {
+        return Err(MaterialError::Invalid(
+            "Input exceeds the text or line limit".into(),
+        ));
+    }
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() > MAX_IMPORT_LINES {
         return Err(MaterialError::Invalid(format!(
@@ -239,6 +225,7 @@ pub fn import_abaqus_inp(text: &str) -> Result<ImportedModel, MaterialError> {
     let mut active = Active::None;
     let mut current_step_nlgeom = false;
 
+    let mut continuing = false;
     for (idx, raw) in lines.iter().enumerate() {
         let line_no = idx + 1;
         let trimmed = raw.trim();
@@ -246,6 +233,7 @@ pub fn import_abaqus_inp(text: &str) -> Result<ImportedModel, MaterialError> {
             continue;
         }
         if trimmed.starts_with('*') {
+            continuing = false;
             active = Active::None;
             let parts: Vec<&str> = trimmed.split(',').map(str::trim).collect();
             let kw = parts[0].to_ascii_uppercase();
@@ -473,7 +461,12 @@ pub fn import_abaqus_inp(text: &str) -> Result<ImportedModel, MaterialError> {
                     .split(',')
                     .filter_map(|s| s.trim().parse::<u64>().ok())
                     .collect();
-                if cols.len() >= 2 {
+                if continuing {
+                    let last = elements.last_mut().ok_or_else(|| {
+                        MaterialError::Invalid("Orphan connectivity continuation".into())
+                    })?;
+                    last.nodes.extend(cols);
+                } else if cols.len() >= 2 {
                     elements.push(ImportedElement {
                         id: cols[0],
                         element_type: etype.clone(),
@@ -484,6 +477,7 @@ pub fn import_abaqus_inp(text: &str) -> Result<ImportedModel, MaterialError> {
                         *element_sets.entry(name.clone()).or_default() += 1;
                     }
                 }
+                continuing = trimmed.ends_with(',') && !elements.is_empty();
             }
             Active::Nset { name, generate } => {
                 let count = parse_set_count(trimmed, *generate);
@@ -594,7 +588,7 @@ pub fn import_abaqus_inp(text: &str) -> Result<ImportedModel, MaterialError> {
         }
     }
 
-    let case_v3 = build_v3_case_preview(&materials, &steps);
+    let case_v3 = None;
     Ok(ImportedModel {
         format: ImportFormat::AbaqusInp,
         node_count: nodes.len(),
@@ -615,6 +609,13 @@ pub fn import_abaqus_inp(text: &str) -> Result<ImportedModel, MaterialError> {
 }
 
 pub fn import_ansys_cdb(text: &str) -> Result<ImportedModel, MaterialError> {
+    if text.len() as u64 > MAX_IMPORT_BYTES
+        || text.lines().take(MAX_IMPORT_LINES + 1).count() > MAX_IMPORT_LINES
+    {
+        return Err(MaterialError::Invalid(
+            "Input exceeds the text or line limit".into(),
+        ));
+    }
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() > MAX_IMPORT_LINES {
         return Err(MaterialError::Invalid(format!(
@@ -840,7 +841,7 @@ pub fn import_ansys_cdb(text: &str) -> Result<ImportedModel, MaterialError> {
     }
 
     let materials: Vec<ImportedMaterial> = mat_map.into_values().collect();
-    let case_v3 = build_v3_case_preview(&materials, &steps);
+    let case_v3 = None;
     Ok(ImportedModel {
         format: ImportFormat::AnsysCdb,
         node_count,
@@ -870,7 +871,9 @@ fn parse_set_count(line: &str, generate: bool) -> usize {
         let end = nums[1];
         let step = nums.get(2).copied().unwrap_or(1).max(1);
         if end >= start {
-            return ((end - start) / step + 1) as usize;
+            return ((end - start) / step)
+                .saturating_add(1)
+                .min(MAX_IMPORT_LINES as u64) as usize;
         }
     }
     nums.len()
@@ -880,41 +883,6 @@ fn parse_floats(line: &str) -> Vec<f64> {
     line.split(',')
         .filter_map(|s| s.trim().parse::<f64>().ok())
         .collect()
-}
-
-fn build_v3_case_preview(
-    materials: &[ImportedMaterial],
-    steps: &[ImportedStep],
-) -> Option<serde_json::Value> {
-    let first_mat = materials.first()?;
-    let e = first_mat.elastic_e_pa?;
-    let nu = first_mat.elastic_nu.unwrap_or(0.3);
-    if !(1e3..=2e12).contains(&e) || !(-0.99..=0.4999).contains(&nu) {
-        return None;
-    }
-    let displacement = if steps.iter().any(|s| s.nlgeom) {
-        "large"
-    } else {
-        "small"
-    };
-    Some(serde_json::json!({
-        "version": 3,
-        "intent": "Imported structure model converted to version 3 case.",
-        "materials": [{
-            "name": "imported_material",
-            "elastic": {"young_modulus_pa": e, "poisson_ratio": nu}
-        }],
-        "bodies": [{"name": "imported_body", "regions": ["imported_volume"], "material": "imported_material"}],
-        "steps": [{
-            "name": "imported_step",
-            "analysis": "static",
-            "displacement": displacement,
-            "conditions": [
-                {"region": "support", "condition": "fixed", "axes": ["x", "y", "z"]},
-                {"region": "load", "condition": "surface_force", "force_n": [1.0, 0.0, 0.0]}
-            ]
-        }]
-    }))
 }
 
 #[cfg(test)]
@@ -959,7 +927,7 @@ Cantilever beam
             imported.report.unsupported_keywords[0].keyword,
             "*UNKNOWN_CUSTOM_CARD"
         );
-        assert!(imported.case_v3.is_some());
+        assert!(imported.case_v3.is_none());
     }
 
     #[test]

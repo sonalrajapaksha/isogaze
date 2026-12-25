@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:15:25Z",
+      "recorded_at": "2026-12-25T13:52:17Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -121,7 +121,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:15:35Z",
+      "recorded_at": "2026-12-25T13:52:23Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -216,7 +216,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:15:39Z",
+      "recorded_at": "2026-12-25T13:52:25Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -311,7 +311,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:15:44Z",
+      "recorded_at": "2026-12-25T13:52:27Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -415,19 +415,19 @@
     {
       "name": "mistake-alpha-ppm-unit-error",
       "set": "known",
-      "case_sha256": "f1128819ffd34543fae43cc16b4514e1fa926d7dda66c15f06b1eb32dc3925c0",
+      "case_sha256": "95636b21d75552e605dca3440582eccd2c73b0c3bcfd9ef8c9dc2c0232f8816b",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:15:55Z",
+      "recorded_at": "2026-12-25T13:52:28Z",
       "outcome": {
         "kind": "mistake",
-        "mistake": "Missing expansion property on thermal-stress material must be refused.",
+        "mistake": "Thermal expansion coefficient entered in ppm/K (23.6 K^-1) instead of K^-1, outside valid physical range and refused.",
         "flagged_by": "refusal",
         "found": true,
-        "detail": "invalid case: material steel needs expansion for the analysis thermal-stress"
+        "detail": "invalid case: materials[0].expansion.coefficient_per_k is 23.6, outside the supported range -1e-2 to 1e-2"
       }
     },
     {
@@ -439,7 +439,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:15:55Z",
+      "recorded_at": "2026-12-25T13:52:28Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -513,6 +513,24 @@
       }
     },
     {
+      "name": "mistake-missing-expansion",
+      "set": "known",
+      "case_sha256": "f1128819ffd34543fae43cc16b4514e1fa926d7dda66c15f06b1eb32dc3925c0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:52:29Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Missing expansion property on thermal-stress material must be refused.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: material steel needs expansion for the analysis thermal-stress"
+      }
+    },
+    {
       "name": "mistake-missing-supports",
       "set": "known",
       "case_sha256": "32ad3d5c8777113891520aaf5884b763af6f314312497f46bd945054264d9e0c",
@@ -521,31 +539,13 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:16:05Z",
+      "recorded_at": "2026-12-25T13:52:29Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Every support was removed and the body has unconstrained rigid motion.",
         "flagged_by": "refusal",
         "found": true,
         "detail": "invalid case: the constraints allow rigid body motion: no region holds the x axis in step stress"
-      }
-    },
-    {
-      "name": "mistake-overconstrained-free-expansion",
-      "set": "known",
-      "case_sha256": "95636b21d75552e605dca3440582eccd2c73b0c3bcfd9ef8c9dc2c0232f8816b",
-      "engine": {
-        "name": "CalculiX",
-        "version": "2.23",
-        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
-      },
-      "recorded_at": "2026-12-25T12:16:06Z",
-      "outcome": {
-        "kind": "mistake",
-        "mistake": "Thermal expansion coefficient entered in ppm/K (23.6 K^-1) instead of K^-1, outside valid physical range and refused.",
-        "flagged_by": "refusal",
-        "found": true,
-        "detail": "invalid case: materials[0].expansion.coefficient_per_k is 23.6, outside the supported range -1e-2 to 1e-2"
       }
     },
     {
@@ -557,7 +557,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:16:06Z",
+      "recorded_at": "2026-12-25T13:52:29Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "A point probe was placed on the constrained face instead of at an interior stress location.",
@@ -575,7 +575,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:16:06Z",
+      "recorded_at": "2026-12-25T13:52:29Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -657,7 +657,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:16:15Z",
+      "recorded_at": "2026-12-25T13:52:31Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Stress-free reference temperature set to -5 K (below absolute zero), refused before solving.",
@@ -675,7 +675,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:16:16Z",
+      "recorded_at": "2026-12-25T13:52:31Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -795,7 +795,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:16:41Z",
+      "recorded_at": "2026-12-25T13:52:38Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -890,7 +890,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:16:47Z",
+      "recorded_at": "2026-12-25T13:52:41Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -995,7 +995,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:17:02Z",
+      "recorded_at": "2026-12-25T13:52:46Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

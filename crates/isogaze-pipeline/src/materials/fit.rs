@@ -141,6 +141,9 @@ pub fn evaluate_fit_at(
     x: f64,
     policy: OutOfRangePolicy,
 ) -> Result<FitEvaluation, MaterialError> {
+    if !fit.stability_ok {
+        return Err(MaterialError::Invalid(fit.stability_detail.clone()));
+    }
     if !x.is_finite() {
         return Err(MaterialError::Invalid(
             "query value x must be finite".into(),
@@ -264,7 +267,12 @@ fn fit_hyperelastic(
                 .iter()
                 .map(|&l| hyper_basis_stress(dataset.mode, &unit, l))
                 .collect();
-            let c10 = fit_1d_linear(&phi, &ys).max(1.);
+            let c10 = fit_1d_linear(&phi, &ys);
+            if !c10.is_finite() || c10 <= 0. {
+                return Err(MaterialError::Invalid(
+                    "Neo-Hookean shear modulus must be positive and finite.".into(),
+                ));
+            }
             let law = HyperelasticLaw::NeoHooke {
                 c10_pa: c10,
                 d1_per_pa: d1,
@@ -448,10 +456,10 @@ fn fit_hyperelastic(
     let fitted_series = sample_curve(valid_range, 41, |x| {
         hyper_basis_stress(dataset.mode, &law, x.exp())
     });
-    let mut warnings = Vec::new();
     if !stability_ok {
-        warnings.push(stability_detail.clone());
+        return Err(MaterialError::Invalid(stability_detail));
     }
+    let warnings = Vec::new();
     Ok(FitResult {
         mode: dataset.mode,
         target_law: dataset.target_law,
@@ -476,7 +484,9 @@ fn fit_creep(
     pts: &[[f64; 2]],
     valid_range: [f64; 2],
 ) -> Result<FitResult, MaterialError> {
-    let stress = dataset.creep_stress_pa.unwrap_or(100.0e6);
+    let stress = dataset
+        .creep_stress_pa
+        .ok_or_else(|| MaterialError::Invalid("Specify the applied creep stress in Pa.".into()))?;
     if !stress.is_finite() || stress <= 0. {
         return Err(MaterialError::Invalid(
             "creep_stress_pa must be positive".into(),
@@ -487,6 +497,14 @@ fn fit_creep(
         .copied()
         .filter(|p| p[0] > 0. && p[1] > 0.)
         .collect();
+    if pts
+        .iter()
+        .any(|&[time, strain]| time < 0. || strain < 0. || (time == 0.) != (strain == 0.))
+    {
+        return Err(MaterialError::Invalid(
+            "Use positive creep times and strains, with an optional zero origin.".into(),
+        ));
+    }
     if pos.len() < 2 {
         return Err(MaterialError::Invalid(
             "creep fit needs at least two positive (time, creep_strain) points".into(),
@@ -505,8 +523,14 @@ fn fit_creep(
         ));
     }
     let slope = num / den;
-    let intercept = my - slope.clamp(0.05, 1.0) * mx;
-    let m = (slope - 1.0).clamp(-0.95, 0.0);
+    if !slope.is_finite() || slope <= 0. || slope > 1. + 1e-12 {
+        return Err(MaterialError::Invalid(
+            "The fitted Norton time exponent must be greater than -1 and at most zero.".into(),
+        ));
+    }
+    let slope = slope.min(1.);
+    let intercept = my - slope * mx;
+    let m = slope - 1.;
     let k_time = intercept.exp();
     let n_exp = 3.0;
     let coeff_a = k_time * (m + 1.0) / stress.powf(n_exp);
@@ -562,7 +586,9 @@ fn fit_plastic(
 ) -> Result<FitResult, MaterialError> {
     let e_mod = dataset.young_modulus_pa.unwrap_or(2.0e11);
     if !e_mod.is_finite() || e_mod <= 0. {
-        return Err(MaterialError::Invalid("Young modulus must be finite and positive".into()));
+        return Err(MaterialError::Invalid(
+            "Young modulus must be finite and positive".into(),
+        ));
     }
     let plastic_pts: Vec<[f64; 2]> = pts
         .iter()
@@ -572,7 +598,9 @@ fn fit_plastic(
         })
         .collect();
     if plastic_pts.len() < 2 {
-        return Err(MaterialError::Invalid("Provide at least two tensile points beyond yield.".into()));
+        return Err(MaterialError::Invalid(
+            "Provide at least two tensile points beyond yield.".into(),
+        ));
     }
     let xs: Vec<f64> = plastic_pts.iter().map(|p| p[0]).collect();
     let ys: Vec<f64> = plastic_pts.iter().map(|p| p[1]).collect();
@@ -582,10 +610,17 @@ fn fit_plastic(
     let num: f64 = xs.iter().zip(&ys).map(|(x, y)| (x - mx) * (y - my)).sum();
     let den: f64 = xs.iter().map(|x| (x - mx).powi(2)).sum();
     if den <= 1e-18 {
-        return Err(MaterialError::Invalid("Hardening requires distinct plastic strains.".into()));
+        return Err(MaterialError::Invalid(
+            "Hardening requires distinct plastic strains.".into(),
+        ));
     }
     let h_mod = num / den;
-    let sigma_y0 = (my - h_mod * mx).max(1.);
+    let sigma_y0 = my - h_mod * mx;
+    if !sigma_y0.is_finite() || !h_mod.is_finite() || sigma_y0 <= 0. || h_mod < 0. {
+        return Err(MaterialError::Invalid(
+            "The tensile fit requires positive yield stress and non-negative hardening.".into(),
+        ));
+    }
     let stability_ok = h_mod >= 0. && sigma_y0 > 0.;
     let stability_detail: String = if stability_ok {
         "Hardening slope is non-negative (Drucker-stable plasticity without softening).".into()
@@ -799,6 +834,66 @@ fn sample_curve(range: [f64; 2], count: usize, f: impl Fn(f64) -> f64) -> Vec<[f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creep_requires_known_stress_and_an_admissible_time_exponent() {
+        let mut data = TestDataset {
+            mode: TestMode::Creep,
+            target_law: FitTargetLaw::NortonCreep,
+            convention: None,
+            young_modulus_pa: None,
+            creep_stress_pa: None,
+            compressibility_d1_per_pa: None,
+            points: [1., 4., 9.]
+                .into_iter()
+                .map(|t: f64| TestPoint {
+                    x: t,
+                    y: 2e-5 * t.sqrt(),
+                })
+                .collect(),
+        };
+        assert!(fit_test_data(&data).is_err());
+        data.creep_stress_pa = Some(1e8);
+        let fit = fit_test_data(&data).unwrap();
+        assert!(fit.relative_rms_error < 1e-12);
+        for point in &mut data.points {
+            point.y = point.x.powi(2);
+        }
+        assert!(fit_test_data(&data).is_err());
+    }
+
+    #[test]
+    fn noisy_tension_keeps_a_measured_range_and_rejects_softening() {
+        let mut data = TestDataset {
+            mode: TestMode::Tension,
+            target_law: FitTargetLaw::NeoHooke,
+            convention: Some(CurveConvention::True),
+            young_modulus_pa: None,
+            creep_stress_pa: None,
+            compressibility_d1_per_pa: Some(2e-8),
+            points: Vec::new(),
+        };
+        for i in 1..=8 {
+            let stretch = 1. + f64::from(i) / 20.;
+            let noise = if i % 2 == 0 { 500. } else { -500. };
+            data.points.push(TestPoint {
+                x: stretch.ln(),
+                y: 1e6 * (stretch * stretch - 1. / stretch) + noise,
+            });
+        }
+        let fit = fit_test_data(&data).unwrap();
+        assert!(fit.rms_error > 0. && fit.rms_error <= 501.);
+        assert!(evaluate_fit_at(&fit, fit.valid_range[1], OutOfRangePolicy::Refuse).is_ok());
+        assert!(
+            evaluate_fit_at(&fit, fit.valid_range[0] - 0.01, OutOfRangePolicy::Refuse).is_err()
+        );
+        for point in &mut data.points {
+            point.y = -point.y;
+        }
+        assert!(fit_test_data(&data).is_err());
+        data.points.truncate(2);
+        assert!(fit_test_data(&data).is_err());
+    }
 
     #[test]
     fn fits_mooney_rivlin_and_checks_out_of_range() {
