@@ -116,10 +116,12 @@ def simple_loads(geometry, draft):
 
 def planned(geometry, plan):
     names = {part["id"]: part["name"] for part in geometry["parts"]}
-    bodies = {names[body["part"]]: body["id"] for body in geometry["bodies"]}
-    missing = [part["name"] for part in plan["parts"] if part["name"] not in bodies]
-    if missing:
-        raise Stopped("reading", f"parts without a body: {missing}, known: {sorted(bodies)}")
+    found = [names[body["part"]] for body in geometry["bodies"]]
+    wanted = [part["name"] for part in plan["parts"]]
+    is_same = [name == part or found.count(name) > 1 for name, part in zip(found, wanted)]
+    if len(found) != len(wanted) or not all(is_same):
+        raise Stopped("reading", f"the parts are {found}, not {wanted}")
+    bodies = {part: body["id"] for part, body in zip(wanted, geometry["bodies"])}
     boundaries = []
     for region in plan["regions"]:
         face = chosen_face(geometry, bodies[region["part"]], region)

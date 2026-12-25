@@ -78,3 +78,4 @@ The last six cannot solve without a decision by a person, so the public part can
 ## Changes of the rules
 
 - 2026-12-26, after the first press fit: the runner uses the element size that `draft-contacts` suggests for a curved contact surface. The program did not suggest one before. With 11 elements around the seat, the solver found contact on a fifth of the surface and a pressure ten times too high, and every check passed. The program now warns about such a pressure too.
+- 2026-12-26, after the first clamp: the runner finds the bodies by their order, not by their name alone. The two halves of a clamp have the same shape, so the STEP file stores one product with one name for both. The program had read both bodies correctly.
