@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_movement/value",
+    "unit": "m",
+    "value": -0.00035164835164835164,
+    "relative_tolerance": 0.025,
+    "source": "Beam theory for two materials, F L\u00b3/(3 E I)",
+    "set": "known"
+  }
+]

@@ -545,6 +545,12 @@ impl Agent {
                 let limits = project.solve_limits(args.wall_time_s, host)?;
                 regions::propose_contacts(project.path(), args, client, limits, budget, token)?
             }
+            ToolArgs::ContactDraft(args) => {
+                provenance.push(project.path().display().to_string());
+                let host = project.solve_host(budget.limits(), token)?;
+                let limits = project.solve_limits(args.wall_time_s, host)?;
+                regions::draft_contacts(project.path(), &args, limits, budget, token)?
+            }
             ToolArgs::Fluid(args) => {
                 provenance.push(project.path().display().to_string());
                 let host = project.solve_host(budget.limits(), token)?;

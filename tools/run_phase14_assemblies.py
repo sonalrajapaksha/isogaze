@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import math
+import subprocess
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PROGRAM = ROOT / "target" / "debug" / "isogaze"
+MOST_SOLIDS, MOST_FACES = 12, 150
+MATERIALS = {
+    "steel": (2.1e11, 0.3),
+    "aluminium": (7e10, 0.33),
+    "cast_iron": (1.1e11, 0.26),
+    "polymer": (2.4e9, 0.38),
+}
+BOLT = {"name": "bolt_steel", "elastic": {"young_modulus_pa": 2.1e11, "poisson_ratio": 0.3}, "origin": {"strength_pa": 6.4e8}}
+WALL_S = 300
+
+
+class Stopped(Exception):
+    def __init__(self, stage, reason):
+        super().__init__(reason)
+        self.stage = stage
+
+
+def program(stage, *words):
+    done = subprocess.run([str(PROGRAM), *map(str, words)], capture_output=True, text=True)
+    if not done.stdout.strip() and done.returncode:
+        raise Stopped(stage, done.stderr.strip()[-600:])
+    return done
+
+
+def public(corpus):
+    manifest = json.loads((ROOT / "fixtures/geometry-corpus/manifest.json").read_text())
+    chosen = [
+        entry
+        for entry in manifest["files"]
+        if entry["kind"] == "assembly" and 2 <= entry["solid_count"] <= MOST_SOLIDS and entry["face_count"] <= MOST_FACES
+    ]
+    return [(entry["id"], corpus / entry["filename"], None) for entry in sorted(chosen, key=lambda entry: entry["id"])]
+
+
+def generated(folder):
+    return [(path.name, path / "shape.step", json.loads((path / "plan.json").read_text())) for path in sorted(folder.glob("assembly-*"))]
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def is_flat(face, normal):
+    return face["surface"]["type"] == "plane" and dot(face["normal"], normal) > 0.999
+
+
+def chosen_face(geometry, body, wanted):
+    faces = [face for face in geometry["faces"] if face["body"] == body]
+    if wanted["radius"] is not None:
+        fitting = [face for face in faces if abs(face["surface"].get("radius_m", 0) * 1e3 - wanted["radius"]) < 1e-3]
+        return max(fitting, key=lambda face: face["area_m2"], default=None)
+    fitting = [face for face in faces if is_flat(face, wanted["normal"])]
+    if wanted["centre"] is not None:
+        centre = [value * 1e-3 for value in wanted["centre"]]
+        return min(fitting, key=lambda face: math.dist(face["centre_m"], centre), default=None)
+    return max(fitting, key=lambda face: dot(face["centre_m"], wanted["normal"]), default=None)
+
+
+def boundary(name, geometry, face):
+    body = next(body for body in geometry["bodies"] if body["id"] == face["body"])
+    place = {
+        "area_m2": face["area_m2"],
+        "centre_m": face["centre_m"],
+        "body": {"volume_m3": body["volume_m3"], "centre_m": body["centre_m"]},
+    }
+    return {"name": name, "select": {"by": "faces", "faces": [place]}}
+
+
+def simple_loads(geometry, draft):
+    seats = [
+        (place["area_m2"], place["centre_m"], selection["name"].split("-seat-")[0])
+        for selection in draft["boundaries"]
+        for place in selection["select"]["faces"]
+    ]
+    free = [face for face in geometry["faces"] if (face["area_m2"], face["centre_m"], face["body"]) not in seats]
+    largest = max(geometry["bodies"], key=lambda body: body["volume_m3"] or 0)["id"]
+    low = [face for face in free if face["body"] == largest and is_flat(face, [0, 0, -1])]
+    high = [face for face in free if is_flat(face, [0, 0, 1])]
+    if not low or not high:
+        raise Stopped("case", "the rule for loads found no free flat face that looks down or up")
+    foot = min(low, key=lambda face: face["centre_m"][2])
+    head = max(high, key=lambda face: face["centre_m"][2])
+    return (
+        [boundary("foot", geometry, foot), boundary("head", geometry, head)],
+        [
+            {"region": "foot", "condition": "fixed", "axes": ["x", "y", "z"]},
+            {"region": "head", "condition": "surface_force", "force_n": [0, 0, -100]},
+        ],
+    )
+
+
+def planned(geometry, plan):
+    names = {part["id"]: part["name"] for part in geometry["parts"]}
+    bodies = {names[body["part"]]: body["id"] for body in geometry["bodies"]}
+    missing = [part["name"] for part in plan["parts"] if part["name"] not in bodies]
+    if missing:
+        raise Stopped("reading", f"parts without a body: {missing}, known: {sorted(bodies)}")
+    boundaries = []
+    for region in plan["regions"]:
+        face = chosen_face(geometry, bodies[region["part"]], region)
+        if face is None:
+            raise Stopped("reading", f"no face for {region}")
+        boundaries.append(boundary(region["name"], geometry, face))
+    bolts = [
+        {
+            "kind": "bolt",
+            "name": bolt["name"],
+            "model": "simple",
+            "bodies": [bodies[name] for name in bolt["bodies"]],
+            "surfaces": bolt["surfaces"],
+            "material": "bolt_steel",
+            "stress_area_m2": bolt["stress_area_mm2"] * 1e-6,
+            "preload_n": bolt["preload_n"],
+        }
+        for bolt in plan["bolts"]
+    ]
+    materials = {bodies[part["name"]]: part["material"] for part in plan["parts"]}
+    return boundaries, plan["conditions"], bolts, materials
+
+
+def sizes(geometry, draft):
+    low = [min(body["bounds"]["minimum_m"][axis] for body in geometry["bodies"]) for axis in range(3)]
+    high = [max(body["bounds"]["maximum_m"][axis] for body in geometry["bodies"]) for axis in range(3)]
+    extent = math.dist(low, high)
+    of_body = {
+        body["id"]: min(max((body["volume_m3"] or 0) ** (1 / 3) / 3, extent / 60), extent / 8)
+        for body in geometry["bodies"]
+    }
+    found = dict(of_body)
+    for interaction in draft["interactions"]:
+        smaller = min(of_body[body] for body in interaction["bodies"])
+        for name in interaction["surfaces"]:
+            found[name] = min(found.get(name, smaller), smaller)
+    return found
+
+
+def solve(name, shape, plan, folder):
+    folder.mkdir(parents=True)
+    (folder / "shape.step").write_bytes(shape.read_bytes())
+    program("reading", "geometry", "read", folder / "shape.step", "--out", folder / "read")
+    record = next((folder / "read").glob("*.json"), None)
+    if record is None:
+        raise Stopped("reading", "no geometry record")
+    geometry = json.loads(record.read_text())
+    report = program("contact search", "regions", "contacts", record, "--cad", folder / "shape.step")
+    (folder / "contacts.json").write_text(report.stdout)
+    words = ["regions", "draft-contacts", record, "--contacts", folder / "contacts.json"]
+    if plan:
+        words += ["--model", "contact", "--friction", plan["friction"]]
+    draft = json.loads(program("contact search", *words).stdout)
+    if plan:
+        boundaries, conditions, bolts, materials = planned(geometry, plan)
+    else:
+        boundaries, conditions = simple_loads(geometry, draft)
+        bolts, materials = [], {body["id"]: "steel" for body in geometry["bodies"]}
+    if plan and "interference_m" in plan:
+        for interaction in draft["interactions"]:
+            interaction["clearance_m"] = -plan["interference_m"]
+    size = sizes(geometry, draft)
+    mesh = {
+        "version": 1,
+        "geometry": "shape.step",
+        "solver": "calculix",
+        "maximum_size_m": max(size.values()),
+        "region_sizes_m": size,
+        "boundaries": draft["boundaries"] + boundaries,
+        "volumes": draft["volumes"],
+    }
+    used = sorted(set(materials.values()))
+    case = {
+        "version": 3,
+        "intent": plan["family"] if plan else name,
+        "materials": [
+            {"name": known, "elastic": {"young_modulus_pa": MATERIALS[known][0], "poisson_ratio": MATERIALS[known][1]}} for known in used
+        ]
+        + ([BOLT] if bolts else []),
+        "bodies": [{"name": body, "regions": [body], "material": known} for body, known in materials.items()],
+        "interactions": draft["interactions"] + bolts,
+        "steps": [{"name": "load", "analysis": "static", "displacement": "small", "conditions": conditions}],
+    }
+    (folder / "mesh.json").write_text(json.dumps(mesh, indent=1))
+    (folder / "case.json").write_text(json.dumps(case, indent=1))
+    program("case", "case", "write", folder / "case.json", "--mesh", folder / "mesh.json", "--out", folder / "deck")
+    done = subprocess.run(
+        [str(PROGRAM), "solve", str(folder / "case.json"), "--mesh", str(folder / "mesh.json"), "--cores", "2",
+         "--memory-bytes", str(4 * 1024**3), "--wall-time", str(WALL_S), "--out", str(folder / "result.json")],
+        capture_output=True, text=True,
+    )
+    (folder / "solve.log").write_text(done.stdout + done.stderr)
+    if not (folder / "result.json").exists():
+        raise Stopped("solver", done.stderr.strip()[-900:])
+    return json.loads((folder / "result.json").read_text())
+
+
+def failing(value):
+    if isinstance(value, dict):
+        outcome = value.get("outcome")
+        if isinstance(outcome, dict) and outcome.get("verdict") == "fail":
+            yield f"{value.get('id')}: {outcome.get('reason')}"
+        for inner in value.values():
+            yield from failing(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from failing(inner)
+
+
+def measured(name, shape, plan, folder):
+    started = time.monotonic()
+    entry = {"name": name, "family": plan["family"] if plan else "public"}
+    try:
+        result = solve(name, shape, plan, folder)
+        checks = sorted(set(failing(result)))
+        entry.update(solved=not checks, stage="checks" if checks else "done", reason="; ".join(checks))
+        entry["repairs"] = [record["repair"] for record in result.get("solution", result).get("provenance", {}).get("repairs", [])]
+    except Stopped as stop:
+        entry.update(solved=False, stage=stop.stage, reason=str(stop))
+    case = folder / "case.json"
+    kinds = json.loads(case.read_text())["interactions"] if case.exists() else []
+    entry["has_contact"] = any(kind["kind"] == "contact" and kind["behaviour"] != "bonded" for kind in kinds)
+    entry["seconds"] = round(time.monotonic() - started, 1)
+    return entry
+
+
+def share(entries):
+    return f"{sum(entry['solved'] for entry in entries)} of {len(entries)}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Count the assemblies that solve without help")
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--corpus", type=Path)
+    parser.add_argument("--generated", type=Path)
+    parser.add_argument("--only")
+    arguments = parser.parse_args()
+    work = arguments.work.resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    jobs = (public(arguments.corpus) if arguments.corpus else []) + (generated(arguments.generated) if arguments.generated else [])
+    entries = []
+    for name, shape, plan in jobs:
+        if arguments.only and name not in arguments.only.split(","):
+            continue
+        entry = measured(name, shape, plan, work / name)
+        entries.append(entry)
+        print(json.dumps(entry), flush=True)
+        (work / "report.json").write_text(json.dumps(entries, indent=1))
+    contact = [entry for entry in entries if entry["has_contact"] and entry["stage"] in ("solver", "checks", "done")]
+    print("solved without help:", share(entries))
+    print("contact alone:", share(contact))
+
+
+if __name__ == "__main__":
+    main()

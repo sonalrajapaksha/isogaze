@@ -65,6 +65,8 @@ pub struct StepEvidence {
     pub maximum_von_mises_stress_pa: BTreeMap<String, f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maximum_plastic_strain: Option<BTreeMap<String, f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assembly: Option<isogaze_verify::analysis::contact::AssemblyEvidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -143,6 +143,7 @@ fn static_step(conditions: Vec<Condition>) -> Step {
         analysis: Analysis::Static {
             displacement: DisplacementTheory::Small,
             increments: None,
+            dynamic_start_s: None,
         },
         conditions,
     }
@@ -249,6 +250,7 @@ fn structured(case: &Case) -> (GeneralCase, BuiltMesh) {
                 ]
                 .into(),
                 lines: Vec::new(),
+                grading: None,
             });
             let output = tip_deflection(
                 &tip,

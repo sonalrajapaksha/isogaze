@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/friction_x/value",
+    "unit": "N",
+    "value": -5040.0,
+    "relative_tolerance": 0.01,
+    "source": "Coulomb, F = mu N",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/friction_y/value",
+    "unit": "N",
+    "value": -3780.0,
+    "relative_tolerance": 0.01,
+    "source": "Coulomb, F = mu N",
+    "set": "known"
+  }
+]

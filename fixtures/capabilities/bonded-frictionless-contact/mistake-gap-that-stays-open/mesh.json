@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "parts": [
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0,
+            0,
+            0
+          ],
+          "size_m": [
+            0.03,
+            0.03,
+            0.04
+          ],
+          "divisions": [
+            2,
+            2
+          ],
+          "layers": [
+            {
+              "name": "lower",
+              "divisions": 3
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "z_min": "foot",
+            "z_max": "lower_top",
+            "x_min": "lower_x",
+            "y_min": "lower_y"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0,
+            0,
+            0.04
+          ],
+          "size_m": [
+            0.03,
+            0.03,
+            0.04
+          ],
+          "divisions": [
+            3,
+            3
+          ],
+          "layers": [
+            {
+              "name": "upper",
+              "divisions": 3
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "z_min": "upper_foot",
+            "z_max": "head",
+            "x_min": "upper_x",
+            "y_min": "upper_y",
+            "x_max": "upper_end"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0.032,
+            0,
+            0
+          ],
+          "size_m": [
+            0.01,
+            0.03,
+            0.08
+          ],
+          "divisions": [
+            2,
+            2
+          ],
+          "layers": [
+            {
+              "name": "guard",
+              "divisions": 4
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "x_max": "guard_back",
+            "x_min": "guard_face"
+          }
+        }
+      }
+    }
+  ]
+}

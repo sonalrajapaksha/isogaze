@@ -1,0 +1,34 @@
+# When a nonlinear solve stops
+
+[Assemblies](assemblies.md) · [Case model](case-model.md) · [Connectors](connectors.md)
+
+A nonlinear step needs a balance of forces at each part of the load. Sometimes the solver finds none and stops. Isogaze then says where and why, and it tries safe repairs on its own. This works for every CalculiX case of version 3 with a nonlinear step, not only for contact.
+
+## What the message says
+
+- How much of the load the solver reached, and in which solver step. With bolts, solver step 1 is the tightening.
+- The place and direction of the largest force without balance.
+- The contact that opens and closes there, with the smallest and the largest number of contact points in the last 12 tries.
+- The element that is about to fold, if the shape of one fell below a tenth of its first quality.
+- That a part moves away without limit, if the last tries moved it by more than ten times the size of the model. No repair helps then. Something must hold the part.
+
+The solver does not say which contact changes. Isogaze takes the one whose surfaces are closest to the largest forces of the last tries. With several contacts close together, this can name a neighbour.
+
+## The repairs and their order
+
+| Order | Repair | Who starts it | What changes |
+| ---: | --- | --- | --- |
+| 1 | A smaller first step | Isogaze | The first part of the load is ten times smaller, and the solver may use more and smaller parts. The model and the full load stay the same |
+| 2 | Contact settled before the load | Isogaze, if the case has contact | In the first step, 1% of the load acts first and closes the contacts. The rest follows. The full load stays the same |
+| 3 | A better mesh at that place | You or the agent | The message names the place. Add it to `refined_places` in the [mesh request](sizes-and-refinement.md) |
+| 4 | A start with inertia | An engineer approves it | The case gets `dynamic_start_s`. This changes the physics on the way to the result |
+
+Repairs 1 and 2 build on each other. All tries share the wall time of the solve. The result lists each repair with its reason and the message of the stop before it, under `provenance.repairs`. A result without that list needed none.
+
+Isogaze does not repair a run that continues from a checkpoint. It also does not repair a case with an amplitude of its own by settling the contact.
+
+## Start with inertia
+
+A thin arch or a snap can jump from one shape to another. No static path leads there. With `"dynamic_start_s": 0.05` in a static step with large displacement, the solver first applies the load over 0.05 s with inertia and strong damping. Then it holds the full load in a static step until the forces balance. Every material needs a density.
+
+The time should be several times longer than the slowest vibration of the part. If the part has more than one stable shape under the full load, the path decides which one it takes. For this reason the setting is a part of the case. When an agent proposes it, an engineer approves the change as any other change of the case.

@@ -362,6 +362,7 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     ("large", DisplacementTheory::Large),
                 ])?,
                 increments: optional(fields, "increments", increments)?,
+                dynamic_start_s: optional(fields, "dynamic_start_s", |v| v.within(1e-9, 1e4))?,
             },
             AnalysisName::Frequency => Analysis::Frequency {
                 modes: modes(fields)?,

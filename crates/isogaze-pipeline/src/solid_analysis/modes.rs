@@ -167,6 +167,22 @@ impl Blocks {
         Ok(Self(fs::read_to_string(work.join("beam.frd"))?))
     }
 
+    pub(crate) fn of_first_nodes(self, points: usize) -> Self {
+        let is_kept = |line: &&str| {
+            !line.starts_with(" -1")
+                || line
+                    .get(3..13)
+                    .and_then(|node| node.trim().parse::<usize>().ok())
+                    .is_none_or(|node| node <= points)
+        };
+        let mut kept = String::with_capacity(self.0.len());
+        for line in self.0.lines().filter(is_kept) {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+        Self(kept)
+    }
+
     pub(crate) fn of<'a>(&'a self, field: &'a str) -> impl Iterator<Item = &'a str> {
         self.0.split("\n  100CL").skip(1).filter(move |block| {
             block.lines().any(|line| {

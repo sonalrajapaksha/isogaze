@@ -35,6 +35,10 @@ pub(crate) trait Connector: Debug + Send + Sync {
 
     fn limitations(&self) -> Vec<String>;
 
+    fn contact_name(&self, _index: usize) -> Option<String> {
+        None
+    }
+
     fn require_storable_result(&self, _solver: Solver, _limit: u64) -> Result<(), SolveError> {
         Ok(())
     }
@@ -100,9 +104,12 @@ pub(crate) fn connect(
                 Capability::LinearStaticSolid => {
                     Arc::new(solid_analysis::Statics::new(case, mesh)?)
                 }
-                Capability::LargeDisplacement | Capability::MetalPlasticity => {
-                    Arc::new(solid_analysis::Nonlinear::new(case, mesh)?)
-                }
+                Capability::LargeDisplacement
+                | Capability::MetalPlasticity
+                | Capability::LinearStaticAssembly
+                | Capability::BondedFrictionlessContact
+                | Capability::FrictionContact
+                | Capability::BoltedJoints => Arc::new(solid_analysis::Nonlinear::new(case, mesh)?),
                 Capability::HarmonicResponse => {
                     Arc::new(solid_analysis::Harmonic::new(case, mesh)?)
                 }

@@ -1,3 +1,4 @@
+mod assembly;
 mod buckling;
 mod conditions;
 pub(crate) mod deck;

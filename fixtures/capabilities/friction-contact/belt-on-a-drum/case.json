@@ -1,0 +1,150 @@
+{
+  "version": 3,
+  "intent": "Pull a thin belt over a fixed drum.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    },
+    {
+      "name": "belt_material",
+      "elastic": {
+        "young_modulus_pa": 2000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "drum",
+      "regions": [
+        "drum"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "belt",
+      "regions": [
+        "belt"
+      ],
+      "material": "belt_material"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "wrap",
+      "bodies": [
+        "belt",
+        "drum"
+      ],
+      "surfaces": [
+        "belt_foot",
+        "drum_side"
+      ],
+      "behaviour": "friction",
+      "friction_coefficient": 0.25,
+      "clearance_m": 0
+    }
+  ],
+  "steps": [
+    {
+      "name": "tighten",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "drum_bore",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "belt_edge",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "belt_pull",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "belt_slack",
+          "condition": "surface_force",
+          "force_n": [
+            -50.0,
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pull",
+      "analysis": "static",
+      "displacement": "small",
+      "after": "tighten",
+      "conditions": [
+        {
+          "region": "drum_bore",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "belt_edge",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "belt_pull",
+          "condition": "displacement",
+          "displacement_m": [
+            null,
+            -0.0008,
+            null
+          ]
+        },
+        {
+          "region": "belt_slack",
+          "condition": "surface_force",
+          "force_n": [
+            -50.0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "pull",
+      "quantity": "reaction_force",
+      "region": "belt_pull",
+      "component": "y",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": -74.0486335244955,
+        "relative_tolerance": 0.03,
+        "source": "Euler and Eytelwein, T exp(mu a)"
+      }
+    }
+  ]
+}

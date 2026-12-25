@@ -382,6 +382,7 @@ impl GeometryDocument {
             element: HexahedronOrder::Hexahedron20,
             faces,
             lines: vec![],
+            grading: None,
         });
         mesh.validate().map_err(SolveError::InvalidMesh)?;
         Ok(mesh)

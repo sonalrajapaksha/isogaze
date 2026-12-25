@@ -1,6 +1,6 @@
 # Assemblies, contact, bolts and joints
 
-[Case model](case-model.md) · [Named regions and contacts](regions.md) · [Capability registry](capabilities.md) · [Add an analysis](add-an-analysis.md)
+[Case model](case-model.md) · [Named regions and contacts](regions.md) · [Capability registry](capabilities.md) · [Add an analysis](add-an-analysis.md) · [The set of 50 assemblies](assembly-set.md)
 
 Bodies of an assembly can be meshed separately. Their meshes do not have to match. The `interactions` of a version 3 case say how the bodies hold each other. They need `static` steps.
 
@@ -49,3 +49,47 @@ Isogaze tightens every bolt before the first step of the case. Then it keeps the
 | `contact_force` | The force that the second body exerts on the first one through the named `contact` |
 | `contact_pressure` | Pressure at a point or on a region of a contact surface |
 | `bolt_force` | Tension at the cut of the named `bolt` |
+
+## What Isogaze does for you
+
+- It writes every contact as surface to surface with a penalty stiffness of 100 E/h, where h is the size of an element on the finer surface. A stiffer contact is no better for the result and converges worse.
+- The surface with the finer mesh carries the contact points. If both are equal, the first one does.
+- A bond closes a gap of up to a quarter of an element without moving the parts. A wider gap is refused.
+- A part that only contact holds gets very soft springs along the axes that nothing else holds. Without them, the equations have no solution before the contact closes. The report says how much force they carry.
+- A surface that touches itself is split into two halves that look at each other, so that the report can name the force between them.
+
+## The checks
+
+| Check | Finds |
+| --- | --- |
+| `contact.pair-forces` | A part whose loads, supports, contacts and bolts do not balance within 1% of the largest force |
+| `contact.stabilisation` | A part that hangs free. The soft springs carry more than 0.5% of the other forces on this part along one axis |
+| `contact.open-pairs` | A contact that never carries a pressure, although it should close |
+| `contact.penetration` | Surfaces that lie inside each other by more than 5% of an element after the solve, or by more than 2% before the load without a `clearance_m` |
+| `contact.missing-pair` | Parts that pass through each other without any interaction between them |
+| `contact.small-sliding` | Slip of more than half an element in a contact that assumes small sliding |
+| `bolt.preload` | A bolt whose force after the tightening differs from its preload by more than 0.1% |
+| `bolt.strength` | A mean bolt stress above the strength of its material, or a bolt that the load makes loose |
+
+## What usually goes wrong
+
+| Mistake | What you see | What to do |
+| --- | --- | --- |
+| No contact between two parts | The case is refused, because nothing holds the part. If the part has a support of its own, `contact.missing-pair` fails | Add the contact |
+| The load pulls the parts apart | `contact.open-pairs` and `contact.stabilisation` fail | Turn the load around, or add the bolt |
+| Nothing stops the slide | `contact.stabilisation` fails | Add friction, a stop or a support |
+| The parts overlap in the CAD model | `contact.penetration` fails | Give the interference in `clearance_m`, or move the part |
+| Friction in percent | The case is refused | Write 0.2 and not 20 |
+| Preload in kilonewtons | `contact.open-pairs` fails, because the joint opens at once | Write the preload in newtons |
+| The solver stops | A message with the place and the cause | See [When a nonlinear solve stops](convergence.md) |
+
+## Known limits
+
+- The contact pressure exists only on the surface with the finer mesh. An output on the other surface is refused, and the message names the right one.
+- A penalty contact lets the surfaces lie inside each other a little. In the reference cases this changes a displacement by less than 0.2%.
+- A simple bolt, a hinge and a slider work with small displacement only. The program refuses them with large displacement. A rigid link and a detailed bolt work with both.
+- A simple bolt spreads its force evenly over the nodes of its seats. The stress in the seat itself is not reliable. Use a detailed bolt for that.
+- The program gives no force for a joint, so `contact.pair-forces` leaves out the parts of a joint.
+- `bolt.strength` uses the mean tension only. It does not judge bending, the thread or fatigue.
+- Friction has one coefficient. It does not depend on speed, pressure or direction.
+- A case has a level above 1 only if every part is a block, a cylinder about the z axis or an eighth of a sphere. For all other parts no number describes the shape yet.

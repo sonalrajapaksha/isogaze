@@ -1,0 +1,132 @@
+{
+  "version": 3,
+  "intent": "Press a steel roller on an aluminium bed.",
+  "materials": [
+    {
+      "name": "roller_metal",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    },
+    {
+      "name": "bed_metal",
+      "elastic": {
+        "young_modulus_pa": 70000000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "roller",
+      "regions": [
+        "roller"
+      ],
+      "material": "roller_metal"
+    },
+    {
+      "name": "bed",
+      "regions": [
+        "bed"
+      ],
+      "material": "bed_metal"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "line",
+      "bodies": [
+        "roller",
+        "bed"
+      ],
+      "surfaces": [
+        "roller_side",
+        "bed_top"
+      ],
+      "behaviour": "frictionless"
+    }
+  ],
+  "steps": [
+    {
+      "name": "press",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "roller_near",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "roller_far",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "bed_near",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "bed_far",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "roller_middle",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "bed_middle",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "bed_foot",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "roller_top",
+          "condition": "surface_force",
+          "force_n": [
+            400.0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "peak",
+      "quantity": "contact_pressure",
+      "region": "bed_top",
+      "statistic": "maximum",
+      "relative_accuracy": 0.04,
+      "expected": {
+        "value": 863819735.1937696,
+        "relative_tolerance": 0.04,
+        "source": "Hertz, line contact"
+      }
+    }
+  ]
+}

@@ -210,6 +210,8 @@ pub enum Analysis {
         displacement: DisplacementTheory,
         #[serde(skip_serializing_if = "Option::is_none")]
         increments: Option<Increments>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dynamic_start_s: Option<f64>,
     },
     Frequency {
         modes: u32,

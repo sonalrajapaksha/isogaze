@@ -1,0 +1,93 @@
+{
+  "version": 3,
+  "intent": "Pull a steel bar and an aluminium bar that are bonded end to end.",
+  "materials": [
+    {
+      "name": "first",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    },
+    {
+      "name": "second",
+      "elastic": {
+        "young_modulus_pa": 70000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "lower",
+      "regions": [
+        "lower"
+      ],
+      "material": "first"
+    },
+    {
+      "name": "upper",
+      "regions": [
+        "upper"
+      ],
+      "material": "second"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "seam",
+      "bodies": [
+        "lower",
+        "upper"
+      ],
+      "surfaces": [
+        "lower_top",
+        "upper_foot"
+      ],
+      "behaviour": "bonded"
+    }
+  ],
+  "steps": [
+    {
+      "name": "pull",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "head",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            90000.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "end_movement",
+      "quantity": "displacement",
+      "region": "head",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 9.523809523809525e-05,
+        "relative_tolerance": 0.01,
+        "source": "Bars in series, F/A (L/E1 + L/E2)"
+      }
+    }
+  ]
+}

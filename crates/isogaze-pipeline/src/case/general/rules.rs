@@ -264,6 +264,33 @@ impl GeneralCase {
         }
     }
 
+    fn check_dynamic_starts(&self, is_small: bool) -> Result<(), CaseError> {
+        let started = self.steps.iter().find(|step| {
+            matches!(
+                step.analysis,
+                Analysis::Static {
+                    dynamic_start_s: Some(_),
+                    ..
+                }
+            )
+        });
+        let Some(step) = started else {
+            return Ok(());
+        };
+        let detail = if is_small {
+            "a start with inertia needs \"displacement\": \"large\", because it helps only where the shape of the part jumps"
+        } else if self
+            .bodies
+            .iter()
+            .any(|body| self.material_of(body).density_kg_m3.is_none())
+        {
+            "a start with inertia needs the density of every material"
+        } else {
+            return Ok(());
+        };
+        Err(refused(step, detail))
+    }
+
     fn classify(&self) -> Result<Capability, CaseError> {
         for (index, step) in self.steps.iter().enumerate() {
             let previous = index.checked_sub(1).map(|index| &self.steps[index].name);
@@ -301,6 +328,7 @@ impl GeneralCase {
         let capability = match analyses.as_slice() {
             all if all.iter().all(|a| matches!(a, Analysis::Static { .. })) => {
                 let small = all.iter().filter(|analysis| is_small(analysis)).count();
+                self.check_dynamic_starts(small > 0)?;
                 if small != 0 && small != all.len() {
                     return Err(unsupported(
                         "a mix of small and large displacement steps in one case",
@@ -457,6 +485,7 @@ impl GeneralCase {
                 require(
                     is_heated
                         || step.after.is_some()
+                        || self.is_stressed_before_any_load()
                         || step.conditions.iter().any(|c| moves(&c.kind)),
                     "it has no load, no temperature and no displacement, so nothing happens",
                 )

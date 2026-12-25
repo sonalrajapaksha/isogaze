@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/friction_z/value",
+  "against": "reference",
+  "expected_order": 2.0,
+  "order_tolerance": 1.0,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 3.0
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 1.5
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 1.0
+    }
+  ]
+}

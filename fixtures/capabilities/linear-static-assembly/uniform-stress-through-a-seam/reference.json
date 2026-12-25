@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "outputs/end_movement/value",
+    "unit": "m",
+    "value": 4.761904761904762e-05,
+    "relative_tolerance": 0.005,
+    "source": "F L/(E A)",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/lowest_seam_stress/value",
+    "unit": "Pa",
+    "value": 100000000.0,
+    "relative_tolerance": 0.005,
+    "source": "F/A",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/highest_seam_stress/value",
+    "unit": "Pa",
+    "value": 100000000.0,
+    "relative_tolerance": 0.005,
+    "source": "F/A",
+    "set": "known"
+  }
+]

@@ -1,0 +1,87 @@
+{
+  "version": 3,
+  "intent": "Forget to join the arm to the bar.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "lower",
+      "regions": [
+        "lower"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "upper",
+      "regions": [
+        "upper"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "arm",
+      "regions": [
+        "arm"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "seam",
+      "bodies": [
+        "lower",
+        "upper"
+      ],
+      "surfaces": [
+        "lower_top",
+        "upper_foot"
+      ],
+      "behaviour": "bonded"
+    }
+  ],
+  "steps": [
+    {
+      "name": "pull",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "head",
+          "condition": "free"
+        },
+        {
+          "region": "arm_root",
+          "condition": "free"
+        },
+        {
+          "region": "arm_end",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            100.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": []
+}
