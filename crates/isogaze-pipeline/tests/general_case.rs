@@ -293,6 +293,16 @@ fn unsuitable_cases_are_refused_with_the_reason() {
 }
 
 #[test]
+fn the_iterative_solver_is_refused_outside_a_linear_static_step() {
+    let settings = |solver: &str| {
+        edited(|case| case["engine"] = json!({"calculix": {"equation_solver": solver}}))
+    };
+    assert!(settings("direct").is_ok());
+    let error = settings("iterative").unwrap_err().to_string();
+    assert!(error.contains("only linear static steps"), "{error}");
+}
+
+#[test]
 fn a_large_document_is_read_and_an_excessive_one_refused() {
     let many = edited(|document| {
         let conditions = document["steps"][0]["conditions"].as_array_mut().unwrap();

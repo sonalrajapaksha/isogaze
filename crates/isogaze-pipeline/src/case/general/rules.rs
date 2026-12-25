@@ -1127,7 +1127,7 @@ impl GeneralCase {
         }
     }
 
-    fn check_engine(&self) -> Result<(), CaseError> {
+    pub(super) fn check_engine(&self) -> Result<(), CaseError> {
         let foreign = match self.solver() {
             Solver::Calculix => self.engine.open_foam.map(|_| "open_foam"),
             Solver::OpenFoam => self.engine.calculix.map(|_| "calculix"),
@@ -1135,6 +1135,20 @@ impl GeneralCase {
                 unreachable!("engine settings describe the case before route selection")
             }
         };
+        let iterative = self
+            .engine
+            .calculix
+            .is_some_and(|settings| settings.equation_solver == EquationSolver::Iterative);
+        if iterative
+            && (self.capability != Capability::LinearStaticSolid
+                || self.bodies.iter().any(|body| body.section.is_some()))
+        {
+            return Err(CaseError::InvalidStep {
+                step: "engine.calculix.equation_solver".into(),
+                detail: "iterative solves only linear static steps of solid bodies. Use direct"
+                    .into(),
+            });
+        }
         match foreign {
             None => Ok(()),
             Some(name) => Err(CaseError::InvalidStep {

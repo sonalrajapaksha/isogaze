@@ -1291,9 +1291,10 @@ fn engine(value: Value) -> Result<EngineSettings, CaseError> {
             calculix: optional(fields, "calculix", |value| {
                 object(value, |fields| {
                     Ok(CalculixSettings {
-                        equation_solver: fields
-                            .required("equation_solver")?
-                            .choice(&[("direct", EquationSolver::Direct)])?,
+                        equation_solver: fields.required("equation_solver")?.choice(&[
+                            ("direct", EquationSolver::Direct),
+                            ("iterative", EquationSolver::Iterative),
+                        ])?,
                     })
                 })
             })?,

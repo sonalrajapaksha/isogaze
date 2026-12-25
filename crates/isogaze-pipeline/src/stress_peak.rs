@@ -26,9 +26,20 @@ impl StressPeak {
         held: impl Fn(usize) -> bool,
         loaded: impl Fn(usize) -> bool,
     ) -> Option<Self> {
+        Self::locate_where(mesh, stress, held, loaded, |_| true)
+    }
+
+    pub(crate) fn locate_where(
+        mesh: &SolidMesh,
+        stress: &[[f64; 6]],
+        held: impl Fn(usize) -> bool,
+        loaded: impl Fn(usize) -> bool,
+        include: impl Fn(usize) -> bool,
+    ) -> Option<Self> {
         let (node, value) = stress
             .iter()
             .enumerate()
+            .filter(|(i, _)| include(*i))
             .map(|(i, &s)| (i, von_mises(s)))
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
         let point_m = mesh.points[node];
@@ -103,5 +114,55 @@ impl StressPeak {
         });
         let edge = candidates.next()?;
         candidates.next().is_none().then(|| edge.id.clone())
+    }
+}
+
+impl StressPeak {
+    pub(crate) fn unresolved_on_refinement(&self, fine: &Self) -> bool {
+        if matches!(fine.likely_cause, PeakCause::Unresolved) {
+            return false;
+        }
+        let printed_resolution = |value: f64| {
+            if value > 0.0 {
+                10.0_f64.powf(value.log10().floor() - 5.0)
+            } else {
+                0.0
+            }
+        };
+        let uncertainty =
+            0.5 * (printed_resolution(self.von_mises_pa) + printed_resolution(fine.von_mises_pa));
+        fine.element_span_m >= self.element_span_m
+            || fine.von_mises_pa - self.von_mises_pa > uncertainty
+    }
+}
+
+#[cfg(test)]
+mod fatigue_peak_tests {
+    use super::*;
+
+    #[test]
+    fn smooth_fillet_and_sharp_support_at_two_local_scales() {
+        for radius in [0.002, 0.007] {
+            let coarse = StressPeak {
+                point_m: [radius, 0., 0.],
+                von_mises_pa: 200e6,
+                regions: vec!["root".into(), "side".into()],
+                likely_cause: PeakCause::Support,
+                element_span_m: radius / 2.0,
+            };
+            let sharp = StressPeak {
+                von_mises_pa: coarse.von_mises_pa * 2.0_f64.sqrt(),
+                element_span_m: radius / 4.0,
+                ..coarse.clone()
+            };
+            assert!(coarse.unresolved_on_refinement(&sharp));
+            let fillet = StressPeak {
+                likely_cause: PeakCause::Unresolved,
+                point_m: [radius / 2.0_f64.sqrt(), radius / 2.0_f64.sqrt(), 0.0],
+                regions: vec!["fillet".into()],
+                ..sharp
+            };
+            assert!(!coarse.unresolved_on_refinement(&fillet));
+        }
     }
 }

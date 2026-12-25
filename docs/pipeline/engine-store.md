@@ -39,6 +39,8 @@ On macOS Arm64, the CalculiX build ran with networking denied by `sandbox-exec`.
 
 On Linux Arm64, the build completed in a network-disabled container based on `dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436`. Receipt `59111c7f0b7a40519f506c76c90320ad6202783bbdc51f83ea2ad22dc2fafc20` verified against executable SHA-256 `6741e00ddb5bfbc58f561b496c7db1a42be65340d504721e608a6584f99a2758`. Both upstream beam jobs finished and wrote their result files. This earlier recipe checked completion before the numeric comparison was added.
 
+The fTetWild mesher at commit `8118f810` built from its cached archives in the same network-disabled container in 11 minutes on two cores on 26 December 2026. Receipt `95211dbce9b3da4a10625fcbe1842b2f943770e0999960b96ccce546f708a6c7` verified. Its smoke test meshes a unit cube and compares the volume with 1.
+
 The OpenFOAM and Elmer offline builds and the project reroute are recorded below.
 
 ## Select a local build
@@ -50,6 +52,8 @@ Native execution applies the configured solver grant through the existing filesy
 On case-insensitive macOS filesystems, set `TMPDIR` to a case-sensitive build volume before rebuilding OpenFOAM. The source includes headers whose names differ from system headers only by case.
 
 Use `rebuild <release> --container <image@sha256:digest>` to run a Linux build through a pinned local toolchain with networking disabled. An optional OpenFOAM bootstrap rebuilds the selected executables against the pinned OpenCFD image's prebuilt release libraries. Set `ISOGAZE_OPENFOAM_ABI_BASE=/usr/lib/openfoam/openfoam2412` and use the image from the solver ADR. The bootstrap keeps the release library dependency closure with the rebuilt programs and records the base image. It is a source rebuild of the selected programs, with the base providing the libraries.
+
+Add `--keep-build <folder>` to a container build to keep its build output. After a small change of the recipe, the next build with the same folder compiles only what changed. Start with an empty folder for a package that others will use, because only that is a clean rebuild. The tool prints a line when the folder was used before.
 
 ## Project reroute evidence
 

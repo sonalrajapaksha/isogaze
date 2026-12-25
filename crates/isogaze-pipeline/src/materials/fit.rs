@@ -500,7 +500,9 @@ fn fit_creep(
     let num: f64 = lx.iter().zip(&ly).map(|(x, y)| (x - mx) * (y - my)).sum();
     let den: f64 = lx.iter().map(|x| (x - mx).powi(2)).sum();
     if den <= 1e-18 {
-        return Err(MaterialError::Invalid("creep fitting requires distinct positive times".into()));
+        return Err(MaterialError::Invalid(
+            "creep fitting requires distinct positive times".into(),
+        ));
     }
     let slope = num / den;
     let intercept = my - slope.clamp(0.05, 1.0) * mx;

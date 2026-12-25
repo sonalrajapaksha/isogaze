@@ -1,0 +1,6 @@
+{
+  "half_span_m": 0.8,
+  "rise_m": 0.08,
+  "imperfection_m": -0.002,
+  "increments": 60
+}

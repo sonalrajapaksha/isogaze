@@ -100,7 +100,11 @@ impl MaterialLaws {
                 ).into());
             }
         }
-        if model.bodies.iter().any(|body| body.material.viscoelastic.is_some()) {
+        if model
+            .bodies
+            .iter()
+            .any(|body| body.material.viscoelastic.is_some())
+        {
             return Err(CaseError::UnsupportedAnalysis(
                 "Prony relaxation requires a viscoelastic solver. Norton creep cannot reproduce the equilibrium modulus.".into(),
             ).into());
@@ -518,6 +522,7 @@ impl Connector for MaterialLaws {
         let details = if self.is_linear_ortho_thermal() {
             let first = &step_states[0];
             AnalysisEvidence::Static(StaticEvidence {
+                node_residual_n: None,
                 stress_peak: None,
                 applied_force_n: first.0.applied_force_n,
                 reaction_force_n: first.0.reaction_force_n,

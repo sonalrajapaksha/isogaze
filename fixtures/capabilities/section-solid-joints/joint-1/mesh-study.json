@@ -1,0 +1,5 @@
+{
+  "divisions": [2, 4, 8],
+  "expected_order": 2.0,
+  "order_tolerance": 0.5
+}
