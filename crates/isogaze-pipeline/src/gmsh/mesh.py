@@ -488,6 +488,13 @@ def closest_on(surface, places):
     return np.array(found).reshape(-1, 3)
 
 
+def volume_to_area(points, cells, sides):
+    a, b, c, d = points[cells].transpose(1, 0, 2)
+    volume = np.einsum("ij,ij->i", np.cross(b - a, c - a), d - a).sum() / 6
+    a, b, c = points[sides].transpose(1, 0, 2)
+    return volume / (np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2)
+
+
 def write_repaired(volume_regions, job, boundary_regions, work):
     volumes = [tag for tags in volume_regions.values() for tag in tags]
     limits = job.get("solid_quality")
@@ -518,17 +525,15 @@ def write_repaired(volume_regions, job, boundary_regions, work):
             tag: of_kind(9, tag, 6)[:, :3]
             for _, tag in gmsh.model.getBoundary([(3, volume)], oriented=False)
         }
-        thickness = gmsh.model.occ.getMass(3, volume) / sum(
-            gmsh.model.occ.getMass(2, tag) for tag in sheets
-        )
+        sides = np.concatenate(list(sheets.values()))
         repair = Repair(
             points,
             cells[:, :4],
-            np.concatenate(list(sheets.values())),
+            sides,
             np.repeat(list(sheets), [len(sheet) for sheet in sheets.values()]),
             measure,
             goal,
-            min(shares[0] * diagonal, shares[1] * thickness),
+            min(shares[0] * diagonal, shares[1] * volume_to_area(points, cells[:, :4], sides)),
             shared,
         )
         poor = np.flatnonzero(scored(points[cells[:, :4]], limits) < goal).tolist()
