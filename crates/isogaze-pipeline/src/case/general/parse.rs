@@ -291,6 +291,7 @@ fn body(value: Value) -> Result<Body, CaseError> {
             name: region(fields.required("name")?)?,
             regions: some(fields.required("regions")?, NAMES, region)?,
             material: region(fields.required("material")?)?,
+            section: optional(fields, "section", section)?,
             initial_temperature_k: optional(fields, "initial_temperature_k", temperature)?,
         })
     })
@@ -867,6 +868,40 @@ fn engine(value: Value) -> Result<EngineSettings, CaseError> {
                     })
                 })
             })?,
+        })
+    })
+}
+
+fn section(value: Value) -> Result<Section, CaseError> {
+    object(value, |fields| {
+        let dimension = |item: Value| item.within(1e-12, 1e6);
+        let kind = fields.required("kind")?;
+        let field = kind.path().to_owned();
+        Ok(match kind.text()?.as_str() {
+            "shell" => Section::Shell {
+                thickness_m: dimension(fields.required("thickness_m")?)?,
+                offset: optional(fields, "offset", |v| v.within(-0.5, 0.5))?.unwrap_or_default(),
+            },
+            "membrane" => Section::Membrane {
+                thickness_m: dimension(fields.required("thickness_m")?)?,
+            },
+            "beam" => Section::Beam {
+                size_m: numbers(
+                    fields.required("size_m")?,
+                    "two positive section dimensions in metres",
+                    dimension,
+                )?,
+                direction: nonzero_vector(fields.required("direction")?, 1e6)?,
+            },
+            "truss" => Section::Truss {
+                area_m2: fields.required("area_m2")?.within(1e-24, 1e12)?,
+            },
+            _ => {
+                return Err(CaseError::WrongType {
+                    field,
+                    expected: "shell, membrane, beam or truss",
+                });
+            }
         })
     })
 }

@@ -1,5 +1,7 @@
 mod convert;
 mod interactions;
+mod section;
+pub use section::Section;
 mod parse;
 mod rules;
 
@@ -175,6 +177,8 @@ pub struct Body {
     pub name: RegionName,
     pub regions: Vec<RegionName>,
     pub material: RegionName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_temperature_k: Option<f64>,
 }

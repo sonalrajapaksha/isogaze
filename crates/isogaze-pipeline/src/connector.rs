@@ -84,6 +84,11 @@ pub(crate) fn connect(
     mesh: &Path,
     token: &CancellationToken,
 ) -> Result<(Setup, String), SolveError> {
+    if case.bodies().iter().any(|body| body.section.is_some()) {
+        return Err(SolveError::Unsupported(
+            "This route needs solid elements. Supply a reduced mesh for a section.".into(),
+        ));
+    }
     match case.solver() {
         Solver::Elmer => unreachable!("the digest selects Elmer after preparing the case"),
         Solver::Calculix => {
