@@ -120,6 +120,29 @@ The cells that remain touch round faces, whose nodes do not move in this first r
 
 In all these meshes most bad cells had good corners and failed only because a curved edge cut into them. The step does not repair a mesh whose cells are much longer than a wall is thick. The enclosure at 9.5 mm with 3 mm walls keeps about 300 flat cells.
 
+### Local repair of the connections
+
+The steps above only move nodes. Some cells stay bad for every position of their nodes, for example a flat cell on a face that is narrower than the cell size. `gmsh/repair.py` changes how the cells are connected. It takes the worst cells first and tries these changes on each one: merge two nodes, remove an edge, swap a face, move a node, and split an edge. A node on a CAD curve moves only along that curve, a node on a face only along the face, and a CAD corner stays. It accepts a change only if the worst cell in the changed group gets better, so no cell can turn over.
+
+The repair remembers each surface point of the first mesh that it removes or moves. After every change, each of these points must be close to the new surface. The largest allowed distance is the smaller of the two in the table. The repair ends after 6,000 visits to a cell and not after a time, so a busy computer gives the same mesh. The mesh must then meet the limits of its job.
+
+| Job | Share of the diagonal | Share of volume divided by area |
+| --- | ---: | ---: |
+| With `solid_quality`, such as B29 | 0.003 | 0.2 |
+| Solver job | 0.0001 | 0.01 |
+
+The faces keep their names, and nodes that two bodies share stay where they are. The log line `isogaze_repaired_cells` gives the number of changes and the largest distance of such a point to the new surface. `MeshResult.repaired_cells` has both numbers. The B29 report lists them as a simplification, and the answer to a draft solve has them under `mesh`.
+
+Measured on 25 December 2026 on the first Gmsh mesh of 19 public parts that failed the B29 limits, with 3,394 to 54,370 cells. The repair removed all bad cells in 16 of them, with 6 to 1,702 visits and 0.1 to 2.9 s of processor time. Part 056 kept 1 bad cell of 332, part 084 kept 4 of 88, and part 055 kept 19 of 197, because it has strips that are much narrower than the cells.
+
+### Envelope mesh
+
+Gmsh needs a mesh of every CAD face first, and some files have faces that it cannot mesh. The B29 runner then uses [fTetWild](https://github.com/wildmeshing/fTetWild) at commit `8118f810`. It starts from the triangles of the solid and may move the surface within an envelope, so it needs no valid mesh of each face. The envelope is 0.001 of the diagonal, and at most 0.1 of volume divided by area. The local repair then finishes the cells. All edges are straight.
+
+This mesh has no named faces, so a solver job cannot use it. The B29 report lists the envelope and the largest move as a simplification, and it measures volume and area on the mesh against the original.
+
+The [engine catalog](../../engines/catalog.json) pins the 12 source archives by official address and SHA-256. fTetWild and Eigen are under MPL 2.0. The recipe does not compile TetGen or Triangle, whose terms are stricter. Isogaze runs the program as a separate process in the container and does not distribute it. Redistribution would need its own licence review.
+
 ### Refined places
 
 `MeshRequest.refined_places` lists up to 2,500 places. Each has a position, a reach and a cell size in metres. Inside the reach Gmsh uses that size, and outside the size grows by 0.3 for each unit of distance until it meets the usual size. This gives a smooth change and no jump. Many places together cover a whole edge or face. A place can only make cells smaller. A swept volume refuses them.
@@ -129,6 +152,8 @@ The draft solve uses this to make a mesh that is finer where the results are dec
 - Cells whose nodes carry almost the judged stress. The study takes 85% of the peak or more, and moves nearer to the peak if these cells would use too much of the room.
 - Cells with the largest product of strain energy and size, because they decide the displacement.
 
+If the direct solver has no room for a mesh that is 1.3 times finer, the study solves the finer mesh with the [iterative solver](connectors.md), which needs about 12 kB for a cell instead of 25 kB. This works only for a linear static step of solid bodies. It is slower, so the study uses it only when the direct solver has no room.
+
 The room comes from the peak memory of the coarse solve and the memory that the next solve may use. If the first mesh uses less than about 40% of the room, the study first adapts it to the result and only then compares it with a finer one. The smallest measured ratio must still reach 1.3. When the room does not allow this, the study stops and says so.
 
 The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent checks and their limits.
@@ -137,13 +162,13 @@ The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent
 
 A STEP case still needs the caller to construct, stage and run the job and check the returned mesh. There is no automatic command-line loop that edits a STEP file. The general solver accepts neither shell nor beam decks through this path. Curved wall skeletons, multi-section beams, branched sweeps and arbitrary hole filling remain unsupported. Changing the sizing of a small curved patch can grow neighbouring elements beyond the one-layer planning estimate. A cell ceiling must therefore be checked again before publishing each trial. A preflight estimate cannot replace the runtime memory and wall-time supervisor.
 
-### Known faults of the B29 path
+### Corrected faults of the B29 path
 
-The review of the last mesher changes found three faults that only the B29 runner reaches. They stay in place, because a correction changes the measured program and needs a new campaign.
+Phase 14 corrected three faults that only the B29 runner reached:
 
-- After it coarsens a curved face of a single solid, the plan raises its target to as many as 90,000 cells without the memory and time bound of the first plan. With large limits it can also lower the target.
-- Two repair steps stop after 0.5 s on the clock. A busy computer can repair fewer cells and give another verdict for the same file.
-- These two steps score a cell more leniently than the acceptance check, by a factor of √2. They can leave a cell that the check then refuses.
+- After it coarsened a curved face of a single solid, the plan raised its target to as many as 90,000 cells without the memory and time bound of the first plan. The plan now keeps the first bound.
+- Two repair steps stopped after 0.5 s on the clock, so a busy computer could give another verdict for the same file. Each step now stops after 400 node visits.
+- These two steps scored a cell more leniently than the acceptance check, by a factor of √2. They now use the limit of the check.
 
 ### Local mesh trials on public parts
 

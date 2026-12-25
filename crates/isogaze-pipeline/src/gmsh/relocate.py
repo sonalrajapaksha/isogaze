@@ -7,6 +7,7 @@ GOAL = 1.3
 MOST_CELLS = 150_000
 SWEEPS = 25
 STEPS = (0.3, 0.12, 0.05, 0.02)
+STRAIGHTENING = (0.25, 0.5, 0.75, *[1.0] * 12)
 EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
 CORNERS = np.array([[0, 1, 2], [0, 3, 4], [1, 3, 5], [2, 4, 5]])
 
@@ -145,10 +146,21 @@ def improve_cells(model, limits=SOLVER_LIMITS):
     return len(moved)
 
 
+STRAIGHT = 1e-12
 TETRAHEDRON_EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (2, 3), (1, 3))
 
 
 def curvature_ratio(cells):
+    first, second = np.transpose(TETRAHEDRON_EDGES)
+    bend = np.abs(cells[:, 4:] - (cells[:, first] + cells[:, second]) / 2).max(axis=(1, 2))
+    curved = np.flatnonzero(bend > STRAIGHT * np.ptp(cells[:, :4], axis=1).max(axis=1))
+    ratio = np.ones(len(cells))
+    if len(curved):
+        ratio[curved] = ratio_of_curved(cells[curved])
+    return ratio
+
+
+def ratio_of_curved(cells):
     straight = np.sum(
         np.cross(cells[:, 1] - cells[:, 0], cells[:, 2] - cells[:, 0])
         * (cells[:, 3] - cells[:, 0]),
@@ -186,18 +198,13 @@ def meets_limits(model):
     )
 
 
-def straighten_edges(model, limit):
-    tags, coordinates, _ = model.mesh.getNodes()
-    order = np.argsort(tags)
-    tags = tags[order]
-    points = coordinates.reshape(-1, 3)[order]
-    cells = np.searchsorted(tags, model.mesh.getElementsByType(11)[1].reshape(-1, 10))
+def straight_where_poor(points, cells, limit):
     corners = scaled_jacobian(points[cells[:, :4]]) * np.sqrt(2)
     before = points.copy()
     eligible = cells[corners >= limit]
     scores = corners[corners >= limit]
     poor = eligible[scores * curvature_ratio(points[eligible]) < limit]
-    for fraction in (0.25, 0.5, 0.75, 1.0):
+    for fraction in STRAIGHTENING:
         if not len(poor):
             break
         for index, ends in enumerate(TETRAHEDRON_EDGES):
@@ -209,6 +216,16 @@ def straighten_edges(model, limit):
         poor = adjacent[scores[affected] * curvature_ratio(points[adjacent]) < limit]
     moves = np.linalg.norm(points - before, axis=1)
     moved = np.flatnonzero(moves > 1e-9 * np.ptp(points, axis=0).max())
+    return moved, float(moves.max())
+
+
+def straighten_edges(model, limit):
+    tags, coordinates, _ = model.mesh.getNodes()
+    order = np.argsort(tags)
+    tags = tags[order]
+    points = coordinates.reshape(-1, 3)[order]
+    cells = np.searchsorted(tags, model.mesh.getElementsByType(11)[1].reshape(-1, 10))
+    moved, largest = straight_where_poor(points, cells, limit)
     for node in moved:
         model.mesh.setNode(int(tags[node]), points[node], [])
-    return len(moved), float(moves.max())
+    return len(moved), largest

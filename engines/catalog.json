@@ -30,6 +30,26 @@
       "elmer-9.0.tgz": ["https://codeload.github.com/ElmerCSC/elmerfem/tar.gz/refs/tags/release-9.0", "08c5bf261e87ff37456c1aa0372db3c83efabe4473ea3ea0b8ec66f5944d1aa0"]
     }
   },
+  "ftetwild-8118f810": {
+    "solver": "ftetwild",
+    "version": "8118f810478e0e65a7bf2d8cecdc5e203a876e97",
+    "recipe": "recipes/ftetwild.sh",
+    "programs": ["FloatTetwild_bin"],
+    "sources": {
+      "ftetwild.tar.gz": ["https://github.com/wildmeshing/fTetWild/archive/8118f810478e0e65a7bf2d8cecdc5e203a876e97.tar.gz", "1a9fccf799789b57656d4108da4df85b8190c8790aef5b0c80c26b637fb6e75d"],
+      "cli11.tar.gz": ["https://github.com/CLIUtils/CLI11/archive/refs/tags/v2.5.0.tar.gz", "17e02b4cddc2fa348e5dbdbb582c59a3486fa2b2433e70a0c3bacb871334fd55"],
+      "fmt.tar.gz": ["https://github.com/fmtlib/fmt/archive/refs/tags/11.2.0.tar.gz", "bc23066d87ab3168f27cef3e97d545fa63314f5c79df5ea444d41d56f962c6af"],
+      "spdlog.tar.gz": ["https://github.com/gabime/spdlog/archive/refs/tags/v1.15.3.tar.gz", "15a04e69c222eb6c01094b5c7ff8a249b36bb22788d72519646fb85feb267e67"],
+      "libigl.tar.gz": ["https://github.com/libigl/libigl/archive/refs/tags/v2.6.0.tar.gz", "fe3bf58571cccbef774947261284ccf6b7fdf04fcab5f7181e31931e42a0b14f"],
+      "json.tar.gz": ["https://github.com/jdumas/json/archive/0901d33bf6e7dfe6f70fd9d142c8f5c6695c6c5b.tar.gz", "7f7b0f50fbf1f053e686ece0c8b18abc1501f62889c39c1c0c410e56efc1af89"],
+      "geogram.tar.gz": ["https://github.com/BrunoLevy/geogram/archive/refs/tags/v1.9.6.tar.gz", "319b0b993e46f0eaa75f1611a21cd8c5ee8be21bbee0291b0731f24a250a9d9d"],
+      "eigen.tar.gz": ["https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz", "8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72"],
+      "predicates.tar.gz": ["https://github.com/libigl/libigl-predicates/archive/decb7bc1260e689cbe008109e3cc5d3a5a433aea.tar.gz", "fd6ff88eff602ea8a600ddd22057e19d876f1f1a9bf9c119a3ecfef1753c5e92"],
+      "amgcl.tar.gz": ["https://github.com/ddemidov/amgcl/archive/ab57038d68ee372ed5df280631051b91f17ed2d1.tar.gz", "99a9c9eda5b4044e8b4bea4f51b62f2e3e608b320cd1e8ad56f827ebddf28c3a"],
+      "libMeshb.tar.gz": ["https://github.com/LoicMarechal/libMeshb/archive/952a157c9d516b28cc6c69cd1550c3e48d4792f9.tar.gz", "db9d3091ecb7fb3478c26f0ca51535cb9f0bbac4beed7f2c9fdb539880f4a957"],
+      "rply.tar.gz": ["https://github.com/diegonehab/rply/archive/4296cc91b5c8c26d4e7d7aac0cee2b194ffc5800.tar.gz", "c8b8350352c4935a5ec3cc582082b75e84e5415615c8adadc3acddbf43877409"]
+    }
+  },
   "geometry-0.12.0-aarch64": {
     "solver": "geometry",
     "version": "build123d 0.12.0, OpenCASCADE 7.9.3",

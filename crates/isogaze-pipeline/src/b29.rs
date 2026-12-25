@@ -1,9 +1,11 @@
 use crate::{
     ChangeKind, ChangeState, Docker, GMSH_IMAGE, GeometryDocument, GeometryJob, GeometryLimits,
-    MEMORY_BYTES, MeshJob, MeshQuality, MeshResult, SolveError, SolveLimits, WallTime,
+    MEMORY_BYTES, MeshJob, MeshQuality, SizePlan, SolidFile, SolidSizing, SolveError, SolveLimits,
+    VolumeMesh, WallTime,
+    cad::packages::{ENVELOPE_MESHER, EnginePackages},
     docker::Staging,
     geometry::{cross, norm, subtract},
-    gmsh::read_bounded,
+    gmsh::{read_bounded, solids::SolidJob},
     mesh::tetrahedron_volume,
 };
 use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
@@ -16,7 +18,13 @@ use std::{
     time::Instant,
 };
 
-const REPORT_VERSION: u32 = 2;
+const REPORT_VERSION: u32 = 3;
+const REPAIRS: [ChangeKind; 4] = [
+    ChangeKind::CloseGap,
+    ChangeKind::RemoveDuplicateFace,
+    ChangeKind::RemoveSmallEdge,
+    ChangeKind::RemoveSliverFace,
+];
 mod solids;
 use solids::SolidResult;
 
@@ -156,10 +164,8 @@ pub struct B29StageTimes {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operations: Vec<B29MeshOperation>,
     pub read_ms: Option<u64>,
-    pub apply_ms: Option<u64>,
     pub plan_ms: Option<u64>,
     pub mesh_ms: Option<u64>,
-    pub retry_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,11 +173,10 @@ pub struct B29MeshOperation {
     pub stage: String,
     pub elapsed_ms: u64,
     pub cells: u64,
-    pub retry: bool,
 }
 
 impl B29StageTimes {
-    fn capture(&mut self, log: &str, retry: bool) {
+    fn capture(&mut self, log: &str) {
         for line in log.lines() {
             let words = line.split_whitespace().collect::<Vec<_>>();
             if let ["isogaze_mesh_stage", stage, ms, count] = words.as_slice()
@@ -181,7 +186,6 @@ impl B29StageTimes {
                     stage: (*stage).into(),
                     elapsed_ms,
                     cells,
-                    retry,
                 });
             }
         }
@@ -208,12 +212,6 @@ pub struct B29FileResult {
     pub volume_within_deviation: bool,
     pub area_within_deviation: bool,
     pub simplifications: Vec<B29Simplification>,
-    #[serde(default)]
-    pub refinement_attempted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refinement_blocked: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initial_metrics: Option<B29Metrics>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_repair: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -588,9 +586,6 @@ impl Docker {
         let mut cause = B29FailureCause::StepImportError;
         let mut simplifications = Vec::new();
         let mut peak_memory_bytes = None;
-        let mut refinement_attempted = false;
-        let mut refinement_blocked = None;
-        let mut initial_metrics = None;
         let mut refused_repair = None;
         let mut skipped_changes = BTreeMap::new();
         let mut compute_wall_ms = None;
@@ -603,9 +598,9 @@ impl Docker {
                 gap_m: Some(1e-6),
                 ..GeometryLimits::default()
             };
-            let mut read = timed(&mut stages.read_ms, || {
+            let read = timed(&mut stages.read_ms, || {
                 self.geometry(
-                    &GeometryJob::read(path, geometry_limits)?.with_solids(),
+                    &GeometryJob::prepare(path, &REPAIRS, geometry_limits)?,
                     staging_root,
                     budget()?,
                     cancellation,
@@ -615,85 +610,37 @@ impl Docker {
             if read.document.source.sha256 != digest {
                 return Err(SolveError::Geometry("STEP changed during import".into()));
             }
-            let source_volume_m3 = read
-                .document
-                .bodies
-                .iter()
-                .filter_map(|body| body.volume_m3)
-                .sum::<f64>();
-            let source_area_m2 = read
-                .document
-                .bodies
-                .iter()
-                .map(|body| body.area_m2)
-                .sum::<f64>();
-            if source_volume_m3 <= 0. || source_area_m2 <= 0. {
+            let source = read
+                .prepared
+                .as_ref()
+                .ok_or_else(|| SolveError::Geometry("Missing source measurements".into()))?;
+            if source.volume_m3 <= 0. || source.area_m2 <= 0. {
                 cause = B29FailureCause::NoSolidVolume;
                 return Err(SolveError::Geometry("No measurable closed volume".into()));
             }
-            let decisions = read
-                .document
-                .changes
-                .iter()
-                .map(|change| {
-                    let state = match change.kind {
-                        ChangeKind::CloseGap
-                        | ChangeKind::RemoveDuplicateFace
-                        | ChangeKind::RemoveSmallEdge
-                        | ChangeKind::RemoveSliverFace => ChangeState::Accepted,
-                        _ => ChangeState::Refused,
-                    };
-                    (change.id.clone(), state)
-                })
-                .collect::<BTreeMap<_, _>>();
-            if decisions
-                .values()
-                .any(|state| *state == ChangeState::Accepted)
-            {
-                let apply = GeometryJob::apply(path, &read.document, &decisions, geometry_limits)?
-                    .skipping_impossible_changes()
-                    .with_solids();
-                match timed(&mut stages.apply_ms, || {
-                    self.geometry(&apply, staging_root, budget()?, cancellation)
-                }) {
-                    Ok(repaired) => {
-                        peak_memory_bytes = peak_memory_bytes.max(repaired.container_peak_bytes);
-                        read = repaired;
-                    }
-                    Err(SolveError::Geometry(reason))
-                        if read
-                            .document
-                            .bodies
-                            .iter()
-                            .all(|body| body.kind == crate::BodyKind::Solid) =>
-                    {
-                        refused_repair = Some(reason);
-                    }
-                    Err(error) => return Err(error),
+            refused_repair = source.refused.clone();
+            for change in &read.document.changes {
+                if change.state == ChangeState::Skipped {
+                    let reason = change.skipped.as_deref().ok_or_else(|| {
+                        SolveError::Geometry("Missing skipped repair reason".into())
+                    })?;
+                    skipped_changes.insert(change.id.to_string(), reason.to_owned());
                 }
-                for change in &read.document.changes {
-                    if change.state == ChangeState::Skipped {
-                        let reason = change.skipped.as_deref().ok_or_else(|| {
-                            SolveError::Geometry("Missing skipped repair reason".into())
-                        })?;
-                        skipped_changes.insert(change.id.to_string(), reason.to_owned());
-                    }
-                    if change.state == ChangeState::Accepted {
-                        let effect = change.effect.as_ref().ok_or_else(|| {
-                            SolveError::Geometry("Missing repair measurements".into())
-                        })?;
-                        simplifications.push(B29Simplification {
-                            kind: format!("{:?}", change.kind),
-                            description: format!(
-                                "{}: {} ({} m)",
-                                change.id, change.reason, change.size_m
-                            ),
-                            count: 1,
-                            volume_delta_m3: effect.volume_after_m3.unwrap_or_default()
-                                - effect.volume_before_m3.unwrap_or_default(),
-                            area_delta_m2: effect.area_after_m2 - effect.area_before_m2,
-                        });
-                    }
+                if change.state == ChangeState::Accepted {
+                    let effect = change.effect.as_ref().ok_or_else(|| {
+                        SolveError::Geometry("Missing repair measurements".into())
+                    })?;
+                    simplifications.push(B29Simplification {
+                        kind: format!("{:?}", change.kind),
+                        description: format!(
+                            "{}: {} ({} m)",
+                            change.id, change.reason, change.size_m
+                        ),
+                        count: 1,
+                        volume_delta_m3: effect.volume_after_m3.unwrap_or_default()
+                            - effect.volume_before_m3.unwrap_or_default(),
+                        area_delta_m2: effect.area_after_m2 - effect.area_before_m2,
+                    });
                 }
             }
             let document = &read.document;
@@ -703,20 +650,23 @@ impl Docker {
                 .map(|body| norm(subtract(body.bounds.maximum_m, body.bounds.minimum_m)))
                 .fold(0.0, f64::max)
                 / 8.;
+            let surfaces = document
+                .bodies
+                .iter()
+                .filter(|body| body.kind != crate::BodyKind::Solid)
+                .map(|body| body.id.0.as_str())
+                .collect::<Vec<_>>();
+            if !surfaces.is_empty() {
+                cause = B29FailureCause::NoSolidVolume;
+                return Err(SolveError::Geometry(format!(
+                    "These bodies are surfaces and have no volume to mesh: {}",
+                    surfaces.join(", ")
+                )));
+            }
             cause = B29FailureCause::CellBudgetExceeded;
-            let mut first_target = initial_cell_target(&limits);
+            let first_target = initial_cell_target(&limits);
             let plan = timed(&mut stages.plan_ms, || {
-                let initial = document.plan_size(target, &[], first_target)?;
-                let limited = initial.bodies.iter().any(|body| {
-                    body.curved_faces
-                        .iter()
-                        .any(|face| face.size_m > face.target_m)
-                });
-                if limited && initial.bodies.len() == 1 {
-                    first_target = first_target.saturating_mul(4).min(90_000).min(CELL_BUDGET);
-                    return document.plan_size(target, &[], first_target);
-                }
-                Ok(initial)
+                document.plan_size(target, &[], first_target)
             })?;
             for sizing in &plan.bodies {
                 let relaxed = sizing
@@ -738,170 +688,78 @@ impl Docker {
                 }
             }
             cause = B29FailureCause::MeshGenerationError;
-            let mut remaining = CELL_BUDGET;
             let mut covered = std::collections::BTreeSet::new();
+            let total = read
+                .solids
+                .iter()
+                .map(|solid| solid.uses.len() as u64 * estimate(&plan, solid))
+                .sum::<u64>()
+                .max(1);
+            let mut jobs = Vec::new();
             for solid in &read.solids {
-                let bodies = solid
-                    .uses
-                    .iter()
-                    .map(|instance| instance.body.0.clone())
-                    .collect::<Vec<_>>();
-                let copies = bodies.len() as u64;
-                if copies == 0
-                    || !bodies.iter().all(|id| covered.insert(id.clone()))
+                if solid.uses.is_empty()
+                    || !solid
+                        .uses
+                        .iter()
+                        .all(|instance| covered.insert(instance.body.clone()))
                     || sha256_bytes(&solid.step) != solid.sha256
                 {
                     return Err(SolveError::Geometry("Invalid solid export".into()));
                 }
-                let sizing = plan
-                    .bodies
-                    .iter()
-                    .filter(|entry| bodies.contains(&entry.body.0))
-                    .min_by(|a, b| a.size_m.total_cmp(&b.size_m))
-                    .ok_or_else(|| SolveError::Geometry("Unknown solid".into()))?;
+                let (mut job, floor) = solid_job(document, &plan, solid, limits, staging_root)?;
+                let allowance = CELL_BUDGET.saturating_mul(estimate(&plan, solid)) / total;
+                job.cell_limit = Some(allowance);
+                simplifications.extend(floor);
+                jobs.push(SolidJob {
+                    job,
+                    skin: solid.skin.clone(),
+                });
+            }
+            let envelope_mesher = EnginePackages::open(ENVELOPE_MESHER)?;
+            let made = timed(&mut stages.mesh_ms, || {
+                self.mesh_solids(
+                    &jobs,
+                    Some(&envelope_mesher),
+                    staging_root,
+                    budget()?,
+                    cancellation,
+                )
+            })?;
+            stages.capture(&made.log);
+            peak_memory_bytes = peak_memory_bytes.max(made.container_peak_bytes);
+            compute_wall_ms = Some(made.compute_wall_ms);
+            for (solid, mesh) in read.solids.iter().zip(made.meshes) {
+                let sizing = sizing_of(&plan, solid)?;
                 let body = document
                     .bodies
                     .iter()
                     .find(|item| item.id == sizing.body)
                     .ok_or_else(|| SolveError::Geometry("Missing body".into()))?;
-                let source_volume_m3 = body
-                    .volume_m3
-                    .ok_or_else(|| SolveError::Geometry("Missing volume".into()))?;
-                let source_area_m2 = body.area_m2;
-                let allowance = remaining / copies;
-                let attempt = (|| {
-                    let staging = Staging::new(staging_root, "isogaze-b29-")?;
-                    let name = PathBuf::from("geometry.step");
-                    fs::write(staging.input().join(&name), &solid.step)?;
-                    let mut request = document.tetra_request(name, &plan)?;
-                    request.boundaries.clear();
-                    request.region_sizes_m.clear();
-                    let small_body = sizing.size_m > sizing.target_m
-                        && source_volume_m3 < 100. * sizing.target_m.powi(3);
-                    let bulk = if small_body {
-                        sizing.target_m
-                    } else {
-                        sizing.size_m
-                    };
-                    request.maximum_size_m = bulk;
-                    let smallest = sizing
-                        .curved_faces
-                        .iter()
-                        .map(|face| face.size_m)
-                        .fold(bulk, f64::min);
-                    request.edges_per_turn = (smallest < bulk || small_body).then_some(24);
-                    request.volumes = vec![crate::VolumeSelection {
-                        name: "solids".into(),
-                        select: crate::VolumeSelector::Remaining {},
-                    }];
-                    let mut job = MeshJob::new(request, &staging.input())?;
-                    let floor = if small_body { smallest / 4. } else { smallest };
-                    if floor < smallest || bulk < sizing.size_m {
-                        simplifications.push(B29Simplification {
-                            kind: "SurfaceSizing".into(),
-                            description: format!(
-                                "{}: solid uses bulk {bulk} m and a curved surface floor of {floor} m",
-                                sizing.body.0
-                            ),
-                            count: copies as usize,
-                            volume_delta_m3: 0.,
-                            area_delta_m2: 0.,
-                        });
+                let measured = mesh.and_then(|made| {
+                    let volume = body
+                        .volume_m3
+                        .ok_or_else(|| SolveError::Geometry("Missing volume".into()))?;
+                    simplifications.extend(mesh_changes(&made.log, solid.uses.len()));
+                    measure_mesh(document, &made.mesh, &made.quality, volume, body.area_m2)
+                });
+                let (metrics, failure) = match measured {
+                    Ok(mut metrics) => {
+                        metrics.solid_count = 1;
+                        metrics.surface_count = solid.uses[0].faces.len();
+                        let failure = evaluate_metrics(&metrics, limits).3;
+                        (Some(metrics), failure)
                     }
-                    job.size_floor_m = Some(floor);
-                    job.cell_limit = Some(allowance);
-                    job.solid_quality =
-                        Some([limits.minimum_scaled_jacobian, limits.maximum_aspect_ratio]);
-                    let first_started = Instant::now();
-                    let mut result = timed(&mut stages.mesh_ms, || {
-                        self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)
-                    })?;
-                    stages.capture(&result.log, false);
-                    peak_memory_bytes =
-                        peak_memory_bytes.max(result.provenance.container_peak_bytes);
-                    compute_wall_ms = Some(
-                        compute_wall_ms.unwrap_or_default() + result.provenance.mesher_wall_ms,
-                    );
-                    if result.provenance.geometry_sha256 != solid.sha256
-                        || result.mesh.cells().len() as u64 > allowance
-                    {
-                        return Err(SolveError::InvalidMesh(
-                            "Solid digest or cell budget mismatch".into(),
-                        ));
-                    }
-                    let initial =
-                        measure_mesh(document, &result, source_volume_m3, source_area_m2)?;
-                    if evaluate_metrics(&initial, limits).0 || result.worst_tetrahedron().is_none()
-                    {
-                        budget()?;
-                        simplifications.extend(straight_edges(&result, copies));
-                        return Ok(initial);
-                    }
-                    if budget()?.wall_time < first_started.elapsed() {
-                        refinement_blocked =
-                            Some("Less time remains than the first mesh used".into());
-                        simplifications.extend(straight_edges(&result, copies));
-                        return Ok(initial);
-                    }
-                    let refined = match job.refine_worst(&result, allowance) {
-                        Ok(job) => job,
-                        Err(SolveError::InvalidMesh(reason)) => {
-                            refinement_blocked = Some(reason);
-                            budget()?;
-                            simplifications.extend(straight_edges(&result, copies));
-                            return Ok(initial);
-                        }
-                        Err(error) => return Err(error),
-                    };
-                    refinement_attempted = true;
-                    if read.solids.len() == 1 && copies == 1 {
-                        initial_metrics = Some(initial);
-                    }
-                    drop(result);
-                    result = timed(&mut stages.retry_ms, || {
-                        self.mesh(
-                            &refined.stage()?,
-                            &refined,
-                            staging_root,
-                            budget()?,
-                            cancellation,
-                        )
-                    })?;
-                    stages.capture(&result.log, true);
-                    peak_memory_bytes =
-                        peak_memory_bytes.max(result.provenance.container_peak_bytes);
-                    compute_wall_ms = Some(
-                        compute_wall_ms.unwrap_or_default() + result.provenance.mesher_wall_ms,
-                    );
-                    if result.provenance.geometry_sha256 != solid.sha256
-                        || result.mesh.cells().len() as u64 > allowance
-                    {
-                        return Err(SolveError::InvalidMesh(
-                            "Solid digest or cell budget mismatch".into(),
-                        ));
-                    }
-                    let metrics =
-                        measure_mesh(document, &result, source_volume_m3, source_area_m2)?;
-                    budget()?;
-                    simplifications.extend(straight_edges(&result, copies));
-                    Ok::<_, SolveError>(metrics)
-                })();
-                let (metrics, failure) = match attempt {
-                    Ok(mut m) => {
-                        m.solid_count = 1;
-                        m.surface_count = solid.uses[0].faces.len();
-                        remaining -= copies * m.tet_count as u64;
-                        let failure = evaluate_metrics(&m, limits).3;
-                        (Some(m), failure)
-                    }
-                    Err(SolveError::Cancelled) => return Err(SolveError::Cancelled),
                     Err(error) => (
                         None,
                         Some((cause.classify_error(&error), error.to_string())),
                     ),
                 };
                 solid_results.push(SolidResult {
-                    bodies,
+                    bodies: solid
+                        .uses
+                        .iter()
+                        .map(|instance| instance.body.0.clone())
+                        .collect(),
                     sha256: solid.sha256.clone(),
                     target_m: sizing.target_m,
                     size_m: sizing.size_m,
@@ -915,7 +773,7 @@ impl Docker {
                 return Err(SolveError::Geometry("Incomplete solid export".into()));
             }
             budget()?;
-            solids::combine(&solid_results, source_volume_m3, source_area_m2)
+            solids::combine(&solid_results, source.volume_m3, source.area_m2)
         })();
         let wall_ms = started.elapsed().as_millis() as u64;
         let metrics = match attempt {
@@ -944,9 +802,6 @@ impl Docker {
                 failed.stages = stages;
                 failed.solid_results = solid_results;
                 failed.simplifications = simplifications;
-                failed.refinement_attempted = refinement_attempted;
-                failed.initial_metrics = initial_metrics;
-                failed.refinement_blocked = refinement_blocked;
                 failed.refused_repair = refused_repair;
                 failed.skipped_changes = skipped_changes;
                 return Ok(failed);
@@ -969,9 +824,6 @@ impl Docker {
             volume_within_deviation,
             area_within_deviation,
             simplifications,
-            refinement_attempted,
-            initial_metrics,
-            refinement_blocked,
             refused_repair,
             skipped_changes,
             metrics: Some(metrics),
@@ -987,28 +839,128 @@ impl Docker {
     }
 }
 
-fn straight_edges(result: &crate::MeshResult, copies: u64) -> Option<B29Simplification> {
-    let straight = result.straight_edges?;
-    Some(B29Simplification {
-        kind: "StraightEdges".into(),
-        description: format!(
-            "Curved cell edges moved towards their chord, largest move {} m. Volume and area are measured on corner nodes and do not include it",
-            straight.largest_move_m
-        ),
-        count: straight.edges as usize * copies as usize,
+fn sizing_of<'a>(plan: &'a SizePlan, solid: &SolidFile) -> Result<&'a SolidSizing, SolveError> {
+    plan.bodies
+        .iter()
+        .filter(|entry| {
+            solid
+                .uses
+                .iter()
+                .any(|instance| instance.body == entry.body)
+        })
+        .min_by(|a, b| a.size_m.total_cmp(&b.size_m))
+        .ok_or_else(|| SolveError::Geometry("Unknown solid".into()))
+}
+
+fn estimate(plan: &SizePlan, solid: &SolidFile) -> u64 {
+    sizing_of(plan, solid).map_or(1, |sizing| sizing.estimated_cells.max(1))
+}
+
+fn solid_job(
+    document: &GeometryDocument,
+    plan: &SizePlan,
+    solid: &SolidFile,
+    limits: B29Limits,
+    staging_root: &Path,
+) -> Result<(MeshJob, Option<B29Simplification>), SolveError> {
+    let sizing = sizing_of(plan, solid)?;
+    let staging = Staging::new(staging_root, "isogaze-b29-")?;
+    let name = PathBuf::from("geometry.step");
+    fs::write(staging.input().join(&name), &solid.step)?;
+    let mut request = document.tetra_request(name, plan)?;
+    request.boundaries.clear();
+    request.region_sizes_m.clear();
+    let volume_m3 = document
+        .bodies
+        .iter()
+        .find(|body| body.id == sizing.body)
+        .and_then(|body| body.volume_m3)
+        .ok_or_else(|| SolveError::Geometry("Missing volume".into()))?;
+    let small_body = sizing.size_m > sizing.target_m && volume_m3 < 100. * sizing.target_m.powi(3);
+    let bulk = if small_body {
+        sizing.target_m
+    } else {
+        sizing.size_m
+    };
+    request.maximum_size_m = bulk;
+    let smallest = sizing
+        .curved_faces
+        .iter()
+        .map(|face| face.size_m)
+        .fold(bulk, f64::min);
+    request.edges_per_turn = (smallest < bulk || small_body).then_some(24);
+    request.volumes = vec![crate::VolumeSelection {
+        name: "solids".into(),
+        select: crate::VolumeSelector::Remaining {},
+    }];
+    let mut job = MeshJob::new(request, &staging.input())?;
+    let floor = if small_body { smallest / 4. } else { smallest };
+    job.size_floor_m = Some(floor);
+    job.solid_quality = Some([limits.minimum_scaled_jacobian, limits.maximum_aspect_ratio]);
+    let change = (floor < smallest || bulk < sizing.size_m).then(|| {
+        simplification(
+            "SurfaceSizing",
+            format!(
+                "{}: solid uses bulk {bulk} m and a curved surface floor of {floor} m",
+                sizing.body.0
+            ),
+            solid.uses.len(),
+        )
+    });
+    Ok((job, change))
+}
+
+fn simplification(kind: &str, description: String, count: usize) -> B29Simplification {
+    B29Simplification {
+        kind: kind.into(),
+        description,
+        count,
         volume_delta_m3: 0.,
         area_delta_m2: 0.,
-    })
+    }
+}
+
+fn mesh_changes(log: &str, copies: usize) -> Vec<B29Simplification> {
+    let mut changes = Vec::new();
+    for line in log.lines() {
+        let words = line.split_whitespace().collect::<Vec<_>>();
+        let (kind, description, count) = match words.as_slice() {
+            ["isogaze_straight_edges", count, moved] => (
+                "StraightEdges",
+                format!(
+                    "Curved cell edges moved towards their chord, largest move {moved} m. Volume and area are measured on corner nodes and do not include it"
+                ),
+                count.parse().unwrap_or(1),
+            ),
+            ["isogaze_repaired_cells", count, moved] => (
+                "RepairedCells",
+                format!(
+                    "Badly shaped cells replaced, largest move of the surface {moved} m. The measured volume and area include it"
+                ),
+                count.parse().unwrap_or(1),
+            ),
+            ["isogaze_envelope", envelope, moved] => (
+                "EnvelopeSurface",
+                format!(
+                    "The cells follow a triangle surface within {envelope} m, and the repair moved it by at most {moved} m. All cell edges are straight. The measured volume and area include it"
+                ),
+                1,
+            ),
+            _ => continue,
+        };
+        changes.push(simplification(kind, description, count * copies));
+    }
+    changes
 }
 
 fn measure_mesh(
     document: &GeometryDocument,
-    result: &MeshResult,
+    mesh: &VolumeMesh,
+    quality: &MeshQuality,
     source_volume_m3: f64,
     source_area_m2: f64,
 ) -> Result<B29Metrics, SolveError> {
-    let mesh = &result.mesh;
-    let MeshQuality::Calculix(quality) = result.quality else {
+    let MeshQuality::Calculix(quality) = quality else {
         return Err(SolveError::InvalidMesh(
             "Expected a structural tetrahedral mesh".into(),
         ));
@@ -1093,9 +1045,6 @@ fn failed_file(
         volume_within_deviation: false,
         area_within_deviation: false,
         simplifications: Vec::new(),
-        refinement_attempted: false,
-        initial_metrics: None,
-        refinement_blocked: None,
         refused_repair: None,
         skipped_changes: BTreeMap::new(),
         metrics: None,

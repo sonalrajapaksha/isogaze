@@ -110,9 +110,10 @@ pub use general_evidence::{
     NonlinearEvidence, OutputValue, StaticEvidence, StepEvidence,
 };
 pub use gmsh::{
-    Axis, BoundarySelection, BoundarySelector, FacePlace, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
-    GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    StraightEdges, Sweep, VolumeSelection, VolumeSelector, requested_geometry,
+    Axis, BodyPlace, BoundarySelection, BoundarySelector, FacePlace, GMSH_IMAGE, GMSH_KERNEL,
+    GMSH_VERSION, GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult,
+    MeshSummary, RepairedCells, StraightEdges, Sweep, VolumeSelection, VolumeSelector,
+    requested_geometry,
 };
 pub use interior_drop::InteriorPressureDrop;
 use isogaze_core::graph::{CancellationToken, StageOperation};

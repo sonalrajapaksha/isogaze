@@ -1,5 +1,3 @@
-import time
-
 CURVED_GOAL = 1.1
 CURVED_SWEEPS = 12
 MIDDLE_REACH = 0.2
@@ -55,7 +53,7 @@ def middles_beside(around, node):
     return np.unique(np.concatenate(found))
 
 
-def settle_curved_cells(model, limits=SOLVER_LIMITS, *, deadline=None):
+def settle_curved_cells(model, limits=SOLVER_LIMITS, *, visits=None):
     tags, coordinates, _ = model.mesh.getNodes()
     order = np.argsort(tags)
     tags = tags[order]
@@ -78,9 +76,6 @@ def settle_curved_cells(model, limits=SOLVER_LIMITS, *, deadline=None):
         improved = False
         poor = np.unique(cells[quality < CURVED_GOAL])
         for node in poor[np.argsort(~is_corner[poor], kind="stable")]:
-            if deadline is not None and time.monotonic() >= deadline:
-                improved = False
-                break
             if not waiting[node]:
                 continue
             waiting[node] = False
@@ -89,6 +84,11 @@ def settle_curved_cells(model, limits=SOLVER_LIMITS, *, deadline=None):
             best = quality[chosen].min()
             if best >= CURVED_GOAL:
                 continue
+            if visits == 0:
+                improved = False
+                break
+            if visits is not None:
+                visits -= 1
             nearby = np.unique(around)
             distances = np.linalg.norm(points[nearby] - points[node], axis=1)
             nearest = distances[distances > 0].min()
