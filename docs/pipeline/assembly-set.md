@@ -51,14 +51,14 @@ An assembly never leaves the set because it fails. A change of a rule needs a re
 
 ## Results of the visible part so far
 
-State on 2026-12-26, on a Mac with 8 GB that other work shared. Most runs had 0.4 GB of memory. 20 of the 33 visible assemblies are measured.
+State on 2026-12-26, on a Mac with 8 GB that other work shared. Most runs had 0.4 GB of memory. 21 of the 33 visible assemblies are measured.
 
 | Group | Solved | Measured | Not measured |
 | --- | ---: | ---: | --- |
 | Generated, without bolts and pins | 10 | 10 | None |
-| Generated, with bolts or a pin | 0 | 2 | 10. The mesh or the solver needs more memory, or the run is still to come |
+| Generated, with bolts or a pin | 0 | 3 | 9. The mesh or the solver needs more memory, or the run is still to come |
 | Public | 0 | 8 | 3. The mesher needs more memory |
-| All | 10 | 20 | 13 |
+| All | 10 | 21 | 12 |
 
 For contact alone, all 10 assemblies that reached the solver solved. Nine of them carry a warning that the contact pressure is not resolved. The forces between the parts can still be used, the pressure cannot.
 
@@ -66,7 +66,7 @@ The share of all assemblies is far below the target of 95%. No failure so far co
 
 | Assembly | Why it is not solved |
 | --- | --- |
-| `assembly-06`, `assembly-14` clamps | The mesh is below the quality limits, so Isogaze refuses to solve it. The poor elements are on the steps of the spotfaces, which are 0.2 mm high |
+| `assembly-06`, `assembly-14`, `assembly-22` clamps | The mesh is below the quality limits, so Isogaze refuses to solve it. The poor elements are on the steps of the spotfaces, which are 0.2 mm high |
 | `vis-assembly-004` | The mesher stops, because its surface meshes cut each other |
 | `vis-assembly-021` | The mesher cannot mesh the cone at the bottom of a drill hole |
 | `vis-assembly-018`, `vis-assembly-020`, `vis-assembly-extra-005`, `vis-assembly-extra-008` | Parts are drawn into each other, by up to half of the volume of the smaller part. No two faces meet there. Isogaze refuses this and says what to change in the CAD |
