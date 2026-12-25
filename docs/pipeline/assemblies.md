@@ -52,7 +52,7 @@ Isogaze tightens every bolt before the first step of the case. Then it keeps the
 
 ## What Isogaze does for you
 
-- It writes every contact as surface to surface with a penalty stiffness of 100 E/h, where h is the size of an element on the finer surface. A stiffer contact is no better for the result and converges worse.
+- It writes every contact as surface to surface with a penalty stiffness of 30 E/h, where h is the size of an element on the finer surface. Bonded surfaces use 100 E/h. With 100 E/h, the contact pressure of a roller between meshes that do not match was up to 90 % too high in single nodes. With 30 E/h, its peak is within 1 % of Hertz. With 10 E/h, two blocks pressed together get 1.9 % too short instead of 0.6 %.
 - The surface with the finer mesh carries the contact points. If both are equal, the first one does.
 - A bond closes a gap of up to a quarter of an element. The solver input moves the nodes of one surface onto the other. A wider gap is refused.
 - `clearance_m` moves one contact surface as a whole along its normals, until its smallest distance to the other one has this value. It may move by half an element at most. The setting of the solver for this purpose is not used. On a press fit with arcs that do not match, it made the contact force 4.7% to 20% too low, and the moved surface gives 0.05%.

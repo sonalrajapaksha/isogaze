@@ -34,3 +34,16 @@ Isogaze does not repair a run that continues from a checkpoint. It also does not
 A thin arch or a snap can jump from one shape to another. No static path leads there. With `"dynamic_start_s": 0.05` in a static step with large displacement, the solver first applies the load over 0.05 s with inertia and strong damping. Then it holds the full load in a static step until the forces balance. Every material needs a density.
 
 The time should be several times longer than the slowest vibration of the part. If the part has more than one stable shape under the full load, the path decides which one it takes. For this reason the setting is a part of the case. When an agent proposes it, an engineer approves the change as any other change of the case.
+
+## What was tried
+
+A clamped steel arch with a radius of 0.5 m and a thickness of 2 mm was pressed from outside.
+
+| Arch | Static step | With a start of 0.05 s with inertia |
+| --- | --- | --- |
+| 20 degrees, 1.5 MPa | Finds the way through the snap. The crown moves by 14.3435 mm | Ends in the same shape, 14.3435 mm |
+| 40 degrees, 1 MPa | Stops at 27 % to 69 % of the load, depending on the mesh. A smaller first step does not help | Reaches the full load |
+| 70 degrees, 0.4 MPa | Stops at 60 % | Not tried |
+| 100 degrees, 0.2 MPa | Stops at 85 % | Not tried |
+
+The stop of the 40 degree arch is a seeded mistake of `large-displacement`. The capability check fails if the program does not stop there with an explanation.

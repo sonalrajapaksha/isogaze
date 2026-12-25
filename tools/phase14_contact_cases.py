@@ -488,8 +488,8 @@ def smooth_contact():
 
         def model(n):
             return [
-                sector("roller", bore, radius, 90, thick, [n, n, 1], {"start_angle": "roller_middle", "end_angle": "roller_top", "bottom": "roller_near", "top": "roller_far", "outer": "roller_side"}, grading=[-1.35, 1.35, 1]),
-                block("bed", [radius, 0, 0], [reach, reach, thick], [n, n + n // 4, 1], {"x_min": "bed_top", "x_max": "bed_foot", "y_min": "bed_middle", "z_min": "bed_near", "z_max": "bed_far"}, grading=[1.35, 1.35, 1]),
+                sector("roller", bore, radius, 90, thick, [n, n, 1], {"start_angle": "roller_middle", "end_angle": "roller_top", "bottom": "roller_near", "top": "roller_far", "outer": "roller_side"}, grading=[-1.65, 1.65, 1]),
+                block("bed", [radius, 0, 0], [reach, reach, thick], [n, n + n // 4, 1], {"x_min": "bed_top", "x_max": "bed_foot", "y_min": "bed_middle", "z_min": "bed_near", "z_max": "bed_far"}, grading=[1.65, 1.65, 1]),
             ]
 
         flat = [fixed(region, "z") for region in ("roller_near", "roller_far", "bed_near", "bed_far")]
@@ -502,13 +502,13 @@ def smooth_contact():
                 f"After Hertz, the largest pressure is sqrt(F' E*/(pi R)) = {peak:.6e} Pa and the contact is {half_width:.4e} m wide to each side. "
                 "The roller has a bore of a fifth of its radius, and the bed is as deep as the radius. Both are far away from the contact.",
             ),
-            model(28),
+            model(16),
             [material("roller_metal", *laws[0]), material("bed_metal", *laws[1])],
             {"roller": "roller_metal", "bed": "bed_metal"},
             [contact("line", ("roller", "roller_side"), ("bed", "bed_top"), "frictionless")],
             [static("press", [*flat, fixed("roller_middle", "y"), fixed("bed_middle", "y"), fixed("bed_foot", "x"), force("roller_top", [line_load * thick / 2, 0, 0])])],
             [output("peak", "contact_pressure", peak, 0.04, "Hertz, line contact", region="bed_top", statistic="maximum")],
-            study=("peak", "differences", 2.0, 1.2, [("coarse", 1.4, model(20)), (None, 1.0, None), ("fine", 0.7, model(40))]) if study else None,
+            study=("peak", "differences", 2.0, 1.2, [("coarse", 1.3333, model(12)), (None, 1.0, None), ("fine", 0.6667, model(24))]) if study else None,
         )
 
     hertz("roller-on-a-bed", "Press a steel roller on a steel bed", 0.01, 1e6, (steel, steel), study=True)

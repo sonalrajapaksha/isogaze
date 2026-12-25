@@ -6,7 +6,7 @@
   "meshes": [
     {
       "mesh": "mesh-coarse.json",
-      "size": 1.4
+      "size": 1.3333
     },
     {
       "mesh": "mesh.json",
@@ -14,7 +14,7 @@
     },
     {
       "mesh": "mesh-fine.json",
-      "size": 0.7
+      "size": 0.6667
     }
   ]
 }

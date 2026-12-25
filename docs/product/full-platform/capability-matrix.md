@@ -71,7 +71,7 @@ The range of a capability is shared by all its cases, so it admits some combinat
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
 | Linear static, one part | Both | 2 | CalculiX | Code_Aster | 14 |
-| Linear static, assemblies | Both | 0 | CalculiX | Code_Aster | 14 |
+| Linear static, assemblies | Both | 2 | CalculiX | Code_Aster | 14 |
 | Large displacement and rotation | Both | 2 | CalculiX | Code_Aster | 14 |
 | Natural frequencies and mode shapes | Both | 2 | CalculiX | Code_Aster | 12 |
 | Prestressed modes, rotating parts, cyclic symmetry | Both | 0 | CalculiX | Code_Aster† | 14 |

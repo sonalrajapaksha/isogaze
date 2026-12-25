@@ -17,7 +17,8 @@ use crate::{
 use gap::{Opposite, Sides, deepest_overlap, gaps_of_side, node_normals, side_normal};
 use std::collections::{BTreeMap, BTreeSet};
 
-const PENALTY_PER_ELEMENT: f64 = 100.;
+const BONDED_PENALTY_PER_ELEMENT: f64 = 100.;
+const CONTACT_PENALTY_PER_ELEMENT: f64 = 30.;
 const STICK_TO_NORMAL: f64 = 0.5;
 const BONDED_REACH: f64 = 0.25;
 const LARGEST_SHIFT: f64 = 0.5;
@@ -370,6 +371,11 @@ impl Assembly {
             }
             None => BTreeMap::new(),
         };
+        let penalty = if contact.is_bonded() {
+            BONDED_PENALTY_PER_ELEMENT
+        } else {
+            CONTACT_PENALTY_PER_ELEMENT
+        };
         let stiffness_of = model.elastic_of_cells();
         let softest = slave
             .iter()
@@ -390,7 +396,7 @@ impl Assembly {
             master,
             slave_is_first,
             edge_m,
-            stiffness: PENALTY_PER_ELEMENT * softest / edge_m,
+            stiffness: penalty * softest / edge_m,
             initial_overlap_m: deepest,
             seated,
         })
