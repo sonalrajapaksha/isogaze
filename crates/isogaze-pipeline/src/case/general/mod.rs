@@ -1,4 +1,5 @@
 mod convert;
+mod interactions;
 mod section;
 pub use section::Section;
 mod parse;
@@ -10,6 +11,7 @@ use isogaze_verify::{Capability, Measure};
 use serde::Serialize;
 
 pub use convert::ConvertedCase;
+pub use interactions::{Bolt, BoltModel, Contact, ContactBehaviour, Joint, JointMotion, Sliding};
 pub(in crate::case) use parse::axes;
 
 pub(crate) const VERSION: u32 = 3;
@@ -185,6 +187,9 @@ pub struct Body {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Interaction {
     Bonded { bodies: Vec<RegionName> },
+    Contact(Contact),
+    Bolt(Bolt),
+    Joint(Joint),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -387,6 +392,17 @@ pub enum Quantity {
         region: RegionName,
         component: VectorComponent,
     },
+    ContactForce {
+        contact: RegionName,
+        component: VectorComponent,
+    },
+    ContactPressure {
+        #[serde(flatten)]
+        place: Place,
+    },
+    BoltForce {
+        bolt: RegionName,
+    },
     ResponseAmplitude {
         #[serde(flatten)]
         place: Place,
@@ -450,6 +466,9 @@ impl Quantity {
             Self::Stress { place, .. } => ("stress", Some(place)),
             Self::PlasticStrain { place } => ("plastic_strain", Some(place)),
             Self::ReactionForce { .. } => ("reaction_force", None),
+            Self::ContactForce { .. } => ("contact_force", None),
+            Self::ContactPressure { place } => ("contact_pressure", Some(place)),
+            Self::BoltForce { .. } => ("bolt_force", None),
             Self::ResponseAmplitude { place, .. } => ("response_amplitude", Some(place)),
             Self::ResonanceFrequency { place, .. } => ("resonance_frequency", Some(place)),
             Self::Temperature { place, .. } => ("temperature", Some(place)),
@@ -485,8 +504,8 @@ impl Quantity {
             | Self::PlasticStrain { .. }
             | Self::NusseltNumber { .. } => "1",
             Self::Displacement { .. } | Self::ResponseAmplitude { .. } => "m",
-            Self::Stress { .. } | Self::PressureDrop { .. } => "Pa",
-            Self::ReactionForce { .. } => "N",
+            Self::Stress { .. } | Self::PressureDrop { .. } | Self::ContactPressure { .. } => "Pa",
+            Self::ReactionForce { .. } | Self::ContactForce { .. } | Self::BoltForce { .. } => "N",
             Self::Temperature { .. } => "K",
             Self::HeatFlow {
                 per_area: Some(true),

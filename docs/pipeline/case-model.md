@@ -41,7 +41,7 @@ A document has at most 1 MiB and each list at most 4,096 entries, with at most 6
 | `intent` | What the analysis must decide, in one or two sentences. Required |
 | `materials` | `density_kg_m3`, `elastic`, `plastic`, `thermal`, `expansion`, `fluid`. An analysis that needs a missing property is refused. `origin` names the record that the values came from, with its valid range |
 | `bodies` | Volume regions of the mesh with a material. `initial_temperature_k` is for a transient heat step |
-| `interactions` | `bonded` joins two or more bodies that share the mesh at their common face. Bodies that no bond joins are refused, because contact is not supported yet |
+| `interactions` | `bonded` joins two or more bodies that share the mesh at their common face. `contact`, `bolt` and `joint` join bodies that are meshed separately, see [assemblies](assemblies.md). A body that nothing joins is refused |
 | `steps` | Run in order. Each step after the first one names the step before it in `after` and starts from its state |
 | `outputs` | Requested values with a wanted `relative_accuracy`. `expected` is a hand calculation, and the report compares the result with it |
 | `engine` | Optional settings: `calculix.equation_solver`, or `open_foam` with iterations, correctors and relaxation |
@@ -63,6 +63,10 @@ The steps and materials decide the capability. A sequence that is not in this ta
 | `steady_heat` | `steady-conduction` |
 | `transient_heat` | `transient-conduction` |
 | `steady_heat` or `transient_heat`, then a small `static` step, or one `static` step with a `uniform_temperature` | `thermal-stress` |
+| `static` steps, and all contacts are `bonded`. One small, linear step | `linear-static-assembly` |
+| `static` steps with a frictionless contact, or a bonded one in a nonlinear case | `bonded-frictionless-contact` |
+| `static` steps with friction, large sliding or self contact | `friction-contact` |
+| `static` steps with a `bolt` or a `joint` | `bolted-joints` |
 | `steady_flow` | `laminar-flow-general` |
 | `natural_convection` | `natural-convection` |
 
@@ -88,7 +92,7 @@ Buckling steps refuse applied moments. To model a clamp that slides along the lo
 
 ## Outputs
 
-`natural_frequency`, `buckling_factor`, `displacement`, `stress`, `plastic_strain`, `reaction_force`, `response_amplitude`, `resonance_frequency`, `temperature`, `heat_flow`, `volume_flow`, `pressure_drop`, `nusselt_number`.
+`natural_frequency`, `buckling_factor`, `displacement`, `stress`, `plastic_strain`, `reaction_force`, `contact_force`, `contact_pressure`, `bolt_force`, `response_amplitude`, `resonance_frequency`, `temperature`, `heat_flow`, `volume_flow`, `pressure_drop`, `nusselt_number`.
 
 A value of a field is taken at a `point_m`, which must be a mesh point, or on a `region` with the statistic `mean`, `minimum` or `maximum`. A mesh point is required because a value between points would be an interpolation that the reader cannot see.
 
@@ -176,7 +180,7 @@ Free motions, a phase as an output, and a different damping for each mode are no
 ## Limits
 
 - A `static` step for a linear body holds one load case.
-- Prestress in frequency and buckling steps, contact, shells and beams are not supported.
+- Prestress in frequency and buckling steps, shells and beams are not supported.
 - Steps with small and large displacement cannot be mixed.
 
 See [reduced static sections](reduced-sections.md) for the optional body section, its CAD mesh and the expanded integration points.
