@@ -52,6 +52,7 @@ const ENVELOPE: &str = include_str!("gmsh/envelope.py");
 const SINGLE: &str = include_str!("gmsh/single.py");
 const MESHER: [&str; 6] = [RELOCATE, CURVED, REPAIR, PLACES, MESH, SINGLE];
 const SCRIPT: &str = r#"
+exec 2>&1
 TIMEFORMAT="isogaze_compute_seconds %R"
 time python3 -I /input/mesh.py
 "#;

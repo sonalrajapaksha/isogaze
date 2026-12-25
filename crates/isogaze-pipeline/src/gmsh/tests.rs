@@ -1207,7 +1207,8 @@ fn a_refined_place_makes_small_cells_there_and_keeps_the_others() {
     };
     let at_place = [&even, &refined].map(|mesh| median_edge(mesh, [1.3, 1., 0.2], 0.3));
     let far_away = [&even, &refined].map(|mesh| median_edge(mesh, [4., 0., 0.], 0.6));
-    assert!(at_place[1] < 0.5 * at_place[0], "{at_place:?}");
+    assert!(at_place[1] < 1.5 * 0.06, "{at_place:?}");
+    assert!(at_place[1] < 0.7 * at_place[0], "{at_place:?}");
     assert!(far_away[1] > 0.7 * far_away[0], "{far_away:?}");
 }
 

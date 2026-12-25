@@ -130,6 +130,10 @@ def without_time(path):
     path.write_bytes(re.sub(rb"'\d{4}-\d\d-\d\dT[^']*'", b"'1970-01-01T00:00:00'", text, count=1))
 
 
+def without_checks(path):
+    path.write_bytes(re.sub(rb"(?m)^([01]{2})1([01]{4})$", rb"\g<1>0\2", path.read_bytes()))
+
+
 def read(path, name, digest, form="step", stated=False):
     text = path.read_bytes().decode("latin-1")
     Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")
@@ -356,6 +360,7 @@ def write_solids(model, folder):
             path = folder / f"{len(files)}.brep"
             if not BRepTools.Write_s(own, str(path), False, False, TopTools_FormatVersion.TopTools_FormatVersion_CURRENT):
                 refuse(f"OpenCASCADE could not write {body.id}")
+            without_checks(path)
             numpy.savez(folder / f"{len(files)}.npz", **measure.skin(own))
             files.append([])
         names = {hash(face): name for name, face in body.faces.items()}

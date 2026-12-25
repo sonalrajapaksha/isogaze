@@ -29,7 +29,7 @@ Isogaze refuses to start the service when the packages are missing, and prints t
 | `view` | Triangles for each face and points for each edge, for drawing only. `deviation_m` is the requested distance to the true surface |
 | `shape` | The STEP file that the document describes. It is the source file when nothing was changed |
 | `regions` | The faces of each region that a build123d source named |
-| `solids` | One STEP file for each distinct solid, when the job asks for it |
+| `solids` | One OpenCASCADE BREP file for each distinct solid, when the job asks for it |
 | `container_peak_bytes` | The peak memory of the container, when Docker reports it |
 | `packages` | The digest of the installed packages |
 
@@ -52,7 +52,7 @@ Some files from the 1990s do not name a length unit. The service refuses them an
 
 ### Get one file for each distinct solid
 
-`GeometryJob::with_solids` fills `solids` in the result. Each entry is a STEP file with one solid in its own frame, and a list of the bodies that are this solid. Each use has the placement that moves the solid into the model, and the ids of its faces in the order of the file. The mesher uses this to mesh equal bodies once. `skin` is a compressed NumPy file with the triangles of the solid in metres, the face of each triangle, the largest distance to the true surface, and the volume and area of the solid. The envelope mesher starts from it.
+`GeometryJob::with_solids` fills `solids` in the result. Each entry is a BREP file in millimetres with one solid in its own frame, and a list of the bodies that are this solid. Each use has the placement that moves the solid into the model, and the ids of its faces in the order of the file. The mesher uses this to mesh equal bodies once. `skin` is a compressed NumPy file with the triangles of the solid in metres, the face of each triangle, the largest distance to the true surface, and the volume and area of the solid. The envelope mesher starts from it.
 
 ### Build a part from source
 

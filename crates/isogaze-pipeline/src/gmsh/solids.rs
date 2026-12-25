@@ -73,7 +73,7 @@ impl Docker {
                 version: GMSH_VERSION,
                 platform: native_platform(),
                 script: &format!(
-                    "TIMEFORMAT=\"isogaze_compute_seconds %R\"\ntime python3 -I -B /input/solids.py {} {seconds:.3} {digest} {clock}\n",
+                    "exec 2>&1\nTIMEFORMAT=\"isogaze_compute_seconds %R\"\ntime python3 -I -B /input/solids.py {} {seconds:.3} {digest} {clock}\n",
                     jobs.len()
                 ),
                 staging: &staging,

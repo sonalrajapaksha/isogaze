@@ -144,6 +144,7 @@ A step of 0.2 mm has edges of 0.2 mm. Every cell at such an edge needs short oth
 
 1. Repair the first mesh as described above, unless more than 3% of its cells are bad. In every measured case above 2% this repair failed.
 2. Make small elements around the narrow faces that touch bad cells, with at least 12 edges per turn, and repair again. The width of a face is twice its area divided by the length of its edges. If its shortest edge is smaller, that edge counts, but at least half of the average width. The elements are three times as long as the face is wide, for two layers. After that they grow by 1.2 mm for each mm of distance. A short edge on a wide face gets small elements in the same way.
+   The same step runs when more than 1% of the edges had to be straightened, even if no face is narrow, because more edges per turn make the curved edges flatter.
 3. Do it once more with elements twice as long as the width at the faces that still have bad cells, and with at least 16 edges per turn.
 4. Try the other surface method, and move nodes if at most 10% of the cells are bad.
 5. Refuse the job, and name the width and the place of the narrowest face.
@@ -161,9 +162,9 @@ Measured on 26 December 2026 with one core on a busy computer. All shapes are as
 | Bracket on a plate | spotfaces 0.2 mm deep | failed after 179 s | meshed | 24,306 | 3.6 s | below 330 MB |
 | Flange | spotfaces 0.2 mm deep | stopped after 300 s | meshed | 96,606 | 12.5 s | 329 MB |
 | Clamp | spotfaces 0.2 mm deep | outside the limits after 18 s | meshed | 25,902 | 9.8 s | 121 MB |
-| Assembly 021 | cone of a drill hole | failed after 85 s | meshed | 73,126 | 28.1 s | below 330 MB |
+| Assembly 021 | cone of a drill hole | failed after 85 s | meshed | 76,782 | 37.7 s | below 330 MB |
 | Assembly extra-006 | pin in a sleeve | above 419 MB | meshed | 16,147 | 2.7 s | 95 MB |
-| Assembly 014 | 94 narrow places | above 419 MB | meshed | 176,788 | 24.4 s | 628 MB |
+| Assembly 014 | 94 narrow places | above 419 MB | meshed | 176,788 | 31.0 s | 476 MB |
 | Assembly 004 | step 0.04 mm wide | failed after 1.5 s | refused with the place | | 2.6 s | |
 | Assembly 005 | step 0.04 mm wide | above 419 MB | refused with the place | | 2.6 s | |
 
@@ -171,12 +172,12 @@ Most of the cells are at the steps. Remove a step from the geometry if it does n
 
 ### Surface meshes that do not fit the plan
 
-The plan of the B29 runner estimates cells and sizes from volumes and round faces. For 410 solids the real number of cells was 1.7 times the estimate in the middle, and up to 8.8 times. Some plans also gave a round face too few elements, so the solid lost up to 4.4% of its volume. The job therefore names the number of cells to aim at, which is twice the first target, shared between the solids of the file. Each solid may have at least 5,000 cells, also when the plan expects only a few. The mesher checks the surface mesh before it fills the solid:
+The plan of the B29 runner estimates cells and sizes from volumes and round faces. For 410 solids the real number of cells was 1.7 times the estimate in the middle, and up to 8.8 times. Some plans also gave a round face too few elements, so the solid lost up to 4.4% of its volume. The job therefore names the number of cells to aim at, which is twice the first target, shared between the solids of the file. Each solid may have at least 5,000 cells, or half of the cell budget divided by the number of solids if that is more, also when the plan expects only a few. The mesher checks the surface mesh before it fills the solid:
 
-- If the volume inside the surface differs from the CAD volume by more than 1.5%, it asks for 24 edges per turn and makes the smallest element 2, 4 and 8 times smaller, until the volume is right.
+- If the volume inside the surface differs from the CAD volume by more than 1.5%, it asks for 24 edges per turn and makes the smallest element 2, 4 and 8 times smaller, until the volume is right. The last trial uses 36 edges per turn. It stops early when a trial removes less than a tenth of the error, because then the size is not the cause.
 - If the volume is right but the surface has too many triangles, it raises the element size just enough. It expects 2.5 cells for each triangle. The real number was 1.1 to 3.3 for 90% of these solids. If the larger size changes the volume by more than 1.5%, it tries half and a quarter of that size.
 
-If no trial has the right volume, the mesher keeps the planned sizes. The limit of 2% that judges the finished mesh is unchanged.
+If no trial has the right volume, the mesher keeps the last trial if it is better than the plan, and otherwise the planned sizes. The limit of 2% that judges the finished mesh is unchanged.
 
 Measured on 26 December 2026 with one core on a busy computer, in processor time and with 15,000 cells to aim at, except the second row with 5,000:
 
@@ -186,9 +187,24 @@ Measured on 26 December 2026 with one core on a busy computer, in processor time
 | Assembly 012, body 2 | 3.91% | 0.50% | 12.2 s | 7.3 s |
 | Assembly 029, body 7 | 4.43% | 1.35% | 0.6 s | 0.8 s |
 
+### Solids go to Gmsh as BREP
+
+The CAD service hands each solid of a B29 run to Gmsh in the BREP format of OpenCASCADE. Until 26 December 2026 it wrote a second STEP file. A STEP file is translated and healed again when it is read. That took time and memory, and it changed some solids. The format has no unit, so the job is always in millimetres and Gmsh scales it to metres. Users still give STEP files, and a request for a solver mesh does not accept BREP.
+
+| Solid | Read as STEP | Read as BREP | What the second STEP pass had changed |
+| --- | ---: | ---: | --- |
+| Part 058 | 0.16 s | 0.06 s | an extra edge 1.3 micrometres long that Gmsh could not mesh |
+| Part 160 | 2.66 s | 0.35 s | nothing, but Gmsh used 74 MB more |
+| Part 161 | 0.54 s | 0.08 s | four extra edges and an open loop |
+| Assembly 036, body 1 | 0.61 s | 0.04 s | the volume, by 3.3% |
+
+The local repair reads cells, points and surface triangles only where it works. Before it starts, a B29 job releases the copy of the mesh that Gmsh holds. For part 160 with 147,919 cells the peak of the repair fell from 605 MB to 466 MB, and the mesh now fits into 512 MB.
+
 ### Envelope mesh
 
-Gmsh needs a mesh of every CAD face first, and some files have faces that it cannot mesh. The B29 runner then uses [fTetWild](https://github.com/wildmeshing/fTetWild) at commit `8118f810`. It starts from the triangles of the solid and may move the surface within an envelope, so it needs no valid mesh of each face. The envelope is 0.001 of the diagonal, and at most 0.1 of volume divided by area. The local repair then finishes the cells. All edges are straight. While Gmsh has no first mesh, it may use 40% of the remaining time. Once it has one, it may use all of it, because the repair of a mesh is fast and usually works.
+Gmsh needs a mesh of every CAD face first, and some files have faces that it cannot mesh. The B29 runner then uses [fTetWild](https://github.com/wildmeshing/fTetWild) at commit `8118f810`. It starts from the triangles of the solid and may move the surface within an envelope, so it needs no valid mesh of each face. The envelope is 0.001 of the diagonal, and at most 0.1 of volume divided by area. The local repair then finishes the cells. All edges are straight. While Gmsh has not meshed all faces once, it may use 40% of the remaining time. After that it may use all of it, because the volume and the repair are fast and usually work.
+
+Gmsh fails on some surfaces with an error such as "PLC Error: A segment and a facet intersect at point", and then refuses all further work in that process. The mesher starts a new process and tries once more without the edge swaps on narrow faces and without the fit of the surface, because both can cause such an error. The envelope mesher follows only after that.
 
 This mesh has no named faces, so a solver job cannot use it. The B29 report lists the envelope and the largest move as a simplification, and it measures volume and area on the mesh against the original.
 
