@@ -333,6 +333,9 @@ def main():
             entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb, arguments.in_parts)
         except LimitTooSmall as refusal:
             print(f"{name} is not measured: {refusal}", flush=True)
+            if name in known and not known[name]["solved"]:
+                del known[name]
+                report.write_text(json.dumps(list(known.values()), indent=1))
             continue
         except HostFull as refusal:
             print(f"{name} is not measured in turn {turn}, the computer is full: {refusal}", flush=True)
