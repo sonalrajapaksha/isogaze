@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:48Z",
+      "recorded_at": "2026-12-25T14:01:03Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -101,7 +101,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:49Z",
+      "recorded_at": "2026-12-25T14:01:05Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -191,7 +191,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:51Z",
+      "recorded_at": "2026-12-25T14:01:06Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -281,7 +281,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:52Z",
+      "recorded_at": "2026-12-25T14:01:07Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -371,7 +371,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:53Z",
+      "recorded_at": "2026-12-25T14:01:09Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -461,7 +461,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:54Z",
+      "recorded_at": "2026-12-25T14:01:10Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -551,7 +551,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:55Z",
+      "recorded_at": "2026-12-25T14:01:11Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Hyperelastic rubber used with small displacement theory.",
@@ -569,7 +569,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:55Z",
+      "recorded_at": "2026-12-25T14:01:11Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Prony relaxation weights sum to 1.1 >= 1, giving negative long-term modulus.",
@@ -587,7 +587,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:55Z",
+      "recorded_at": "2026-12-25T14:01:11Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -664,7 +664,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:57Z",
+      "recorded_at": "2026-12-25T14:01:13Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -754,7 +754,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:59Z",
+      "recorded_at": "2026-12-25T14:01:14Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -844,7 +844,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:57:00Z",
+      "recorded_at": "2026-12-25T14:01:15Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -934,7 +934,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:57:01Z",
+      "recorded_at": "2026-12-25T14:01:16Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1024,7 +1024,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:57:02Z",
+      "recorded_at": "2026-12-25T14:01:17Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1133,13 +1133,13 @@
     {
       "name": "viscoelastic-maxwell-relaxation",
       "set": "known",
-      "case_sha256": "50e5825d6be8a61bd88c1ac670deade20cd3191ff80d4587df38a5b2fe58331b",
+      "case_sha256": "86740001522e174683fb8e134b5b16a6f4ff1248922d4754219014ca8d9ff4be",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:57:17Z",
+      "recorded_at": "2026-12-25T14:01:31Z",
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -1147,7 +1147,7 @@
             "reference": {
               "quantity": "outputs/relaxed_stress/value",
               "unit": "Pa",
-              "value": 371576.69,
+              "value": 426474.7344623986,
               "relative_tolerance": 0.03,
               "source": "Exact Maxwell viscoelastic stress relaxation",
               "set": "known"
@@ -1169,7 +1169,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:57:17Z",
+      "recorded_at": "2026-12-25T14:01:31Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
