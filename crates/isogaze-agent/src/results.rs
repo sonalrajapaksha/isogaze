@@ -351,6 +351,7 @@ pub enum CompletedData {
     Mesh(Box<MeshResult>),
     Case(CaseResult),
     Contacts(crate::ContactProposeResult),
+    ContactDraft(Box<isogaze_pipeline::ContactDraft>),
     Fluid(Box<isogaze_pipeline::FluidView>),
 }
 

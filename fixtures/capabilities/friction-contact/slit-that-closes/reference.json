@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/foot_force/value",
+    "unit": "N",
+    "value": 36753.93848462116,
+    "relative_tolerance": 0.01,
+    "source": "Two bars side by side, E A u/L + E A (u - g)/(L - g)",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/slit_force/value",
+    "unit": "N",
+    "value": 15753.93848462116,
+    "relative_tolerance": 0.01,
+    "source": "E A (u - g)/(L - g)",
+    "set": "known"
+  }
+]

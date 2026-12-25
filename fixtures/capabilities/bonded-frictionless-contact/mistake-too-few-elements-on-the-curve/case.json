@@ -1,0 +1,112 @@
+{
+  "version": 3,
+  "intent": "Press an aluminium ring on a shaft with 8 and 6 elements around a quarter.",
+  "materials": [
+    {
+      "name": "shaft_steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    },
+    {
+      "name": "ring_metal",
+      "elastic": {
+        "young_modulus_pa": 70000000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "shaft",
+      "regions": [
+        "shaft"
+      ],
+      "material": "shaft_steel"
+    },
+    {
+      "name": "ring",
+      "regions": [
+        "ring"
+      ],
+      "material": "ring_metal"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "fit",
+      "bodies": [
+        "shaft",
+        "ring"
+      ],
+      "surfaces": [
+        "shaft_side",
+        "ring_bore"
+      ],
+      "behaviour": "frictionless",
+      "clearance_m": -3e-05
+    }
+  ],
+  "steps": [
+    {
+      "name": "press",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "shaft_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "shaft_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "ring_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ring_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "shaft_z",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "ring_z",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "shaft_bore",
+          "condition": "free"
+        },
+        {
+          "region": "ring_side",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": []
+}

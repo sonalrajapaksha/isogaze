@@ -1,0 +1,94 @@
+{
+  "version": 3,
+  "intent": "Place the upper block 0.4 mm inside the lower one.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "lower",
+      "regions": [
+        "lower"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "upper",
+      "regions": [
+        "upper"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "seat",
+      "bodies": [
+        "lower",
+        "upper"
+      ],
+      "surfaces": [
+        "lower_top",
+        "upper_foot"
+      ],
+      "behaviour": "frictionless"
+    }
+  ],
+  "steps": [
+    {
+      "name": "press",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "lower_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "upper_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "lower_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "upper_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "head",
+          "condition": "pressure",
+          "pressure_pa": 50000000.0
+        }
+      ]
+    }
+  ],
+  "outputs": []
+}

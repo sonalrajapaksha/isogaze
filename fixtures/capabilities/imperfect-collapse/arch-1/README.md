@@ -1,1 +1,5 @@
 Compare the first bracketed peak against the stationary point of two Hookean links. CalculiX finite-strain trusses use a different stress measure. Keep the shallow-rise limit and 4% bound.
+Fifteen, thirty and sixty steps coincided on the same peak sample. Ten, twenty and sixty gave 77033.23, 77179.84 and 77286.84 N against the idealized elastic-link reference. The next plan compares successive path differences with 8, 16 and 60 steps to separate sampling from strain-model bias. Keep the order and peak bounds.
+The 8 and 16 samples hit the same increment of the peak on doubling. The uniform ratio study uses 10, 20 and 40 intervals for successive differences with the original order tolerance.
+
+Ten, twenty and forty increments returned 77033.23, 77179.84 and 77281.13 N. The successive-difference ratio was only 1.447, giving apparent order 0.534. A load maximum taken at discrete points is sensitive to the location of the peak between samples. Retain this failure. The arch path lacks a verified second-order peak estimate.

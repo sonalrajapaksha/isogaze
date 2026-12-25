@@ -384,6 +384,22 @@ impl Body {
     }
 }
 
+pub(crate) fn supports_hold(
+    nodes: BTreeSet<usize>,
+    points: &[Vector],
+    supports: &[Support],
+) -> bool {
+    let mut body = Body::new(nodes, points);
+    for support in supports {
+        for &node in &support.nodes {
+            if body.nodes.contains(&node) {
+                body.hold(points[node], support.axes);
+            }
+        }
+    }
+    body.is_supported()
+}
+
 pub(crate) fn require_supported_bodies(
     points: &[Vector],
     elements: &Elements,
@@ -439,7 +455,7 @@ pub(crate) fn require_supported_bodies(
     }
 }
 
-fn bodies_joined_by_faces(elements: &Elements) -> Vec<BTreeSet<usize>> {
+pub(crate) fn bodies_joined_by_faces(elements: &Elements) -> Vec<BTreeSet<usize>> {
     fn find(parent: &mut [usize], mut element: usize) -> usize {
         while parent[element] != element {
             parent[element] = parent[parent[element]];

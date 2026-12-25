@@ -1,0 +1,4 @@
+{
+  "mistake": "The meshes overlap by 0.4 mm before the load",
+  "flagged_by": "contact.penetration"
+}

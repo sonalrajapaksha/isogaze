@@ -1,0 +1,86 @@
+{
+  "version": 3,
+  "intent": "Join two beams with a rigid link of 50 mm.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "arm",
+      "regions": [
+        "arm"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "reach",
+      "regions": [
+        "reach"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "joint",
+      "name": "link",
+      "bodies": [
+        "arm",
+        "reach"
+      ],
+      "surfaces": [
+        "arm_end",
+        "reach_root"
+      ],
+      "joint": "rigid_link"
+    }
+  ],
+  "steps": [
+    {
+      "name": "bend",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "arm_root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "reach_end",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            -100.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_movement",
+      "quantity": "displacement",
+      "region": "reach_end",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": -0.00015773809523809528,
+        "relative_tolerance": 0.02,
+        "source": "Beam theory with a rigid part"
+      }
+    }
+  ]
+}

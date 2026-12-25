@@ -1,8 +1,0 @@
-{
-  "quantity": "mean_extension_m",
-  "unit": "m",
-  "value": 6.666666666666667e-06,
-  "relative_tolerance": 0.002,
-  "source": "Integral of x q(x) divided by axial stack rigidity, with q(x) increasing linearly",
-  "set": "known"
-}

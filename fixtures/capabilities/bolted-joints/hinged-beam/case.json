@@ -1,0 +1,102 @@
+{
+  "version": 3,
+  "intent": "Carry a load on a beam with a hinge in the middle.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "arm",
+      "regions": [
+        "arm"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "reach",
+      "regions": [
+        "reach"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "joint",
+      "name": "link",
+      "bodies": [
+        "arm",
+        "reach"
+      ],
+      "surfaces": [
+        "arm_end",
+        "reach_root"
+      ],
+      "joint": "hinge",
+      "point_m": [
+        0.1,
+        0.01,
+        0.01
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "bend",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "arm_root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "rest",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "reach_top",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            -100.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "far_support",
+      "quantity": "reaction_force",
+      "region": "rest",
+      "component": "z",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 50.0,
+        "relative_tolerance": 0.01,
+        "source": "Balance of the second beam"
+      }
+    }
+  ]
+}

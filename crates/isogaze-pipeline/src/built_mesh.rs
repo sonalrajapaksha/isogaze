@@ -4,6 +4,7 @@ use crate::{
     faces::SurfaceMeasure,
     geometry::Vector,
     mesh_budget::invalid,
+    mesh_parts::{self, MeshPart},
     solid::Elements,
     solid_cylinder::SolidCylinder,
     solid_mesh::{SolidMesh, SolidSurface, side_nodes},
@@ -56,6 +57,8 @@ pub struct BuiltMesh {
     pub pipe_wedge: Option<PipeWedge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annulus: Option<Annulus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<MeshPart>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,6 +72,8 @@ pub struct Block {
     pub faces: BTreeMap<BlockFace, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<BlockLine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grading: Option<[f64; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -98,6 +103,8 @@ pub struct CylinderSector {
     pub layers: Vec<Layer>,
     pub element: HexahedronOrder,
     pub faces: BTreeMap<SectorFace, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grading: Option<[f64; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -208,6 +215,7 @@ impl BuiltMesh {
             hollow_sphere: None,
             annulus: None,
             pipe_wedge: None,
+            parts: Vec::new(),
         }
     }
 
@@ -220,6 +228,7 @@ impl BuiltMesh {
             hollow_sphere: None,
             annulus: None,
             pipe_wedge: Some(pipe),
+            parts: Vec::new(),
         }
     }
 
@@ -237,15 +246,19 @@ impl BuiltMesh {
             + usize::from(self.solid_cylinder.is_some())
             + usize::from(self.hollow_sphere.is_some())
             + usize::from(self.pipe_wedge.is_some())
-            + usize::from(self.annulus.is_some());
+            + usize::from(self.annulus.is_some())
+            + usize::from(!self.parts.is_empty());
         if count != 1 {
             return Err(
-                "a built mesh needs exactly one of block, cylinder_sector, solid_cylinder, hollow_sphere, pipe_wedge and annulus"
+                "a built mesh needs exactly one of block, cylinder_sector, solid_cylinder, hollow_sphere, pipe_wedge, annulus and parts"
                     .into(),
             );
         }
         if self.pipe_wedge.is_some() {
             return Ok(());
+        }
+        if !self.parts.is_empty() {
+            return mesh_parts::validate(&self.parts);
         }
         if let Some(annulus) = &self.annulus {
             let [radial, angular, axial] = annulus.divisions.map(u64::from);
@@ -305,6 +318,10 @@ impl BuiltMesh {
             (_, _, Some(cylinder)) => positive(&[cylinder.radius_m, cylinder.length_m]),
             _ => unreachable!(),
         };
+        let sound = sound
+            && self
+                .grading()
+                .is_none_or(|grading| grading.iter().all(|g| (1. ..=6.).contains(&g.abs())));
         if !sound {
             return Err("the size of the shape is outside the supported range".into());
         }
@@ -386,6 +403,11 @@ impl BuiltMesh {
         })
     }
 
+    fn grading(&self) -> Option<Vector> {
+        let of_block = self.block.as_ref().and_then(|block| block.grading);
+        of_block.or_else(|| self.cylinder_sector.as_ref()?.grading)
+    }
+
     fn position(&self, fraction: Vector) -> Vector {
         if let Some(block) = &self.block {
             return std::array::from_fn(|axis| {
@@ -408,6 +430,9 @@ impl BuiltMesh {
     }
 
     pub(crate) fn solid(&self, sha256: String) -> Result<SolidMesh, CaseError> {
+        if !self.parts.is_empty() {
+            return mesh_parts::solid(&self.parts, sha256);
+        }
         if let Some(cylinder) = &self.solid_cylinder {
             return cylinder.solid(sha256);
         }
@@ -426,6 +451,7 @@ impl BuiltMesh {
             odd == 0 || (is_quadratic && odd == 1)
         };
         let slot = |[i, j, k]: [usize; 3]| (i * (ny + 1) + j) * (nz + 1) + k;
+        let grading = self.grading();
         let mut number = vec![usize::MAX; (nx + 1) * (ny + 1) * (nz + 1)];
         let mut points = Vec::new();
         for i in 0..=nx {
@@ -433,11 +459,18 @@ impl BuiltMesh {
                 for k in 0..=nz {
                     if is_node([i, j, k]) {
                         number[slot([i, j, k])] = points.len();
-                        points.push(self.position([
-                            i as f64 / nx as f64,
-                            j as f64 / ny as f64,
-                            k as f64 / nz as f64,
-                        ]));
+                        points.push(self.position(match grading {
+                            None => [
+                                i as f64 / nx as f64,
+                                j as f64 / ny as f64,
+                                k as f64 / nz as f64,
+                            ],
+                            Some([x, y, z]) => [
+                                mesh_parts::graded(i, nx, x),
+                                mesh_parts::graded(j, ny, y),
+                                mesh_parts::graded(k, nz, z),
+                            ],
+                        }));
                     }
                 }
             }
@@ -803,6 +836,7 @@ mod tests {
             }),
             pipe_wedge: None,
             annulus: None,
+            parts: Vec::new(),
         };
         mesh.validate().unwrap();
         let solid = mesh.solid("test".into()).unwrap();
@@ -857,6 +891,7 @@ mod tests {
                 along: LineAxis::Y,
                 at,
             }],
+            grading: None,
         })
         .solid(String::new())
     }

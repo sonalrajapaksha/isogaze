@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "parts": [
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0,
+            0,
+            0
+          ],
+          "size_m": [
+            0.1,
+            0.02,
+            0.02
+          ],
+          "divisions": [
+            6,
+            2
+          ],
+          "layers": [
+            {
+              "name": "arm",
+              "divisions": 2
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "x_min": "arm_root",
+            "x_max": "arm_end"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0.1,
+            0,
+            0
+          ],
+          "size_m": [
+            0.1,
+            0.02,
+            0.02
+          ],
+          "divisions": [
+            5,
+            2
+          ],
+          "layers": [
+            {
+              "name": "reach",
+              "divisions": 2
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "x_min": "reach_root",
+            "x_max": "reach_end"
+          }
+        }
+      }
+    }
+  ]
+}

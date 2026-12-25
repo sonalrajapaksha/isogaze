@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/pull/value",
+    "unit": "N",
+    "value": -74.0486335244955,
+    "relative_tolerance": 0.03,
+    "source": "Euler and Eytelwein, T exp(mu a)",
+    "set": "known"
+  }
+]

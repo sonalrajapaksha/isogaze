@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/bolt/value",
+    "unit": "N",
+    "value": 34000.0,
+    "relative_tolerance": 0.03,
+    "source": "Bars side by side between stiff plates",
+    "set": "known"
+  }
+]

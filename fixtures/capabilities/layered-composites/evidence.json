@@ -3,51 +3,15 @@
   "capability": "layered-composites",
   "cases": [
     {
-      "name": "excessive-interaction",
+      "name": "edge-study-1",
       "set": "known",
-      "case_sha256": "ab714671d19ccf5599b65b173f6e46ba363921588502b3fcc79f2e301106622c",
+      "case_sha256": "a27c9c432f5819130efe565591a4095b6e753f8186343059bd0161e4e4c77e02",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:29Z",
-      "outcome": {
-        "kind": "mistake",
-        "mistake": "excessive-interaction",
-        "flagged_by": "refusal",
-        "found": true,
-        "detail": "invalid case: bodies[0].plies[0].interaction is 1.1, outside the supported range -9.99999e-1 to 9.99999e-1"
-      }
-    },
-    {
-      "name": "negative-thickness",
-      "set": "known",
-      "case_sha256": "b4675d1cfffafabbd5ca08781ef6323de42ca87b77d50647e9946597ffb6c4fc",
-      "engine": {
-        "name": "CalculiX",
-        "version": "2.23",
-        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
-      },
-      "recorded_at": "2026-12-25T12:00:29Z",
-      "outcome": {
-        "kind": "mistake",
-        "mistake": "negative-thickness",
-        "flagged_by": "refusal",
-        "found": true,
-        "detail": "invalid case: bodies[0].plies[0].thickness_m is -0.001, outside the supported range 1e-12 to 1e4"
-      }
-    },
-    {
-      "name": "ply-1",
-      "set": "known",
-      "case_sha256": "c39232def6132c57f82955e32b74dd32e31e4b7d04e926c0c027c4a0bab9c294",
-      "engine": {
-        "name": "CalculiX",
-        "version": "2.23",
-        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
-      },
-      "recorded_at": "2026-12-25T12:00:29Z",
+      "recorded_at": "2026-12-25T13:36:39Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -74,9 +38,183 @@
             },
             "measured": 0.00001
           }
+        ]
+      }
+    },
+    {
+      "name": "edge-study-3",
+      "set": "known",
+      "case_sha256": "55815ee6addb8b13cfea87c861339347e046bbab8d5ef59f7aae22aaf4c31836",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:36:42Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.000018181818181818182,
+              "relative_tolerance": 0.002,
+              "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+              "set": "known"
+            },
+            "measured": 0.00001825421
+          }
+        ]
+      }
+    },
+    {
+      "name": "excessive-interaction",
+      "set": "known",
+      "case_sha256": "ab714671d19ccf5599b65b173f6e46ba363921588502b3fcc79f2e301106622c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:36:43Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "excessive-interaction",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: bodies[0].plies[0].interaction is 1.1, outside the supported range -9.99999e-1 to 9.99999e-1"
+      }
+    },
+    {
+      "name": "graded-traction",
+      "set": "known",
+      "case_sha256": "4210c4f6074ac927425eb8725e606ca5e7510c4311f8e29b2fb96b8bd23a88c8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:36:43Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 6.666666666666667e-6,
+              "relative_tolerance": 0.002,
+              "source": "Integrate x q(x)/(EA) for a symmetric longitudinal stack loaded along its fibre axis.",
+              "set": "known"
+            },
+            "measured": 7.272315e-6
+          }
         ],
         "failures": [
           "sections.support-reaction"
+        ],
+        "mesh_study": {
+          "quantity": "mean_extension_m",
+          "against": "reference",
+          "reference": 6.666666666666667e-6,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.5,
+              "measured": 6.569317e-6
+            },
+            {
+              "size": 0.25,
+              "measured": 6.986646e-6
+            },
+            {
+              "size": 0.125,
+              "measured": 7.272315e-6
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "negative-thickness",
+      "set": "known",
+      "case_sha256": "b4675d1cfffafabbd5ca08781ef6323de42ca87b77d50647e9946597ffb6c4fc",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:36:49Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "negative-thickness",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: bodies[0].plies[0].thickness_m is -0.001, outside the supported range 1e-12 to 1e4"
+      }
+    },
+    {
+      "name": "ply-1",
+      "set": "known",
+      "case_sha256": "c39232def6132c57f82955e32b74dd32e31e4b7d04e926c0c027c4a0bab9c294",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:36:49Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.00001,
+              "relative_tolerance": 0.002,
+              "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+              "set": "known"
+            },
+            "measured": 0.00001
+          }
         ]
       }
     },
@@ -89,7 +227,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:31Z",
+      "recorded_at": "2026-12-25T13:36:50Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -116,9 +254,6 @@
             },
             "measured": 0.0001
           }
-        ],
-        "failures": [
-          "sections.support-reaction"
         ]
       }
     },
@@ -131,7 +266,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:33Z",
+      "recorded_at": "2026-12-25T13:36:53Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -158,9 +293,6 @@
             },
             "measured": 0.00001821652
           }
-        ],
-        "failures": [
-          "sections.support-reaction"
         ]
       }
     },
@@ -173,7 +305,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:35Z",
+      "recorded_at": "2026-12-25T13:36:55Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -200,9 +332,6 @@
             },
             "measured": 0.00001815628
           }
-        ],
-        "failures": [
-          "sections.support-reaction"
         ]
       }
     },
@@ -215,7 +344,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:37Z",
+      "recorded_at": "2026-12-25T13:36:57Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -242,9 +371,6 @@
             },
             "measured": 0.00001220595
           }
-        ],
-        "failures": [
-          "sections.support-reaction"
         ]
       }
     },
@@ -257,133 +383,13 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:38Z",
+      "recorded_at": "2026-12-25T13:36:59Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "unstable-poisson",
         "flagged_by": "refusal",
         "found": true,
         "detail": "invalid case: bodies[0].plies[0].nu12 is 2, outside the supported range -1e0 to 1e0"
-      }
-    },
-    {
-      "name": "variable-force-1",
-      "set": "known",
-      "case_sha256": "8e1a67817d739c15e6bc20aa13639e0d71260ddd684f9678a0f8537841607e07",
-      "engine": {
-        "name": "CalculiX",
-        "version": "2.23",
-        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
-      },
-      "recorded_at": "2026-12-25T12:00:38Z",
-      "conditions": {
-        "setting": {
-          "section": "shell"
-        },
-        "parameters": {
-          "length": {
-            "value": 1.0,
-            "unit": "m",
-            "covered": "between"
-          }
-        }
-      },
-      "outcome": {
-        "kind": "reference",
-        "comparisons": [
-          {
-            "reference": {
-              "quantity": "mean_extension_m",
-              "unit": "m",
-              "value": 6.666666666666667e-6,
-              "relative_tolerance": 0.002,
-              "source": "Integral of x q(x) divided by axial stack rigidity, with q(x) increasing linearly",
-              "set": "known"
-            },
-            "measured": 0.00007180182
-          }
-        ],
-        "mesh_study": {
-          "quantity": "mean_extension_m",
-          "against": "reference",
-          "reference": 6.666666666666667e-6,
-          "expected_order": 2.0,
-          "order_tolerance": 0.5,
-          "points": [
-            {
-              "size": 0.125,
-              "measured": 0.00001260008
-            },
-            {
-              "size": 0.0625,
-              "measured": 0.00002268054
-            },
-            {
-              "size": 0.03125,
-              "measured": 0.00007180182
-            }
-          ]
-        }
-      }
-    },
-    {
-      "name": "variable-force-3",
-      "set": "known",
-      "case_sha256": "6d99638ea3e55d4d3d39b40b77e9e3d017163200fecb9e81ae8aefd632a417c6",
-      "engine": {
-        "name": "CalculiX",
-        "version": "2.23",
-        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
-      },
-      "recorded_at": "2026-12-25T12:00:45Z",
-      "conditions": {
-        "setting": {
-          "section": "shell"
-        },
-        "parameters": {
-          "length": {
-            "value": 1.0,
-            "unit": "m",
-            "covered": "between"
-          }
-        }
-      },
-      "outcome": {
-        "kind": "reference",
-        "comparisons": [
-          {
-            "reference": {
-              "quantity": "mean_extension_m",
-              "unit": "m",
-              "value": 0.00001212121212121212,
-              "relative_tolerance": 0.002,
-              "source": "Integral of x q(x) divided by axial stack rigidity, with q(x) increasing linearly",
-              "set": "known"
-            },
-            "measured": 0.00004155958
-          }
-        ],
-        "mesh_study": {
-          "quantity": "mean_extension_m",
-          "against": "reference",
-          "reference": 0.00001212121212121212,
-          "expected_order": 2.0,
-          "order_tolerance": 0.5,
-          "points": [
-            {
-              "size": 0.125,
-              "measured": 0.00001731274
-            },
-            {
-              "size": 0.0625,
-              "measured": 0.00002335063
-            },
-            {
-              "size": 0.03125,
-              "measured": 0.00004155958
-            }
-          ]
-        }
       }
     }
   ]

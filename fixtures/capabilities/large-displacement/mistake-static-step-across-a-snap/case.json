@@ -1,0 +1,65 @@
+{
+  "version": 3,
+  "intent": "Press a clamped arch until it snaps through",
+  "materials": [
+    {
+      "name": "steel",
+      "density_kg_m3": 7850,
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "arch",
+      "regions": [
+        "arch"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "press",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "one_end",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "other_end",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "back",
+          "condition": "pressure",
+          "pressure_pa": 1000000.0
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "crown",
+      "quantity": "displacement",
+      "region": "back",
+      "statistic": "maximum",
+      "component": "magnitude",
+      "relative_accuracy": 0.05
+    }
+  ]
+}

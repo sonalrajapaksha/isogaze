@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:46Z",
+      "recorded_at": "2026-12-25T13:14:46Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -95,13 +95,13 @@
     {
       "name": "hyperfoam-compression-cube",
       "set": "known",
-      "case_sha256": "35974834723c242d267c056c5ac83bb5bd230cd8376c48b664d230504c7fda4b",
+      "case_sha256": "860578f0e71467f5efdc05f3efd4c915b5a70236bfe72c32045e70b18a00fd03",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:50Z",
+      "recorded_at": "2026-12-25T13:14:49Z",
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -109,16 +109,136 @@
             "reference": {
               "quantity": "outputs/axial_stress/value",
               "unit": "Pa",
-              "value": -253672.89,
+              "value": -253672.8933109776,
               "relative_tolerance": 0.03,
-              "source": "Exact analytical hyperelastic Cauchy stress",
+              "source": "CalculiX hyperfoam potential with zero transverse traction",
               "set": "known"
             },
             "measured": null
           }
         ],
         "failures": [
-          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 1.413\nisogaze_container_peak_bytes 16695296"
+          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.170\nisogaze_container_peak_bytes 16666624"
+        ]
+      }
+    },
+    {
+      "name": "hyperfoam-stretch-105",
+      "set": "known",
+      "case_sha256": "c523ae246708ea33ca5749dce6e0fabffed74a86c3077af70e787cc2d160890b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:14:50Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 57417.6111373219,
+              "relative_tolerance": 0.03,
+              "source": "CalculiX hyperfoam potential with zero transverse traction",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.174\nisogaze_container_peak_bytes 17022976"
+        ]
+      }
+    },
+    {
+      "name": "hyperfoam-stretch-110",
+      "set": "known",
+      "case_sha256": "f974d90e9e0bd15acf65caf99343741381060d344523b36a376d910cf9a1a840",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:14:51Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 113208.6089555475,
+              "relative_tolerance": 0.03,
+              "source": "CalculiX hyperfoam potential with zero transverse traction",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.150\nisogaze_container_peak_bytes 16699392"
+        ]
+      }
+    },
+    {
+      "name": "hyperfoam-stretch-90",
+      "set": "known",
+      "case_sha256": "050baf258a424fb13734a5dfd64628bc07ab77e396d2951747bc0e4fc5777ee4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:14:52Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": -121085.33248302212,
+              "relative_tolerance": 0.03,
+              "source": "CalculiX hyperfoam potential with zero transverse traction",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.189\nisogaze_container_peak_bytes 16998400"
+        ]
+      }
+    },
+    {
+      "name": "hyperfoam-stretch-95",
+      "set": "known",
+      "case_sha256": "555a309101b4fbf7ce4ae1e1523b24148a389697e899ae2668430b3d8a4984b9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:14:54Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": -59368.19254019392,
+              "relative_tolerance": 0.03,
+              "source": "CalculiX hyperfoam potential with zero transverse traction",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 0.214\nisogaze_container_peak_bytes 16752640"
         ]
       }
     },
@@ -131,7 +251,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:55Z",
+      "recorded_at": "2026-12-25T13:14:56Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Hyperelastic rubber used with small displacement theory.",
@@ -149,7 +269,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:55Z",
+      "recorded_at": "2026-12-25T13:14:56Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Prony relaxation weights sum to 1.1 >= 1, giving negative long-term modulus.",
@@ -167,7 +287,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:55Z",
+      "recorded_at": "2026-12-25T13:14:56Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -244,7 +364,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:58Z",
+      "recorded_at": "2026-12-25T13:14:58Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -334,7 +454,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:00Z",
+      "recorded_at": "2026-12-25T13:15:01Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -424,7 +544,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:02Z",
+      "recorded_at": "2026-12-25T13:15:03Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -514,7 +634,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:05Z",
+      "recorded_at": "2026-12-25T13:15:06Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -604,7 +724,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:07Z",
+      "recorded_at": "2026-12-25T13:15:07Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -719,7 +839,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:27Z",
+      "recorded_at": "2026-12-25T13:15:33Z",
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -749,7 +869,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:00:27Z",
+      "recorded_at": "2026-12-25T13:15:33Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

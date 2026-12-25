@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/friction_z/value",
+    "unit": "N",
+    "value": -1855.5031610264723,
+    "relative_tolerance": 0.03,
+    "source": "Lam\u00e9 and Coulomb",
+    "set": "known"
+  }
+]
