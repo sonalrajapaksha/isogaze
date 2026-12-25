@@ -605,4 +605,11 @@ mod tests {
         }
         assert!(cycles.is_empty());
     }
+
+    #[test]
+    fn published_4340_notch_example_uses_amplitudes() {
+        let (stress, strain) = neuber_local_stress_strain(300e6, 3.0, 200e9, 2050e6, 0.15);
+        assert!((stress / 1e6 - 768.0).abs() < 1.0);
+        assert!((strain - 0.00527).abs() < 1e-5);
+    }
 }

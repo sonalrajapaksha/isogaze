@@ -148,6 +148,8 @@ pub struct ResponseSpectrumEvidence {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FatigueEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stress_peak: Option<crate::StressPeak>,
     pub min_life_cycles: f64,
     pub median_life_cycles: f64,
     pub max_damage: f64,
@@ -173,4 +175,13 @@ pub struct StaticEvidence {
     pub maximum_von_mises_stress_pa: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_above_strength: Option<f64>,
+}
+
+impl FatigueEvidence {
+    pub(crate) fn unresolved_peak(&self, refined: &Self) -> bool {
+        let (Some(base), Some(fine)) = (&self.stress_peak, &refined.stress_peak) else {
+            return true;
+        };
+        base.unresolved_on_refinement(fine)
+    }
 }

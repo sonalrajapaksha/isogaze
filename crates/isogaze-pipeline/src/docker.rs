@@ -47,6 +47,7 @@ pub struct Docker {
     socket: PathBuf,
 }
 
+#[derive(Clone, Copy)]
 enum SolveRoute<'a> {
     Docker(&'a Docker),
     Native(&'a StoredEngine),
@@ -275,6 +276,43 @@ impl Docker {
             return Err(SolveError::Cancelled);
         }
         let case = case.case();
+        let mut limits = limits;
+        let refined_fatigue = if let Setup::General(connector) = &case.setup
+            && let Some(refined) = connector.fatigue_refinement()?
+        {
+            let refined = refined.admit()?;
+            let write: &dyn Fn(&Path) -> Result<String, SolveError> =
+                &|input| refined.case().write(input).map(str::to_owned);
+            let quiet: &mut (dyn FnMut(Progress) + Send) = &mut |_| {};
+            let solution = Self::solve_input_on_route(
+                route,
+                refined.case().stage()?.content_signature(),
+                &refined,
+                write,
+                staging_root,
+                limits,
+                cancellation,
+                Continuation::default(),
+                quiet,
+            )?;
+            limits.wall_time =
+                limits
+                    .wall_time
+                    .checked_sub(started.elapsed())
+                    .ok_or_else(|| {
+                        SolveError::InvalidCase(
+                            "Fatigue refinement exhausted the solve time".into(),
+                        )
+                    })?;
+            let crate::Evidence::General(evidence) = solution.evidence else {
+                return Err(SolveError::InvalidCase(
+                    "Missing refined fatigue evidence".into(),
+                ));
+            };
+            Some(evidence.details)
+        } else {
+            None
+        };
         limits.validate_host(staging_root)?;
         let engine = match route {
             SolveRoute::Docker(_) => None,
@@ -416,6 +454,19 @@ impl Docker {
                 } else {
                     connector.read(&work, &log, generation)?
                 };
+                if let (
+                    crate::general_evidence::AnalysisEvidence::Fatigue(base),
+                    Some(crate::general_evidence::AnalysisEvidence::Fatigue(fine)),
+                ) = (&result.evidence.details, refined_fatigue)
+                    && base.unresolved_peak(&fine)
+                {
+                    return Err(SolveError::InvalidCase(format!(
+                        "fatigue.singular-corner: stress at {} rises from {:.8e} Pa to {:.8e} Pa on refinement. Life is refused until the local stress converges.",
+                        fine.singular_cause,
+                        base.stress_peak.as_ref().map_or(0.0, |p| p.von_mises_pa),
+                        fine.stress_peak.as_ref().map_or(0.0, |p| p.von_mises_pa)
+                    )));
+                }
                 (
                     result.dataset,
                     crate::Evidence::General(result.evidence),

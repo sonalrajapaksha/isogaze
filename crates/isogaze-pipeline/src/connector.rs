@@ -21,6 +21,10 @@ pub(crate) struct ConnectorResult {
 }
 
 pub(crate) trait Connector: Debug + Send + Sync {
+    fn fatigue_refinement(&self) -> Result<Option<crate::PreparedCase>, SolveError> {
+        Ok(None)
+    }
+
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError>;
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError>;
@@ -111,6 +115,7 @@ pub(crate) fn connect(
             unreachable!("the digest selects Elmer after preparing the case")
         }
         Solver::Calculix => {
+            let mesh_path = mesh;
             let mesh = SolidMesh::read(mesh, token)?;
             case.check_regions(&mesh.regions())?;
             require_areas(case, &mesh)?;
@@ -138,7 +143,12 @@ pub(crate) fn connect(
                     Arc::new(solid_analysis::ResponseSpectrum::new(case, mesh)?)
                 }
                 Capability::FatigueLife | Capability::FatigueAdvanced => {
-                    Arc::new(solid_analysis::FatigueAnalysis::new(case, mesh)?)
+                    let built = if BuiltMesh::is_document(mesh_path) {
+                        Some(BuiltMesh::read_hashed(mesh_path)?.0)
+                    } else {
+                        None
+                    };
+                    Arc::new(solid_analysis::FatigueAnalysis::new(case, mesh, built)?)
                 }
                 Capability::LinearBuckling => Arc::new(solid_analysis::Buckling::new(case, mesh)?),
                 Capability::NaturalFrequencies => {

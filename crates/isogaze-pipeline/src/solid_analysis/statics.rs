@@ -245,7 +245,16 @@ impl Connector for Statics {
                 &self.stress_in_bodies(solution)?,
             ),
         ];
-        if let Some(hand_check) = super::hand_estimate::cantilever_static_check(
+        let step = &self.model.case.steps()[0];
+        if let Some(hand_check) = super::hand_estimate::axial_bar_check(
+            &self.model,
+            step,
+            step,
+            found.maximum_displacement_m,
+            None,
+        )? {
+            checks.push(hand_check);
+        } else if let Some(hand_check) = super::hand_estimate::cantilever_static_check(
             &self.model,
             &self.model.case.steps()[0],
             found.maximum_displacement_m,
