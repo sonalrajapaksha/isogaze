@@ -1,8 +1,10 @@
+mod aster;
 mod buckling;
 mod conditions;
 pub(crate) mod deck;
 mod element_weights;
 mod fatigue;
+mod fracture;
 mod frequency;
 mod hand_estimate;
 mod harmonic;

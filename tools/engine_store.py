@@ -145,6 +145,12 @@ def rebuild(root, name, manifest, original_recipe, container=None):
             copy = inputs / filename
             shutil.copyfile(originals / filename, copy)
             check(copy, expected)
+        if "explicit_lock" in manifest:
+            lock = inputs / "explicit.txt"
+            lock.write_text("@EXPLICIT\n" + "".join(
+                f"file:///sources/{filename}#{manifest['sources'][filename][1]}\n"
+                for filename in manifest["explicit_lock"]
+            ))
         recipe = output / "build.sh"
         shutil.copyfile(original_recipe, recipe)
         build_log = output / "build.log"
@@ -194,6 +200,8 @@ def rebuild(root, name, manifest, original_recipe, container=None):
             "build_container": container,
             "openfoam_abi_base": build_environment.get("ISOGAZE_OPENFOAM_ABI_BASE"),
         }
+        if "explicit_lock" in manifest:
+            receipt["explicit_lock"] = manifest["explicit_lock"]
         record = output / "receipt.json"
         record.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         key = digest(record)

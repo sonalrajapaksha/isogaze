@@ -19,6 +19,7 @@ pub enum Capability {
     MetalPlasticity,
     FatigueLife,
     FatigueAdvanced,
+    ReducedSections,
     SteadyConduction,
     TransientConduction,
     ThermalStress,
@@ -28,10 +29,14 @@ pub enum Capability {
     BondedFrictionlessContact,
     FrictionContact,
     BoltedJoints,
+    OrthotropicThermalElasticity,
+    CreepAndRateDependence,
+    RubberFoamViscoelastic,
+    UserMaterialLaws,
 }
 
 impl Capability {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 27] = [
         Self::LinearStaticSolid,
         Self::LaminarDuctFlow,
         Self::NaturalFrequencies,
@@ -45,6 +50,7 @@ impl Capability {
         Self::MetalPlasticity,
         Self::FatigueLife,
         Self::FatigueAdvanced,
+        Self::ReducedSections,
         Self::SteadyConduction,
         Self::TransientConduction,
         Self::ThermalStress,
@@ -54,6 +60,10 @@ impl Capability {
         Self::BondedFrictionlessContact,
         Self::FrictionContact,
         Self::BoltedJoints,
+        Self::OrthotropicThermalElasticity,
+        Self::CreepAndRateDependence,
+        Self::RubberFoamViscoelastic,
+        Self::UserMaterialLaws,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -71,6 +81,7 @@ impl Capability {
             Self::MetalPlasticity => "metal-plasticity",
             Self::FatigueLife => "fatigue-life",
             Self::FatigueAdvanced => "fatigue-advanced",
+            Self::ReducedSections => "reduced-sections",
             Self::SteadyConduction => "steady-conduction",
             Self::TransientConduction => "transient-conduction",
             Self::ThermalStress => "thermal-stress",
@@ -80,6 +91,10 @@ impl Capability {
             Self::BondedFrictionlessContact => "bonded-frictionless-contact",
             Self::FrictionContact => "friction-contact",
             Self::BoltedJoints => "bolted-joints",
+            Self::OrthotropicThermalElasticity => "orthotropic-thermal-elasticity",
+            Self::CreepAndRateDependence => "creep-and-rate-dependence",
+            Self::RubberFoamViscoelastic => "rubber-foam-viscoelastic",
+            Self::UserMaterialLaws => "user-material-laws",
         }
     }
 
@@ -98,6 +113,7 @@ impl Capability {
             Self::MetalPlasticity => "Metal plasticity",
             Self::FatigueLife => "Stress-life and strain-life fatigue",
             Self::FatigueAdvanced => "Multiaxial, weld and vibration fatigue",
+            Self::ReducedSections => "Shells, beams, trusses and membranes",
             Self::SteadyConduction => "Steady heat conduction",
             Self::TransientConduction => "Transient heat conduction",
             Self::ThermalStress => "Thermal stress",
@@ -107,6 +123,10 @@ impl Capability {
             Self::BondedFrictionlessContact => "Bonded and frictionless contact",
             Self::FrictionContact => "Friction, large sliding and self contact",
             Self::BoltedJoints => "Bolt preload, joints and connectors",
+            Self::OrthotropicThermalElasticity => "Orthotropic and thermal elasticity",
+            Self::CreepAndRateDependence => "Creep and rate dependence",
+            Self::RubberFoamViscoelastic => "Rubber, foam and viscoelasticity",
+            Self::UserMaterialLaws => "User material laws",
         }
     }
 

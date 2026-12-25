@@ -108,7 +108,7 @@ impl CaseEngine<'_> {
         })
     }
 
-    fn docker(&self) -> Result<&Docker, SolveError> {
+    pub(super) fn docker(&self) -> Result<&Docker, SolveError> {
         self.docker
             .ok_or_else(|| SolveError::Unavailable("Docker is needed to mesh this case".into()))
     }
@@ -116,9 +116,9 @@ impl CaseEngine<'_> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Mistake {
-    mistake: String,
-    flagged_by: String,
+pub(super) struct Mistake {
+    pub(super) mistake: String,
+    pub(super) flagged_by: String,
     #[serde(default = "known")]
     set: CaseSet,
 }
@@ -164,7 +164,7 @@ fn about(path: &Path, error: io::Error) -> SolveError {
     io::Error::new(error.kind(), format!("{}: {error}", path.display())).into()
 }
 
-fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, SolveError> {
+pub(super) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, SolveError> {
     stage_store::read_json(path).map_err(|error| match error {
         SolveError::Io(error) => about(path, error),
         SolveError::Failed(reason) => SolveError::Failed(format!("{}: {reason}", path.display())),
@@ -172,7 +172,7 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, SolveError> {
     })
 }
 
-fn read_document(path: &Path) -> Result<Vec<u8>, SolveError> {
+pub(super) fn read_document(path: &Path) -> Result<Vec<u8>, SolveError> {
     case::read_document(path).map_err(|error| match error {
         SolveError::Io(error) => about(path, error),
         error => error,
@@ -227,12 +227,12 @@ pub fn run_capability(
     })
 }
 
-struct Runner<'a> {
+pub(super) struct Runner<'a> {
     capability: &'a RegisteredCapability,
-    wall_time: WallTime,
-    engine: CaseEngine<'a>,
+    pub(super) wall_time: WallTime,
+    pub(super) engine: CaseEngine<'a>,
     identity: &'a Engine,
-    token: &'a CancellationToken,
+    pub(super) token: &'a CancellationToken,
 }
 
 impl Runner<'_> {
@@ -255,6 +255,9 @@ impl Runner<'_> {
                 detail: String::new(),
             },
         };
+        if self.capability.id == "reduced-sections" {
+            return super::sections::run(self, folder, evidence).map_err(described);
+        }
         if folder.join(MISTAKE).is_file() {
             self.mistake(folder, &mut evidence).map_err(described)?;
         } else {
@@ -528,7 +531,7 @@ impl Runner<'_> {
                     .export(&export, &[])?;
                 Some(export.join(match document.solver() {
                     Solver::OpenFoam => "constant/polyMesh",
-                    Solver::Calculix | Solver::Elmer => "mesh.inp",
+                    Solver::Calculix | Solver::Elmer | Solver::CodeAster => "mesh.inp",
                 }))
             }
             mesh => mesh.map(Path::to_path_buf),

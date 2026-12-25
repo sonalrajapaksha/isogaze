@@ -12,7 +12,7 @@ use crate::{
 
 const NAMES: usize = 4096;
 const STEPS: usize = 64;
-const TABLE_ROWS: usize = 4096;
+pub(super) const TABLE_ROWS: usize = 4096;
 const SENTENCE_BYTES: usize = 2000;
 const TEMPERATURE_K: (f64, f64) = (0., 1e5);
 const LENGTH_M: (f64, f64) = (1e-9, 1e5);
@@ -61,7 +61,7 @@ fn bounded(value: Value, limit: usize) -> Result<Vec<Value>, CaseError> {
     Ok(items)
 }
 
-fn some<T>(
+pub(super) fn some<T>(
     value: Value,
     limit: usize,
     read: fn(Value) -> Result<T, CaseError>,
@@ -100,7 +100,7 @@ fn sentence(value: Value) -> Result<String, CaseError> {
     Ok(text)
 }
 
-fn optional<T>(
+pub(super) fn optional<T>(
     fields: &mut Fields,
     name: &'static str,
     read: impl FnOnce(Value) -> Result<T, CaseError>,
@@ -108,7 +108,7 @@ fn optional<T>(
     fields.optional(name).map(read).transpose()
 }
 
-fn object<T>(
+pub(super) fn object<T>(
     value: Value,
     read: impl FnOnce(&mut Fields) -> Result<T, CaseError>,
 ) -> Result<T, CaseError> {
@@ -118,7 +118,7 @@ fn object<T>(
     Ok(result)
 }
 
-fn temperature(value: Value) -> Result<f64, CaseError> {
+pub(super) fn temperature(value: Value) -> Result<f64, CaseError> {
     value.within(TEMPERATURE_K.0, TEMPERATURE_K.1)
 }
 
@@ -141,7 +141,7 @@ fn vector(value: Value, limit: f64) -> Result<[f64; 3], CaseError> {
     numbers(value, "three numbers", |item| item.within(-limit, limit))
 }
 
-fn nonzero_vector(value: Value, limit: f64) -> Result<[f64; 3], CaseError> {
+pub(super) fn nonzero_vector(value: Value, limit: f64) -> Result<[f64; 3], CaseError> {
     let field = value.path().to_owned();
     let found = vector(value, limit)?;
     if found == [0.; 3] {
@@ -208,6 +208,19 @@ fn material(value: Value) -> Result<Material, CaseError> {
             })?,
             fatigue: optional(fields, "fatigue", fatigue_law)?,
             origin: optional(fields, "origin", origin)?,
+            elastic_temperature: optional(
+                fields,
+                "elastic_temperature",
+                materials::parse_elastic_temperature,
+            )?,
+            orthotropic: optional(fields, "orthotropic", materials::parse_orthotropic)?,
+            anisotropic: optional(fields, "anisotropic", materials::parse_anisotropic)?,
+            creep: optional(fields, "creep", materials::parse_creep)?,
+            rate_dependent: optional(fields, "rate_dependent", materials::parse_rate_dependent)?,
+            hyperelastic: optional(fields, "hyperelastic", materials::parse_hyperelastic)?,
+            hyperfoam: optional(fields, "hyperfoam", materials::parse_hyperfoam)?,
+            viscoelastic: optional(fields, "viscoelastic", materials::parse_viscoelastic)?,
+            user_law: optional(fields, "user_law", materials::parse_user_law)?,
         })
     })
 }
@@ -217,6 +230,7 @@ fn plastic(value: Value) -> Result<Plastic, CaseError> {
         let hardening = fields.required("hardening")?.choice(&[
             ("isotropic", Hardening::Isotropic),
             ("kinematic", Hardening::Kinematic),
+            ("combined", Hardening::Combined),
         ])?;
         let value = fields.required("curve")?;
         let field = value.path().to_owned();
@@ -225,29 +239,45 @@ fn plastic(value: Value) -> Result<Plastic, CaseError> {
                 Ok(YieldPoint {
                     plastic_strain: fields.required("plastic_strain")?.within(0., 10.)?,
                     true_stress_pa: fields.required("true_stress_pa")?.within(1., 1e11)?,
+                    temperature_k: optional(fields, "temperature_k", temperature)?,
                 })
             })
         })?;
-        if curve[0].plastic_strain != 0.
-            || curve
+        let has_temps = curve.iter().any(|p| p.temperature_k.is_some());
+        if has_temps {
+            if !curve.iter().all(|p| p.temperature_k.is_some()) {
+                return Err(CaseError::WrongType {
+                    field,
+                    expected: "either every plastic point has temperature_k or none does",
+                });
+            }
+        } else {
+            if curve[0].plastic_strain != 0.
+                || curve
+                    .windows(2)
+                    .any(|pair| pair[1].plastic_strain <= pair[0].plastic_strain)
+            {
+                return Err(CaseError::WrongType {
+                    field,
+                    expected: "a curve that starts at zero plastic strain and has rising strains",
+                });
+            }
+            if curve
                 .windows(2)
-                .any(|pair| pair[1].plastic_strain <= pair[0].plastic_strain)
-        {
-            return Err(CaseError::WrongType {
-                field,
-                expected: "a curve that starts at zero plastic strain and has rising strains",
-            });
+                .any(|pair| pair[1].true_stress_pa < pair[0].true_stress_pa)
+            {
+                return Err(CaseError::WrongType {
+                    field,
+                    expected: "a curve of true stress that never falls, because a softening material needs a method that Isogaze does not have",
+                });
+            }
         }
-        if curve
-            .windows(2)
-            .any(|pair| pair[1].true_stress_pa < pair[0].true_stress_pa)
-        {
-            return Err(CaseError::WrongType {
-                field,
-                expected: "a curve of true stress that never falls, because a softening material needs a method that Isogaze does not have",
-            });
-        }
-        Ok(Plastic { hardening, curve })
+        let cyclic_hardening = materials::parse_optional_yield_curve(fields, "cyclic_hardening")?;
+        Ok(Plastic {
+            hardening,
+            curve,
+            cyclic_hardening,
+        })
     })
 }
 
@@ -323,6 +353,7 @@ fn body(value: Value) -> Result<Body, CaseError> {
             material: region(fields.required("material")?)?,
             section: optional(fields, "section", section)?,
             initial_temperature_k: optional(fields, "initial_temperature_k", temperature)?,
+            orientation: optional(fields, "orientation", materials::parse_orientation)?,
         })
     })
 }
@@ -353,6 +384,7 @@ fn interaction(value: Value) -> Result<Interaction, CaseError> {
 #[derive(Clone, Copy)]
 enum AnalysisName {
     Static,
+    Visco,
     Frequency,
     Buckling,
     Harmonic,
@@ -382,6 +414,7 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
     Ok(
         match fields.required("analysis")?.choice(&[
             ("static", AnalysisName::Static),
+            ("visco", AnalysisName::Visco),
             ("frequency", AnalysisName::Frequency),
             ("buckling", AnalysisName::Buckling),
             ("harmonic", AnalysisName::Harmonic),
@@ -399,6 +432,14 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     ("small", DisplacementTheory::Small),
                     ("large", DisplacementTheory::Large),
                 ])?,
+                increments: optional(fields, "increments", increments)?,
+            },
+            AnalysisName::Visco => Analysis::Visco {
+                displacement: fields.required("displacement")?.choice(&[
+                    ("small", DisplacementTheory::Small),
+                    ("large", DisplacementTheory::Large),
+                ])?,
+                duration_s: fields.required("duration_s")?.within(1e-9, 1e10)?,
                 increments: optional(fields, "increments", increments)?,
             },
             AnalysisName::Frequency => Analysis::Frequency {
@@ -896,11 +937,14 @@ fn components(value: Value) -> Result<[Option<f64>; 3], CaseError> {
 
 #[derive(Clone, Copy)]
 enum QuantityName {
+    ModeI,
     NaturalFrequency,
     BucklingFactor,
     Displacement,
     Stress,
     PlasticStrain,
+    Strain,
+    CreepStrain,
     ReactionForce,
     ContactForce,
     ContactPressure,
@@ -964,7 +1008,10 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("buckling_factor", QuantityName::BucklingFactor),
             ("displacement", QuantityName::Displacement),
             ("stress", QuantityName::Stress),
+            ("mode_i", QuantityName::ModeI),
             ("plastic_strain", QuantityName::PlasticStrain),
+            ("strain", QuantityName::Strain),
+            ("creep_strain", QuantityName::CreepStrain),
             ("reaction_force", QuantityName::ReactionForce),
             ("contact_force", QuantityName::ContactForce),
             ("contact_pressure", QuantityName::ContactPressure),
@@ -1000,6 +1047,14 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
                 place: place(fields)?,
                 component: vector_component(fields)?,
             },
+            QuantityName::ModeI => Quantity::ModeI {
+                upper_face: region(fields.required("upper_face")?)?,
+                lower_face: region(fields.required("lower_face")?)?,
+                tip_m: vector(fields.required("tip_m")?, 1e6)?,
+                distance_m: fields.required("distance_m")?.between(1e-12, 1e6)?,
+                plane_strain: fields.required("plane_strain")?.flag()?,
+                release_rate: fields.required("release_rate")?.flag()?,
+            },
             QuantityName::Stress => Quantity::Stress {
                 place: place(fields)?,
                 component: fields.required("component")?.choice(&[
@@ -1013,6 +1068,21 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
                 ])?,
             },
             QuantityName::PlasticStrain => Quantity::PlasticStrain {
+                place: place(fields)?,
+            },
+            QuantityName::Strain => Quantity::Strain {
+                place: place(fields)?,
+                component: fields.required("component")?.choice(&[
+                    ("xx", StressComponent::Xx),
+                    ("yy", StressComponent::Yy),
+                    ("zz", StressComponent::Zz),
+                    ("xy", StressComponent::Xy),
+                    ("yz", StressComponent::Yz),
+                    ("zx", StressComponent::Zx),
+                    ("von_mises", StressComponent::VonMises),
+                ])?,
+            },
+            QuantityName::CreepStrain => Quantity::CreepStrain {
                 place: place(fields)?,
             },
             QuantityName::ReactionForce => Quantity::ReactionForce {

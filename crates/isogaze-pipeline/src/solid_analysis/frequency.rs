@@ -127,6 +127,41 @@ fn free_mass_kg(model: &SolidModel, step: &Step) -> Vector {
     total
 }
 
+impl Frequency {
+    fn fields(
+        &self,
+        generation: u64,
+        table: modes::ModeTable,
+        shapes: Vec<Vec<Vector>>,
+        sources: ResultSources,
+    ) -> Result<ConnectorResult, SolveError> {
+        let model = &self.model;
+        let outputs = model.outputs(|output| match output.quantity {
+            Quantity::NaturalFrequency { mode } => Ok(table.frequencies_hz[mode as usize - 1]),
+            ref other => unreachable!("a parsed frequency case has no output {other:?}"),
+        })?;
+        let evidence = FrequencyEvidence {
+            midside_deviation: shapes
+                .iter()
+                .map(|shape| modes::midside_deviation(&model.mesh.elements, shape))
+                .collect(),
+            moving_mass_kg: table.moving_mass_kg,
+            effective_mass_kg: table.effective_mass_kg,
+            frequencies_hz: table.frequencies_hz,
+        };
+        let fields = modes::shape_fields(&shapes);
+        Ok(ConnectorResult {
+            dataset: results::dataset(model, generation, fields)?.into(),
+            evidence: GeneralEvidence {
+                capability: model.case.capability(),
+                outputs,
+                details: AnalysisEvidence::Frequency(evidence),
+            },
+            sources,
+        })
+    }
+}
+
 impl Connector for Frequency {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let supports = self.model.supports(self.step());
@@ -166,29 +201,37 @@ impl Connector for Frequency {
         }
         let table = modes::ModeTable::read(work, modes)?.with_more_digits(&shapes)?;
         let shapes: Vec<_> = shapes.iter().map(modes::ModeShape::scaled_to_one).collect();
-        let outputs = model.outputs(|output| match output.quantity {
-            Quantity::NaturalFrequency { mode } => Ok(table.frequencies_hz[mode as usize - 1]),
-            ref other => unreachable!("a parsed frequency case has no output {other:?}"),
-        })?;
-        let evidence = FrequencyEvidence {
-            midside_deviation: shapes
-                .iter()
-                .map(|shape| modes::midside_deviation(&model.mesh.elements, shape))
-                .collect(),
-            moving_mass_kg: table.moving_mass_kg,
-            effective_mass_kg: table.effective_mass_kg,
-            frequencies_hz: table.frequencies_hz,
-        };
-        let fields = modes::shape_fields(&shapes);
-        Ok(ConnectorResult {
-            dataset: results::dataset(model, generation, fields)?.into(),
-            evidence: GeneralEvidence {
-                capability: model.case.capability(),
-                outputs,
-                details: AnalysisEvidence::Frequency(evidence),
+        self.fields(generation, table, shapes, ResultSources::calculix(work)?)
+    }
+
+    fn write_aster(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        super::aster::write(&self.model, directory)
+    }
+
+    fn read_aster(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        let (fields, sources) =
+            super::aster::read::<(Vec<f64>, Vec<Vector>, Vector, Vec<Vec<Vector>>)>(work, log)?;
+        let (frequencies_hz, effective_mass_kg, moving_mass_kg, mut shapes) = fields;
+        let count = self.modes as usize;
+        if frequencies_hz.len() != count || effective_mass_kg.len() != count {
+            return Err(SolveError::Failed("Code_Aster returned an incomplete set of modes. Request fewer modes or refine the mesh.".into()));
+        }
+        super::aster::normalize(&mut shapes, self.model.mesh.points.len(), count)?;
+        self.fields(
+            generation,
+            modes::ModeTable {
+                frequencies_hz,
+                effective_mass_kg,
+                moving_mass_kg,
             },
-            sources: ResultSources::calculix(work)?,
-        })
+            shapes,
+            sources,
+        )
     }
 
     fn checks(
@@ -202,8 +245,12 @@ impl Connector for Frequency {
         let model = &self.model;
         let mut checks = vec![
             solver_finished(
-                results::finished(&solution.log),
-                "CalculiX did not finish the frequency step.",
+                if solution.provenance.solver == Solver::CodeAster {
+                    solution.log.contains("ARRET NORMAL")
+                } else {
+                    results::finished(&solution.log)
+                },
+                "The solver did not finish the frequency step.",
             )?,
             finite_element_mesh(model.quality(), &model.mesh_limits())?,
             rigid_body_modes(

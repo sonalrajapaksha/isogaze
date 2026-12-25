@@ -164,7 +164,7 @@ impl MeshRequest {
         match self.solver {
             Solver::OpenFoam if self.sweep.is_some() => Element::Wedge6,
             Solver::OpenFoam => Element::Tetrahedron4,
-            Solver::Calculix | Solver::Elmer => Element::Tetrahedron10,
+            Solver::Calculix | Solver::Elmer | Solver::CodeAster => Element::Tetrahedron10,
         }
     }
 
@@ -816,7 +816,7 @@ impl MeshResult {
         publish_directory(destination, |files| {
             match self.provenance.request.solver {
                 Solver::OpenFoam => write_poly_mesh(&self.mesh, walls, files)?,
-                Solver::Calculix | Solver::Elmer => {
+                Solver::Calculix | Solver::Elmer | Solver::CodeAster => {
                     write_calculix_mesh(&self.mesh, &files.join("mesh.inp"))?
                 }
             }

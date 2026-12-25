@@ -57,6 +57,7 @@ impl Capability {
                 "nonlinear.mesh-resolution",
                 "large-displacement.small-strain",
             ],
+            Self::ReducedSections => &["sections.support-reaction", "sections.section-match"],
             Self::MetalPlasticity => &[
                 "nonlinear.force-balance",
                 "nonlinear.moment-balance",
@@ -138,6 +139,30 @@ impl Capability {
                 "flow.output-settled",
                 "analysis.convection-heat-balance",
                 "analysis.convection-convergence",
+            ],
+            Self::OrthotropicThermalElasticity => &[
+                "statics.force-balance",
+                "statics.moment-balance",
+                "statics.small-displacement",
+                "material.elastic-stability",
+            ],
+            Self::CreepAndRateDependence => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "creep.time-resolution",
+            ],
+            Self::RubberFoamViscoelastic => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "hyperelastic.stability",
+            ],
+            Self::UserMaterialLaws => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "user-material.sandbox",
             ],
             _ => &[],
         }

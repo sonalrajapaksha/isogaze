@@ -440,8 +440,10 @@ impl ResolvedMaterial {
                 .map(|p| general::YieldPoint {
                     plastic_strain: p.x,
                     true_stress_pa: p.y,
+                    temperature_k: None,
                 })
                 .collect(),
+            cyclic_hardening: None,
         });
         let thermal =
             self.scalars
@@ -502,6 +504,15 @@ impl ResolvedMaterial {
             fluid,
             fatigue: None,
             origin: Some(origin),
+            elastic_temperature: None,
+            orthotropic: None,
+            anisotropic: None,
+            creep: None,
+            rate_dependent: None,
+            hyperelastic: None,
+            hyperfoam: None,
+            viscoelastic: None,
+            user_law: None,
         }
     }
 }

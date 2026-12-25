@@ -203,7 +203,7 @@ impl ReducedMesh {
                     ..
                 },
                 Some(Section::Shell { thickness_m: t, .. } | Section::Membrane { thickness_m: t }),
-            ) if t == *thickness_m => elements(
+            ) if (t - *thickness_m).abs() <= 1e-9 * t => elements(
                 if rotational { "S3" } else { "M3D3" },
                 &triangles.iter().map(|x| x.as_slice()).collect::<Vec<_>>(),
             ),
@@ -212,7 +212,7 @@ impl ReducedMesh {
                     quads, thickness_m, ..
                 },
                 Some(Section::Shell { thickness_m: t, .. } | Section::Membrane { thickness_m: t }),
-            ) if t == *thickness_m => elements(
+            ) if (t - *thickness_m).abs() <= 1e-9 * t => elements(
                 if rotational { "S4" } else { "M3D4" },
                 &quads.iter().map(|x| x.as_slice()).collect::<Vec<_>>(),
             ),
@@ -253,6 +253,26 @@ impl ReducedMesh {
                     }
                     if rotational && axes == [true; 3] {
                         writeln!(boundary, "R{i},4,6").unwrap()
+                    }
+                }
+                ConditionKind::Moment { vector_n_m } if rotational => {
+                    for (axis, moment) in vector_n_m.into_iter().enumerate() {
+                        if moment != 0. {
+                            writeln!(
+                                loads,
+                                "R{i},{},{:.10e}",
+                                axis + 4,
+                                moment / ids.len() as f64
+                            )
+                            .unwrap()
+                        }
+                    }
+                }
+                ConditionKind::Displacement { displacement_m } => {
+                    for (axis, value) in displacement_m.into_iter().enumerate() {
+                        if let Some(value) = value {
+                            writeln!(boundary, "R{i},{0},{0},{value:.10e}", axis + 1).unwrap()
+                        }
                     }
                 }
                 ConditionKind::SurfaceForce { force_n } => {
