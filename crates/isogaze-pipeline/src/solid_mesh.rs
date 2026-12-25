@@ -53,6 +53,13 @@ pub(crate) fn side_nodes(elements: &Elements, element: usize, side: usize) -> Ve
 
 impl SolidMesh {
     pub(crate) fn read(path: &Path, token: &CancellationToken) -> Result<Self, SolveError> {
+        if path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.ends_with(".import.json"))
+        {
+            return crate::model_import::convert::read(path);
+        }
         if BuiltMesh::is_document(path) {
             let (mesh, sha256) = BuiltMesh::read_hashed(path)?;
             return Ok(mesh.solid(sha256)?);
@@ -60,7 +67,7 @@ impl SolidMesh {
         Ok(TetMesh::read(path, token)?.into())
     }
 
-    fn sides_per_element(&self) -> usize {
+    pub(crate) fn sides_per_element(&self) -> usize {
         match self.elements {
             Elements::Hexahedra(_) | Elements::QuadraticHexahedra(_) => HEXAHEDRON_SIDES.len(),
             Elements::QuadraticTetrahedra(_) => TETRAHEDRON_SIDES.len(),
