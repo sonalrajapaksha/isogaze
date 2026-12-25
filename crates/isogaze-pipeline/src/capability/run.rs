@@ -262,6 +262,12 @@ impl Runner<'_> {
                 detail: String::new(),
             },
         };
+        if self.capability.id == "imperfect-collapse" {
+            return super::collapse::run(self, folder, evidence).map_err(described);
+        }
+        if self.capability.id == "section-solid-joints" {
+            return super::joint::run(self, folder, evidence).map_err(described);
+        }
         if matches!(
             self.capability.id,
             "reduced-sections" | "layered-composites"

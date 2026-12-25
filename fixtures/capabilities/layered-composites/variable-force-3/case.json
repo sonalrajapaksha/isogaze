@@ -1,0 +1,122 @@
+{
+  "version": 3,
+  "intent": "Check membrane strain of a symmetric laminate in its stated x axis.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "skin"
+      ],
+      "material": "steel",
+      "section": {
+        "kind": "shell",
+        "thickness_m": 0.01,
+        "offset": 0
+      },
+      "plies": [
+        {
+          "thickness_m": 0.0025,
+          "angle_deg": 0,
+          "e1_pa": 100000000000.0,
+          "e2_pa": 10000000000.0,
+          "g12_pa": 5000000000.0,
+          "nu12": 0,
+          "xt_pa": 1000000000.0,
+          "xc_pa": 500000000.0,
+          "yt_pa": 50000000.0,
+          "yc_pa": 100000000.0,
+          "shear_pa": 60000000.0,
+          "interaction": -0.5
+        },
+        {
+          "thickness_m": 0.0025,
+          "angle_deg": 90,
+          "e1_pa": 100000000000.0,
+          "e2_pa": 10000000000.0,
+          "g12_pa": 5000000000.0,
+          "nu12": 0,
+          "xt_pa": 1000000000.0,
+          "xc_pa": 500000000.0,
+          "yt_pa": 50000000.0,
+          "yc_pa": 100000000.0,
+          "shear_pa": 60000000.0,
+          "interaction": -0.5
+        },
+        {
+          "thickness_m": 0.0025,
+          "angle_deg": 90,
+          "e1_pa": 100000000000.0,
+          "e2_pa": 10000000000.0,
+          "g12_pa": 5000000000.0,
+          "nu12": 0,
+          "xt_pa": 1000000000.0,
+          "xc_pa": 500000000.0,
+          "yt_pa": 50000000.0,
+          "yc_pa": 100000000.0,
+          "shear_pa": 60000000.0,
+          "interaction": -0.5
+        },
+        {
+          "thickness_m": 0.0025,
+          "angle_deg": 0,
+          "e1_pa": 100000000000.0,
+          "e2_pa": 10000000000.0,
+          "g12_pa": 5000000000.0,
+          "nu12": 0,
+          "xt_pa": 1000000000.0,
+          "xc_pa": 500000000.0,
+          "yt_pa": 50000000.0,
+          "yc_pa": 100000000.0,
+          "shear_pa": 60000000.0,
+          "interaction": -0.5
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "graded",
+          "condition": "surface_force",
+          "force_n": [
+            1000,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_motion",
+      "quantity": "displacement",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.02
+    }
+  ]
+}

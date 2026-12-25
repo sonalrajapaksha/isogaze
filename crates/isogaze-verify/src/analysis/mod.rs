@@ -58,6 +58,8 @@ impl Capability {
                 "nonlinear.mesh-resolution",
                 "large-displacement.small-strain",
             ],
+            Self::ImperfectCollapse => &["collapse.bracket", "collapse.imperfection"],
+            Self::SectionSolidJoints => &["joints.cut-force", "joints.equilibrium"],
             Self::ReducedSections | Self::LayeredComposites => {
                 &["sections.support-reaction", "sections.section-match"]
             }
