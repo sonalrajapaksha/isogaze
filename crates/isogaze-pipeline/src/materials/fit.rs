@@ -477,7 +477,7 @@ fn fit_creep(
     valid_range: [f64; 2],
 ) -> Result<FitResult, MaterialError> {
     let stress = dataset.creep_stress_pa.unwrap_or(100.0e6);
-    if stress <= 0. {
+    if !stress.is_finite() || stress <= 0. {
         return Err(MaterialError::Invalid(
             "creep_stress_pa must be positive".into(),
         ));
@@ -549,7 +549,7 @@ fn fit_creep(
         stability_detail,
         measured_series: pts.to_vec(),
         fitted_series,
-        warnings: Vec::new(),
+        warnings: vec!["A single stress level fixes only the time dependence. The stress exponent is assumed to be 3.".into()],
     })
 }
 
@@ -561,7 +561,10 @@ fn fit_plastic(
     valid_range: [f64; 2],
 ) -> Result<FitResult, MaterialError> {
     let e_mod = dataset.young_modulus_pa.unwrap_or(2.0e11);
-    let mut plastic_pts: Vec<[f64; 2]> = pts
+    if !e_mod.is_finite() || e_mod <= 0. {
+        return Err(MaterialError::Invalid("Young modulus must be finite and positive".into()));
+    }
+    let plastic_pts: Vec<[f64; 2]> = pts
         .iter()
         .filter_map(|&[eps, sig]| {
             let ep = eps - sig / e_mod;
@@ -569,7 +572,7 @@ fn fit_plastic(
         })
         .collect();
     if plastic_pts.len() < 2 {
-        plastic_pts = pts.to_vec();
+        return Err(MaterialError::Invalid("Provide at least two tensile points beyond yield.".into()));
     }
     let xs: Vec<f64> = plastic_pts.iter().map(|p| p[0]).collect();
     let ys: Vec<f64> = plastic_pts.iter().map(|p| p[1]).collect();
@@ -578,7 +581,10 @@ fn fit_plastic(
     let my = ys.iter().sum::<f64>() / n;
     let num: f64 = xs.iter().zip(&ys).map(|(x, y)| (x - mx) * (y - my)).sum();
     let den: f64 = xs.iter().map(|x| (x - mx).powi(2)).sum();
-    let h_mod = if den > 1e-18 { num / den } else { 0. };
+    if den <= 1e-18 {
+        return Err(MaterialError::Invalid("Hardening requires distinct plastic strains.".into()));
+    }
+    let h_mod = num / den;
     let sigma_y0 = (my - h_mod * mx).max(1.);
     let stability_ok = h_mod >= 0. && sigma_y0 > 0.;
     let stability_detail: String = if stability_ok {
@@ -607,6 +613,9 @@ fn fit_plastic(
     let mut warnings = Vec::new();
     if !stability_ok {
         warnings.push(stability_detail.clone());
+    }
+    if dataset.target_law == FitTargetLaw::PlasticCombined {
+        warnings.push("The tensile envelope assumes equal isotropic and kinematic shares. Reverse yielding requires separate calibration.".into());
     }
     Ok(FitResult {
         mode: dataset.mode,
