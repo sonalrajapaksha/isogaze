@@ -263,13 +263,13 @@ pub fn create_project(path: &Path, name: &str, agent_scope: &Value) -> Result<()
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(taken(&design)),
         lock => lock?,
     };
-    lock.try_lock()
-        .map_err(|_| SolveError::Draft("Another command makes this project now.".into()))?;
+    let busy = || SolveError::Draft("Another command makes this project now.".into());
     let mut marked = Vec::new();
-    lock.read_to_end(&mut marked)?;
+    lock.read_to_end(&mut marked).map_err(|_| busy())?;
     if marked != owner.as_bytes() {
         return Err(taken(&design));
     }
+    lock.try_lock().map_err(|_| busy())?;
     if path.symlink_metadata().is_ok() {
         return Err(taken(path));
     }
