@@ -1,0 +1,68 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake with collinear orientation vectors.",
+  "materials": [
+    {
+      "name": "cfrp",
+      "orthotropic": {
+        "e1_pa": 140000000000.0,
+        "e2_pa": 10000000000.0,
+        "e3_pa": 10000000000.0,
+        "nu12": 0.3,
+        "nu13": 0.3,
+        "nu23": 0.4,
+        "g12_pa": 5000000000.0,
+        "g13_pa": 5000000000.0,
+        "g23_pa": 3500000000.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "cfrp",
+      "orientation": {
+        "axis_1": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "axis_2": [
+          2.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            100.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ]
+}
