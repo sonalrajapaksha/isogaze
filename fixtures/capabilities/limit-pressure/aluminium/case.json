@@ -1,0 +1,127 @@
+{
+  "version": 3,
+  "intent": "Find the limit and repeated-pressure capacity of a supported ideal plastic cylinder.",
+  "materials": [
+    {
+      "name": "metal",
+      "elastic": {
+        "young_modulus_pa": 69000000000.0,
+        "poisson_ratio": 0.33
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 276000000.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "pipe",
+      "regions": [
+        "body"
+      ],
+      "material": "metal"
+    }
+  ],
+  "steps": [
+    {
+      "name": "pressurize",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.1,
+        "smallest": 0.001,
+        "largest": 0.25,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "inner",
+          "condition": "pressure",
+          "pressure_pa": 55226042.15723541
+        },
+        {
+          "region": "outer",
+          "condition": "free"
+        },
+        {
+          "region": "sym1",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "sym2",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bot",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "collapse",
+      "quantity": "cylinder_strength",
+      "bore": "inner",
+      "outside": "outer",
+      "shakedown": false,
+      "relative_accuracy": 1e-06,
+      "expected": {
+        "value": 220904168.62894163,
+        "relative_tolerance": 1e-06,
+        "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle"
+      }
+    },
+    {
+      "name": "repeated",
+      "quantity": "cylinder_strength",
+      "bore": "inner",
+      "outside": "outer",
+      "shakedown": true,
+      "relative_accuracy": 1e-06,
+      "expected": {
+        "value": 220904168.62894163,
+        "relative_tolerance": 1e-06,
+        "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle"
+      }
+    },
+    {
+      "name": "check",
+      "quantity": "stress",
+      "point_m": [
+        0.02,
+        0.0,
+        0.0
+      ],
+      "component": "yy",
+      "relative_accuracy": 0.04,
+      "expected": {
+        "value": 92043403.59539235,
+        "relative_tolerance": 0.04,
+        "source": "Lame inner hoop stress at the service load"
+      }
+    }
+  ]
+}
