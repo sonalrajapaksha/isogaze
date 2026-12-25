@@ -446,11 +446,11 @@ pub fn check_hyperelastic_drucker_stability(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RegionName;
     use crate::general::{
         AnisotropicElastic, Elastic, ElasticTemperaturePoint, HyperfoamTerm, OgdenTerm,
         OrthotropicElastic, PronyTerm, UserLawSource, UserMaterialLaw, ViscoelasticLaw, YieldPoint,
     };
-    use crate::RegionName;
 
     fn empty_material() -> Material {
         Material {

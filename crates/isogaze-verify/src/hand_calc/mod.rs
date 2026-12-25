@@ -93,7 +93,9 @@ pub fn compare_with_solve(
     let hand = estimate.primary_value;
     let scale = hand.abs().max(solved_value.abs()).max(1e-30);
     let relative_difference = (solved_value - hand).abs() / scale;
-    let close = relative_difference.is_finite() && relative_difference <= warn_relative;
+    let close = estimate.within_valid_range
+        && relative_difference.is_finite()
+        && relative_difference <= warn_relative;
     let verdict = if close { Verdict::Pass } else { Verdict::Warn };
     let reason = if close {
         format!(
@@ -112,6 +114,28 @@ pub fn compare_with_solve(
             relative_difference * 100.0
         )
     };
+    let limits = estimate
+        .valid_range
+        .iter()
+        .map(|check| {
+            format!(
+                "{} = {:.4e} ({})",
+                check.parameter, check.actual, check.allowed
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let formulas = estimate
+        .steps
+        .iter()
+        .filter(|step| step.unit == estimate.primary_unit && step.value == hand)
+        .map(|step| step.formula.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let reason = format!(
+        "{reason} Formula {formulas}. Validity checks {limits}. Source {}.",
+        estimate.source
+    );
     ReportCheck::new(
         "hand.estimate-comparison",
         1,

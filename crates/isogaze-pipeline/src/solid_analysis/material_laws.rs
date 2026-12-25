@@ -88,7 +88,23 @@ impl MaterialLaws {
             model.require_held_bodies(step)?;
         }
         model.require_places()?;
-        if model.bodies.iter().any(|body| body.material.viscoelastic.is_some()) {
+        for body in &model.bodies {
+            if body.material.user_law.is_some() {
+                return Err(CaseError::UnsupportedAnalysis(
+                    "The CalculiX image lacks external material support. Select an engine with a user material interface.".into(),
+                ).into());
+            }
+            if body.material.rate_dependent.is_some() {
+                return Err(CaseError::UnsupportedAnalysis(
+                    "The CalculiX connector requires a user material for Cowper-Symonds rate dependence.".into(),
+                ).into());
+            }
+        }
+        if model
+            .bodies
+            .iter()
+            .any(|body| body.material.viscoelastic.is_some())
+        {
             return Err(CaseError::UnsupportedAnalysis(
                 "Prony relaxation requires a viscoelastic solver. Norton creep cannot reproduce the equilibrium modulus.".into(),
             ).into());
@@ -506,6 +522,7 @@ impl Connector for MaterialLaws {
         let details = if self.is_linear_ortho_thermal() {
             let first = &step_states[0];
             AnalysisEvidence::Static(StaticEvidence {
+                node_residual_n: None,
                 stress_peak: None,
                 applied_force_n: first.0.applied_force_n,
                 reaction_force_n: first.0.reaction_force_n,

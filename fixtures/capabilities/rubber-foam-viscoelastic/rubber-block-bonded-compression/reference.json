@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/axial_stress/value",
+    "unit": "Pa",
+    "value": -460000.0,
+    "relative_tolerance": 0.25,
+    "source": "Bonded Neo-Hookean elastomeric pad compression",
+    "set": "known"
+  }
+]

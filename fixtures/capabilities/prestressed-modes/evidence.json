@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:15:00Z",
+      "recorded_at": "2026-12-25T11:25:34Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -83,7 +83,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:15:03Z",
+      "recorded_at": "2026-12-25T11:25:40Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Linear hexahedra used for bending modes",
@@ -101,7 +101,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:15:03Z",
+      "recorded_at": "2026-12-25T11:25:40Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "No fixed supports on preload static step",
@@ -119,7 +119,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:15:03Z",
+      "recorded_at": "2026-12-25T11:25:40Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -203,7 +203,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:15:05Z",
+      "recorded_at": "2026-12-25T11:25:44Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -287,7 +287,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:15:08Z",
+      "recorded_at": "2026-12-25T11:25:47Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -371,7 +371,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:15:10Z",
+      "recorded_at": "2026-12-25T11:25:49Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -449,13 +449,13 @@
     {
       "name": "tensioned-steel-strip-low",
       "set": "known",
-      "case_sha256": "1496c79b984ed7ac422822b44820957548a5225d93abd722e01a170cd4f3d163",
+      "case_sha256": "86af9aa9b3bfd4657edf91d573f6d5df10e013bcb65cbb33cc95597f923ddaa6",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:15:12Z",
+      "recorded_at": "2026-12-25T11:25:53Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -469,7 +469,7 @@
         },
         "parameters": {
           "aspect_ratio": {
-            "value": 8.33333333333335,
+            "value": 18.181818181818265,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -504,7 +504,7 @@
             "covered": "at_most_largest"
           },
           "thinnest_side_to_longest_edge": {
-            "value": 0.47999999999999915,
+            "value": 0.4399999999999982,
             "unit": "1",
             "covered": "at_least_smallest"
           }
@@ -525,12 +525,33 @@
             "measure": {
               "kind": "natural_frequency"
             },
-            "measured": 15.1509254
+            "measured": 15.14977248
           }
         ],
-        "failures": [
-          "mesh study: external tool failed:  *ERROR: increment size smaller than minimum\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.872\nisogaze_container_peak_bytes 21782528"
-        ]
+        "mesh_study": {
+          "quantity": "outputs/first_mode/value",
+          "measure": {
+            "kind": "natural_frequency"
+          },
+          "against": "differences",
+          "reference": 14.614433962938385,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.09090909090909091,
+              "measured": 15.19694508
+            },
+            {
+              "size": 0.045454545454545456,
+              "measured": 15.15680724
+            },
+            {
+              "size": 0.022727272727272728,
+              "measured": 15.14977248
+            }
+          ]
+        }
       }
     }
   ]

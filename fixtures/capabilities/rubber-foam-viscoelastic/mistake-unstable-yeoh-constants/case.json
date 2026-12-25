@@ -1,0 +1,64 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: Yeoh rubber with negative C20 causing Drucker instability.",
+  "materials": [
+    {
+      "name": "bad_rubber",
+      "hyperelastic": {
+        "model": "yeoh",
+        "c10_pa": 400000.0,
+        "c20_pa": -500000.0,
+        "c30_pa": 0.0,
+        "d1_per_pa": 2e-08
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "bad_rubber"
+    }
+  ],
+  "steps": [
+    {
+      "name": "stretch",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.005,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ]
+}

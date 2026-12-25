@@ -68,6 +68,13 @@ impl GeneralCase {
         &self.engine
     }
 
+    pub(crate) fn with_iterative_solver(mut self) -> Option<Self> {
+        self.engine.calculix = Some(CalculixSettings {
+            equation_solver: EquationSolver::Iterative,
+        });
+        self.check_engine().ok().map(|()| self)
+    }
+
     pub fn material_of(&self, body: &Body) -> &Material {
         self.materials
             .iter()

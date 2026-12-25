@@ -75,5 +75,17 @@
       "project-conduction": "64 W reaction within 0.5% and global energy balance passed after switching the project digest from the default CalculiX route.",
       "project-duct": "Uniform inlet on the shared linear tetrahedral mesh. Elmer returned 3.9999999782e-7 cubic metres per second against 4e-7 and passed the flux and convergence checks."
     }
+  },
+  {
+    "name": "ftetwild-8118f810",
+    "version": "8118f810",
+    "platform": "linux-aarch64",
+    "receipt_sha256": "95211dbce9b3da4a10625fcbe1842b2f943770e0999960b96ccce546f708a6c7",
+    "program_sha256": {
+      "FloatTetwild_bin": "25357892ffe21017344bf10fde308885b282bf60a2f518ac23dfb187cb305a6e"
+    },
+    "tests": {
+      "cube": "A unit cube gave volume 1.000000 in tetrahedra"
+    }
   }
 ]

@@ -7,18 +7,18 @@
       0.0
     ],
     "size_m": [
-      0.5,
-      0.04,
-      0.04
+      0.3,
+      0.03,
+      0.03
     ],
     "divisions": [
-      32,
-      4
+      12,
+      2
     ],
     "layers": [
       {
         "name": "body",
-        "divisions": 4
+        "divisions": 2
       }
     ],
     "element": "hexahedron20",

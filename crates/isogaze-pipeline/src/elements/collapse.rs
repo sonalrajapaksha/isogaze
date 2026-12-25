@@ -93,3 +93,132 @@ mod tests {
         assert!(collapse_peak(&path).is_err());
     }
 }
+
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TwoBarArch {
+    pub half_span_m: f64,
+    pub rise_m: f64,
+    pub imperfection_m: f64,
+    pub increments: usize,
+}
+
+impl TwoBarArch {
+    pub fn path(
+        &self,
+        case: &crate::GeneralCase,
+        engine: &crate::Docker,
+        limits: crate::SolveLimits,
+        token: &isogaze_core::graph::CancellationToken,
+    ) -> Result<Vec<PathPoint>, SolveError> {
+        use crate::general::{Analysis, ConditionKind, DisplacementTheory, Section, Target};
+        let invalid = || {
+            SolveError::InvalidCase("Use two equal truss members with both feet fixed and a downward displacement at the crown. Specify a nonzero symmetric imperfection smaller than the rise and 8 to 500 increments.".into())
+        };
+        let [body] = case.bodies() else {
+            return Err(invalid());
+        };
+        let Some(Section::Truss { area_m2 }) = body.section else {
+            return Err(invalid());
+        };
+        let [step] = case.steps() else {
+            return Err(invalid());
+        };
+        if !matches!(
+            step.analysis,
+            Analysis::Static {
+                displacement: DisplacementTheory::Large,
+                ..
+            }
+        ) || !(8..=500).contains(&self.increments)
+            || !self.half_span_m.is_finite()
+            || !self.rise_m.is_finite()
+            || self.half_span_m <= 0.
+            || self.rise_m <= self.imperfection_m.abs()
+            || self.rise_m > 0.25 * self.half_span_m
+        {
+            return Err(invalid());
+        }
+        let mut fixed = false;
+        let mut travel = None;
+        for condition in &step.conditions {
+            let Target::Region(region) = &condition.target else {
+                return Err(invalid());
+            };
+            match (region.as_str(), condition.kind) {
+                (
+                    "feet",
+                    ConditionKind::Fixed {
+                        axes: [true, true, true],
+                    },
+                ) => fixed = true,
+                (
+                    "crown",
+                    ConditionKind::Displacement {
+                        displacement_m: [Some(0.), Some(0.), Some(d)],
+                    },
+                ) if d < 0. => travel = Some(-d),
+                _ => return Err(invalid()),
+            }
+        }
+        let shortening = travel.ok_or_else(invalid)?;
+        let elastic = case.material_of(body).elastic.ok_or_else(invalid)?;
+        if !fixed || case.has_plastic_material() || shortening > self.rise_m + self.imperfection_m {
+            return Err(invalid());
+        }
+        let height = imperfect_nodes(
+            &[
+                [-self.half_span_m, 0., 0.],
+                [0., 0., self.rise_m],
+                [self.half_span_m, 0., 0.],
+            ],
+            &[[0.; 3], [0., 0., 1.], [0.; 3]],
+            self.imperfection_m,
+        )?[1][2];
+        let increment = 1. / self.increments as f64;
+        let deck = format!(
+            "*NODE\n1,{},0.,0.\n2,0.,0.,{height}\n3,{},0.,0.\n*NSET,NSET=TIP\n2\n*ELEMENT,TYPE=T3D2,ELSET=BAR\n1,1,2\n2,2,3\n*MATERIAL,NAME=MAT\n*ELASTIC\n{},{}\n*SOLID SECTION,ELSET=BAR,MATERIAL=MAT\n{area_m2}\n*BOUNDARY\n1,1,3\n3,1,3\n2,1,2\n*STEP,NLGEOM,INC={}\n*STATIC,DIRECT\n{increment:.12e},1.\n*BOUNDARY\n2,3,3,-{shortening:.12e}\n*NODE PRINT,NSET=TIP,FREQUENCY=1\nU,RF\n*END STEP\n",
+            -self.half_span_m,
+            self.half_span_m,
+            elastic.young_modulus_pa,
+            elastic.poisson_ratio,
+            self.increments + 3
+        );
+        let report = engine.run_section_job(deck, &std::env::temp_dir(), limits, token)?;
+        let mut path = vec![PathPoint {
+            shortening_m: 0.,
+            reaction_n: 0.,
+        }];
+        let mut current = None;
+        let mut section = "";
+        for row in report.lines() {
+            let mut words = row.split_ascii_whitespace();
+            let Some(first) = words.next() else { continue };
+            if matches!(first, "displacements" | "forces") {
+                section = first;
+                continue;
+            }
+            if first != "2" {
+                continue;
+            }
+            let value = words
+                .nth(2)
+                .and_then(|x| x.parse::<f64>().ok())
+                .filter(|x| x.is_finite())
+                .ok_or_else(invalid)?;
+            match section {
+                "displacements" => current = Some(-value),
+                "forces" => path.push(PathPoint {
+                    shortening_m: current.take().ok_or_else(invalid)?,
+                    reaction_n: -value,
+                }),
+                _ => return Err(invalid()),
+            }
+        }
+        if path.len() != self.increments + 1 {
+            return Err(SolveError::Failed("The nonlinear run stopped before the requested number of increments. Inspect the last equilibrated shape.".into()));
+        }
+        collapse_peak(&path)?;
+        Ok(path)
+    }
+}

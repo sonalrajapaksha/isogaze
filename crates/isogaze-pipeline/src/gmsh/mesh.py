@@ -1,17 +1,27 @@
 import json
 import math
 import sys
+import time
 
 sys.path.insert(0, "/usr/local/lib")
 import gmsh
 
 INVALID_REQUEST = 65
 UNSUPPORTED_VERSION = 78
+DISTORTED = 70
+FINER_ATTEMPT = 0.7
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
 FRONTAL_DELAUNAY = 6
 MOST_ELASTIC_CELLS = 40_000
 ANY_SKEW = 0.999
+REPAIR_VISITS = 400
+REPAIR_GOAL = 1.5
+FIRST_MESH = "first-mesh"
+REPAIR_REACH = 3e-3
+REPAIR_REACH_TO_THICKNESS = 0.2
+SOLVER_REPAIR_REACH = (1e-4, 0.01)
+SOLVER_REPAIR_GOAL = 1.2
 RELATIVE_MASS = 1e-6
 RELATIVE_FACE_AREA = 1e-4
 LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
@@ -100,6 +110,16 @@ def join_bodies(requested, tolerance):
     return joined
 
 
+def surfaces_of_body(name, body, tolerance):
+    wanted = (body["volume_m3"], body["centre_m"])
+    volumes = [
+        tag for _, tag in gmsh.model.getEntities(3) if same_shape(wanted, record(3, tag), tolerance)
+    ]
+    if len(volumes) != 1:
+        stop(INVALID_REQUEST, f"the body of a face of region {name} fits {len(volumes)} volumes")
+    return {tag for _, tag in gmsh.model.getBoundary([(3, volumes[0])], oriented=False)}
+
+
 def faces_at(region, entities, tolerance, joined):
     measured = {tag: record(2, tag) for tag in entities}
     before = {tag: shape for tag, (shape, _) in joined.items()}
@@ -124,6 +144,9 @@ def faces_at(region, entities, tolerance, joined):
                 f"a face of region {region['name']} cannot be found again after the bodies are joined",
             )
         matches = fitting(face, measured, tolerance)
+        if face.get("body"):
+            own = surfaces_of_body(region["name"], face["body"], tolerance)
+            matches = [tag for tag in matches if tag in own]
         if len(matches) != 1:
             stop(
                 INVALID_REQUEST,
@@ -381,19 +404,8 @@ def mesh_accepted(job):
     if not len(nodes):
         return False
     cells = points[np.searchsorted(tags[order], nodes)]
-    corners = cells[:, :4]
-    raw = scaled_jacobian(corners)
-    if not np.all(raw >= limits[0]) or not np.all(raw * np.sqrt(2) * curvature_ratio(cells) >= limits[0]):
-        return False
-    a, b, c, d = corners.transpose(1, 0, 2)
-    determinant = np.sum(np.cross(b - a, c - a) * (d - a), axis=1)
-    lengths = np.linalg.norm(corners[:, EDGES[:, 0]] - corners[:, EDGES[:, 1]], axis=-1)
-    longest = lengths.max(axis=1)
-    if np.max(longest / lengths.min(axis=1)) > limits[1]:
-        return False
-    area = sum(np.linalg.norm(np.cross(q - p, r - p), axis=1) / 2
-               for p, q, r in ((a, b, c), (a, b, d), (a, c, d), (b, c, d)))
-    return bool(np.max(longest * area / (np.sqrt(6) * determinant)) <= limits[1])
+    shape = scaled_jacobian(cells[:, :4]) * np.sqrt(2) * curvature_ratio(cells)
+    return bool(solid_score(cells[:, :4], limits).min() >= 1 and shape.min() >= limits[0])
 
 
 def record_mesh_stage(label, started):
@@ -402,8 +414,8 @@ def record_mesh_stage(label, started):
     print(f"isogaze_mesh_stage {label} {elapsed} {count}", flush=True)
 
 
-def mesh_with(surface_algorithm, volumes, job):
-    gmsh.option.setNumber("Mesh.MeshSizeFactor", 1)
+def generate_cells(surface_algorithm, volumes, job):
+    gmsh.option.setNumber("Mesh.MeshSizeFactor", job.get("size_factor", 1))
     gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
     gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)
     retry = job.get("refinement_centre_m")
@@ -435,6 +447,11 @@ def mesh_with(surface_algorithm, volumes, job):
         cells, _ = gmsh.model.mesh.getElementsByType(4)
         if len(cells) > limit:
             stop(INVALID_REQUEST, f"{len(cells)} tetrahedra exceed the allowance of {limit}")
+    return cells
+
+
+def mesh_with(surface_algorithm, volumes, job):
+    cells = generate_cells(surface_algorithm, volumes, job)
     if not job.get("size_floor_m") or min(gmsh.model.mesh.getElementQualities(cells, "minSICN"), default=0) < 0.25:
         started = time.monotonic()
         gmsh.model.mesh.optimize("Netgen")
@@ -465,14 +482,128 @@ def mesh_with(surface_algorithm, volumes, job):
             record_mesh_stage("elastic", started)
 
 
+def closest_on(surface, places):
+    found = gmsh.model.getClosestPoint(2, surface, places.ravel())[0]
+    return np.array(found).reshape(-1, 3)
+
+
+def volume_to_area(points, cells, sides):
+    a, b, c, d = points[cells].transpose(1, 0, 2)
+    volume = np.einsum("ij,ij->i", np.cross(b - a, c - a), d - a).sum() / 6
+    a, b, c = points[sides].transpose(1, 0, 2)
+    return volume / (np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2)
+
+
+def write_repaired(volume_regions, job, boundary_regions, work):
+    volumes = [tag for tags in volume_regions.values() for tag in tags]
+    limits = job.get("solid_quality")
+    if limits:
+        measure, scored = within_solid_limits(limits), solid_score
+        shares, goal, least = (REPAIR_REACH, REPAIR_REACH_TO_THICKNESS), REPAIR_GOAL, limits[0]
+    else:
+        measure, scored, limits = within_solver_limits(SOLVER_LIMITS), score, SOLVER_LIMITS
+        shares, goal, least = SOLVER_REPAIR_REACH, SOLVER_REPAIR_GOAL, SCALED_JACOBIAN_LIMIT
+    gmsh.model.mesh.setOrder(2)
+    tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    order = np.argsort(tags)
+    tags = tags[order]
+    points = coordinates.reshape(-1, 3)[order]
+    of_kind = lambda kind, tag, size: np.searchsorted(
+        tags, gmsh.model.mesh.getElementsByType(kind, tag)[1]
+    ).reshape(-1, size)
+    before = [of_kind(11, volume, 10) for volume in volumes]
+    uses = np.zeros(len(points), dtype=int)
+    for cells in before:
+        uses[np.unique(cells[:, :4])] += 1
+    shared = np.flatnonzero(uses > 1).tolist()
+    diagonal = np.linalg.norm(np.ptp(points, axis=0))
+    solids, surfaces, changes, moved = [], [], 0, 0.0
+    started = time.monotonic()
+    for volume, cells in zip(volumes, before):
+        sheets = {
+            tag: of_kind(9, tag, 6)[:, :3]
+            for _, tag in gmsh.model.getBoundary([(3, volume)], oriented=False)
+        }
+        sides = np.concatenate(list(sheets.values()))
+        repair = Repair(
+            points,
+            cells[:, :4],
+            sides,
+            np.repeat(list(sheets), [len(sheet) for sheet in sheets.values()]),
+            measure,
+            goal,
+            min(shares[0] * diagonal, shares[1] * volume_to_area(points, cells[:, :4], sides)),
+            shared,
+        )
+        poor = np.flatnonzero(scored(points[cells[:, :4]], limits) < goal).tolist()
+        points, corners, faces, labels = repair.run(poor).result()
+        solids.append(corners)
+        surfaces.append((faces, labels))
+        changes += repair.changes
+        moved = max(moved, repair.moved)
+    corners = np.concatenate(solids)
+    record_mesh_stage("repair", started)
+    if scored(points[corners], limits).min() < 1:
+        return False
+    started = time.monotonic()
+    faces = np.concatenate([faces for faces, _ in surfaces])
+    labels = np.concatenate([labels for _, labels in surfaces])
+    points, cells = with_middles(points, np.concatenate(before), corners, faces, labels, closest_on)
+    straight = straight_where_poor(points, cells, least) if job.get("solid_quality") else ((), 0.0)
+    if (scaled_jacobian(points[cells[:, :4]]) * np.sqrt(2) * curvature_ratio(points[cells])).min() < least:
+        return False
+    region_of = {
+        tag: index + MESH_TAG_OFFSET
+        for index, chosen in enumerate(boundary_regions.values())
+        for tag in chosen
+    }
+    regions = np.array([region_of.get(label, 0) for label in labels.tolist()])
+    named = faces[regions > 0]
+    parts = [
+        index + MESH_TAG_OFFSET for index, chosen in enumerate(volume_regions.values()) for _ in chosen
+    ]
+    write_mesh(
+        f"{work}/mesh.msh",
+        points,
+        cells,
+        np.repeat(parts, [len(solid) for solid in solids]),
+        with_face_middles(len(points), cells, named),
+        regions[regions > 0],
+    )
+    record_mesh_stage("write", started)
+    if changes:
+        print(f"isogaze_repaired_cells {changes} {moved:.6g}", flush=True)
+    if len(straight[0]):
+        print("isogaze_straight_edges {} {:.6g}".format(len(straight[0]), straight[1]), flush=True)
+    return True
+
+
+def mesh_one_solid(volume_regions, job, boundary_regions, work):
+    volumes = [tag for tags in volume_regions.values() for tag in tags]
+    for method, factor in ((FRONTAL_DELAUNAY, 1), (MESH_ADAPT, FINER_ATTEMPT)):
+        gmsh.model.mesh.clear()
+        generate_cells(method, volumes, {**job, "size_factor": factor})
+        open(f"{work}/{FIRST_MESH}", "w").close()
+        if write_repaired(volume_regions, job, boundary_regions, work):
+            return
+        gmsh.model.mesh.setOrder(1)
+        started = time.monotonic()
+        gmsh.model.mesh.optimize("Netgen")
+        record_mesh_stage("netgen", started)
+        if write_repaired(volume_regions, job, boundary_regions, work):
+            return
+    stop(DISTORTED, "the repair left cells outside the quality limits")
+
+
 def accept_with_straight_edges(job):
     quality = job.get("solid_quality")
     if not quality or job["element_order"] == 1 or mesh_accepted(job):
         return None
     if not job.get("size_floor_m") or not gmsh.model.occ.getEntities(3):
         return straighten_edges(gmsh.model, quality[0])
+    accepted = (quality[0] * np.sqrt(2), ANY_SKEW)
     started = time.monotonic()
-    settled = settle_curved_cells(gmsh.model, (quality[0], ANY_SKEW), deadline=time.monotonic() + 0.5)
+    settled = settle_curved_cells(gmsh.model, accepted, visits=REPAIR_VISITS)
     record_mesh_stage("cad_projection", started)
     print(f"isogaze_settled {settled}", flush=True)
     if mesh_accepted(job):
@@ -482,14 +613,14 @@ def accept_with_straight_edges(job):
     record_mesh_stage("edge_repair", started)
     if not mesh_accepted(job):
         started = time.monotonic()
-        repaired = settle_curved_cells(gmsh.model, (quality[0], ANY_SKEW), deadline=time.monotonic() + 0.5)
+        repaired = settle_curved_cells(gmsh.model, accepted, visits=REPAIR_VISITS)
         record_mesh_stage("local_repair", started)
         print(f"isogaze_settled {repaired}", flush=True)
     return straight
 
 
-def main():
-    with open("/input/job.json", encoding="utf-8") as file:
+def mesh_in(input, work):
+    with open(f"{input}/job.json", encoding="utf-8") as file:
         job = json.load(file)
     gmsh.initialize(["gmsh", "-nopopup"], readConfigFiles=False)
     if (
@@ -500,7 +631,7 @@ def main():
     gmsh.option.setNumber("General.Terminal", 1)
     gmsh.option.setNumber("General.NumThreads", 1)
     gmsh.option.setString("Geometry.OCCTargetUnit", "M")
-    gmsh.open("/input/" + job["geometry"])
+    gmsh.open(f"{input}/{job['geometry']}")
 
     tolerance = job["selection_tolerance_m"]
     joined = join_bodies(job["boundaries"], tolerance) if job["joins_bodies"] else {}
@@ -560,6 +691,10 @@ def main():
             field.setAsBackgroundMesh(smallest)
         if job.get("refined_places"):
             gmsh.model.mesh.setSizeCallback(size_near(job["refined_places"]))
+        if job.get("size_floor_m") and job.get("solid_quality") and len(volumes) == 1:
+            mesh_one_solid(volume_regions, job, boundary_regions, work)
+            gmsh.finalize()
+            return
         for method in (FRONTAL_DELAUNAY, MESH_ADAPT):
             gmsh.model.mesh.clear()
             mesh_with(method, volumes, job)
@@ -568,16 +703,15 @@ def main():
             straight = accept_with_straight_edges(job)
             if job["element_order"] == 1 or mesh_accepted(job):
                 break
+            if not job.get("solid_quality"):
+                gmsh.model.mesh.setOrder(1)
+                if write_repaired(volume_regions, job, boundary_regions, work):
+                    gmsh.finalize()
+                    return
         if straight:
             print("isogaze_straight_edges {} {:.6g}".format(*straight), flush=True)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)
     gmsh.option.setNumber("Mesh.SaveAll", 0)
-    gmsh.write("/work/mesh.msh")
+    gmsh.write(f"{work}/mesh.msh")
     gmsh.finalize()
-
-
-try:
-    main()
-except Exception as error:
-    stop(1, f"gmsh: {error}")

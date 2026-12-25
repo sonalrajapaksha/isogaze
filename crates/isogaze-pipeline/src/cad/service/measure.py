@@ -26,7 +26,7 @@ from OCP.ShapeAnalysis import ShapeAnalysis_ShapeTolerance
 from OCP.TopAbs import TopAbs_EDGE
 from OCP.TopLoc import TopLoc_Location
 
-from model import METRES, explore, faces_by_edge, is_reversed
+from model import METRES, explore, faces_by_edge, faces_of, is_reversed
 
 SMOOTH_ANGLE_RAD = 0.01
 VIEW_ANGLE_RAD = 0.35
@@ -390,27 +390,58 @@ def triangles(body, deviation):
     return found
 
 
-def view(model):
+def triangulation(face):
+    location = TopLoc_Location()
+    mesh = BRep_Tool.Triangulation_s(face, location)
+    if mesh is None:
+        return None
+    move = location.Transformation()
+    points = [
+        coordinates(mesh.Node(index).Transformed(move)) for index in range(1, mesh.NbNodes() + 1)
+    ]
+    order = (0, 2, 1) if is_reversed(face) else (0, 1, 2)
+    corners = [mesh.Triangle(index).Get() for index in range(1, mesh.NbTriangles() + 1)]
+    return numpy.array(points), numpy.array(corners).reshape(-1, 3)[:, order] - 1
+
+
+def skin(shape):
+    deviation = diagonal(shape) * VIEW_FRACTION
+    BRepMesh_IncrementalMesh(shape, deviation, False, VIEW_ANGLE_RAD, False)
+    points, triangles, faces, first = [], [], [], 0
+    for index, face in enumerate(faces_of(shape)):
+        found = triangulation(face)
+        if found is None:
+            continue
+        points.append(found[0] * METRES)
+        triangles.append(found[1] + first)
+        faces.append(numpy.full(len(found[1]), index))
+        first += len(found[0])
+    if not points:
+        points, triangles, faces = [numpy.zeros((0, 3))], [numpy.zeros((0, 3), int)], [numpy.zeros(0, int)]
+    return {
+        "points_m": numpy.concatenate(points),
+        "triangles": numpy.concatenate(triangles),
+        "faces": numpy.concatenate(faces),
+        "deviation_m": deviation * METRES,
+        "volume_m3": volume(shape)[0] * METRES**3,
+        "area_m2": area(shape)[0] * METRES**2,
+    }
+
+
+def view(model, bodies):
     deviation = view_deviation(model)
     faces, edges = [], []
-    for body in model.bodies:
+    for body in bodies:
         BRepMesh_IncrementalMesh(body.shape, deviation, False, VIEW_ANGLE_RAD, False)
         for name, face in body.faces.items():
-            location = TopLoc_Location()
-            mesh = BRep_Tool.Triangulation_s(face, location)
-            if mesh is None:
+            found = triangulation(face)
+            if found is None:
                 continue
-            move = location.Transformation()
-            order = (0, 2, 1) if is_reversed(face) else (0, 1, 2)
-            triangles = [mesh.Triangle(index).Get() for index in range(1, mesh.NbTriangles() + 1)]
             faces.append(
                 {
                     "face": name,
-                    "points_m": [
-                        metres(mesh.Node(index).Transformed(move))
-                        for index in range(1, mesh.NbNodes() + 1)
-                    ],
-                    "triangles": [[triangle[at] - 1 for at in order] for triangle in triangles],
+                    "points_m": (found[0] * METRES).tolist(),
+                    "triangles": found[1].tolist(),
                 }
             )
         for name, edge in body.edges.items():

@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/axial_stress/value",
+    "unit": "Pa",
+    "value": 772546.68,
+    "relative_tolerance": 0.03,
+    "source": "Exact analytical hyperelastic Cauchy stress",
+    "set": "known"
+  }
+]

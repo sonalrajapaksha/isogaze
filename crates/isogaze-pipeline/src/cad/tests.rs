@@ -1,4 +1,7 @@
-use super::{packages::GeometryPackages, *};
+use super::{
+    packages::{EnginePackages, GEOMETRY},
+    *,
+};
 use crate::{Docker, EngineDigest, SolveError, WallTime};
 use isogaze_core::{
     graph::CancellationToken,
@@ -55,7 +58,7 @@ fn a_document_that_refers_to_a_missing_face_is_refused() {
 fn service() -> Option<Docker> {
     match Docker::local().and_then(|docker| {
         docker.discover_gmsh(&CancellationToken::default())?;
-        GeometryPackages::open()?;
+        EnginePackages::open(GEOMETRY)?;
         Ok(docker)
     }) {
         Ok(docker) => Some(docker),
@@ -425,6 +428,57 @@ fn an_impossible_change_is_skipped_and_the_others_are_made() {
 }
 
 #[test]
+fn a_prepared_file_equals_its_reviewed_repairs_and_keeps_the_source_measures() {
+    let Some(docker) = service() else { return };
+    let step = fixture("faults/mixed.step");
+    let limits = GeometryLimits::default();
+    let kinds = [ChangeKind::RemoveSliverFace, ChangeKind::RemoveSmallEdge];
+    let reviewed = run(&docker, &GeometryJob::read(&step, limits).unwrap())
+        .unwrap()
+        .document;
+    let decisions = reviewed
+        .changes
+        .iter()
+        .filter(|change| kinds.contains(&change.kind))
+        .map(|change| (change.id.clone(), ChangeState::Accepted))
+        .collect::<BTreeMap<_, _>>();
+    assert!(!decisions.is_empty());
+    let apply = GeometryJob::apply(&step, &reviewed, &decisions, limits)
+        .unwrap()
+        .skipping_impossible_changes()
+        .with_solids();
+    let applied = run(&docker, &apply).unwrap();
+    let prepared = run(
+        &docker,
+        &GeometryJob::prepare(&step, &kinds, limits).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(prepared.document.bodies, applied.document.bodies);
+    let shapes = |result: &GeometryResult| {
+        result
+            .solids
+            .iter()
+            .map(|solid| (solid.step.clone(), solid.uses.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert!(shapes(&prepared) == shapes(&applied));
+    let source = prepared.prepared.unwrap();
+    let volume: f64 = reviewed
+        .bodies
+        .iter()
+        .filter_map(|body| body.volume_m3)
+        .sum();
+    let area: f64 = reviewed.bodies.iter().map(|body| body.area_m2).sum();
+    assert!((source.volume_m3 / volume - 1.).abs() < 1e-12);
+    assert!((source.area_m2 / area - 1.).abs() < 1e-12);
+    assert_eq!(source.refused, None);
+    assert_eq!(
+        sha256_bytes(&prepared.shape),
+        prepared.document.source.shape_sha256
+    );
+}
+
+#[test]
 fn equal_solids_share_one_file_and_keep_their_places() {
     let Some(docker) = service() else { return };
     let step = fixture("faults/mixed.step");
@@ -437,6 +491,12 @@ fn equal_solids_share_one_file_and_keep_their_places() {
         panic!("{:?}", result.solids.len())
     };
     assert_eq!((single.uses.len(), pair.uses.len()), (1, 2));
+    assert!(
+        result
+            .solids
+            .iter()
+            .all(|solid| solid.skin.starts_with(b"PK"))
+    );
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("solid.step");
     fs::write(&path, &pair.step).unwrap();
@@ -478,6 +538,17 @@ fn a_file_without_a_unit_needs_a_stated_one() {
     let limits = GeometryLimits::default();
     let error = run(&docker, &GeometryJob::read(&step, limits).unwrap()).unwrap_err();
     assert!(error.to_string().contains("State the unit"), "{error}");
+    let folder = tempfile::tempdir().unwrap();
+    let round = folder.path().join("round.step");
+    let text = fs::read_to_string(&step).unwrap().replacen(
+        "ENDSEC;\nEND-ISO",
+        "#9001=CYLINDRICAL_SURFACE('',#1,0.125);\nENDSEC;\nEND-ISO",
+        1,
+    );
+    assert!(text.contains("#9001"));
+    fs::write(&round, text).unwrap();
+    let error = run(&docker, &GeometryJob::read(&round, limits).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("likely unit is inch"), "{error}");
     let read = run(
         &docker,
         &GeometryJob::read(&step, limits)
@@ -510,7 +581,7 @@ fn a_file_without_a_unit_needs_a_stated_one() {
 #[test]
 fn missing_and_changed_packages_are_refused() {
     let folder = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
-    let missing = GeometryPackages::open_in(Some(folder.path().to_owned())).unwrap_err();
+    let missing = EnginePackages::open_in(Some(folder.path().to_owned()), GEOMETRY).unwrap_err();
     assert!(missing.to_string().contains("not installed"), "{missing}");
 
     let Some(docker) = service() else { return };
@@ -533,7 +604,7 @@ fn missing_and_changed_packages_are_refused() {
     ] {
         let error = docker
             .geometry_with(
-                GeometryPackages {
+                EnginePackages {
                     digest: EngineDigest::new("a".repeat(64)).unwrap(),
                     library: library.clone(),
                     files,
@@ -630,4 +701,74 @@ fn a_hostile_or_wrong_source_is_refused_in_plain_words() {
         let error = run_for(&docker, &job, short).unwrap_err();
         assert!(error.to_string().contains(message), "{source}: {error}");
     }
+}
+
+#[test]
+fn an_even_skin_gives_a_mid_surface_with_a_size_limit_and_named_borders() {
+    let Some(docker) = service() else { return };
+    let path = fixture("inch_plate").join("shape.step");
+    let document = run(
+        &docker,
+        &GeometryJob::read(&path, GeometryLimits::default()).unwrap(),
+    )
+    .unwrap()
+    .document;
+    let mut planes: Vec<_> = document.faces.iter().collect();
+    planes.sort_by(|a, b| b.area_m2.total_cmp(&a.area_m2));
+    let pair = [planes[0].id.clone(), planes[1].id.clone()];
+    let size = planes[0].area_m2.sqrt() / 8.;
+    let staging = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let skins = |step: &[u8]| {
+        docker.even_skins(
+            &document,
+            step,
+            &pair[..1],
+            size,
+            staging.path(),
+            GEOMETRY_GRANT.limits(WallTime::DEFAULT),
+            &CancellationToken::default(),
+        )
+    };
+    let view = skins(&fs::read(&path).unwrap()).unwrap();
+    let ReducedMesh::Sheet {
+        points_m,
+        triangles,
+        borders,
+        ..
+    } = document
+        .mid_surface(&view, std::slice::from_ref(&pair), 100_000)
+        .unwrap()
+    else {
+        panic!("not a sheet")
+    };
+    let length = |a: usize, b: usize| {
+        crate::geometry::norm(crate::geometry::subtract(points_m[a], points_m[b]))
+    };
+    let area: f64 = triangles
+        .iter()
+        .map(|&[a, b, c]| {
+            crate::geometry::norm(crate::geometry::cross(
+                crate::geometry::subtract(points_m[b], points_m[a]),
+                crate::geometry::subtract(points_m[c], points_m[a]),
+            )) / 2.
+        })
+        .sum();
+    assert!((area - planes[0].area_m2).abs() < 1e-3 * planes[0].area_m2);
+    assert!(
+        triangles
+            .iter()
+            .all(|&[a, b, c]| length(a, b).max(length(b, c)).max(length(c, a)) < 1.6 * size)
+    );
+    let beside: Vec<_> = document
+        .edges
+        .iter()
+        .filter(|edge| edge.faces.contains(&pair[0]))
+        .collect();
+    assert_eq!(borders.len(), beside.len());
+    for edge in beside {
+        let nodes = &borders[&edge.id.0];
+        let along: f64 = nodes.windows(2).map(|pair| length(pair[0], pair[1])).sum();
+        assert!((along - edge.length_m).abs() < 0.02 * edge.length_m);
+    }
+    assert!(skins(b"ISO-10303-21;").is_err());
 }
