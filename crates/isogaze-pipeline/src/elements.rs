@@ -203,7 +203,7 @@ impl ReducedMesh {
                     ..
                 },
                 Some(Section::Shell { thickness_m: t, .. } | Section::Membrane { thickness_m: t }),
-            ) if t == *thickness_m => elements(
+            ) if (t - *thickness_m).abs() <= 1e-9 * t => elements(
                 if rotational { "S3" } else { "M3D3" },
                 &triangles.iter().map(|x| x.as_slice()).collect::<Vec<_>>(),
             ),
@@ -212,7 +212,7 @@ impl ReducedMesh {
                     quads, thickness_m, ..
                 },
                 Some(Section::Shell { thickness_m: t, .. } | Section::Membrane { thickness_m: t }),
-            ) if t == *thickness_m => elements(
+            ) if (t - *thickness_m).abs() <= 1e-9 * t => elements(
                 if rotational { "S4" } else { "M3D4" },
                 &quads.iter().map(|x| x.as_slice()).collect::<Vec<_>>(),
             ),
