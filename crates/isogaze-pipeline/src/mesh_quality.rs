@@ -20,7 +20,7 @@ impl MeshQuality {
     pub fn of(solver: Solver, mesh: &VolumeMesh) -> Result<Self, SolveError> {
         match solver {
             Solver::OpenFoam => Ok(Self::OpenFoam(finite_volume_quality(mesh))),
-            Solver::Calculix | Solver::Elmer => finite_element_quality(mesh)
+            Solver::Calculix | Solver::Elmer | Solver::CodeAster => finite_element_quality(mesh)
                 .map(Self::Calculix)
                 .ok_or_else(|| {
                     SolveError::InvalidMesh("a CalculiX mesh needs ten-node elements".into())

@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/extension/value",
+  "unit": "m",
+  "value": 5e-09,
+  "relative_tolerance": 0.0001,
+  "source": "Uniform tension FL/(EA)",
+  "set": "known"
+}

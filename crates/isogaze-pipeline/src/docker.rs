@@ -295,7 +295,14 @@ impl Docker {
         case.require_storable_result(solver)?;
         let staging = Staging::new(staging_root, SOLVE_STAGING_PREFIX)?;
         let work = staging.work();
-        let script = if solver == Solver::Elmer {
+        let script = if solver == Solver::CodeAster {
+            let Setup::General(connector) = &case.setup else {
+                return Err(SolveError::Unsupported(
+                    "Code_Aster needs a version 3 solid case.".into(),
+                ));
+            };
+            connector.write_aster(&staging.input())?.to_owned()
+        } else if solver == Solver::Elmer {
             let Setup::General(connector) = &case.setup else {
                 return Err(SolveError::Unsupported(
                     "Elmer requires a version 3 case".into(),
@@ -402,7 +409,9 @@ impl Docker {
                 (dataset.into(), evidence, sources, Some(residual))
             }
             Setup::General(connector) => {
-                let result = if solver == Solver::Elmer {
+                let result = if solver == Solver::CodeAster {
+                    connector.read_aster(&work, &log, generation)?
+                } else if solver == Solver::Elmer {
                     connector.read_elmer(&work, &log, generation)?
                 } else {
                     connector.read(&work, &log, generation)?
@@ -1025,7 +1034,7 @@ pub(crate) fn latest_progress<P>(
 
 pub(crate) fn platform(solver: Solver) -> &'static str {
     match solver {
-        Solver::Calculix => "linux/amd64",
+        Solver::Calculix | Solver::CodeAster => "linux/amd64",
         Solver::OpenFoam | Solver::Elmer => native_platform(),
     }
 }

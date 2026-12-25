@@ -1,0 +1,63 @@
+{
+  "version": 3,
+  "intent": "Check axial extension of a rectangular truss with free lateral contraction.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 70000000000.0,
+        "poisson_ratio": 0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "skin"
+      ],
+      "material": "steel",
+      "section": {
+        "kind": "truss",
+        "area_m2": 0.0016
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            600,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_motion",
+      "quantity": "displacement",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.02
+    }
+  ]
+}

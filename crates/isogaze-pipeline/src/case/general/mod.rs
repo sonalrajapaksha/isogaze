@@ -564,6 +564,14 @@ pub struct Expected {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "quantity", rename_all = "snake_case")]
 pub enum Quantity {
+    ModeI {
+        upper_face: RegionName,
+        lower_face: RegionName,
+        tip_m: [f64; 3],
+        distance_m: f64,
+        plane_strain: bool,
+        release_rate: bool,
+    },
     NaturalFrequency {
         mode: u32,
     },
@@ -718,6 +726,13 @@ fn is_zero(value: &u32) -> bool {
 impl Quantity {
     pub fn measure(&self) -> Measure {
         let (kind, place) = match self {
+            Self::ModeI {
+                release_rate: true, ..
+            } => ("energy_release_rate", None),
+            Self::ModeI {
+                release_rate: false,
+                ..
+            } => ("stress_intensity", None),
             Self::NaturalFrequency { .. } => ("natural_frequency", None),
             Self::BucklingFactor { .. } => ("buckling_factor", None),
             Self::Displacement { place, .. } => ("displacement", Some(place)),
@@ -769,6 +784,13 @@ impl Quantity {
 
     pub const fn unit(&self) -> &'static str {
         match self {
+            Self::ModeI {
+                release_rate: true, ..
+            } => "J/m^2",
+            Self::ModeI {
+                release_rate: false,
+                ..
+            } => "Pa sqrt(m)",
             Self::NaturalFrequency { .. }
             | Self::ResonanceFrequency { .. }
             | Self::CriticalSpeed { .. } => "Hz",
