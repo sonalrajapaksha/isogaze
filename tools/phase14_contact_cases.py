@@ -487,7 +487,7 @@ def smooth_contact():
 
         def model(n):
             return [
-                sector("roller", bore, radius, 90, thick, [n, n, 1], {"start_angle": "roller_middle", "end_angle": "roller_top", "bottom": "roller_near", "top": "roller_far", "outer": "roller_side"}, grading=[-1.65, 1.65, 1]),
+                sector("roller", bore, radius, 90, thick, [n, n, 1], {"start_angle": "roller_middle", "end_angle": "roller_top", "bottom": "roller_near", "top": "roller_far", "outer": "roller_side"}, grading=[-1.4, 1.65, 1]),
                 block("bed", [radius, 0, 0], [reach, reach, thick], [n, n + n // 4, 1], {"x_min": "bed_top", "x_max": "bed_foot", "y_min": "bed_middle", "z_min": "bed_near", "z_max": "bed_far"}, grading=[1.65, 1.65, 1]),
             ]
 
@@ -656,17 +656,14 @@ def rough_contact():
     found = press_fit(radii, interference, (law, law))
     value = mu * found * math.pi / 2 * radii[1] * length
 
-    def fit(n):
-        return rings(radii, length, [n, n, 4 * n, 1])
-
     save(
         kind,
         "pulling-a-shaft-out",
         (
             "Pull a shaft out of a press fit",
-            f"The pressure of the fit is {found:.6e} Pa after Lamé. When the shaft slides along its axis, a quarter of the seat resists with mu p (pi/2) r L = {value:.6e} N.",
+            f"The pressure of the fit is {found:.6e} Pa after Lamé. When the shaft slides along its axis, a quarter of the seat resists with mu p (pi/2) r L = {value:.6e} N. This case has no mesh study, because two errors of opposite sign meet here. The curve of the seat makes the force larger on a coarse mesh, and the stiffness of the contact makes it smaller.",
         ),
-        fit(4),
+        rings(radii, length, [4, 4, 16, 1]),
         [material("steel", *law)],
         "steel",
         [contact("fit", ("shaft", "shaft_side"), ("ring", "ring_bore"), "friction", friction_coefficient=mu, clearance_m=-interference)],
@@ -675,7 +672,6 @@ def rough_contact():
             static("pull", [*ring_supports(), moved("shaft_z", [None, None, 2e-5]), fixed("ring_z", "z")], after="press"),
         ],
         [output("friction_z", "contact_force", -value, 0.03, "Lamé and Coulomb", contact="fit", component="z")],
-        study=("friction_z", "reference", 2.0, 1.0, [("coarse", 2.0, fit(2)), ("medium", 1.3333, fit(3)), (None, 1.0, None)]),
     )
     drum, thickness, wide = 0.05, 0.0005, 0.01
     mu, slack = 0.25, 50.0
@@ -758,16 +754,16 @@ def self_contact():
     modulus = 2.1e11
     area = width * width
 
-    def slit_bar():
+    def slit_bar(n=1):
         half = (length - gap) / 2
         sides = {"x_min": "back", "y_min": "side"}
         return [
-            block("rail", [0, 0, 0], [width, width, length], [2, 2, 4], {**sides, "z_min": "foot", "z_max": "head"}),
-            block("stump", [2 * width, 0, 0], [width, width, half], [2, 2, 2], {"z_min": "foot", "z_max": "slit", "y_min": "side", "x_min": "stump_back"}),
-            block("plunger", [2 * width, 0, half + gap], [width, width, half], [3, 3, 2], {"z_min": "slit", "z_max": "head", "y_min": "side", "x_min": "plunger_back"}),
+            block("rail", [0, 0, 0], [width, width, length], [2 * n, 2 * n, 4 * n], {**sides, "z_min": "foot", "z_max": "head"}),
+            block("stump", [2 * width, 0, 0], [width, width, half], [2 * n, 2 * n, 2 * n], {"z_min": "foot", "z_max": "slit", "y_min": "side", "x_min": "stump_back"}),
+            block("plunger", [2 * width, 0, half + gap], [width, width, half], [3 * n, 3 * n, 2 * n], {"z_min": "slit", "z_max": "head", "y_min": "side", "x_min": "plunger_back"}),
         ]
 
-    def slit(name, title, behaviour, large, **more):
+    def slit(name, title, behaviour, large, study=None, **more):
         rail = modulus * area * push / length
         column = modulus * area * (push - gap) / (length - gap)
         save(
@@ -777,7 +773,8 @@ def self_contact():
                 title,
                 f"One body has a rail and a column with a slit of {gap * 1e3:g} mm. The head moves down by {push * 1e3:g} mm. "
                 f"The slit closes, and then its two sides press on each other. They belong to one region of one body. "
-                f"The rail carries E A u/L = {rail:.6e} N and the column E A (u - g)/(L - g) = {column:.6e} N, with a Poisson ratio of 0.",
+                f"The rail carries E A u/L = {rail:.6e} N and the column E A (u - g)/(L - g) = {column:.6e} N, with a Poisson ratio of 0. "
+                "The elements hold this stress exactly. Only the stiffness of the contact leaves an error, in proportion to the size of the elements.",
             ),
             slit_bar(),
             [material("steel", modulus, 0.0)],
@@ -788,10 +785,11 @@ def self_contact():
                 output("foot_force", "reaction_force", rail + column, 0.01, "Two bars side by side, E A u/L + E A (u - g)/(L - g)", region="foot", component="z"),
                 output("slit_force", "contact_force", column, 0.01, "E A (u - g)/(L - g)", contact="slit", component="magnitude"),
             ],
+            study=study,
         )
         save_bodies(kind, name, [{"name": "bar", "regions": ["rail", "stump", "plunger"], "material": "steel"}])
 
-    slit("slit-that-closes", "Press a bar until its slit closes", "frictionless", False)
+    slit("slit-that-closes", "Press a bar until its slit closes", "frictionless", False, study=("slit_force", "reference", 1.0, 0.3, [(None, 1.0, None), ("fine", 0.5, slit_bar(2)), ("finest", 0.3333, slit_bar(3))]))
     slit("slit-that-closes-with-friction", "Press a bar until its slit closes, with friction and large displacement", "friction", True, friction_coefficient=0.2, sliding="large")
 
 

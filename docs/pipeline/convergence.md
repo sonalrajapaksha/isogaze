@@ -47,3 +47,7 @@ A clamped steel arch with a radius of 0.5 m and a thickness of 2 mm was pressed 
 | 100 degrees, 0.2 MPa | Stops at 85 % | Not tried |
 
 The stop of the 40 degree arch is a seeded mistake of `large-displacement`. The capability check fails if the program does not stop there with an explanation.
+
+### A smaller first step
+
+The bent titanium strip `cantilever-elastica-titanium-alpha4` got load steps that are too coarse: `first` 0.5, `smallest` 0.4 and `largest` 0.5. The solver stopped at 50% of the load. Isogaze made the first step smaller by itself and reached the full load. The tip moved by 0.40142 m and -0.19691 m. The exact values are 0.401979 m and -0.197365 m. The whole run with the repair took 22 s.

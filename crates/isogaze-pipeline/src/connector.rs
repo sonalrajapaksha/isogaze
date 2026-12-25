@@ -1,5 +1,6 @@
 use crate::{
-    BuiltMesh, CaseError, GeneralCase, MeshQuality, Solution, SolveError, SolvedDataset, Solver,
+    BuiltMesh, CaseError, GeneralCase, MeshQuality, RegionName, Solution, SolveError,
+    SolvedDataset, Solver,
     flow::FlowSetup,
     general::{ConditionKind, Interaction, Target},
     general_evidence::GeneralEvidence,
@@ -266,10 +267,10 @@ fn require_shared_faces(case: &GeneralCase, mesh: &SolidMesh) -> Result<(), Solv
             let elements: Vec<_> = mesh.elements.iter().collect();
             (elements, bodies_joined_by_faces(&mesh.elements))
         });
-        let holds = |piece: &BTreeSet<usize>, name: &str| {
+        let holds = |piece: &BTreeSet<usize>, name: &RegionName| {
             case.bodies()
                 .iter()
-                .filter(|body| body.name == name)
+                .filter(|body| body.name == *name)
                 .flat_map(|body| {
                     mesh.volumes
                         .iter()
@@ -284,7 +285,11 @@ fn require_shared_faces(case: &GeneralCase, mesh: &SolidMesh) -> Result<(), Solv
         {
             return Err(SolveError::InvalidMesh(format!(
                 "the bodies {} are bonded in the case, but their meshes share no face. Mesh them with joins_bodies, or join them with a contact of the behaviour bonded",
-                bodies.join(" and ")
+                bodies
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" and ")
             )));
         }
     }

@@ -441,6 +441,7 @@ impl Connector for MaterialLaws {
                 maximum_plastic_strain: inelastic
                     .as_ref()
                     .map(|pe| model.largest_in_bodies(|node| pe[node])),
+                assembly: None,
             };
             step_states.push((
                 evidence,
