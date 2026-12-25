@@ -15,6 +15,8 @@ struct Rectangle {
     width_m: f64,
     thickness_m: f64,
     divisions: usize,
+    #[serde(default)]
+    linearly_increasing: bool,
 }
 
 fn rectangular_mesh(
@@ -56,6 +58,7 @@ pub(super) fn run(
         width_m,
         thickness_m,
         divisions,
+        linearly_increasing,
     } = input;
     if !(1..=10000).contains(&divisions)
         || [length_m, width_m, thickness_m]
@@ -66,6 +69,43 @@ pub(super) fn run(
             "Use 1 to 10000 divisions and positive rectangular dimensions.".into(),
         ));
     }
+    let make_regions = |mesh: &ReducedMesh, base: Vec<usize>, tip: Vec<usize>| {
+        let mut regions = BTreeMap::from([("x_min".into(), base), ("x_max".into(), tip)]);
+        if linearly_increasing {
+            regions.insert("graded".into(), (0..mesh.nodes().len()).collect());
+        }
+        regions
+    };
+    let solve = |mesh: &ReducedMesh,
+                 case: &GeneralCase,
+                 regions: &BTreeMap<String, Vec<usize>>,
+                 count: usize| {
+        let weights = if linearly_increasing {
+            let mut weights = vec![0.; count + 1];
+            for i in 0..count {
+                let half = (2 * i + 1) as f64 / (2. * (count * count) as f64);
+                weights[i] += half;
+                weights[i + 1] += half;
+            }
+            if mesh.nodes().len() == 2 * (count + 1) {
+                for w in &mut weights {
+                    *w *= 0.5
+                }
+                weights.extend_from_within(..);
+            }
+            Some(weights)
+        } else {
+            None
+        };
+        let deck = mesh.weighted_deck(case, regions, weights.as_deref())?;
+        runner.engine.docker()?.solve_section_input(
+            mesh,
+            deck,
+            &std::env::temp_dir(),
+            SolveGrant::default().limits(runner.wall_time),
+            runner.token,
+        )
+    };
     let document = read_document(&folder.join("case.json"))?;
     let prepare = || {
         let case = GeneralCase::parse(&document)?;
@@ -76,7 +116,7 @@ pub(super) fn run(
             .ok_or_else(|| SolveError::InvalidCase("Specify a section.".into()))?;
         let (mesh, base, tip) =
             rectangular_mesh(section, length_m, width_m, thickness_m, divisions);
-        let regions = BTreeMap::from([("x_min".into(), base), ("x_max".into(), tip)]);
+        let regions = make_regions(&mesh, base, tip);
         mesh.static_deck(&case, &regions)?;
         Ok::<_, SolveError>((case, mesh, regions))
     };
@@ -113,14 +153,7 @@ pub(super) fn run(
         ));
     }
     evidence.set = reference.set;
-    let result = runner.engine.docker()?.solve_reduced(
-        &mesh,
-        &case,
-        &regions,
-        &std::env::temp_dir(),
-        SolveGrant::default().limits(runner.wall_time),
-        runner.token,
-    )?;
+    let result = solve(&mesh, &case, &regions, divisions)?;
     let tip = &regions["x_max"];
     let value = tip
         .iter()
@@ -196,16 +229,8 @@ pub(super) fn run(
                     thickness_m,
                     count,
                 );
-                let selections =
-                    BTreeMap::from([("x_min".into(), base), ("x_max".into(), tip.clone())]);
-                let solution = runner.engine.docker()?.solve_reduced(
-                    &coarse,
-                    &case,
-                    &selections,
-                    &std::env::temp_dir(),
-                    SolveGrant::default().limits(runner.wall_time),
-                    runner.token,
-                )?;
+                let selections = make_regions(&coarse, base, tip.clone());
+                let solution = solve(&coarse, &case, &selections, count)?;
                 tip.iter()
                     .map(|&i| solution.translations_m[i][axis])
                     .sum::<f64>()
