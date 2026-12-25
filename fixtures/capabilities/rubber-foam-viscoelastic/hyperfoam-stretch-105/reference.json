@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/axial_stress/value",
+    "unit": "Pa",
+    "value": 57417.6111373219,
+    "relative_tolerance": 0.03,
+    "source": "CalculiX hyperfoam potential with zero transverse traction",
+    "set": "known"
+  }
+]
