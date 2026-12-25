@@ -78,5 +78,5 @@ So the better mesh ran by itself on four real stops, in the right order, but it 
 ### What is not proven
 
 - The better mesh has not yet solved a real stop.
-- The repair "contact settled before the load" has unit tests, but no real solve has reached it.
+- The repair "contact settled before the load" has unit tests, but no real solve has reached it. Five stored contact cases ran eight times with large displacement, load steps of up to half the load, and 1 to 300 times their load. All eight runs reached the full load without a repair. The three most extreme ones failed the check for small strain.
 - None of the assemblies that solved in the [set of 50](assembly-set.md) used a repair.
