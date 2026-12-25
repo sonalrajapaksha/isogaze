@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 type Triple = [f64; 3];
 type Matrix = [[f64; 3]; 3];
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ply {
     pub thickness_m: f64,
@@ -261,6 +261,28 @@ pub fn laminate_response(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cross_ply_deck() {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/capabilities/layered-composites/ply-3/case.json");
+        let case = crate::GeneralCase::parse(&std::fs::read(directory).unwrap()).unwrap();
+        let mesh = crate::ReducedMesh::Shell {
+            points_m: vec![[0., 0., 0.], [1., 0., 0.], [1., 0.1, 0.], [0., 0.1, 0.]],
+            quads: vec![[0, 1, 2, 3]],
+            thickness_m: 0.01,
+        };
+        let regions = std::collections::BTreeMap::from([
+            ("x_min".into(), vec![0, 3]),
+            ("x_max".into(), vec![1, 2]),
+        ]);
+        let deck = mesh.static_deck(&case, &regions).unwrap();
+        assert!(deck.contains("1,1,2,3,4,5,6,7,8"));
+        assert_eq!(deck.matches("*ORIENTATION").count(), 4);
+        let solution =
+            laminate_response(&case.bodies()[0].plies, [10000., 0., 0.], [0.; 3]).unwrap();
+        assert!((solution.mid_strain[0] - 10000. / 550e6).abs() < 1e-13);
+    }
+
     use super::*;
 
     #[test]
@@ -315,4 +337,32 @@ mod tests {
             .is_err()
         );
     }
+}
+
+pub(super) fn composite_section(
+    plies: &[Ply],
+    thickness: f64,
+    offset: f64,
+) -> Result<String, SolveError> {
+    use std::fmt::Write;
+    let total = plies.iter().map(|p| p.thickness_m).sum::<f64>();
+    if (total - thickness).abs() > thickness * 1e-9 {
+        return Err(SolveError::InvalidCase("The ply thicknesses must add up to the shell thickness. Check the stack from bottom to top.".into()));
+    }
+    let mut deck = String::new();
+    let mut section = format!("*SHELL SECTION,ELSET=PART,COMPOSITE,OFFSET={offset}\n");
+    for (index, ply) in plies.iter().enumerate() {
+        ply.stiffness()?;
+        let (s, c) = ply.angle_deg.to_radians().sin_cos();
+        writeln!(
+            deck,
+            "*ORIENTATION,NAME=DIR{index}\n{c:.10e},{s:.10e},0.,{:.10e},{c:.10e},0.",
+            -s
+        )
+        .unwrap();
+        writeln!(deck,"*MATERIAL,NAME=PLY{index}\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n{:.10e},{:.10e},{:.10e},{:.10e},{:.10e},0.,{:.10e},{:.10e}\n{:.10e}",ply.e1_pa,ply.e2_pa,ply.e2_pa,ply.nu12,ply.nu12,ply.g12_pa,ply.g12_pa,ply.g12_pa).unwrap();
+        writeln!(section, "{:.10e},,PLY{index},DIR{index}", ply.thickness_m).unwrap();
+    }
+    deck.push_str(&section);
+    Ok(deck)
 }

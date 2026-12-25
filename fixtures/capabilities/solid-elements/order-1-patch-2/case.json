@@ -1,0 +1,96 @@
+{
+  "version": 3,
+  "intent": "Check uniform axial strain and axial stress on a guided prism.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "body"
+      ],
+      "material": "steel",
+      "solid_order": 1
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bottom",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "back",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            1000.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "free"
+        },
+        {
+          "region": "front",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "extension",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.0001,
+      "expected": {
+        "value": 8e-08,
+        "relative_tolerance": 0.0001,
+        "source": "Uniform tension FL/(EA)"
+      }
+    },
+    {
+      "name": "axial_stress",
+      "quantity": "stress",
+      "component": "xx",
+      "point_m": [
+        0.25,
+        0.0625,
+        0.125
+      ],
+      "relative_accuracy": 0.001
+    }
+  ]
+}

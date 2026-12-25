@@ -36,6 +36,18 @@ pub(crate) struct Statics {
 
 impl Statics {
     pub(crate) fn new(case: &GeneralCase, mesh: SolidMesh) -> Result<Self, SolveError> {
+        let order = if matches!(mesh.elements, crate::solid::Elements::Hexahedra(_)) {
+            1
+        } else {
+            2
+        };
+        if case
+            .bodies()
+            .iter()
+            .any(|body| body.solid_order.is_some_and(|requested| requested != order))
+        {
+            return Err(SolveError::InvalidMesh("The order of the solid mesh differs from the requested solid_order. Regenerate the mesh with the requested order.".into()));
+        }
         let model = SolidModel::new(case, mesh);
         model.require_held_bodies(&case.steps()[0])?;
         model.require_places()?;

@@ -118,3 +118,128 @@ mod tests {
         );
     }
 }
+
+#[derive(Debug, serde::Serialize)]
+pub struct CondensedPart {
+    pub boundary: Vec<usize>,
+    pub stiffness_n_per_m: Vec<Vec<f64>>,
+    pub force_n: Vec<f64>,
+    retained: Vec<usize>,
+    recovery: Vec<Vec<f64>>,
+}
+
+impl CondensedPart {
+    pub fn reduce(
+        stiffness: &[Vec<f64>],
+        force: &[f64],
+        boundary: &[usize],
+    ) -> Result<Self, SolveError> {
+        let n = force.len();
+        let bad = || {
+            SolveError::InvalidCase("Use a finite symmetric stiffness matrix with up to 512 degrees of freedom and distinct retained indices. Restrain any free interior modes.".into())
+        };
+        if !(2..=512).contains(&n)
+            || stiffness.len() != n
+            || boundary.is_empty()
+            || boundary.len() >= n
+            || force.iter().any(|x| !x.is_finite())
+            || stiffness
+                .iter()
+                .any(|row| row.len() != n || row.iter().any(|v| !v.is_finite()))
+        {
+            return Err(bad());
+        }
+        let mut keep = vec![false; n];
+        for &id in boundary {
+            if id >= n || keep[id] {
+                return Err(bad());
+            }
+            keep[id] = true;
+        }
+        let retained: Vec<_> = (0..n).filter(|&id| !keep[id]).collect();
+        let mut matrix = stiffness.to_vec();
+        for (i, row) in matrix.iter_mut().enumerate() {
+            for (j, &v) in row.iter().enumerate() {
+                if (v - stiffness[j][i]).abs() > 1e-10 * v.abs().max(stiffness[j][i].abs()).max(1.)
+                {
+                    return Err(bad());
+                }
+            }
+            row.push(force[i]);
+        }
+        for &id in &retained {
+            let pivot = matrix[id][id];
+            if pivot <= 0. || !pivot.is_finite() {
+                return Err(bad());
+            }
+            for value in &mut matrix[id] {
+                *value /= pivot
+            }
+            let normalized = matrix[id].clone();
+            for (i, row) in matrix.iter_mut().enumerate() {
+                if i == id {
+                    continue;
+                }
+                let factor = row[id];
+                for (x, &v) in row.iter_mut().zip(&normalized) {
+                    *x -= factor * v
+                }
+            }
+        }
+        if matrix.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(bad());
+        }
+        let stiffness_n_per_m = boundary
+            .iter()
+            .map(|&i| boundary.iter().map(|&j| matrix[i][j]).collect())
+            .collect();
+        let force_n = boundary.iter().map(|&i| matrix[i][n]).collect();
+        let recovery = retained
+            .iter()
+            .map(|&i| {
+                boundary
+                    .iter()
+                    .map(|&j| -matrix[i][j])
+                    .chain([matrix[i][n]])
+                    .collect()
+            })
+            .collect();
+        Ok(Self {
+            boundary: boundary.to_vec(),
+            stiffness_n_per_m,
+            force_n,
+            retained,
+            recovery,
+        })
+    }
+
+    pub fn recover(&self, values: &[f64]) -> Result<Vec<f64>, SolveError> {
+        if values.len() != self.boundary.len() || values.iter().any(|v| !v.is_finite()) {
+            return Err(SolveError::InvalidCase(
+                "Supply one displacement for every retained degree of freedom.".into(),
+            ));
+        }
+        let mut full = vec![0.; values.len() + self.retained.len()];
+        for (&i, &v) in self.boundary.iter().zip(values) {
+            full[i] = v
+        }
+        for (&i, row) in self.retained.iter().zip(&self.recovery) {
+            full[i] = row[values.len()] + row.iter().zip(values).map(|(a, b)| a * b).sum::<f64>();
+        }
+        Ok(full)
+    }
+}
+
+#[cfg(test)]
+mod condensation_tests {
+    use super::*;
+    #[test]
+    fn two_springs_and_an_internal_force() {
+        let matrix = [vec![2., -2., 0.], vec![-2., 4., -2.], vec![0., -2., 2.]];
+        let part = CondensedPart::reduce(&matrix, &[0., 4., 0.], &[0, 2]).unwrap();
+        assert_eq!(part.stiffness_n_per_m, [vec![1., -1.], vec![-1., 1.]]);
+        assert_eq!(part.force_n, [2., 2.]);
+        assert_eq!(part.recover(&[0., 2.]).unwrap(), [0., 2., 2.]);
+        assert!(CondensedPart::reduce(&matrix, &[0.; 3], &[1, 1]).is_err());
+    }
+}

@@ -352,6 +352,8 @@ fn body(value: Value) -> Result<Body, CaseError> {
             regions: some(fields.required("regions")?, NAMES, region)?,
             material: region(fields.required("material")?)?,
             section: optional(fields, "section", section)?,
+            plies: any(fields, "plies", 256, ply)?,
+            solid_order: optional(fields, "solid_order", |v| v.integer(1, 2).map(|n| n as u8))?,
             initial_temperature_k: optional(fields, "initial_temperature_k", temperature)?,
             orientation: optional(fields, "orientation", materials::parse_orientation)?,
         })
@@ -1304,6 +1306,28 @@ fn section(value: Value) -> Result<Section, CaseError> {
                     expected: "shell, membrane, beam or truss",
                 });
             }
+        })
+    })
+}
+
+fn ply(value: Value) -> Result<crate::Ply, CaseError> {
+    object(value, |fields| {
+        let strength = |v: Value| v.within(1., 1e15);
+        Ok(crate::Ply {
+            thickness_m: fields.required("thickness_m")?.within(1e-12, 1e4)?,
+            angle_deg: fields.required("angle_deg")?.within(-360., 360.)?,
+            e1_pa: strength(fields.required("e1_pa")?)?,
+            e2_pa: strength(fields.required("e2_pa")?)?,
+            g12_pa: strength(fields.required("g12_pa")?)?,
+            nu12: fields.required("nu12")?.within(-1., 1.)?,
+            xt_pa: strength(fields.required("xt_pa")?)?,
+            xc_pa: strength(fields.required("xc_pa")?)?,
+            yt_pa: strength(fields.required("yt_pa")?)?,
+            yc_pa: strength(fields.required("yc_pa")?)?,
+            shear_pa: strength(fields.required("shear_pa")?)?,
+            interaction: fields
+                .required("interaction")?
+                .within(-0.999999, 0.999999)?,
         })
     })
 }

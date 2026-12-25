@@ -5,7 +5,7 @@ pub use connection::SolidPatch;
 mod collapse;
 pub use collapse::{Collapse, PathPoint, collapse_peak, imperfect_nodes};
 mod transfer;
-pub use transfer::{CutTransfer, CutTriangle, transfer_cut};
+pub use transfer::{CondensedPart, CutTransfer, CutTriangle, transfer_cut};
 mod laminate;
 use crate::{
     GeneralCase, ReducedMesh, SolveError,
@@ -145,10 +145,37 @@ impl ReducedMesh {
             .elastic
             .ok_or_else(|| SolveError::InvalidCase("Supply elastic properties.".into()))?;
         let nodes = self.nodes();
-        let mut deck = String::from("*NODE,NSET=ALLN\n");
+        let layered = !body.plies.is_empty();
+        if layered && !matches!(self, Self::Shell { .. }) {
+            return Err(SolveError::Unsupported(
+                "Select a quadrilateral surface for the ply stack.".into(),
+            ));
+        }
+        let mut deck = String::from("*NODE\n");
         for (i, [x, y, z]) in nodes.iter().enumerate() {
             writeln!(deck, "{},{x:.10e},{y:.10e},{z:.10e}", i + 1).unwrap()
         }
+        let mut quadratic = Vec::new();
+        let mut mids = BTreeMap::new();
+        if let Self::Shell { quads, .. } = self
+            && layered
+        {
+            for &[a, b, c, d] in quads {
+                let mut expanded = vec![a, b, c, d];
+                for [i, j] in [[a, b], [b, c], [c, d], [d, a]] {
+                    let next = nodes.len() + mids.len();
+                    let id = *mids.entry((i.min(j), i.max(j))).or_insert_with(|| {
+                        let id = next;
+                        let [x, y, z] = midpoint(nodes[i], nodes[j]);
+                        writeln!(deck, "{},{x:.10e},{y:.10e},{z:.10e}", id + 1).unwrap();
+                        id
+                    });
+                    expanded.push(id);
+                }
+                quadratic.push(expanded)
+            }
+        }
+        writeln!(deck, "*NSET,NSET=ALLN,GENERATE\n1,{},1", nodes.len()).unwrap();
         let mut elements = |kind: &str, cells: &[&[usize]]| {
             writeln!(deck, "*ELEMENT,TYPE={kind},ELSET=PART").unwrap();
             for (i, cell) in cells.iter().enumerate() {
@@ -165,6 +192,10 @@ impl ReducedMesh {
             Some(Section::Shell { .. } | Section::Beam { .. })
         );
         let section = match body.section {
+            Some(Section::Shell {
+                thickness_m,
+                offset,
+            }) if layered => laminate::composite_section(&body.plies, thickness_m, offset)?,
             Some(Section::Shell {
                 thickness_m,
                 offset,
@@ -232,8 +263,18 @@ impl ReducedMesh {
                 },
                 Some(Section::Shell { thickness_m: t, .. } | Section::Membrane { thickness_m: t }),
             ) if (t - *thickness_m).abs() <= 1e-9 * t => elements(
-                if rotational { "S4" } else { "M3D4" },
-                &quads.iter().map(|x| x.as_slice()).collect::<Vec<_>>(),
+                if layered {
+                    "S8R"
+                } else if rotational {
+                    "S4"
+                } else {
+                    "M3D4"
+                },
+                &if layered {
+                    quadratic.iter().map(|x| x.as_slice()).collect::<Vec<_>>()
+                } else {
+                    quads.iter().map(|x| x.as_slice()).collect::<Vec<_>>()
+                },
             ),
             _ => return Err(mismatch()),
         }
@@ -262,6 +303,14 @@ impl ReducedMesh {
                     "Use distinct existing nodes for {name}."
                 )));
             }
+            let mut selected = ids.clone();
+            if layered && distribution.is_none() {
+                let corners = ids.iter().copied().collect::<BTreeSet<_>>();
+                selected.extend(mids.iter().filter_map(|(&(a, b), &mid)| {
+                    (corners.contains(&a) && corners.contains(&b)).then_some(mid)
+                }));
+            }
+            let ids = &selected;
             write_set(&mut deck, &format!("*NSET,NSET=R{i}"), ids);
             match condition.kind {
                 ConditionKind::Fixed { axes } => {
