@@ -72,6 +72,14 @@ const NEARLY_THERE: f64 = 0.998;
 const EQUILIBRIUM_TOLERANCE: &str = "*CONTROLS,PARAMETERS=FIELD\n1e-4,1e-2,,,1e-4\n";
 const HEXAHEDRON_SIDE_COUNT: usize = 6;
 
+struct ContactPrint<'a> {
+    printed: &'a Printed,
+    end: f64,
+    block: &'a str,
+}
+
+type NonlinearFields = (Vec<Vector>, Vec<[f64; 6]>, Vec<Vector>, Option<Vec<f64>>);
+
 struct StepState {
     evidence: StepEvidence,
     displacement: Vec<Vector>,
@@ -337,17 +345,52 @@ impl Nonlinear {
         } else {
             None
         };
+        self.field_state(
+            step,
+            increments,
+            (displacement, stress, internal, plastic_strain),
+            Some(&ContactPrint {
+                printed,
+                end: self.end_of(solver_step),
+                block: if model.case.contacts().next().is_some() {
+                    block("CONTACT")?
+                } else {
+                    ""
+                },
+            }),
+        )
+    }
+
+    fn field_state(
+        &self,
+        step: &Step,
+        increments: u32,
+        data: NonlinearFields,
+        print: Option<&ContactPrint<'_>>,
+    ) -> Result<StepState, SolveError> {
+        let model = &self.model;
+        let (displacement, stress, internal, plastic_strain) = data;
+        if displacement.len() != model.mesh.points.len()
+            || internal.len() != displacement.len()
+            || stress.len() != displacement.len()
+            || plastic_strain
+                .as_ref()
+                .is_some_and(|v| v.len() != displacement.len())
+        {
+            return Err(SolveError::Failed(
+                "The nonlinear result has incomplete nodal fields.".into(),
+            ));
+        }
         let shape = if self.is_large() {
             self.deformed(&displacement)
         } else {
             model.mesh.points.clone()
         };
         let applied = self.applied(step, &shape);
-        let end = self.end_of(solver_step);
-        let in_seats = self
-            .assembly
-            .as_ref()
-            .map_or_else(BTreeMap::new, |assembly| assembly.bolt_pull(printed, end));
+        let joined = self.assembly.as_ref().zip(print);
+        let in_seats = joined.map_or_else(BTreeMap::new, |(assembly, print)| {
+            assembly.bolt_pull(print.printed, print.end)
+        });
         let reaction: BTreeMap<usize, Vector> = model
             .held_axes(step)
             .into_iter()
@@ -358,7 +401,7 @@ impl Nonlinear {
                 );
                 let force = std::array::from_fn(|axis| {
                     if axes[axis] {
-                        internal[node][axis] - load[axis]
+                        internal[node][axis] - if print.is_none() { 0. } else { load[axis] }
                     } else {
                         0.
                     }
@@ -369,17 +412,11 @@ impl Nonlinear {
         let total = |forces: &BTreeMap<usize, Vector>| {
             forces.values().fold([0.; 3], |sum, &force| add(sum, force))
         };
-        let assembly = self
-            .assembly
-            .as_ref()
-            .map(|assembly| {
+        let assembly = joined
+            .map(|(assembly, print)| {
                 let forces = StepForces {
-                    block: if model.case.contacts().next().is_some() {
-                        block("CONTACT")?
-                    } else {
-                        ""
-                    },
-                    end,
+                    block: print.block,
+                    end: print.end,
                     shape: &self.deformed(&displacement),
                     displacement: &displacement,
                     applied: &applied,
@@ -387,7 +424,7 @@ impl Nonlinear {
                     volume_above_strength: model
                         .volume_above_strength(|node| results::von_mises(stress[node])),
                 };
-                assembly.read(model, printed, &forces)
+                assembly.read(model, print.printed, &forces)
             })
             .transpose()?;
         let force_scale_n = model
@@ -566,6 +603,147 @@ fn increments_of(status: &str) -> BTreeMap<u32, u32> {
     found
 }
 
+impl Nonlinear {
+    fn aster_increments(&self) -> Result<u32, SolveError> {
+        let case = &self.model.case;
+        let step = &case.steps()[0];
+        let Analysis::Static { increments, .. } = step.analysis else {
+            return Err(SolveError::Unsupported(
+                "Select a static step for nonlinear Code_Aster.".into(),
+            ));
+        };
+        if case.steps().len() != 1
+            || self.is_large() == self.is_plastic()
+            || !matches!(
+                case.capability(),
+                Capability::MetalPlasticity | Capability::LargeDisplacement
+            )
+            || !self.model.pressures(step).is_empty()
+            || step.conditions.iter().any(|c| {
+                !matches!(
+                    c.kind,
+                    ConditionKind::Fixed { .. }
+                        | ConditionKind::Free
+                        | ConditionKind::SurfaceForce { .. }
+                )
+            })
+        {
+            return Err(SolveError::Unsupported("Use one monotonic surface force step with fixed supports and either small-strain isotropic plasticity or finite elastic kinematics in Code_Aster.".into()));
+        }
+        let controls = increments.unwrap_or(DEFAULT_INCREMENTS);
+        let count = (1. / controls.first.min(controls.largest)).ceil() as u32;
+        if count == 0 || count > controls.limit || 1. / f64::from(count) < controls.smallest {
+            return Err(SolveError::Unsupported(
+                "Choose a uniform increment count inside the requested bounds for Code_Aster."
+                    .into(),
+            ));
+        }
+        Ok(count)
+    }
+
+    fn finish(
+        &self,
+        generation: u64,
+        states: Vec<StepState>,
+        sources: ResultSources,
+    ) -> Result<ConnectorResult, SolveError> {
+        let model = &self.model;
+        let outputs = model.outputs(|output| {
+            let step = model.case.step_of(output);
+            let state = model
+                .case
+                .steps()
+                .iter()
+                .zip(&states)
+                .find(|(other, _)| other.name == step.name)
+                .map(|(_, state)| state)
+                .expect("each step of the case has a state");
+            match &output.quantity {
+                Quantity::Displacement { place, component } => model.at(place, |node| {
+                    vector_component(*component, state.displacement[node])
+                }),
+                Quantity::VoidGrowth { place, critical_radius_ratio } => {
+                    let equivalent = state.plastic_strain.as_ref().ok_or_else(||CaseError::InvalidStep {
+                        step: step.name.to_string(),
+                        detail:"Select an isotropic metal plasticity model to evaluate void growth.".into()
+                    })?;
+                    let weights=model.weights(place)?;
+                    let values=weights.keys().map(|&node| {
+                        let index=void_growth(state.stress[node],equivalent[node],*critical_radius_ratio).ok_or_else(||CaseError::InvalidStep {
+                            step:step.name.to_string(),
+                            detail:"Void growth requires tensile triaxiality between zero and three. Check the loading direction and use a different law for compression or shear.".into()
+                        })?;
+                        Ok((node,index))
+                    }).collect::<Result<BTreeMap<_,_>,CaseError>>()?;
+                    model.at(place,|node|values[&node])
+                }
+                Quantity::CylinderStrength { .. } => model.cylinder_strength(&output.quantity),
+                Quantity::Stress { place, component } => model.at(place, |node| {
+                    stress_component(*component, state.stress[node])
+                }),
+                Quantity::PlasticStrain { place } => model.at(place, |node| {
+                    state
+                        .plastic_strain
+                        .as_ref()
+                        .map_or(f64::NAN, |strain| strain[node])
+                }),
+                Quantity::ReactionForce { region, component } => {
+                    let total = model
+                        .mesh
+                        .surface(region)?
+                        .measure
+                        .nodes
+                        .iter()
+                        .filter_map(|node| state.reaction.get(node))
+                        .fold([0.; 3], |sum, &force| add(sum, force));
+                    Ok(vector_component(*component, total))
+                }
+                Quantity::ContactPressure { place } => model.at(place, |node| {
+                    state
+                        .assembly
+                        .as_ref()
+                        .map_or(f64::NAN, |assembly| assembly.pressure_pa[node])
+                }),
+                other => Ok(state
+                    .assembly
+                    .as_ref()
+                    .and_then(|state| assembly::output(state, other))
+                    .unwrap_or(f64::NAN)),
+            }
+        })?;
+        let last = states.last().expect("a case has a step");
+        let mut fields = vec![
+            results::point_field("displacement_m", &last.displacement),
+            results::point_field("stress_pa", &last.stress),
+        ];
+        if let Some(strain) = &last.plastic_strain {
+            let strain: Vec<[f64; 1]> = strain.iter().map(|&value| [value]).collect();
+            fields.push(results::point_field("plastic_strain", &strain));
+        }
+        if let Some(assembly) = &last.assembly {
+            let pressure: Vec<[f64; 1]> =
+                assembly.pressure_pa.iter().map(|&value| [value]).collect();
+            fields.push(results::point_field("contact_pressure_pa", &pressure));
+        }
+        let evidence = NonlinearEvidence {
+            deformed_mesh: calculix::mesh_quality(
+                &self.deformed(&last.displacement),
+                &model.mesh.elements,
+            ),
+            steps: states.into_iter().map(|state| state.evidence).collect(),
+        };
+        Ok(ConnectorResult {
+            dataset: results::dataset(model, generation, fields)?.into(),
+            evidence: GeneralEvidence {
+                capability: model.case.capability(),
+                outputs,
+                details: AnalysisEvidence::Nonlinear(evidence),
+            },
+            sources,
+        })
+    }
+}
+
 impl Connector for Nonlinear {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let model = &self.model;
@@ -577,7 +755,6 @@ impl Connector for Nonlinear {
             seated.as_ref().unwrap_or(model),
             deck::MaterialCards {
                 density: self.starts_with_inertia(),
-                ..deck::MaterialCards::default()
             },
             |material| material.plastic.as_ref().map(plastic_cards),
         );
@@ -683,99 +860,28 @@ impl Connector for Nonlinear {
                 self.state(step, index, &blocks, &printed, count)
             })
             .collect::<Result<_, _>>()?;
-        let outputs = model.outputs(|output| {
-            let step = model.case.step_of(output);
-            let state = model
-                .case
-                .steps()
-                .iter()
-                .zip(&states)
-                .find(|(other, _)| other.name == step.name)
-                .map(|(_, state)| state)
-                .expect("each step of the case has a state");
-            match &output.quantity {
-                Quantity::Displacement { place, component } => model.at(place, |node| {
-                    vector_component(*component, state.displacement[node])
-                }),
-                Quantity::VoidGrowth { place, critical_radius_ratio } => {
-                    let equivalent = state.plastic_strain.as_ref().ok_or_else(||CaseError::InvalidStep {
-                        step: step.name.to_string(),
-                        detail:"Select an isotropic metal plasticity model to evaluate void growth.".into()
-                    })?;
-                    let weights=model.weights(place)?;
-                    let values=weights.keys().map(|&node| {
-                        let index=void_growth(state.stress[node],equivalent[node],*critical_radius_ratio).ok_or_else(||CaseError::InvalidStep {
-                            step:step.name.to_string(),
-                            detail:"Void growth requires tensile triaxiality between zero and three. Check the loading direction and use a different law for compression or shear.".into()
-                        })?;
-                        Ok((node,index))
-                    }).collect::<Result<BTreeMap<_,_>,CaseError>>()?;
-                    model.at(place,|node|values[&node])
-                }
-                Quantity::CylinderStrength { .. } => model.cylinder_strength(&output.quantity),
-                Quantity::Stress { place, component } => model.at(place, |node| {
-                    stress_component(*component, state.stress[node])
-                }),
-                Quantity::PlasticStrain { place } => model.at(place, |node| {
-                    state
-                        .plastic_strain
-                        .as_ref()
-                        .map_or(f64::NAN, |strain| strain[node])
-                }),
-                Quantity::ReactionForce { region, component } => {
-                    let total = model
-                        .mesh
-                        .surface(region)?
-                        .measure
-                        .nodes
-                        .iter()
-                        .filter_map(|node| state.reaction.get(node))
-                        .fold([0.; 3], |sum, &force| add(sum, force));
-                    Ok(vector_component(*component, total))
-                }
-                Quantity::ContactPressure { place } => model.at(place, |node| {
-                    state
-                        .assembly
-                        .as_ref()
-                        .map_or(f64::NAN, |assembly| assembly.pressure_pa[node])
-                }),
-                other => Ok(state
-                    .assembly
-                    .as_ref()
-                    .and_then(|state| assembly::output(state, other))
-                    .unwrap_or(f64::NAN)),
-            }
-        })?;
-        let last = states.last().expect("a case has a step");
-        let mut fields = vec![
-            results::point_field("displacement_m", &last.displacement),
-            results::point_field("stress_pa", &last.stress),
-        ];
-        if let Some(strain) = &last.plastic_strain {
-            let strain: Vec<[f64; 1]> = strain.iter().map(|&value| [value]).collect();
-            fields.push(results::point_field("plastic_strain", &strain));
-        }
-        if let Some(assembly) = &last.assembly {
-            let pressure: Vec<[f64; 1]> =
-                assembly.pressure_pa.iter().map(|&value| [value]).collect();
-            fields.push(results::point_field("contact_pressure_pa", &pressure));
-        }
-        let evidence = NonlinearEvidence {
-            deformed_mesh: calculix::mesh_quality(
-                &self.deformed(&last.displacement),
-                &model.mesh.elements,
-            ),
-            steps: states.into_iter().map(|state| state.evidence).collect(),
-        };
-        Ok(ConnectorResult {
-            dataset: results::dataset(model, generation, fields)?.into(),
-            evidence: GeneralEvidence {
-                capability: model.case.capability(),
-                outputs,
-                details: AnalysisEvidence::Nonlinear(evidence),
-            },
-            sources: ResultSources::calculix(work)?,
-        })
+        self.finish(generation, states, ResultSources::calculix(work)?)
+    }
+
+    fn write_aster(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        self.aster_increments()
+            .and_then(|count| super::aster::write_step(&self.model, directory, None, Some(count)))
+    }
+
+    fn read_aster(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        let (data, sources) = super::aster::read::<NonlinearFields>(work, log)?;
+        let state = self.field_state(
+            &self.model.case.steps()[0],
+            self.aster_increments()?,
+            data,
+            None,
+        )?;
+        self.finish(generation, vec![state], sources)
     }
 
     fn checks(

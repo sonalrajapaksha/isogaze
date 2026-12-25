@@ -263,7 +263,8 @@ def main():
     for name, shape, plan in jobs:
         if arguments.only and name not in arguments.only.split(","):
             continue
-        entry = measured(name, shape, plan, work / name, arguments.memory_gb)
+        tries = len(list(work.glob(f"{name}-try-*")))
+        entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb)
         known[name] = entry
         print(json.dumps(entry), flush=True)
         report.write_text(json.dumps(list(known.values()), indent=1))

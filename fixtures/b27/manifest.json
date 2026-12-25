@@ -1,0 +1,410 @@
+{
+  "benchmark": "B27",
+  "split_seed": 20261427,
+  "visible_count": 40,
+  "held_out_count": 20,
+  "visible_bytes": 3050740,
+  "held_out_bytes": 5367981,
+  "models": [
+    {
+      "file": "ccx_membrane2.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/membrane2.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 615,
+      "sha256": "988cead158178bdd50af3e2100d42e376a09404d330cf83b31ea197eee1de878"
+    },
+    {
+      "file": "ccx_beamt6.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beamt6.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 19755,
+      "sha256": "09f9b25fbee918813d85a93105eabe57d2a730fc214005057a71ac6e26436846"
+    },
+    {
+      "file": "ccx_gaspipe11.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/gaspipe11.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 1382,
+      "sha256": "ddf81a06c74089d1420cd607c00f11dd1c6f2136a75880ef2bc111a443a18471"
+    },
+    {
+      "file": "ccx_sens_disp_orien.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/sens_disp_orien.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 1822,
+      "sha256": "b4eadfd33d2a0353d7f4908f31cc9094f6e342190b8e44ed30577afe556959e3"
+    },
+    {
+      "file": "ccx_shellnor.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/shellnor.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 1255,
+      "sha256": "3e49fcb435c5bff10cf9835e10fbdd1bdae60b443d58ec6d0e923fe7899c3180"
+    },
+    {
+      "file": "ccx_beamfsuper.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beamfsuper.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 19092,
+      "sha256": "242de96ec973f475c4a1774bff26729e1bffa5b81296aa48891d863f3cc2283b"
+    },
+    {
+      "file": "ccx_segment1.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/segment1.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 6184,
+      "sha256": "f364534a0b5927c4b14aeb28f503afaa6b43c802d1abffa1636ad3a65994fe0f"
+    },
+    {
+      "file": "ccx_largerot1.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/largerot1.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 18985,
+      "sha256": "8b60a48cd0e314a2a18756f3f7d4c5d4f082c157eaff040eac64cfa3ff1e487d"
+    },
+    {
+      "file": "ccx_beamdy20.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beamdy20.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 19324,
+      "sha256": "31a085087740b54b484676becc708bea3e9b1b18c71ba1a0dd3f91d041f65c29"
+    },
+    {
+      "file": "ccx_contact5.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/contact5.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 3792,
+      "sha256": "79d473ee396d24e84c8b5ecead478d94d30c854dccf99469066372cbbe98f885"
+    },
+    {
+      "file": "ccx_beamfstrucdamp.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beamfstrucdamp.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 19229,
+      "sha256": "82a54b441f797750d878b478fc892a5b1695a4ef1574063776172f6d4baeead7"
+    },
+    {
+      "file": "ccx_small_pressure_gradient.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/small_pressure_gradient.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 1812,
+      "sha256": "cce31dec98deb0c43b124495a270195a91b3ce1742d18e2aa2e8030c6c0b71b0"
+    },
+    {
+      "file": "ccx_gaspipe2.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/gaspipe2.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 1319,
+      "sha256": "1040191fdfa2caaa3ffd28162547412f92ccaabacd04df2b88395cad2bd220c8"
+    },
+    {
+      "file": "ccx_beampo6.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beampo6.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 19388,
+      "sha256": "e441e19c9d44f1999cdad145d8f0d285f664852a755f57d5e2863763890cc2b3"
+    },
+    {
+      "file": "ccx_beamdy17.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beamdy17.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 19448,
+      "sha256": "c4bfca056b27b286933bfa27a3eea1da077cb50ebd6218eb30b1c200a1e85917"
+    },
+    {
+      "file": "ccx_beamb.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beamb.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 19405,
+      "sha256": "d22da5b46c0af7518a28822eb828de9887e7c9a3f24b694d6478a7ce29fc7304"
+    },
+    {
+      "file": "ccx_opt1.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/opt1.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 20989,
+      "sha256": "b313a5a856cc0ab2e9b08c10d62c84e35734ba62ab6847eba8f436b4aed954d1"
+    },
+    {
+      "file": "ccx_coucylcentcomp.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/coucylcentcomp.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 31495,
+      "sha256": "56983fd76ee5af2727429765b656f1497b4578a781d1f51f7accfe4c934379d5"
+    },
+    {
+      "file": "ccx_circ10pnl.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/circ10pnl.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 7929,
+      "sha256": "4387d42bf8c3b38f800176ec02f6d2dccdd5419f1b3e623cb3e1f28f2758612e"
+    },
+    {
+      "file": "ccx_branchjoint1.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/branchjoint1.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 2205,
+      "sha256": "808072cafcc776c4082bc0c58202733e97d7b8f73ea075ff7f97fbcaa6c42452"
+    },
+    {
+      "file": "ccx_beamfsms.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beamfsms.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 19128,
+      "sha256": "fb922a7c685d1df1e64154ebc9892c1453676c2ec1e7955c5e697e8dcbcacbd3"
+    },
+    {
+      "file": "ccx_cubenewt.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/cubenewt.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 3030,
+      "sha256": "c81fae7d25c1449a87be14a99b945dd9b131baf3a017cf1ba47109891c5483b1"
+    },
+    {
+      "file": "ccx_green3.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/green3.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 19222,
+      "sha256": "f33df67250d7a7be956307057f1093ecebcc80d0998ecb34bec01cd11e9a85c7"
+    },
+    {
+      "file": "ccx_achtelcas.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/achtelcas.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 2454,
+      "sha256": "2d61cacf4bb2c8dc4e5deace2f0dee95d98a041aaa022f2728ca26ae74cc900a"
+    },
+    {
+      "file": "ccx_cubef2f3.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/cubef2f3.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 335091,
+      "sha256": "fe341c1527633b61bdb44cfc9f0c4afba3d208c5529a55dffaeabb66e9272ccd"
+    },
+    {
+      "file": "ccx_shell1lin.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/shell1lin.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 2107,
+      "sha256": "ad894b310d6654050d6df64d08a9eb496e2b2f9dfb176cadc0acb0f4d94e2d4f"
+    },
+    {
+      "file": "ccx_segmenttet.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/segmenttet.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 197052,
+      "sha256": "563f2fea6183b543f94cd743d238bddcf0e84ee60916d774c6b41b014d2512f7"
+    },
+    {
+      "file": "ccx_networkmpc2.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/networkmpc2.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 1363,
+      "sha256": "fe16e6aa1f8a2c5a6d8974a718bdec173f4ae7cb12181e9b9f0beda44b75aa4a"
+    },
+    {
+      "file": "ccx_beam_sens_freq_coord3.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beam_sens_freq_coord3.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 17951,
+      "sha256": "bfa26418eeae9cb4e1ae0b9a166b4fd1baae1b2c4abf28e388ead9869401e25b"
+    },
+    {
+      "file": "ccx_ringfcontact4.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/ringfcontact4.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 67098,
+      "sha256": "eed8d0d072372c78b3f91763642ac441958784937c5187dea0dae357f2d29fdc"
+    },
+    {
+      "file": "ccx_beam_sens_stress_coord1_explicit.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/beam_sens_stress_coord1_explicit.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 16900,
+      "sha256": "b040d677785a53de97c98370a99a5c90dfa7099cc96e9b8b4d2b0034bcdb1e32"
+    },
+    {
+      "file": "ccx_segmentsmooth2.inp",
+      "format": "abaqus_inp",
+      "source_archive": "https://www.dhondt.de/ccx_2.23.test.tar.bz2",
+      "source_archive_sha256": "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0",
+      "source_member": "./CalculiX/ccx_2.23/test/segmentsmooth2.inp",
+      "license": "GPL-2.0-or-later (CalculiX 2.23 official test suite)",
+      "size_bytes": 197905,
+      "sha256": "b26c18055ede12390f019a1976302b217a54f391122923cfd62552848056b511"
+    },
+    {
+      "file": "ansys_00_hypermesh.cdb",
+      "format": "ansys_cdb",
+      "source_archive": "https://github.com/ansys/pymapdl-reader/archive/refs/heads/main.tar.gz",
+      "source_archive_sha256": "ee4a376ae5a342cb568b1c80e87e497210f33dd44119fef721d9ddb0a120d612",
+      "source_member": "pymapdl-reader-main/tests/archive/test_data/hypermesh.cdb",
+      "license": "MIT (Ansys pymapdl-reader)",
+      "size_bytes": 19308,
+      "sha256": "4db3531c340d4492d450f40141e56078cbf057d40fb5703bd083f589b5387045"
+    },
+    {
+      "file": "ansys_01_all_solid_cells.cdb",
+      "format": "ansys_cdb",
+      "source_archive": "https://github.com/ansys/pymapdl-reader/archive/refs/heads/main.tar.gz",
+      "source_archive_sha256": "ee4a376ae5a342cb568b1c80e87e497210f33dd44119fef721d9ddb0a120d612",
+      "source_member": "pymapdl-reader-main/tests/archive/test_data/all_solid_cells.cdb",
+      "license": "MIT (Ansys pymapdl-reader)",
+      "size_bytes": 5645,
+      "sha256": "8fa6438c9d11b3043844cd3071c0d22ff617893ed4d33025ca5453d6cb3360ce"
+    },
+    {
+      "file": "ansys_02_mixed_missing_midside.cdb",
+      "format": "ansys_cdb",
+      "source_archive": "https://github.com/ansys/pymapdl-reader/archive/refs/heads/main.tar.gz",
+      "source_archive_sha256": "ee4a376ae5a342cb568b1c80e87e497210f33dd44119fef721d9ddb0a120d612",
+      "source_member": "pymapdl-reader-main/tests/archive/test_data/mixed_missing_midside.cdb",
+      "license": "MIT (Ansys pymapdl-reader)",
+      "size_bytes": 107332,
+      "sha256": "cdc0435fe60221fa6062dafc6f71595462c20eb43dab3f7de6c90b7750e9ba77"
+    },
+    {
+      "file": "ansys_03_parm.cdb",
+      "format": "ansys_cdb",
+      "source_archive": "https://github.com/ansys/pymapdl-reader/archive/refs/heads/main.tar.gz",
+      "source_archive_sha256": "ee4a376ae5a342cb568b1c80e87e497210f33dd44119fef721d9ddb0a120d612",
+      "source_member": "pymapdl-reader-main/tests/archive/test_data/parm.cdb",
+      "license": "MIT (Ansys pymapdl-reader)",
+      "size_bytes": 465964,
+      "sha256": "dd004b4ff03b39af5bb75fc12f1ba1cfa2efd34bd882b233a51922dbe90d072a"
+    },
+    {
+      "file": "ansys_04_workbench_193.cdb",
+      "format": "ansys_cdb",
+      "source_archive": "https://github.com/ansys/pymapdl-reader/archive/refs/heads/main.tar.gz",
+      "source_archive_sha256": "ee4a376ae5a342cb568b1c80e87e497210f33dd44119fef721d9ddb0a120d612",
+      "source_member": "pymapdl-reader-main/tests/archive/test_data/workbench_193.cdb",
+      "license": "MIT (Ansys pymapdl-reader)",
+      "size_bytes": 524,
+      "sha256": "f04a0e1413e158fec96c4be3b26ca6249539359dee9e8274673ebb08c2753559"
+    },
+    {
+      "file": "ansys_05_mesh200.cdb",
+      "format": "ansys_cdb",
+      "source_archive": "https://github.com/ansys/pymapdl-reader/archive/refs/heads/main.tar.gz",
+      "source_archive_sha256": "ee4a376ae5a342cb568b1c80e87e497210f33dd44119fef721d9ddb0a120d612",
+      "source_member": "pymapdl-reader-main/tests/archive/test_data/mesh200.cdb",
+      "license": "MIT (Ansys pymapdl-reader)",
+      "size_bytes": 755962,
+      "sha256": "3b5fee88aa87166543ab4417b6ce40b9f377b2d31bae743c5f2cc8e85450fb37"
+    },
+    {
+      "file": "ansys_06_ErnoRadiation.cdb",
+      "format": "ansys_cdb",
+      "source_archive": "https://github.com/ansys/pymapdl-reader/archive/refs/heads/main.tar.gz",
+      "source_archive_sha256": "ee4a376ae5a342cb568b1c80e87e497210f33dd44119fef721d9ddb0a120d612",
+      "source_member": "pymapdl-reader-main/tests/archive/test_data/ErnoRadiation.cdb",
+      "license": "MIT (Ansys pymapdl-reader)",
+      "size_bytes": 17279,
+      "sha256": "3f95d48e6e0f006773faa059b46c03b6b4292c4c2500e00a5bff2ba4a4c5eeb8"
+    },
+    {
+      "file": "ansys_07_TetBeam.cdb",
+      "format": "ansys_cdb",
+      "source_archive": "https://github.com/ansys/pymapdl-reader/archive/refs/heads/main.tar.gz",
+      "source_archive_sha256": "ee4a376ae5a342cb568b1c80e87e497210f33dd44119fef721d9ddb0a120d612",
+      "source_member": "pymapdl-reader-main/ansys/mapdl/reader/examples/TetBeam.cdb",
+      "license": "MIT (Ansys pymapdl-reader)",
+      "size_bytes": 564000,
+      "sha256": "aacd4f4d46c990384b6c951bce51bcf7dcda58181e146224a1d900bebfe49321"
+    }
+  ]
+}

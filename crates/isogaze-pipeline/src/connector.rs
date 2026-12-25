@@ -136,6 +136,9 @@ pub(crate) fn connect(
                 Capability::LinearStaticSolid
                 | Capability::SolidElements
                 | Capability::CrackOpening
+                | Capability::ConcreteStrength
+                | Capability::SoilStrength
+                | Capability::PorousStrength
                 | Capability::JointTraction => Arc::new(solid_analysis::Statics::new(case, mesh)?),
                 Capability::LargeDisplacement
                 | Capability::MetalPlasticity

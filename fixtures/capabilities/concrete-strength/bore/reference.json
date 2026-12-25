@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/index/value",
+  "unit": "1",
+  "value": 2.2666666666666666,
+  "relative_tolerance": 0.025,
+  "source": "Rankine tension and compression limits. The maximum tensile stress and the magnitude of compression are divided by their respective strengths. The Lam\u00e9 bore principal compressions are the internal pressure, the negative hoop stress and Poisson ratio times their sum.",
+  "set": "known"
+}

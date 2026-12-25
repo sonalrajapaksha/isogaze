@@ -802,10 +802,10 @@ def bolts():
     plate_stiffness = plate_modulus * a * a / (2 * height)
     share = bolt_stiffness / (bolt_stiffness + plate_stiffness)
 
-    def plates(n=2, m=3):
+    def plates(k=1):
         return [
-            block("lower", [0, 0, 0], [a, a, height], [n, n, 2], {"z_min": "nut_seat", "z_max": "lower_top", "x_min": "lower_x", "y_min": "lower_y"}),
-            block("upper", [0, 0, height], [a, a, height], [m, m, 2], {"z_min": "upper_foot", "z_max": "head_seat", "x_min": "upper_x", "y_min": "upper_y"}),
+            block("lower", [0, 0, 0], [a, a, height], [2 * k, 2 * k, 2 * k], {"z_min": "nut_seat", "z_max": "lower_top", "x_min": "lower_x", "y_min": "lower_y"}),
+            block("upper", [0, 0, height], [a, a, height], [3 * k, 3 * k, 2 * k], {"z_min": "upper_foot", "z_max": "head_seat", "x_min": "upper_x", "y_min": "upper_y"}),
         ]
 
     free = [material("plate_steel", plate_modulus, 0.0), material("bolt_steel", 2.1e11, 0.3, origin={"strength_pa": 6.4e8})]
@@ -826,10 +826,10 @@ def bolts():
     seat = contact("joint", ("lower", "lower_top"), ("upper", "upper_foot"), "frictionless")
     sides = [fixed("lower_x", "x"), fixed("upper_x", "x"), fixed("lower_y", "y"), fixed("upper_y", "y")]
 
-    def joint(name, title, body, preload, pull, bolt_force, clamp_force, tolerance=0.01):
-        outputs = [output("bolt", "bolt_force", bolt_force, tolerance, "Joint diagram", bolt="m10")]
+    def joint(name, title, body, preload, pull, bolt_force, clamp_force, study=None):
+        outputs = [output("bolt", "bolt_force", bolt_force, 0.01, "Joint diagram", bolt="m10")]
         if clamp_force:
-            outputs.append(output("clamp", "contact_force", -clamp_force, tolerance, "Joint diagram", contact="joint", component="z"))
+            outputs.append(output("clamp", "contact_force", -clamp_force, 0.01, "Joint diagram", contact="joint", component="z"))
         save(
             kind,
             name,
@@ -840,6 +840,7 @@ def bolts():
             [seat, simple(preload)],
             [static("load", [fixed("nut_seat", "z"), *sides, force("head_seat", [0, 0, pull])])],
             outputs,
+            study=study,
         )
 
     preload, pull = 2e4, 8e3
@@ -847,11 +848,13 @@ def bolts():
         "joint-diagram",
         "Pull on a preloaded joint",
         f"A bolt with a stress area of 58 mm² clamps two plates of 20 mm with {preload:g} N. The bolt has a stiffness of {bolt_stiffness:.5g} N/m and the plates {plate_stiffness:.5g} N/m. "
-        f"A pull of {pull:g} N on the seats adds only the share kb/(kb+kp) = {share:.5f} to the bolt. A model that loses its preload would show the full pull.",
+        f"A pull of {pull:g} N on the seats adds only the share kb/(kb+kp) = {share:.5f} to the bolt. A model that loses its preload would show the full pull. "
+        "The elements hold the stress of the plates exactly. Only the stiffness of the contact leaves an error, in proportion to the size of the elements.",
         preload,
         pull,
         preload + pull * share,
         preload - pull * (1 - share),
+        study=("bolt", "reference", 1.0, 0.3, [(None, 1.0, None), ("fine", 0.5, plates(2)), ("finest", 0.3333, plates(3))]),
     )
     joint(
         "pressed-joint",
@@ -947,7 +950,6 @@ def bolts():
         ],
         [static("load", [fixed("base_foot", "xyz"), force("cap_top", [0, 0, pull])])],
         [output("bolt", "bolt_force", preload + pull * share, 0.03, "Bars side by side between stiff plates", bolt="solid")],
-        study=("bolt", "differences", 2.0, 1.2, [(None, 1.0, None), ("medium", 0.5, solid_bolt(2)), ("fine", 0.333333, solid_bolt(3))]),
     )
 
     long, tall, wide = 0.1, 0.02, 0.02
