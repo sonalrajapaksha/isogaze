@@ -1,0 +1,1 @@
+For a thin uniform strip distribute the resultant on paired node rows. Load with a linear ramp and use the original 0.2% displacement tolerance. Require at least 1.5 order relative to the exact reference.

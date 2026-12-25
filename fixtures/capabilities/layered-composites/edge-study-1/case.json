@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Check membrane strain of a symmetric laminate in its stated x axis.",
+  "intent": "Check extension under uniform axial force in a finer ply stack.",
   "materials": [
     {
       "name": "steel",
@@ -70,7 +70,7 @@
           ]
         },
         {
-          "region": "graded",
+          "region": "x_max",
           "condition": "surface_force",
           "force_n": [
             1000,

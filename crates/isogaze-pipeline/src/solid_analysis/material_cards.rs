@@ -259,7 +259,7 @@ fn write_hyperfoam_cards(deck: &mut String, law: &HyperfoamLaw) {
         values.push(term.alpha);
     }
     for term in &law.terms {
-        values.push(term.beta);
+        values.push(term.beta / (1. + 2. * term.beta));
     }
     write_csv_chunks(deck, &values, 8);
 }
@@ -569,6 +569,7 @@ mod tests {
         s.clear();
         write_material_cards(&mut s, &foam, false);
         assert!(s.contains("*HYPERFOAM,N=1"));
+        assert!(s.contains("1.6666666667e-1"));
 
         let mut visco = empty_material();
         visco.elastic = Some(Elastic {
