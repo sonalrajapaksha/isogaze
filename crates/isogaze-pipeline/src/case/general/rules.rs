@@ -102,9 +102,9 @@ impl Analysis {
                 condition,
                 SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
             ),
-            Self::RandomVibration { .. }
-            | Self::ResponseSpectrum { .. }
-            | Self::Fatigue { .. } => matches!(condition, Free),
+            Self::RandomVibration { .. } | Self::ResponseSpectrum { .. } | Self::Fatigue { .. } => {
+                matches!(condition, Free)
+            }
             Self::SteadyHeat | Self::TransientHeat { .. } => matches!(
                 condition,
                 Temperature { .. }
@@ -356,10 +356,12 @@ impl GeneralCase {
                     ));
                 }
             }
-            [Analysis::Frequency {
-                cyclic_symmetry: Some(_),
-                ..
-            }] => Capability::PrestressedModes,
+            [
+                Analysis::Frequency {
+                    cyclic_symmetry: Some(_),
+                    ..
+                },
+            ] => Capability::PrestressedModes,
             [Analysis::Frequency { .. }] => Capability::NaturalFrequencies,
             [
                 Analysis::Static {
@@ -409,9 +411,10 @@ impl GeneralCase {
                     "a random vibration step needs a frequency step before it, which gives its modes and supports",
                 ));
             }
-            [Analysis::Frequency { .. }, Analysis::ResponseSpectrum { .. }] => {
-                Capability::ResponseSpectrum
-            }
+            [
+                Analysis::Frequency { .. },
+                Analysis::ResponseSpectrum { .. },
+            ] => Capability::ResponseSpectrum,
             [Analysis::ResponseSpectrum { .. }] => {
                 return Err(refused(
                     &self.steps[0],
@@ -434,8 +437,7 @@ impl GeneralCase {
                     ..
                 },
                 Analysis::Fatigue {
-                    method:
-                        FatigueMethod::MultiaxialCriticalPlane | FatigueMethod::WeldHotSpot,
+                    method: FatigueMethod::MultiaxialCriticalPlane | FatigueMethod::WeldHotSpot,
                     ..
                 },
             ] => Capability::FatigueAdvanced,
@@ -443,8 +445,7 @@ impl GeneralCase {
                 Analysis::Frequency { .. },
                 Analysis::RandomVibration { .. },
                 Analysis::Fatigue {
-                    method:
-                        FatigueMethod::VibrationDirlik | FatigueMethod::VibrationNarrowBand,
+                    method: FatigueMethod::VibrationDirlik | FatigueMethod::VibrationNarrowBand,
                     ..
                 },
             ] => Capability::FatigueAdvanced,
@@ -607,7 +608,10 @@ impl GeneralCase {
                     }
                     if let Some((axis, _)) = AXES.iter().find(|(_, axis)| !held[*axis]) {
                         return Err(CaseError::UnderConstrained {
-                            detail: format!("no region holds the {axis} axis in step {}", step.name),
+                            detail: format!(
+                                "no region holds the {axis} axis in step {}",
+                                step.name
+                            ),
                         });
                     }
                 }
@@ -668,12 +672,8 @@ impl GeneralCase {
         let runs = |test: fn(&Analysis) -> bool| self.steps.iter().any(|s| test(&s.analysis));
         let is_mechanical = |analysis: &Analysis| !analysis.is_heat() && !analysis.is_flow();
         let has_transient = runs(|a| matches!(a, Analysis::TransientHeat { .. }));
-        let has_modes = runs(|a| {
-            matches!(
-                a,
-                Analysis::Frequency { .. } | Analysis::Transient { .. }
-            )
-        });
+        let has_modes =
+            runs(|a| matches!(a, Analysis::Frequency { .. } | Analysis::Transient { .. }));
         let has_centrifugal = self.steps.iter().any(|step| {
             step.conditions
                 .iter()

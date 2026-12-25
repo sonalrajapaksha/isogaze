@@ -1,0 +1,105 @@
+{
+  "version": 3,
+  "intent": "Compute 95% survival hot-spot weld fatigue life (weld-fat80-reversed).",
+  "materials": [
+    {
+      "name": "steel",
+      "density_kg_m3": 7850.0,
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "fatigue": {
+        "scatter_log10_std": 0.1,
+        "source": "Published IIW FAT 80"
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "ymax",
+          "condition": "free"
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "zmax",
+          "condition": "free"
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            128000.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fat",
+      "after": "load",
+      "analysis": "fatigue",
+      "method": "vibration_dirlik",
+      "load_ratio": -1.0,
+      "weld_class_fat_mpa": 80.0,
+      "weld_slope": 3.0,
+      "weld_source": "Published IIW FAT 80 weld class",
+      "survival_probability": 0.95,
+      "conditions": []
+    }
+  ],
+  "outputs": [
+    {
+      "name": "life_cycles",
+      "step": "fat",
+      "quantity": "fatigue_life_cycles",
+      "region": "tip",
+      "statistic": "mean",
+      "relative_accuracy": 0.05,
+      "expected": {
+        "value": 171180.64114853402,
+        "relative_tolerance": 0.05,
+        "source": "Exact FAT 80 S-N relation"
+      }
+    }
+  ]
+}

@@ -1,0 +1,105 @@
+{
+  "version": 3,
+  "intent": "Compute axial tip displacement via CQC response spectrum.",
+  "materials": [
+    {
+      "name": "mat",
+      "density_kg_m3": 8500.0,
+      "elastic": {
+        "young_modulus_pa": 100000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 6,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "ymax",
+          "condition": "free"
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "zmax",
+          "condition": "free"
+        }
+      ]
+    },
+    {
+      "name": "spec",
+      "after": "modes",
+      "analysis": "response_spectrum",
+      "combination": "cqc",
+      "damping_ratio": 0.04,
+      "damping_source": "Specified benchmark modal damping",
+      "direction": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "spectrum_points": [
+        {
+          "frequency_hz": 95.27699174583825,
+          "acceleration_m_s2": 12.0
+        },
+        {
+          "frequency_hz": 1905.539834916765,
+          "acceleration_m_s2": 12.0
+        }
+      ],
+      "conditions": []
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_spectrum_displacement",
+      "step": "spec",
+      "quantity": "spectrum_displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 4.265834979990278e-07,
+        "relative_tolerance": 0.03,
+        "source": "Exact 1D axial bar CQC modal spectrum"
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/first_mode/value",
+    "unit": "Hz",
+    "value": 11.917725337533744,
+    "relative_tolerance": 0.04,
+    "source": "Southwell centrifugal stiffening formula for rotating cantilever blade",
+    "set": "known"
+  }
+]

@@ -172,7 +172,7 @@ impl Connector for Statics {
         let AnalysisEvidence::Static(found) = &evidence.details else {
             return Err(results::foreign_evidence());
         };
-        Ok(vec![
+        let mut checks = vec![
             solver_finished(
                 results::finished(&solution.log),
                 "CalculiX did not finish the static step.",
@@ -194,7 +194,15 @@ impl Connector for Statics {
                 None,
                 &self.stress_in_bodies(solution)?,
             ),
-        ])
+        ];
+        if let Some(hand_check) = super::hand_estimate::cantilever_static_check(
+            &self.model,
+            &self.model.case.steps()[0],
+            found.maximum_displacement_m,
+        )? {
+            checks.push(hand_check);
+        }
+        Ok(checks)
     }
 
     fn conditions(&self) -> Conditions {

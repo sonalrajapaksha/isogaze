@@ -200,7 +200,7 @@ impl Connector for Frequency {
             return Err(results::foreign_evidence());
         };
         let model = &self.model;
-        Ok(vec![
+        let mut checks = vec![
             solver_finished(
                 results::finished(&solution.log),
                 "CalculiX did not finish the frequency step.",
@@ -228,7 +228,14 @@ impl Connector for Frequency {
                 LIMITS.midside_deviation,
             )?,
             expected_values(&model.case.expected_values(&evidence.outputs))?,
-        ])
+        ];
+        if let Some(&first_hz) = found.frequencies_hz.first()
+            && let Some(hand_check) =
+                super::hand_estimate::cantilever_frequency_check(model, self.step(), first_hz)?
+        {
+            checks.push(hand_check);
+        }
+        Ok(checks)
     }
 
     fn conditions(&self) -> Conditions {

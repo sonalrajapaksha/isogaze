@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_rms_displacement/value",
+    "unit": "m",
+    "value": 1.4208792622394546e-05,
+    "relative_tolerance": 0.03,
+    "source": "Exact 1D axial bar modal random vibration",
+    "set": "known"
+  }
+]

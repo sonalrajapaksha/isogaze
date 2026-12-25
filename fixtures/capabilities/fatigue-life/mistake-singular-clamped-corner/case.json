@@ -1,0 +1,97 @@
+{
+  "version": 3,
+  "intent": "Predict 95% survival fatigue life for axial-bar-sn-reversed.",
+  "materials": [
+    {
+      "name": "steel",
+      "density_kg_m3": 7850.0,
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "fatigue": {
+        "ultimate_strength_pa": 600000000.0,
+        "sn_coefficient_pa": 1000000000.0,
+        "sn_exponent": -0.1,
+        "scatter_log10_std": 0.1,
+        "source": "Basquin benchmark S-N curve"
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "ymin",
+          "condition": "free"
+        },
+        {
+          "region": "ymax",
+          "condition": "free"
+        },
+        {
+          "region": "zmin",
+          "condition": "free"
+        },
+        {
+          "region": "zmax",
+          "condition": "free"
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            -5000.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fat",
+      "after": "load",
+      "analysis": "fatigue",
+      "method": "stress_life",
+      "mean_stress": "none",
+      "load_ratio": -1.0,
+      "survival_probability": 0.95,
+      "conditions": []
+    }
+  ],
+  "outputs": [
+    {
+      "name": "life_cycles",
+      "step": "fat",
+      "quantity": "fatigue_life_cycles",
+      "region": "tip",
+      "statistic": "mean",
+      "relative_accuracy": 0.05
+    }
+  ]
+}
