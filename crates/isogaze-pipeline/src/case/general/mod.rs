@@ -90,7 +90,37 @@ pub struct Material {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fluid: Option<FluidLaw>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub fatigue: Option<FatigueLaw>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<MaterialOrigin>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct FatigueLaw {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ultimate_strength_pa: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yield_strength_pa: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sn_coefficient_pa: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sn_exponent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endurance_limit_pa: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endurance_cycles: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ductility_coefficient: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ductility_exponent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cyclic_strength_coefficient_pa: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cyclic_hardening_exponent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scatter_log10_std: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -208,6 +238,10 @@ pub enum Analysis {
         covers_up_to_hz: Option<f64>,
         #[serde(skip_serializing_if = "is_zero")]
         rigid_body_modes: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        operating_speed_rad_s: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cyclic_symmetry: Option<CyclicSymmetry>,
     },
     Buckling {
         modes: u32,
@@ -221,6 +255,69 @@ pub enum Analysis {
         damping_source: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         base_acceleration: Option<BaseAcceleration>,
+    },
+    Transient {
+        method: TransientMethod,
+        duration_s: f64,
+        time_step_s: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        damping_ratio: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rayleigh_alpha_per_s: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rayleigh_beta_s: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        damping_source: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        base_acceleration: Option<BaseAcceleration>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        base_history: Vec<HistoryPoint>,
+    },
+    RandomVibration {
+        from_hz: f64,
+        to_hz: f64,
+        damping_ratio: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        damping_source: Option<String>,
+        direction: [f64; 3],
+        psd_points: Vec<PsdPoint>,
+    },
+    ResponseSpectrum {
+        combination: SpectrumCombination,
+        damping_ratio: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        damping_source: Option<String>,
+        direction: [f64; 3],
+        spectrum_points: Vec<SpectrumPoint>,
+    },
+    Fatigue {
+        method: FatigueMethod,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mean_stress: Option<MeanStressCorrection>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        load_ratio: Option<f64>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        load_history: Vec<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        surface_factor: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        surface_source: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        size_factor: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        size_source: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stress_concentration_kt: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        weld_class_fat_mpa: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        weld_slope: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        weld_source: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        survival_probability: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        exposure_time_s: Option<f64>,
     },
     SteadyHeat,
     TransientHeat {
@@ -237,6 +334,60 @@ pub enum Analysis {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct BaseAcceleration {
     pub vector_m_s2: [f64; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct CyclicSymmetry {
+    pub sectors: u32,
+    pub axis: [f64; 3],
+    pub origin_m: [f64; 3],
+    pub nodal_diameter: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransientMethod {
+    Modal,
+    Direct,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PsdPoint {
+    pub frequency_hz: f64,
+    pub value_m2_s4_hz: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpectrumCombination {
+    Srss,
+    Cqc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SpectrumPoint {
+    pub frequency_hz: f64,
+    pub acceleration_m_s2: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FatigueMethod {
+    StressLife,
+    StrainLife,
+    MultiaxialCriticalPlane,
+    WeldHotSpot,
+    VibrationDirlik,
+    VibrationNarrowBand,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeanStressCorrection {
+    None,
+    Goodman,
+    Gerber,
+    Swt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -299,6 +450,11 @@ pub enum ConditionKind {
     },
     Pressure {
         pressure_pa: f64,
+    },
+    Centrifugal {
+        origin_m: [f64; 3],
+        axis: [f64; 3],
+        rad_s: f64,
     },
     Free,
     UniformTemperature {
@@ -395,6 +551,59 @@ pub enum Quantity {
         place: Place,
         component: VectorComponent,
     },
+    TransientDisplacement {
+        #[serde(flatten)]
+        place: Place,
+        component: VectorComponent,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time_s: Option<f64>,
+    },
+    TransientStress {
+        #[serde(flatten)]
+        place: Place,
+        component: StressComponent,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time_s: Option<f64>,
+    },
+    RmsDisplacement {
+        #[serde(flatten)]
+        place: Place,
+        component: VectorComponent,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sigma: Option<u32>,
+    },
+    RmsStress {
+        #[serde(flatten)]
+        place: Place,
+        component: StressComponent,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sigma: Option<u32>,
+    },
+    SpectrumDisplacement {
+        #[serde(flatten)]
+        place: Place,
+        component: VectorComponent,
+    },
+    SpectrumStress {
+        #[serde(flatten)]
+        place: Place,
+        component: StressComponent,
+    },
+    CriticalSpeed {
+        mode: u32,
+    },
+    FatigueLifeCycles {
+        #[serde(flatten, skip_serializing_if = "Option::is_none")]
+        place: Option<Place>,
+    },
+    FatigueDamage {
+        #[serde(flatten, skip_serializing_if = "Option::is_none")]
+        place: Option<Place>,
+    },
+    FatigueSafetyFactor {
+        #[serde(flatten, skip_serializing_if = "Option::is_none")]
+        place: Option<Place>,
+    },
     Temperature {
         #[serde(flatten)]
         place: Place,
@@ -448,6 +657,16 @@ impl Quantity {
             Self::ReactionForce { .. } => ("reaction_force", None),
             Self::ResponseAmplitude { place, .. } => ("response_amplitude", Some(place)),
             Self::ResonanceFrequency { place, .. } => ("resonance_frequency", Some(place)),
+            Self::TransientDisplacement { place, .. } => ("transient_displacement", Some(place)),
+            Self::TransientStress { place, .. } => ("transient_stress", Some(place)),
+            Self::RmsDisplacement { place, .. } => ("rms_displacement", Some(place)),
+            Self::RmsStress { place, .. } => ("rms_stress", Some(place)),
+            Self::SpectrumDisplacement { place, .. } => ("spectrum_displacement", Some(place)),
+            Self::SpectrumStress { place, .. } => ("spectrum_stress", Some(place)),
+            Self::CriticalSpeed { .. } => ("critical_speed", None),
+            Self::FatigueLifeCycles { place } => ("fatigue_life_cycles", place.as_ref()),
+            Self::FatigueDamage { place } => ("fatigue_damage", place.as_ref()),
+            Self::FatigueSafetyFactor { place } => ("fatigue_safety_factor", place.as_ref()),
             Self::Temperature { place, .. } => ("temperature", Some(place)),
             Self::HeatFlow {
                 per_area: Some(true),
@@ -476,12 +695,25 @@ impl Quantity {
 
     pub const fn unit(&self) -> &'static str {
         match self {
-            Self::NaturalFrequency { .. } | Self::ResonanceFrequency { .. } => "Hz",
+            Self::NaturalFrequency { .. }
+            | Self::ResonanceFrequency { .. }
+            | Self::CriticalSpeed { .. } => "Hz",
             Self::BucklingFactor { .. }
             | Self::PlasticStrain { .. }
+            | Self::FatigueDamage { .. }
+            | Self::FatigueSafetyFactor { .. }
             | Self::NusseltNumber { .. } => "1",
-            Self::Displacement { .. } | Self::ResponseAmplitude { .. } => "m",
-            Self::Stress { .. } | Self::PressureDrop { .. } => "Pa",
+            Self::FatigueLifeCycles { .. } => "cycles",
+            Self::Displacement { .. }
+            | Self::ResponseAmplitude { .. }
+            | Self::TransientDisplacement { .. }
+            | Self::RmsDisplacement { .. }
+            | Self::SpectrumDisplacement { .. } => "m",
+            Self::Stress { .. }
+            | Self::TransientStress { .. }
+            | Self::RmsStress { .. }
+            | Self::SpectrumStress { .. }
+            | Self::PressureDrop { .. } => "Pa",
             Self::ReactionForce { .. } => "N",
             Self::Temperature { .. } => "K",
             Self::HeatFlow {

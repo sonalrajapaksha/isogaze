@@ -40,6 +40,14 @@ impl Capability {
                 "frequency.enough-modes",
                 "frequency.mesh-resolution",
             ],
+            Self::PrestressedModes => &[
+                "frequency.rigid-body-modes",
+                "frequency.effective-mass",
+                "frequency.enough-modes",
+                "frequency.mesh-resolution",
+                "prestressed.preload-equilibrium",
+                "prestressed.critical-speed-margin",
+            ],
             Self::LargeDisplacement => &[
                 "nonlinear.force-balance",
                 "nonlinear.moment-balance",
@@ -62,6 +70,33 @@ impl Capability {
                 "harmonic.mesh-resolution",
                 "harmonic.damping-source",
                 "harmonic.small-amplitude",
+            ],
+            Self::TransientResponse => &[
+                "transient.time-step",
+                "transient.damping-source",
+                "transient.energy-balance",
+                "transient.modes-cover-range",
+                "transient.small-displacement",
+            ],
+            Self::RandomVibration => &[
+                "frequency.effective-mass",
+                "random.modes-cover-range",
+                "random.damping-source",
+                "random.psd-positive",
+                "random.small-amplitude",
+            ],
+            Self::ResponseSpectrum => &[
+                "frequency.effective-mass",
+                "spectrum.modes-cover-range",
+                "spectrum.damping-source",
+                "spectrum.effective-mass-fraction",
+                "spectrum.small-amplitude",
+            ],
+            Self::FatigueLife | Self::FatigueAdvanced => &[
+                "fatigue.singular-corner",
+                "fatigue.curve-source",
+                "fatigue.surface-size-source",
+                "fatigue.scatter-reported",
             ],
             Self::LinearBuckling => &[
                 "buckling.load-direction",

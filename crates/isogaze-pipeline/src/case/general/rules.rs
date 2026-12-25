@@ -33,6 +33,10 @@ impl Analysis {
             Self::Frequency { .. } => "frequency",
             Self::Buckling { .. } => "buckling",
             Self::Harmonic { .. } => "harmonic",
+            Self::Transient { .. } => "transient",
+            Self::RandomVibration { .. } => "random vibration",
+            Self::ResponseSpectrum { .. } => "response spectrum",
+            Self::Fatigue { .. } => "fatigue",
             Self::SteadyHeat => "steady heat",
             Self::TransientHeat { .. } => "transient heat",
             Self::SteadyFlow => "steady flow",
@@ -58,6 +62,7 @@ impl Analysis {
                     | SurfaceForce { .. }
                     | Moment { .. }
                     | Pressure { .. }
+                    | Centrifugal { .. }
                     | Free
                     | UniformTemperature { .. }
             ),
@@ -78,6 +83,28 @@ impl Analysis {
                     SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
                 )
             }
+            Self::Transient {
+                method: TransientMethod::Direct,
+                ..
+            } => matches!(
+                condition,
+                Fixed { .. }
+                    | Displacement { .. }
+                    | SurfaceForce { .. }
+                    | Moment { .. }
+                    | Pressure { .. }
+                    | Free
+            ),
+            Self::Transient {
+                method: TransientMethod::Modal,
+                ..
+            } => matches!(
+                condition,
+                SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
+            ),
+            Self::RandomVibration { .. }
+            | Self::ResponseSpectrum { .. }
+            | Self::Fatigue { .. } => matches!(condition, Free),
             Self::SteadyHeat | Self::TransientHeat { .. } => matches!(
                 condition,
                 Temperature { .. }
@@ -112,6 +139,7 @@ impl ConditionKind {
             Self::SurfaceForce { .. } => "surface_force",
             Self::Moment { .. } => "moment",
             Self::Pressure { .. } => "pressure",
+            Self::Centrifugal { .. } => "centrifugal",
             Self::Free => "free",
             Self::UniformTemperature { .. } => "uniform_temperature",
             Self::Temperature { .. } => "temperature",
@@ -142,7 +170,10 @@ impl ConditionKind {
     const fn is_mechanical_load(&self) -> bool {
         matches!(
             self,
-            Self::SurfaceForce { .. } | Self::Moment { .. } | Self::Pressure { .. }
+            Self::SurfaceForce { .. }
+                | Self::Moment { .. }
+                | Self::Pressure { .. }
+                | Self::Centrifugal { .. }
         )
     }
 
@@ -327,13 +358,102 @@ impl GeneralCase {
                     ));
                 }
             }
+            [Analysis::Frequency {
+                cyclic_symmetry: Some(_),
+                ..
+            }] => Capability::PrestressedModes,
             [Analysis::Frequency { .. }] => Capability::NaturalFrequencies,
+            [
+                Analysis::Static {
+                    displacement: DisplacementTheory::Small,
+                    ..
+                },
+                Analysis::Frequency { .. },
+            ] => Capability::PrestressedModes,
             [Analysis::Buckling { .. }] => Capability::LinearBuckling,
             [Analysis::Frequency { .. }, Analysis::Harmonic { .. }] => Capability::HarmonicResponse,
             [Analysis::Harmonic { .. }] => {
                 return Err(refused(
                     &self.steps[0],
                     "a harmonic step needs a frequency step before it, which gives its modes and supports",
+                ));
+            }
+            [
+                Analysis::Frequency { .. },
+                Analysis::Transient {
+                    method: TransientMethod::Modal,
+                    ..
+                },
+            ] => Capability::TransientResponse,
+            [
+                Analysis::Transient {
+                    method: TransientMethod::Direct,
+                    ..
+                },
+            ] => Capability::TransientResponse,
+            [
+                Analysis::Transient {
+                    method: TransientMethod::Modal,
+                    ..
+                },
+            ] => {
+                return Err(refused(
+                    &self.steps[0],
+                    "a modal transient step needs a frequency step before it, which gives its modes and supports",
+                ));
+            }
+            [Analysis::Frequency { .. }, Analysis::RandomVibration { .. }] => {
+                Capability::RandomVibration
+            }
+            [Analysis::RandomVibration { .. }] => {
+                return Err(refused(
+                    &self.steps[0],
+                    "a random vibration step needs a frequency step before it, which gives its modes and supports",
+                ));
+            }
+            [Analysis::Frequency { .. }, Analysis::ResponseSpectrum { .. }] => {
+                Capability::ResponseSpectrum
+            }
+            [Analysis::ResponseSpectrum { .. }] => {
+                return Err(refused(
+                    &self.steps[0],
+                    "a response spectrum step needs a frequency step before it, which gives its modes and supports",
+                ));
+            }
+            [
+                Analysis::Static {
+                    displacement: DisplacementTheory::Small,
+                    ..
+                },
+                Analysis::Fatigue {
+                    method: FatigueMethod::StressLife | FatigueMethod::StrainLife,
+                    ..
+                },
+            ] => Capability::FatigueLife,
+            [
+                Analysis::Static {
+                    displacement: DisplacementTheory::Small,
+                    ..
+                },
+                Analysis::Fatigue {
+                    method:
+                        FatigueMethod::MultiaxialCriticalPlane | FatigueMethod::WeldHotSpot,
+                    ..
+                },
+            ] => Capability::FatigueAdvanced,
+            [
+                Analysis::Frequency { .. },
+                Analysis::RandomVibration { .. },
+                Analysis::Fatigue {
+                    method:
+                        FatigueMethod::VibrationDirlik | FatigueMethod::VibrationNarrowBand,
+                    ..
+                },
+            ] => Capability::FatigueAdvanced,
+            [Analysis::Fatigue { .. }] => {
+                return Err(refused(
+                    &self.steps[0],
+                    "a fatigue step needs a preceding static or random vibration step",
                 ));
             }
             [Analysis::SteadyHeat] => Capability::SteadyConduction,
@@ -395,11 +515,14 @@ impl GeneralCase {
                 )?;
             }
             if !condition.history.is_empty()
-                && !matches!(step.analysis, Analysis::TransientHeat { .. })
+                && !matches!(
+                    step.analysis,
+                    Analysis::TransientHeat { .. } | Analysis::Transient { .. }
+                )
             {
                 return Err(refused(
                     step,
-                    "only a transient heat step accepts a load history",
+                    "only a transient heat or transient dynamics step accepts a load history",
                 ));
             }
             if let Some(other) = step.conditions[..index]
@@ -469,6 +592,31 @@ impl GeneralCase {
                 base_acceleration.is_some() || has(ConditionKind::is_mechanical_load),
                 "it needs a surface force, a moment, a pressure or a base_acceleration",
             ),
+            Analysis::Transient {
+                method,
+                base_acceleration,
+                ..
+            } => {
+                if *method == TransientMethod::Direct {
+                    let mut held = [false; 3];
+                    for condition in &step.conditions {
+                        let axes = condition.kind.held_axes();
+                        held = std::array::from_fn(|axis| held[axis] || axes[axis]);
+                    }
+                    if let Some((axis, _)) = AXES.iter().find(|(_, axis)| !held[*axis]) {
+                        return Err(CaseError::UnderConstrained {
+                            detail: format!("no region holds the {axis} axis in step {}", step.name),
+                        });
+                    }
+                }
+                require(
+                    base_acceleration.is_some() || has(ConditionKind::is_mechanical_load),
+                    "it needs a surface force, a moment, a pressure or a base_acceleration",
+                )
+            }
+            Analysis::RandomVibration { .. }
+            | Analysis::ResponseSpectrum { .. }
+            | Analysis::Fatigue { .. } => Ok(()),
             Analysis::Frequency { .. } | Analysis::TransientHeat { .. } => Ok(()),
             Analysis::SteadyHeat => require(
                 has(|kind| {
@@ -518,7 +666,17 @@ impl GeneralCase {
         let runs = |test: fn(&Analysis) -> bool| self.steps.iter().any(|s| test(&s.analysis));
         let is_mechanical = |analysis: &Analysis| !analysis.is_heat() && !analysis.is_flow();
         let has_transient = runs(|a| matches!(a, Analysis::TransientHeat { .. }));
-        let has_modes = runs(|a| matches!(a, Analysis::Frequency { .. }));
+        let has_modes = runs(|a| {
+            matches!(
+                a,
+                Analysis::Frequency { .. } | Analysis::Transient { .. }
+            )
+        });
+        let has_centrifugal = self.steps.iter().any(|step| {
+            step.conditions
+                .iter()
+                .any(|c| matches!(c.kind, ConditionKind::Centrifugal { .. }))
+        });
         let has_convection = runs(|a| matches!(a, Analysis::NaturalConvection { .. }));
         for material in self.materials_in_use() {
             if material.fluid.is_some() != self.capability.is_flow() {
@@ -536,7 +694,7 @@ impl GeneralCase {
                 ),
                 (
                     "density_kg_m3",
-                    has_modes || has_transient || self.capability.is_flow(),
+                    has_modes || has_transient || has_centrifugal || self.capability.is_flow(),
                     material.density_kg_m3.is_some(),
                 ),
                 (
@@ -630,6 +788,23 @@ impl GeneralCase {
                     if frequency_hz.is_none_or(|hz| (*from_hz..=*to_hz).contains(&hz)))
             }
             Quantity::ResonanceFrequency { .. } => matches!(analysis, Analysis::Harmonic { .. }),
+            Quantity::TransientDisplacement { time_s, .. }
+            | Quantity::TransientStress { time_s, .. } => matches!(
+                analysis,
+                Analysis::Transient { duration_s, .. } if time_s.is_none_or(|t| t <= *duration_s)
+            ),
+            Quantity::RmsDisplacement { .. } | Quantity::RmsStress { .. } => {
+                matches!(analysis, Analysis::RandomVibration { .. })
+            }
+            Quantity::SpectrumDisplacement { .. } | Quantity::SpectrumStress { .. } => {
+                matches!(analysis, Analysis::ResponseSpectrum { .. })
+            }
+            Quantity::CriticalSpeed { mode } => {
+                matches!(analysis, Analysis::Frequency { modes, .. } if mode <= modes)
+            }
+            Quantity::FatigueLifeCycles { .. }
+            | Quantity::FatigueDamage { .. }
+            | Quantity::FatigueSafetyFactor { .. } => matches!(analysis, Analysis::Fatigue { .. }),
             Quantity::Temperature { time_s, .. } => match analysis {
                 Analysis::TransientHeat { duration_s, .. } => {
                     time_s.is_none_or(|time| time <= *duration_s)
@@ -758,7 +933,16 @@ impl Quantity {
             | Self::PlasticStrain { place }
             | Self::ResponseAmplitude { place, .. }
             | Self::ResonanceFrequency { place, .. }
+            | Self::TransientDisplacement { place, .. }
+            | Self::TransientStress { place, .. }
+            | Self::RmsDisplacement { place, .. }
+            | Self::RmsStress { place, .. }
+            | Self::SpectrumDisplacement { place, .. }
+            | Self::SpectrumStress { place, .. }
             | Self::Temperature { place, .. } => Some(place),
+            Self::FatigueLifeCycles { place }
+            | Self::FatigueDamage { place }
+            | Self::FatigueSafetyFactor { place } => place.as_ref(),
             _ => None,
         }
     }

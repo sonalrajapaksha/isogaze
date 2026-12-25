@@ -500,6 +500,7 @@ impl ResolvedMaterial {
             thermal,
             expansion,
             fluid,
+            fatigue: None,
             origin: Some(origin),
         }
     }
