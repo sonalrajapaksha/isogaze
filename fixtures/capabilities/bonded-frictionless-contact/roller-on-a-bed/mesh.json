@@ -8,7 +8,7 @@
           "inner_radius_m": 0.002,
           "outer_radius_m": 0.01,
           "angle_deg": 90,
-          "length_m": 0.0005,
+          "length_m": 0.00025,
           "divisions": [
             28,
             28
@@ -47,7 +47,7 @@
           "size_m": [
             0.01,
             0.01,
-            0.0005
+            0.00025
           ],
           "divisions": [
             28,

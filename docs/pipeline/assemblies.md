@@ -54,7 +54,9 @@ Isogaze tightens every bolt before the first step of the case. Then it keeps the
 
 - It writes every contact as surface to surface with a penalty stiffness of 100 E/h, where h is the size of an element on the finer surface. A stiffer contact is no better for the result and converges worse.
 - The surface with the finer mesh carries the contact points. If both are equal, the first one does.
-- A bond closes a gap of up to a quarter of an element without moving the parts. A wider gap is refused.
+- A bond closes a gap of up to a quarter of an element. The solver input moves the nodes of one surface onto the other. A wider gap is refused.
+- `clearance_m` moves one contact surface as a whole along its normals, until its smallest distance to the other one has this value. It may move by half an element at most. The setting of the solver for this purpose is not used. On a press fit with arcs that do not match, it made the contact force 4.7% to 20% too low, and the moved surface gives 0.05%.
+- Distances between curved surfaces of quadratic elements follow the curve and not its flat facets.
 - A part that only contact holds gets very soft springs along the axes that nothing else holds. Without them, the equations have no solution before the contact closes. The report says how much force they carry.
 - A surface that touches itself is split into two halves that look at each other, so that the report can name the force between them.
 
@@ -68,6 +70,7 @@ Isogaze tightens every bolt before the first step of the case. Then it keeps the
 | `contact.penetration` | Surfaces that lie inside each other by more than 5% of an element after the solve, or by more than 2% before the load without a `clearance_m` |
 | `contact.missing-pair` | Parts that pass through each other without any interaction between them |
 | `contact.small-sliding` | Slip of more than half an element in a contact that assumes small sliding |
+| `contact.pressure-resolution` | A contact pressure that differs by more than 10% from the contact force when it is added up over the surface. This is a warning, because the force and the movement can still be right |
 | `bolt.preload` | A bolt whose force after the tightening differs from its preload by more than 0.1% |
 | `bolt.strength` | A mean bolt stress above the strength of its material, or a bolt that the load makes loose |
 
@@ -77,6 +80,7 @@ Isogaze tightens every bolt before the first step of the case. Then it keeps the
 | --- | --- | --- |
 | No contact between two parts | The case is refused, because nothing holds the part. If the part has a support of its own, `contact.missing-pair` fails | Add the contact |
 | The load pulls the parts apart | `contact.open-pairs` and `contact.stabilisation` fail | Turn the load around, or add the bolt |
+| Too few elements along a curve | `contact.pressure-resolution` warns. On a press fit with 8 and 6 elements around a quarter, the movement was right within 1% and the mean pressure 84% too high | Use smaller elements on both surfaces. 24 and 18 elements gave the pressure within 1% |
 | Nothing stops the slide | `contact.stabilisation` fails | Add friction, a stop or a support |
 | The parts overlap in the CAD model | `contact.penetration` fails | Give the interference in `clearance_m`, or move the part |
 | Friction in percent | The case is refused | Write 0.2 and not 20 |

@@ -11,7 +11,7 @@
           "length_m": 0.01,
           "divisions": [
             6,
-            24
+            36
           ],
           "layers": [
             {
@@ -40,7 +40,7 @@
           "length_m": 0.01,
           "divisions": [
             6,
-            18
+            27
           ],
           "layers": [
             {

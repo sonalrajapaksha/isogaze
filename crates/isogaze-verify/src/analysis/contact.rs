@@ -23,6 +23,8 @@ pub struct ContactResult {
     pub may_stay_open: bool,
     pub force_on_first_n: [f64; 3],
     pub pressing_force_n: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure_error_relative: Option<f64>,
     pub largest_pressure_pa: f64,
     pub largest_slip_m: f64,
     pub penetration_m: f64,
@@ -66,6 +68,7 @@ pub struct ContactLimits {
     pub penetration_to_edge: f64,
     pub initial_overlap_to_edge: f64,
     pub small_slip_to_edge: f64,
+    pub pressure_error_relative: f64,
     pub preload_relative: f64,
 }
 
@@ -332,6 +335,49 @@ pub fn small_sliding(
     )
 }
 
+pub fn pressure_resolution(
+    steps: &[AssemblyStep],
+    limits: &ContactLimits,
+) -> Result<ReportCheck, ReportError> {
+    let found = steps
+        .iter()
+        .flat_map(|step| &step.found.contacts)
+        .filter_map(|contact| Some((contact.pressure_error_relative?, contact.name.clone())))
+        .collect();
+    let outcome = match worst(found) {
+        None => CheckOutcome {
+            verdict: Verdict::NotApplicable,
+            reason: "No contact has a pressure that can be compared with its force.".into(),
+            evidence: Vec::new(),
+        },
+        Some((error, name)) => {
+            let is_resolved = error.is_finite() && error <= limits.pressure_error_relative;
+            CheckOutcome {
+                verdict: if is_resolved {
+                    Verdict::Pass
+                } else {
+                    Verdict::Warn
+                },
+                reason: if is_resolved {
+                    "The contact pressure adds up to the contact force.".into()
+                } else {
+                    format!(
+                        "The contact pressure of {name} does not add up to the contact force, so do not use this pressure. The force and the movement of the parts can still be right. Use smaller elements on both surfaces, above all along curves."
+                    )
+                },
+                evidence: vec![measurement("largest_pressure_error_relative", "1", error)],
+            }
+        }
+    };
+    ReportCheck::new(
+        "contact.pressure-resolution",
+        1,
+        "Add up the pressure at the nodes over each contact surface and compare the result with the contact force of the solver along the same direction. Skip bonded contacts, curved surfaces with friction and surfaces that enclose a part, where this force is zero.",
+        limits.pressure_error_relative,
+        outcome,
+    )
+}
+
 fn without_bolts() -> CheckOutcome {
     CheckOutcome {
         verdict: Verdict::NotApplicable,
@@ -434,6 +480,7 @@ mod tests {
         penetration_to_edge: 0.05,
         initial_overlap_to_edge: 0.02,
         small_slip_to_edge: 0.5,
+        pressure_error_relative: 0.1,
         preload_relative: 1e-3,
     };
 
@@ -446,6 +493,7 @@ mod tests {
                 may_stay_open: false,
                 force_on_first_n: [0., 0., 100.],
                 pressing_force_n: 100.,
+                pressure_error_relative: Some(0.01),
                 largest_pressure_pa: 1e6,
                 largest_slip_m: 1e-6,
                 penetration_m: 1e-6,
@@ -487,12 +535,13 @@ mod tests {
             penetration(&steps, &LIMITS),
             missing_pairs(&steps, &LIMITS),
             small_sliding(&steps, &LIMITS),
+            pressure_resolution(&steps, &LIMITS),
             preload_kept(&steps, &LIMITS),
             bolt_strength(&steps),
         ]
         .into_iter()
         .map(Result::unwrap)
-        .filter(|check| check.outcome.verdict == Verdict::Fail)
+        .filter(|check| matches!(check.outcome.verdict, Verdict::Fail | Verdict::Warn))
         .map(|check| check.id)
         .collect()
     }
@@ -501,7 +550,7 @@ mod tests {
     fn each_mistake_is_found_by_its_own_check() {
         type Edit = fn(&mut AssemblyEvidence);
         assert_eq!(failures(|_| {}), [""; 0]);
-        let mistakes: [(&str, Edit); 10] = [
+        let mistakes: [(&str, Edit); 11] = [
             ("contact.pair-forces", |a| a.parts[0].net_force_n = Some(5.)),
             ("contact.pair-forces", |a| {
                 a.parts[0].net_force_n = Some(f64::NAN);
@@ -528,6 +577,9 @@ mod tests {
             }),
             ("contact.small-sliding", |a| {
                 a.contacts[0].largest_slip_m = 1e-3;
+            }),
+            ("contact.pressure-resolution", |a| {
+                a.contacts[0].pressure_error_relative = Some(0.8);
             }),
             ("bolt.preload", |a| {
                 a.bolts[0].force_after_tightening_n = 50.;

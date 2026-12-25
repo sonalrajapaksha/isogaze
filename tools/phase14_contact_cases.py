@@ -436,14 +436,13 @@ def smooth_contact():
         [output("pressure", "contact_pressure", value, 0.01, "E (u - g)/L", region="upper_foot", statistic="mean")],
     )
 
-    def fit(name, title, radii, interference, laws, study=False, tolerance=0.02):
+    def fit(name, title, radii, interference, laws, study=False, tolerance=0.02, mistake=None):
         a, b, c = radii
         found = press_fit(radii, interference, laws)
         outer = 2 * found * b * b * c / (laws[1][0] * (c * c - b * b))
-        n = 2 if study else 1
-        counts = [2 * n, 2 * n, 8 * n, 1]
-        half = [2, 2, 8, 1]
-        fine = [6, 6, 24, 1]
+        counts, half, fine = [4, 4, 24, 1], [2, 2, 12, 1], [6, 6, 36, 1]
+        if mistake:
+            counts = [2, 2, 8, 1]
         save(
             kind,
             name,
@@ -465,17 +464,24 @@ def smooth_contact():
             [
                 output("pressure", "contact_pressure", found, tolerance, "Lamé, press fit of two rings", region="shaft_side", statistic="mean"),
                 output("growth", "displacement", outer, tolerance, "Lamé, ring under internal pressure", region="ring_side", statistic="mean", component="magnitude"),
-            ],
+            ] if not mistake else [],
+            mistake=mistake,
             study=("growth", "reference", 2.0, 0.8, [("coarse", 2.0, rings(radii, 0.01, half)), (None, 1.0, None), ("fine", 0.6667, rings(radii, 0.01, fine))]) if study else None,
         )
 
     steel = (2.1e11, 0.3)
     fit("press-fit-steel", "Press a steel ring on a hollow steel shaft", (0.02, 0.04, 0.06), 2e-5, (steel, steel), study=True)
     fit("press-fit-aluminium-ring", "Press an aluminium ring on a hollow steel shaft", (0.01, 0.03, 0.05), 3e-5, (steel, (7e10, 0.33)))
+    fit(
+        "mistake-too-few-elements-on-the-curve",
+        "Press an aluminium ring on a shaft with 8 and 6 elements around a quarter",
+        (0.01, 0.03, 0.05), 3e-5, (steel, (7e10, 0.33)),
+        mistake=("The elements are too large to follow both curves, so the contact pressure is far too high in places", "contact.pressure-resolution"),
+    )
     fit("press-fit-thin-sleeve", "Press a thin bronze sleeve on a thick steel tube", (0.02, 0.05, 0.058), 2.5e-5, (steel, (1.1e11, 0.34)))
 
     def hertz(name, title, radius, line_load, laws, study=False):
-        reach, thick, bore = radius, radius / 20, radius / 5
+        reach, thick, bore = radius, radius / 40, radius / 5
         compliance = sum((1 - ratio**2) / modulus for modulus, ratio in laws)
         peak = math.sqrt(line_load / (math.pi * radius * compliance))
         half_width = math.sqrt(4 * line_load * radius * compliance / math.pi)

@@ -14,12 +14,13 @@ use crate::{
     solid::{Support, bodies_joined_by_faces, extent, supports_hold},
     solid_mesh::{SolidMesh, side_nodes},
 };
-use gap::{Opposite, Sides, deepest_overlap, gaps_of_side, side_normal};
+use gap::{Opposite, Sides, deepest_overlap, gaps_of_side, node_normals, side_normal};
 use std::collections::{BTreeMap, BTreeSet};
 
 const PENALTY_PER_ELEMENT: f64 = 100.;
 const STICK_TO_NORMAL: f64 = 0.5;
 const BONDED_REACH: f64 = 0.25;
+const LARGEST_SHIFT: f64 = 0.5;
 const GROUND_STIFFNESS: f64 = 1e-7;
 const FLAT_CUT: f64 = 1e-3;
 
@@ -40,6 +41,7 @@ pub(crate) struct Pair {
     edge_m: f64,
     stiffness: f64,
     initial_overlap_m: f64,
+    seated: BTreeMap<usize, Vector>,
 }
 
 #[derive(Debug, Clone)]
@@ -334,6 +336,40 @@ impl Assembly {
         } else {
             slave
         };
+        let normals = node_normals(mesh, &mesh.points, &slave);
+        let seated = match contact.clearance_m {
+            _ if contact.is_bonded() => {
+                let reach = BONDED_REACH * edge_m;
+                normals
+                    .iter()
+                    .filter_map(|(&node, &normal)| {
+                        let gap = opposite.gap(mesh.points[node], Some(normal))?;
+                        (gap.abs() <= reach).then(|| (node, scale(normal, gap)))
+                    })
+                    .collect()
+            }
+            Some(clearance) => {
+                let shift = smallest - clearance;
+                let reach = LARGEST_SHIFT * edge_m;
+                if shift.is_nan() || shift.abs() > reach {
+                    return Err(CaseError::InvalidStep {
+                        step: format!("contact {}", contact.name),
+                        detail: if smallest.is_finite() {
+                            format!(
+                                "the surfaces are {smallest:.3e} m apart in the mesh and clearance_m is {clearance:.3e} m. The difference may be at most half an element, here {reach:.3e} m, because the program moves one surface by it. Correct the place of the parts"
+                            )
+                        } else {
+                            "the surfaces do not face each other, so clearance_m has no meaning. Check that the interaction names the right regions".into()
+                        },
+                    });
+                }
+                normals
+                    .iter()
+                    .map(|(&node, &normal)| (node, scale(normal, shift)))
+                    .collect()
+            }
+            None => BTreeMap::new(),
+        };
         let stiffness_of = model.elastic_of_cells();
         let softest = slave
             .iter()
@@ -356,6 +392,7 @@ impl Assembly {
             edge_m,
             stiffness: PENALTY_PER_ELEMENT * softest / edge_m,
             initial_overlap_m: deepest,
+            seated,
         })
     }
 
@@ -629,6 +666,17 @@ impl Assembly {
             })
             .collect();
         Ok(())
+    }
+
+    pub(crate) fn seated(&self, model: &SolidModel) -> SolidModel {
+        let mut seated = model.clone();
+        let mut moved = BTreeSet::new();
+        for (&node, &shift) in self.pairs.iter().flat_map(|pair| &pair.seated) {
+            if moved.insert(node) {
+                seated.mesh.points[node] = add(seated.mesh.points[node], shift);
+            }
+        }
+        seated
     }
 
     pub(crate) fn shapes(&self, model: &SolidModel) -> Option<Vec<Shape>> {

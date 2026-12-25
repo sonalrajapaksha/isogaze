@@ -10,8 +10,8 @@
           "angle_deg": 90,
           "length_m": 0.01,
           "divisions": [
-            2,
-            8
+            4,
+            24
           ],
           "layers": [
             {
@@ -39,8 +39,8 @@
           "angle_deg": 90,
           "length_m": 0.01,
           "divisions": [
-            2,
-            6
+            4,
+            18
           ],
           "layers": [
             {

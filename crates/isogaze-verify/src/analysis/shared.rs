@@ -59,7 +59,7 @@ pub fn moment_balance(
     ReportCheck::new(
         id,
         1,
-        "At the end of each step, add the moments of the applied forces and of the support reactions about the middle of the supports. Use the deformed shape for large displacement. Divide the sum by the larger of the two, but at least by a small moment that follows from the largest force of all steps.",
+        "At the end of each step, add the moments of the applied forces and of the support reactions about the middle of the supports. Use the deformed shape for large displacement. Divide the sum by the larger of the two, but at least by half the sum of the single moments without their signs, and by a small moment that follows from the largest force of all steps.",
         MOMENT_BALANCE_LIMIT,
         check_outcome(
             !steps.is_empty() && net.is_finite() && net <= MOMENT_BALANCE_LIMIT,

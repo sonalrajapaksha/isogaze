@@ -107,7 +107,7 @@
           "region": "roller_top",
           "condition": "surface_force",
           "force_n": [
-            400.0,
+            200.0,
             0,
             0
           ]

@@ -52,6 +52,7 @@ const CONTACT_LIMITS: ContactLimits = ContactLimits {
     penetration_to_edge: 0.05,
     initial_overlap_to_edge: 0.02,
     small_slip_to_edge: 0.5,
+    pressure_error_relative: 0.1,
     preload_relative: 1e-3,
 };
 const STRONGEST_DAMPING: f64 = -0.3333;
@@ -479,6 +480,7 @@ impl Nonlinear {
             contact::penetration(&steps, &CONTACT_LIMITS)?,
             contact::missing_pairs(&steps, &CONTACT_LIMITS)?,
             contact::small_sliding(&steps, &CONTACT_LIMITS)?,
+            contact::pressure_resolution(&steps, &CONTACT_LIMITS)?,
         ];
         if self.model.case.capability() == Capability::BoltedJoints {
             checks.push(contact::preload_kept(&steps, &CONTACT_LIMITS)?);
@@ -553,8 +555,12 @@ fn increments_of(status: &str) -> BTreeMap<u32, u32> {
 impl Connector for Nonlinear {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let model = &self.model;
+        let seated = self
+            .assembly
+            .as_ref()
+            .map(|assembly| assembly.seated(model));
         let mut text = deck::model_with(
-            model,
+            seated.as_ref().unwrap_or(model),
             deck::MaterialCards {
                 density: self.starts_with_inertia(),
                 ..deck::MaterialCards::default()

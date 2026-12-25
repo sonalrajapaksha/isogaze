@@ -147,7 +147,7 @@ def sizes(geometry, draft):
     return found
 
 
-def solve(name, shape, plan, folder):
+def solve(name, shape, plan, folder, memory_gb):
     folder.mkdir(parents=True)
     (folder / "shape.step").write_bytes(shape.read_bytes())
     program("reading", "geometry", "read", folder / "shape.step", "--out", folder / "read")
@@ -200,7 +200,7 @@ def solve(name, shape, plan, folder):
         "mesh": "mesh.json",
         "case": "case.json",
         "wall_time_s": WALL_S,
-        "solve_resources": {"cores": 2, "memory_bytes": 4 * 1024**3, "disk_bytes": 8 * 1024**3},
+        "solve_resources": {"cores": 2, "memory_bytes": int(memory_gb * 1024**3), "disk_bytes": 8 * 1024**3},
     }
     (folder / "cube.vtu").write_bytes((TEMPLATE / "cube.vtu").read_bytes())
     (folder / "project.json").write_text(json.dumps(template, indent=1))
@@ -211,31 +211,29 @@ def solve(name, shape, plan, folder):
     (folder / "solve.log").write_text(done.stdout + done.stderr)
     if not (folder / "result.json").exists():
         finished = {path.name for path in folder.glob("*/*") if path.is_dir()}
+        if any(sign in done.stderr for sign in ("but the host has", "bytes of decode memory but only")):
+            raise SystemExit(f"{name} is not counted: {done.stderr.strip()}")
         stage = next((words for name, words in STAGES if name not in finished), "solver")
         raise Stopped(stage, done.stderr.strip()[-900:])
     return json.loads((folder / "result.json").read_text())
 
 
-def failing(value):
-    if isinstance(value, dict):
-        outcome = value.get("outcome")
-        if isinstance(outcome, dict) and outcome.get("verdict") == "fail":
-            yield f"{value.get('id')}: {outcome.get('reason')}"
-        for inner in value.values():
-            yield from failing(inner)
-    elif isinstance(value, list):
-        for inner in value:
-            yield from failing(inner)
+def failing(result):
+    checks = result["verification_report"]["checks"]
+    found = [f"{check['id']}: {check['reason']}" for check in checks if check["verdict"] == "fail"]
+    if not found and result["verification_verdict"] != "pass":
+        found = [f"verdict: {result['verification_verdict']}"]
+    return found
 
 
-def measured(name, shape, plan, folder):
+def measured(name, shape, plan, folder, memory_gb):
     started = time.monotonic()
     entry = {"name": name, "family": plan["family"] if plan else "public"}
     try:
-        result = solve(name, shape, plan, folder)
-        checks = sorted(set(failing(result)))
+        result = solve(name, shape, plan, folder, memory_gb)
+        checks = failing(result)
         entry.update(solved=not checks, stage="checks" if checks else "done", reason="; ".join(checks))
-        entry["repairs"] = [record["repair"] for record in result.get("solution", result).get("provenance", {}).get("repairs", [])]
+        entry["repairs"] = [record["repair"] for record in result["provenance"].get("repairs", [])]
     except Stopped as stop:
         entry.update(solved=False, stage=stop.stage, reason=str(stop))
     case = folder / "case.json"
@@ -255,6 +253,7 @@ def main():
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--generated", type=Path)
     parser.add_argument("--only")
+    parser.add_argument("--memory-gb", type=float, default=4)
     arguments = parser.parse_args()
     work = arguments.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -263,7 +262,7 @@ def main():
     for name, shape, plan in jobs:
         if arguments.only and name not in arguments.only.split(","):
             continue
-        entry = measured(name, shape, plan, work / name)
+        entry = measured(name, shape, plan, work / name, arguments.memory_gb)
         entries.append(entry)
         print(json.dumps(entry), flush=True)
         (work / "report.json").write_text(json.dumps(entries, indent=1))

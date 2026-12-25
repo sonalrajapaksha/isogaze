@@ -1,7 +1,7 @@
-use super::{Assembly, BoltSetup, Opposite, Pair, deepest_overlap, nodes_of};
+use super::{Assembly, BoltSetup, Opposite, Pair, deepest_overlap, node_normals, nodes_of};
 use crate::{
     CaseError, SolveError, calculix,
-    general::{BoltModel, Place, Quantity, Sliding},
+    general::{BoltModel, ContactBehaviour, Place, Quantity, Sliding},
     geometry::*,
     solid_analysis::{SolidModel, outputs::vector_component},
 };
@@ -14,6 +14,8 @@ const CONTACT_VALUES: usize = 6;
 const PRESSURE: usize = 3;
 const SAME_TIME: f64 = 1e-6;
 const SMALLEST_AXIS_SHARE: f64 = 0.01;
+const FLAT: f64 = 0.99;
+const SMALLEST_NET_SHARE: f64 = 0.2;
 
 #[derive(Debug, Default)]
 pub(crate) struct Printed {
@@ -288,6 +290,13 @@ impl Assembly {
         let largest_pressure_pa = largest(&|node| at(node, PRESSURE));
         let is_given = pair.contact.clearance_m.is_some();
         let measure = super::measure_of(&model.mesh, &pair.slave);
+        let pushes: Vec<Vector> = node_normals(&model.mesh, shape, &pair.slave)
+            .into_iter()
+            .filter_map(|(node, normal)| {
+                let share = measure.node_share.get(&node)? * measure.area;
+                Some(scale(normal, share * at(node, PRESSURE)))
+            })
+            .collect();
         ContactResult {
             name: pair.contact.name.to_string(),
             bonded: pair.contact.is_bonded(),
@@ -301,6 +310,7 @@ impl Assembly {
                     .map(|(&node, share)| share * at(node, PRESSURE))
                     .sum::<f64>()
                     .max(0.),
+            pressure_error_relative: pressure_error(&pair.contact.behaviour, &pushes, force),
             largest_pressure_pa,
             largest_slip_m: largest(&|node| {
                 if at(node, PRESSURE) > 0. {
@@ -438,9 +448,29 @@ pub(crate) fn output(state: &AssemblyState, quantity: &Quantity) -> Option<f64> 
     }
 }
 
+fn pressure_error(
+    behaviour: &ContactBehaviour,
+    pushes: &[Vector],
+    force_on_slave: Vector,
+) -> Option<f64> {
+    let without_signs: f64 = pushes.iter().map(|&push| norm(push)).sum();
+    let push = pushes.iter().fold([0.; 3], |sum, &push| add(sum, push));
+    let share = norm(push) / without_signs;
+    let smallest = match behaviour {
+        ContactBehaviour::Bonded => return None,
+        ContactBehaviour::Frictionless => SMALLEST_NET_SHARE,
+        ContactBehaviour::Friction { .. } => FLAT,
+    };
+    if share.is_nan() || share < smallest {
+        return None;
+    }
+    let along = -dot(force_on_slave, unit(push)?);
+    Some((norm(push) - along).abs() / norm(push).max(along))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Printed, spring_share};
+    use super::*;
 
     #[test]
     fn a_small_sideways_force_is_not_hidden_by_a_large_clamping_force() {
@@ -458,5 +488,29 @@ mod tests {
         assert_eq!(printed.bolt(141, 2.), 19943.19);
         assert_eq!(printed.bolt(143, 2.), -5e3);
         assert!(printed.bolt(141, 1.).is_nan());
+    }
+
+    #[test]
+    fn a_rough_pressure_does_not_add_up_to_the_force() {
+        let quarter_ring: Vec<Vector> = (0..9)
+            .map(|step| (f64::from(step) * 10. + 5.).to_radians())
+            .map(|angle| [angle.cos(), angle.sin(), 0.])
+            .collect();
+        let sum = quarter_ring
+            .iter()
+            .fold([0.; 3], |sum, &push| add(sum, push));
+        let smooth = ContactBehaviour::Frictionless;
+        let error = |factor| pressure_error(&smooth, &quarter_ring, scale(sum, -factor)).unwrap();
+        assert!(error(1.) < 1e-12);
+        assert!((error(0.5) - 0.5).abs() < 1e-12);
+        let rough = ContactBehaviour::Friction {
+            friction_coefficient: 0.2,
+        };
+        assert_eq!(pressure_error(&rough, &quarter_ring, sum), None);
+        assert_eq!(
+            pressure_error(&smooth, &[[1., 0., 0.], [-1., 0., 0.]], [0.; 3]),
+            None
+        );
+        assert_eq!(pressure_error(&smooth, &[[0.; 3]], [0.; 3]), None);
     }
 }
