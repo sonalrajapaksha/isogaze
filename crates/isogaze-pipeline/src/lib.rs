@@ -14,9 +14,9 @@ mod checkpoint_calculix;
 mod connector;
 mod elements;
 pub use elements::{
-    Collapse, CondensedPart, CutTransfer, CutTriangle, LaminateResponse, PathPoint, Ply, PlyPoint,
-    SectionSolution, SolidPatch, SolidPatchCheck, collapse_peak, imperfect_nodes,
-    laminate_response, solid_patch_check, transfer_cut,
+    Collapse, CondensedPart, CutTransfer, CutTriangle, EndBlock, JointSolution, LaminateResponse,
+    PathPoint, Ply, PlyPoint, SectionSolution, SolidPatch, SolidPatchCheck, TwoBarArch,
+    collapse_peak, imperfect_nodes, laminate_response, solid_patch_check, transfer_cut,
 };
 mod docker;
 pub mod draft;

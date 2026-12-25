@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "joint_force_n",
+    "unit": "N",
+    "value": 1250,
+    "relative_tolerance": 0.001,
+    "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
+    "set": "known"
+  },
+  {
+    "quantity": "tip_x_m",
+    "unit": "m",
+    "value": 2.3809523809523808e-06,
+    "relative_tolerance": 0.001,
+    "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
+    "set": "known"
+  }
+]

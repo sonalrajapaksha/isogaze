@@ -22,6 +22,8 @@ pub enum Capability {
     ReducedSections,
     SolidElements,
     LayeredComposites,
+    SectionSolidJoints,
+    ImperfectCollapse,
     SteadyConduction,
     TransientConduction,
     ThermalStress,
@@ -38,7 +40,7 @@ pub enum Capability {
 }
 
 impl Capability {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::LinearStaticSolid,
         Self::LaminarDuctFlow,
         Self::NaturalFrequencies,
@@ -55,6 +57,8 @@ impl Capability {
         Self::ReducedSections,
         Self::SolidElements,
         Self::LayeredComposites,
+        Self::SectionSolidJoints,
+        Self::ImperfectCollapse,
         Self::SteadyConduction,
         Self::TransientConduction,
         Self::ThermalStress,
@@ -88,6 +92,8 @@ impl Capability {
             Self::ReducedSections => "reduced-sections",
             Self::SolidElements => "solid-elements",
             Self::LayeredComposites => "layered-composites",
+            Self::SectionSolidJoints => "section-solid-joints",
+            Self::ImperfectCollapse => "imperfect-collapse",
             Self::SteadyConduction => "steady-conduction",
             Self::TransientConduction => "transient-conduction",
             Self::ThermalStress => "thermal-stress",
@@ -122,6 +128,8 @@ impl Capability {
             Self::ReducedSections => "Shells, beams, trusses and membranes",
             Self::SolidElements => "Linear and quadratic solids",
             Self::LayeredComposites => "Layered composites and first ply failure",
+            Self::SectionSolidJoints => "Beam and shell connections to solids",
+            Self::ImperfectCollapse => "Post-buckling and first collapse peak",
             Self::SteadyConduction => "Steady heat conduction",
             Self::TransientConduction => "Transient heat conduction",
             Self::ThermalStress => "Thermal stress",

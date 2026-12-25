@@ -1,4 +1,6 @@
+mod collapse;
 mod conditions;
+mod joint;
 mod run;
 mod sections;
 #[cfg(test)]
@@ -57,6 +59,8 @@ capabilities! {
     ReducedSections, "reduced-sections", Calculix;
     SolidElements, "solid-elements", Calculix;
     LayeredComposites, "layered-composites", Calculix;
+    SectionSolidJoints, "section-solid-joints", Calculix;
+    ImperfectCollapse, "imperfect-collapse", Calculix;
     SteadyConduction, "steady-conduction", Calculix;
     TransientConduction, "transient-conduction", Calculix;
     ThermalStress, "thermal-stress", Calculix;
