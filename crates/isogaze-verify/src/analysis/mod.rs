@@ -2,6 +2,7 @@ pub mod buckling;
 pub mod flow;
 pub mod frequency;
 pub mod harmonic;
+pub mod materials;
 pub mod nonlinear;
 mod shared;
 pub mod statics;

@@ -9,9 +9,7 @@ use crate::{
     CaseError, GeneralCase, MeshQuality, Solution, SolveError, Solver, calculix,
     connector::{Connector, ConnectorResult},
     faces::integrate,
-    general::{
-        Analysis, ConditionKind, DisplacementTheory, Hardening, Increments, Plastic, Quantity, Step,
-    },
+    general::{Analysis, ConditionKind, DisplacementTheory, Increments, Plastic, Quantity, Step},
     general_evidence::{AnalysisEvidence, GeneralEvidence, NonlinearEvidence, StepEvidence},
     geometry::*,
     solid::Elements,
@@ -31,7 +29,6 @@ use isogaze_verify::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write,
     path::Path,
 };
 
@@ -353,19 +350,8 @@ impl Nonlinear {
 }
 
 fn plastic_cards(law: &Plastic) -> String {
-    let mut cards = String::from(match law.hardening {
-        Hardening::Isotropic => "*PLASTIC\n",
-        Hardening::Kinematic => "*PLASTIC,HARDENING=KINEMATIC\n",
-        Hardening::Combined => "*PLASTIC,HARDENING=COMBINED\n",
-    });
-    for point in &law.curve {
-        writeln!(
-            cards,
-            "{:.10e},{:.10e}",
-            point.true_stress_pa, point.plastic_strain
-        )
-        .unwrap();
-    }
+    let mut cards = String::new();
+    super::material_cards::write_plastic_cards(&mut cards, law);
     cards
 }
 
