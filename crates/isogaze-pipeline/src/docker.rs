@@ -1057,9 +1057,12 @@ impl ContainerRun {
         if self.exit_code == KILLED_EXIT
             && self
                 .container_peak_bytes
-                .is_some_and(|peak| peak >= limits.memory_bytes.get())
+                .is_some_and(|peak| peak >= limits.memory_bytes.get() / 100 * 99)
         {
-            return SolveError::Budget("container memory".into());
+            return SolveError::Budget(format!(
+                "container memory: the program needs more than its limit of {} MB. Raise the memory limit, or use larger elements away from the places that matter",
+                limits.memory_bytes.get() / 1_000_000
+            ));
         }
         let lines = self.log.lines().collect::<Vec<_>>();
         let start = lines

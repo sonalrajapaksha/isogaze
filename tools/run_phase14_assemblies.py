@@ -19,12 +19,18 @@ MATERIALS = {
 BOLT = {"name": "bolt_steel", "elastic": {"young_modulus_pa": 2.1e11, "poisson_ratio": 0.3}, "origin": {"strength_pa": 6.4e8}}
 WALL_S = 300
 TEMPLATE = ROOT / "fixtures/phase12/engine-comparison/project-conduction"
-MEMORY_TRIES = 12
+MEMORY_TRIES = 6
+TURNS = 3
+FULL_MEMORY_GB = 4
 MEMORY_PAUSE_S = 5
 STAGES = (("mesh", "mesh"), ("case", "case"), ("solve", "solver"))
 
 
 class HostFull(Exception):
+    pass
+
+
+class LimitTooSmall(Exception):
     pass
 
 
@@ -225,6 +231,7 @@ def solve(name, shape, plan, folder, memory_gb, in_parts):
     (folder / "solve.log").write_text(done.stdout + done.stderr)
     if not (folder / "result.json").exists():
         finished = {path.name for path in folder.glob("*/*") if path.is_dir()}
+        require_enough(done.stderr, memory_gb)
         if is_host_full(done.stderr):
             raise HostFull(done.stderr.strip()[-300:])
         stage = next((words for name, words in STAGES if name not in finished), "solver")
@@ -253,9 +260,15 @@ def solve_in_parts(folder, memory_gb):
         "--memory-bytes", memory, "--disk-bytes", 1024**3, "--wall-time", WALL_S, "--out", folder / "result.json",
     )
     (folder / "solve.log").write_text(done.stdout + done.stderr)
+    require_enough(done.stderr, memory_gb)
     if not (folder / "result.json").exists():
         raise Stopped("case" if "invalid case" in done.stderr else "solver", done.stderr.strip()[-900:])
     return json.loads((folder / "result.json").read_text())
+
+
+def require_enough(message, memory_gb):
+    if memory_gb < FULL_MEMORY_GB and "container memory: the program needs more" in message:
+        raise LimitTooSmall(f"it needs more than the {memory_gb} GB of this run")
 
 
 def is_host_full(message):
@@ -302,7 +315,7 @@ def main():
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--generated", type=Path)
     parser.add_argument("--only")
-    parser.add_argument("--memory-gb", type=float, default=4)
+    parser.add_argument("--memory-gb", type=float, default=FULL_MEMORY_GB)
     parser.add_argument("--in-parts", action="store_true")
     arguments = parser.parse_args()
     work = arguments.work.resolve()
@@ -310,14 +323,20 @@ def main():
     jobs = (public(arguments.corpus) if arguments.corpus else []) + (generated(arguments.generated) if arguments.generated else [])
     report = work / "report.json"
     known = {entry["name"]: entry for entry in json.loads(report.read_text())} if report.exists() else {}
-    for name, shape, plan in jobs:
-        if arguments.only and name not in arguments.only.split(","):
-            continue
+    wanted = [job for job in jobs if not arguments.only or job[0] in arguments.only.split(",")]
+    waiting = [(*job, 1) for job in wanted]
+    while waiting:
+        name, shape, plan, turn = waiting.pop(0)
         tries = len(list(work.glob(f"{name}-try-*")))
         try:
             entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb, arguments.in_parts)
+        except LimitTooSmall as refusal:
+            print(f"{name} is not measured: {refusal}", flush=True)
+            continue
         except HostFull as refusal:
-            print(f"{name} is not measured, the computer is full: {refusal}", flush=True)
+            print(f"{name} is not measured in turn {turn}, the computer is full: {refusal}", flush=True)
+            if turn < TURNS:
+                waiting.append((name, shape, plan, turn + 1))
             continue
         known[name] = entry
         print(json.dumps(entry), flush=True)
