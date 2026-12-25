@@ -391,10 +391,10 @@ def smooth_contact():
     kind = "bonded-frictionless-contact"
     a = 0.03
 
-    def stack(gap=0.0):
+    def stack(gap=0.0, n=1):
         return [
-            block("lower", [0, 0, 0], [a, a, 0.04], [2, 2, 3], {"z_min": "foot", "z_max": "lower_top", "x_min": "lower_x", "y_min": "lower_y"}),
-            block("upper", [0, 0, 0.04 + gap], [a, a, 0.04], [3, 3, 3], {"z_min": "upper_foot", "z_max": "head", "x_min": "upper_x", "y_min": "upper_y"}),
+            block("lower", [0, 0, 0], [a, a, 0.04], [2 * n, 2 * n, 3 * n], {"z_min": "foot", "z_max": "lower_top", "x_min": "lower_x", "y_min": "lower_y"}),
+            block("upper", [0, 0, 0.04 + gap], [a, a, 0.04], [3 * n, 3 * n, 3 * n], {"z_min": "upper_foot", "z_max": "head", "x_min": "upper_x", "y_min": "upper_y"}),
         ]
 
     sides = [fixed("lower_x", "x"), fixed("upper_x", "x"), fixed("lower_y", "y"), fixed("upper_y", "y")]
@@ -407,7 +407,8 @@ def smooth_contact():
         "stacked-blocks",
         (
             "Press an aluminium block on a steel block",
-            f"The contact has no friction, so each block widens freely and the stress is uniform. The contact pressure is 50 MPa and the top moves by -p L (1/E1 + 1/E2) = {value:.6e} m.",
+            f"The contact has no friction, so each block widens freely and the stress is uniform. The contact pressure is 50 MPa and the top moves by -p L (1/E1 + 1/E2) = {value:.6e} m. "
+            "The elements hold this stress exactly. The only error left is the contact, which gives way by p h/(30 E). It shrinks in proportion to the size h of the elements, so the mesh study expects order 1.",
         ),
         stack(),
         [material("steel", first, 0.3), material("aluminium", second, 0.33)],
@@ -418,6 +419,7 @@ def smooth_contact():
             output("top_movement", "displacement", value, 0.01, "Bars in series", region="head", statistic="mean", component="z"),
             output("pressure", "contact_pressure", load, 0.01, "Applied pressure", region="upper_foot", statistic="mean"),
         ],
+        study=("top_movement", "reference", 1.0, 0.3, [(None, 1.0, None), ("fine", 0.5, stack(n=2)), ("finest", 0.3333, stack(n=3))]),
     )
     gap, push = 2e-5, 5e-5
     value = 2.1e11 * (push - gap) / 0.08
@@ -436,13 +438,11 @@ def smooth_contact():
         [output("pressure", "contact_pressure", value, 0.01, "E (u - g)/L", region="upper_foot", statistic="mean")],
     )
 
-    def fit(name, title, radii, interference, laws, study=False, tolerance=0.02, mistake=None):
+    def fit(name, title, radii, interference, laws, tolerance=0.02, mistake=None):
         a, b, c = radii
         found = press_fit(radii, interference, laws)
         outer = 2 * found * b * b * c / (laws[1][0] * (c * c - b * b))
-        counts, half, fine = [4, 4, 24, 1], [2, 2, 12, 1], [6, 6, 36, 1]
-        if mistake:
-            counts = [2, 2, 8, 1]
+        counts = [2, 2, 8, 1] if mistake else [4, 4, 24, 1]
         save(
             kind,
             name,
@@ -466,11 +466,10 @@ def smooth_contact():
                 output("growth", "displacement", outer, tolerance, "Lamé, ring under internal pressure", region="ring_side", statistic="mean", component="magnitude"),
             ] if not mistake else [],
             mistake=mistake,
-            study=("growth", "reference", 2.0, 0.8, [("coarse", 2.0, rings(radii, 0.01, half)), (None, 1.0, None), ("fine", 0.6667, rings(radii, 0.01, fine))]) if study else None,
         )
 
     steel = (2.1e11, 0.3)
-    fit("press-fit-steel", "Press a steel ring on a hollow steel shaft", (0.02, 0.04, 0.06), 2e-5, (steel, steel), study=True)
+    fit("press-fit-steel", "Press a steel ring on a hollow steel shaft", (0.02, 0.04, 0.06), 2e-5, (steel, steel))
     fit("press-fit-aluminium-ring", "Press an aluminium ring on a hollow steel shaft", (0.01, 0.03, 0.05), 3e-5, (steel, (7e10, 0.33)))
     fit(
         "mistake-too-few-elements-on-the-curve",
@@ -481,7 +480,7 @@ def smooth_contact():
     fit("press-fit-thin-sleeve", "Press a thin bronze sleeve on a thick steel tube", (0.02, 0.05, 0.058), 2.5e-5, (steel, (1.1e11, 0.34)))
 
     def hertz(name, title, radius, line_load, laws, study=False):
-        reach, thick, bore = radius, radius / 40, radius / 5
+        reach, thick, bore = radius, radius / 40, radius / 2.5
         compliance = sum((1 - ratio**2) / modulus for modulus, ratio in laws)
         peak = math.sqrt(line_load / (math.pi * radius * compliance))
         half_width = math.sqrt(4 * line_load * radius * compliance / math.pi)
@@ -500,7 +499,7 @@ def smooth_contact():
                 title,
                 f"A roller with a radius of {radius} m presses on a flat bed with {line_load:g} N per metre. One half is modelled in plane strain. "
                 f"After Hertz, the largest pressure is sqrt(F' E*/(pi R)) = {peak:.6e} Pa and the contact is {half_width:.4e} m wide to each side. "
-                "The roller has a bore of a fifth of its radius, and the bed is as deep as the radius. Both are far away from the contact.",
+                "The roller has a bore of two fifths of its radius, and the bed is as deep as the radius. Both are far away from the contact.",
             ),
             model(16),
             [material("roller_metal", *laws[0]), material("bed_metal", *laws[1])],

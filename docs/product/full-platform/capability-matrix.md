@@ -63,6 +63,7 @@ On the evening of 24 December 2026 the registry computed level 2 for nine more r
 | Thermal stress, one way and two way | 2 | Stress, one way | Two way, displacement (three cases) |
 | Natural convection | 2 | Mean Nusselt number of square air cavities at Rayleigh numbers of 1000 to 1,000,000 | Tall slots, water |
 | Laminar flow, general inlets and outlets | 2 | Pressure drop in straight rectangular ducts with a developed inlet | Round pipes on a wedge mesh, whose only case fails on its reference. Annuli, moving walls and crosses each pass one case |
+| Linear static, assemblies | 2 | Displacement of blocks and beams of two bonded materials, with meshes that do not match. Added on 26 December 2026 | Stress (one case), curved bonds |
 
 The range of a capability is shared by all its cases, so it admits some combinations that no case resembles. The registry page describes this [known limit](../../pipeline/capabilities.md#known-limit-one-range-for-all-shapes).
 
