@@ -1,5 +1,583 @@
 {
   "version": 1,
   "capability": "fatigue-life",
-  "cases": []
+  "cases": [
+    {
+      "name": "axial-bar-sn-gerber",
+      "set": "known",
+      "case_sha256": "cdd0354e3df6ff2600713fe7302f5cd06c776fb0c5f825637bdb53fd6b83c434",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:14Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 31137577.234136913,
+              "relative_tolerance": 0.05,
+              "source": "Exact Basquin + gerber + scatter formula",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 31149129.68615123
+          }
+        ]
+      }
+    },
+    {
+      "name": "axial-bar-sn-goodman",
+      "set": "known",
+      "case_sha256": "ef76e1e9a44d4b09273f02fa2d009d01ea6c34c482ff0b193c244dc040c17065",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:18Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 3343371.897432303,
+              "relative_tolerance": 0.05,
+              "source": "Exact Basquin + goodman + scatter formula",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 3344879.913282094
+          }
+        ]
+      }
+    },
+    {
+      "name": "axial-bar-sn-low-stress",
+      "set": "known",
+      "case_sha256": "1440dd02e0ec8635e4d55dca247e0b2abe83ca8f4a6a9f2e8c74c0098b38706e",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:21Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 59370684.18977422,
+              "relative_tolerance": 0.05,
+              "source": "Exact Basquin + none + scatter formula",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 59389544.041987956
+          }
+        ]
+      }
+    },
+    {
+      "name": "axial-bar-sn-reversed",
+      "set": "known",
+      "case_sha256": "f35bf50a27e70dff70bc32b12de3d5311183e7c18b7e84a1b178f7d67281a8ab",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:23Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.125,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.64,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 3343371.897432303,
+              "relative_tolerance": 0.05,
+              "source": "Exact Basquin + none + scatter formula",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 3344433.9619271993
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/life_cycles/value",
+          "measure": {
+            "kind": "fatigue_life_cycles",
+            "place": "mean"
+          },
+          "against": "reference",
+          "reference": 3343371.897432303,
+          "expected_order": 0.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.25,
+              "measured": 3344433.9619904156
+            },
+            {
+              "size": 0.125,
+              "measured": 3344433.9619718776
+            },
+            {
+              "size": 0.0625,
+              "measured": 3344433.9619271993
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "axial-bar-sn-swt-marin",
+      "set": "known",
+      "case_sha256": "9c4bd07832b5896638689bb271e80d835c4af86baf68c20956a9033e650c57cd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:32Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 788585.6819182255,
+              "relative_tolerance": 0.05,
+              "source": "Exact Basquin + swt + scatter formula",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 788836.1861848752
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-fatigue-without-static",
+      "set": "known",
+      "case_sha256": "ef82ec618e14f874bdbbcef2f809fd2575f77b2d82a2b998897fec2cb11e0326",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:35Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Fatigue step with no preceding static step",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step fat cannot run: a fatigue step needs a preceding static or random vibration step"
+      }
+    },
+    {
+      "name": "mistake-singular-clamped-corner",
+      "set": "known",
+      "case_sha256": "d744a7e2c1252d0602175b9244e9b3b827ff4e7ff7625fe5ead3f0be36e4cc0a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:35Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5625000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.56,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Peak stress lies at sharp clamped root edge",
+        "flagged_by": "fatigue.singular-corner",
+        "found": false,
+        "detail": "no check failed or warned"
+      }
+    },
+    {
+      "name": "mistake-surface-without-source",
+      "set": "known",
+      "case_sha256": "90f9064aa2cdb70a632570d988a0bb483f70b303e9187aaee6dced5e998924cb",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:42Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Surface finish factor given without a source",
+        "flagged_by": "fatigue.surface-size-source",
+        "found": true,
+        "detail": "fatigue.surface-size-source: Surface finish or size factor was specified without a source."
+      }
+    }
+  ]
 }

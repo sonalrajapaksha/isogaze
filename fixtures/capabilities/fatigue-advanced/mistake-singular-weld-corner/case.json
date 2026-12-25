@@ -40,10 +40,6 @@
           ]
         },
         {
-          "region": "tip",
-          "condition": "free"
-        },
-        {
           "region": "ymin",
           "condition": "free"
         },

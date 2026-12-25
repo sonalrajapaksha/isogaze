@@ -27,10 +27,6 @@
       "displacement": "small",
       "conditions": [
         {
-          "region": "tip",
-          "condition": "free"
-        },
-        {
           "region": "ymin",
           "condition": "free"
         },
@@ -75,10 +71,6 @@
             "y",
             "z"
           ]
-        },
-        {
-          "region": "tip",
-          "condition": "free"
         },
         {
           "region": "ymin",
