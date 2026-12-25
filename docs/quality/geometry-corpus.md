@@ -40,6 +40,8 @@ python3 fixtures/geometry-corpus/fetch.py /tmp/visible-step
 cargo run --release --bin isogaze -- b29 /tmp/visible-step --offset 0 --limit 5 --wall-time 30 --out /tmp/b29-000.json
 ```
 
+The report also has the processor time of each file (`processor_ms`), which is the time of the containers plus the time of the host process. It hardly depends on what else the computer does. `--clock processor` counts the time limit in processor time instead of elapsed time, so that a busy computer can still give a forecast. The elapsed time then only stops a run at five times the limit. The first cell target and the share of each mesher stay the same. A forecast leaves out the start of the containers and all waiting, so it does not replace a result with the elapsed time of a quiet computer.
+
 Increase the offset by five per batch. The 16 bundled NIST originals occupy 2,969,256 bytes. The manifest lists each source revision, original path, licence, size and hash. Use a fresh destination, since the fetcher leaves unrelated files alone.
 
 For each file the supervised geometry worker reads the original volume and surface area, makes the accepted repairs and exports the solids in one container run. The benchmark accepts duplicate removal, gap closure, sliver and edge repair within a one-micrometre review scope. Holes and fillets stay in place. Each applied change carries its own measured deltas. Mesh comparisons use the original measurements throughout.

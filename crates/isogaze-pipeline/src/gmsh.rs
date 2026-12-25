@@ -381,6 +381,7 @@ impl GeometryFormat {
 pub struct MeshJob {
     pub(crate) solid_quality: Option<[f64; 2]>,
     pub(crate) cell_limit: Option<u64>,
+    pub(crate) aimed_cells: Option<u64>,
     pub(crate) size_floor_m: Option<f64>,
     wall_spacing_m: Option<f64>,
     refinement_centre_m: Option<[f64; 3]>,
@@ -468,6 +469,7 @@ impl MeshJob {
             wall_spacing_m: None,
             solid_quality: None,
             cell_limit: None,
+            aimed_cells: None,
             size_floor_m: None,
             refinement_centre_m: None,
             staged,
@@ -580,6 +582,7 @@ impl MeshJob {
             .map(|pair| pair.map(f64::to_bits))
             .hash(&mut signature);
         self.cell_limit.hash(&mut signature);
+        self.aimed_cells.hash(&mut signature);
         self.size_floor_m.map(f64::to_bits).hash(&mut signature);
         serde_json::to_vec(&self.request)
             .map_err(|error| SolveError::InvalidMesh(error.to_string()))?
@@ -623,6 +626,8 @@ impl MeshJob {
             wall_spacing_m: Option<f64>,
             solid_quality: Option<[f64; 2]>,
             cell_limit: Option<u64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            aimed_cells: Option<u64>,
             size_floor_m: Option<f64>,
             refinement_centre_m: Option<[f64; 3]>,
             edges_per_turn: Option<u32>,
@@ -647,6 +652,7 @@ impl MeshJob {
             wall_spacing_m: self.wall_spacing_m,
             solid_quality: self.solid_quality,
             cell_limit: self.cell_limit,
+            aimed_cells: self.aimed_cells,
             size_floor_m: self.size_floor_m,
             refinement_centre_m: self.refinement_centre_m,
             edges_per_turn: self.request.edges_per_turn,
@@ -841,6 +847,10 @@ pub struct MeshSummary {
     pub regions: Vec<RegionSummary>,
     pub unassigned_faces: usize,
     pub quality: MeshQuality,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub straight_edges: Option<StraightEdges>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repaired_cells: Option<RepairedCells>,
     pub mesher_wall_ms: u64,
     pub connector_wall_ms: u64,
 }
@@ -891,6 +901,8 @@ impl MeshResult {
             regions: self.mesh.regions(),
             unassigned_faces: self.mesh.unassigned_faces().len(),
             quality: self.quality,
+            straight_edges: self.straight_edges,
+            repaired_cells: self.repaired_cells,
             mesher_wall_ms: self.provenance.mesher_wall_ms,
             connector_wall_ms: self.provenance.connector_wall_ms,
         }

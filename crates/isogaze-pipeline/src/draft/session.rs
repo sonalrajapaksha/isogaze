@@ -665,6 +665,9 @@ fn make(
     if let Some(repaired) = solved.repaired_cells {
         result["mesh"]["repaired_cells"] = json!(repaired);
     }
+    if let Some(straight) = solved.straight_edges {
+        result["mesh"]["straight_edges"] = json!(straight);
+    }
     if let Some(check) = &solved.mesh_check {
         result["mesh"]["check"] = json!(check);
     }

@@ -91,6 +91,7 @@ impl StoredEngine {
             log,
             docker_client_peak_bytes: None,
             container_peak_bytes: run.peak_bytes,
+            container_cpu: None,
             staging_peak_bytes: run.staging_peak,
         })
     }

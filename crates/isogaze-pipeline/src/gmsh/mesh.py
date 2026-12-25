@@ -10,6 +10,15 @@ INVALID_REQUEST = 65
 UNSUPPORTED_VERSION = 78
 DISTORTED = 70
 FINER_ATTEMPT = 0.7
+CELLS_PER_TRIANGLE = 2.5
+MOST_VOLUME_CHANGE = 0.015
+ROUND_EDGES_PER_TURN = 24
+EDGES_TO_WIDTH = 3
+SMALLEST_NARROW_SIZE = 0.01
+MOST_SAMPLES = 400
+GROWTH = 0.8
+LEAST_EDGES_PER_TURN = 12
+MOST_STRAIGHT_EDGES = 0.01
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
 FRONTAL_DELAUNAY = 6
@@ -393,6 +402,42 @@ def local_sizes(job, boundary_regions, volume_regions):
     return fields
 
 
+def narrow_faces(surfaces, largest_size):
+    found = []
+    for tag in surfaces:
+        edges = gmsh.model.getBoundary([(2, tag)], combined=False, oriented=False)
+        around = sum(gmsh.model.occ.getMass(1, abs(edge)) for _, edge in edges)
+        width = 2 * gmsh.model.occ.getMass(2, tag) / around if around else largest_size
+        if SMALLEST_NARROW_SIZE * largest_size < EDGES_TO_WIDTH * width < largest_size:
+            found.append((tag, EDGES_TO_WIDTH * width))
+    return found
+
+
+def narrow_sizes(faces, largest_size):
+    fields = []
+    for tag, size in faces:
+        edges = [abs(edge) for _, edge in gmsh.model.getBoundary([(2, tag)], combined=False, oriented=False)]
+        longest = max(gmsh.model.occ.getMass(1, edge) for edge in edges)
+        near = gmsh.model.mesh.field.add("Distance")
+        gmsh.model.mesh.field.setNumbers(near, "CurvesList", edges)
+        gmsh.model.mesh.field.setNumber(near, "Sampling", min(math.ceil(longest / size), MOST_SAMPLES))
+        field = gmsh.model.mesh.field.add("Threshold")
+        for key, value in {
+            "InField": near, "SizeMin": size, "SizeMax": largest_size,
+            "DistMin": size, "DistMax": size + (largest_size - size) / GROWTH,
+        }.items():
+            gmsh.model.mesh.field.setNumber(field, key, value)
+        fields.append(field)
+    return fields
+
+
+def use_smallest(fields):
+    if fields:
+        smallest = gmsh.model.mesh.field.add("Min")
+        gmsh.model.mesh.field.setNumbers(smallest, "FieldsList", fields)
+        gmsh.model.mesh.field.setAsBackgroundMesh(smallest)
+
+
 def mesh_accepted(job):
     limits = job.get("solid_quality")
     if limits is None:
@@ -414,6 +459,74 @@ def record_mesh_stage(label, started):
     print(f"isogaze_mesh_stage {label} {elapsed} {count}", flush=True)
 
 
+def smallest_size_for(areas, count):
+    sizes = np.sqrt(areas * 4 / np.sqrt(3))
+    low, high = sizes.min(), sizes.max()
+    for _ in range(40):
+        size = (low + high) / 2
+        if (areas / np.maximum(sizes, size) ** 2).sum() * 4 / np.sqrt(3) > count:
+            low = size
+        else:
+            high = size
+    return high
+
+
+def surface_triangles(corners):
+    tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    order = np.argsort(tags)
+    places = np.searchsorted(tags[order], corners)
+    return coordinates.reshape(-1, 3)[order][places].reshape(-1, 3, 3).transpose(1, 0, 2)
+
+
+def volume_change(volumes):
+    enclosed = 0.0
+    for volume in volumes:
+        gmsh.model.mesh.setOutwardOrientation(volume)
+        for _, face in gmsh.model.getBoundary([(3, volume)], oriented=False):
+            a, b, c = surface_triangles(gmsh.model.mesh.getElementsByType(2, face)[1])
+            enclosed += np.einsum("ij,ij->", a, np.cross(b, c)) / 6
+    return abs(enclosed / sum(gmsh.model.occ.getMass(3, volume) for volume in volumes) - 1)
+
+
+def surface_with(smallest, largest, edges_per_turn):
+    gmsh.model.mesh.clear()
+    gmsh.option.setNumber("Mesh.MeshSizeMin", smallest)
+    gmsh.option.setNumber("Mesh.MeshSizeMax", largest)
+    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", edges_per_turn)
+    gmsh.model.mesh.generate(2)
+
+
+def fit_surface(volumes, aimed_cells):
+    smallest, largest, edges_per_turn = planned = [
+        gmsh.option.getNumber(name) for name in ("Mesh.MeshSizeMin", "Mesh.MeshSizeMax", "Mesh.MeshSizeFromCurvature")
+    ]
+    try:
+        gmsh.model.mesh.generate(2)
+        change = volume_change(volumes)
+        corners = gmsh.model.mesh.getElementsByType(2)[1]
+        wanted = aimed_cells / CELLS_PER_TRIANGLE
+        if change > MOST_VOLUME_CHANGE:
+            trials = [((smallest or largest) / part, largest, max(edges_per_turn, ROUND_EDGES_PER_TURN)) for part in (2, 4, 8)]
+        elif len(corners) / 3 > wanted:
+            a, b, c = surface_triangles(corners)
+            size = smallest_size_for(np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2, wanted)
+            trials = [(size / part, max(largest, size / part), edges_per_turn) for part in (1, 2, 4) if size / part > smallest]
+        else:
+            return
+        for trial in trials:
+            surface_with(*trial)
+            change = volume_change(volumes)
+            triangles = len(gmsh.model.mesh.getElementsByType(2)[1]) // 3
+            print(f"isogaze_fitted_surface {len(corners) // 3} {triangles} {trial[0]:.6g} {change:.4f}", flush=True)
+            if change <= MOST_VOLUME_CHANGE:
+                return
+        surface_with(*planned)
+    except Exception:
+        gmsh.model.mesh.clear()
+        for name, value in zip(("Mesh.MeshSizeMin", "Mesh.MeshSizeMax", "Mesh.MeshSizeFromCurvature"), planned):
+            gmsh.option.setNumber(name, value)
+
+
 def generate_cells(surface_algorithm, volumes, job):
     gmsh.option.setNumber("Mesh.MeshSizeFactor", job.get("size_factor", 1))
     gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
@@ -423,6 +536,8 @@ def generate_cells(surface_algorithm, volumes, job):
     gmsh.option.setNumber("Mesh.Algorithm3D", 10 if heavy else 1)
     try:
         started = time.monotonic()
+        if job.get("aimed_cells"):
+            fit_surface(volumes, job["aimed_cells"])
         mesh_solids(volumes, retry)
         record_mesh_stage("generate", started)
     except Exception:
@@ -459,8 +574,9 @@ def mesh_with(surface_algorithm, volumes, job):
     started = time.monotonic()
     gmsh.model.mesh.setOrder(job["element_order"])
     record_mesh_stage("elevate", started)
-    if job["element_order"] == 1 or mesh_accepted(job):
-        return
+
+
+def move_nodes(job):
     gmsh.model.mesh.setOrder(1)
     quality = job.get("solid_quality")
     limits = (quality[0] * np.sqrt(2), ANY_SKEW) if quality else SOLVER_LIMITS
@@ -517,7 +633,7 @@ def write_repaired(volume_regions, job, boundary_regions, work):
         uses[np.unique(cells[:, :4])] += 1
     shared = np.flatnonzero(uses > 1).tolist()
     diagonal = np.linalg.norm(np.ptp(points, axis=0))
-    solids, surfaces, changes, moved = [], [], 0, 0.0
+    solids, surfaces, changes, moved, first = [], [], 0, 0.0, points
     started = time.monotonic()
     for volume, cells in zip(volumes, before):
         sheets = {
@@ -548,8 +664,11 @@ def write_repaired(volume_regions, job, boundary_regions, work):
     started = time.monotonic()
     faces = np.concatenate([faces for faces, _ in surfaces])
     labels = np.concatenate([labels for _, labels in surfaces])
-    points, cells = with_middles(points, np.concatenate(before), corners, faces, labels, closest_on)
-    straight = straight_where_poor(points, cells, least) if job.get("solid_quality") else ((), 0.0)
+    changed = np.flatnonzero((points[: len(first)] != first).any(axis=1))
+    points, cells = with_middles(points, np.concatenate(before), corners, faces, labels, closest_on, changed)
+    straight = straight_where_poor(points, cells, least)
+    if not job.get("solid_quality") and len(straight[0]) > MOST_STRAIGHT_EDGES * len(cells):
+        return False
     if (scaled_jacobian(points[cells[:, :4]]) * np.sqrt(2) * curvature_ratio(points[cells])).min() < least:
         return False
     region_of = {
@@ -684,30 +803,37 @@ def mesh_in(input, work):
             }.items():
                 field.setNumber(ball, key, value)
             sizes.append(ball)
-        if sizes:
-            field = gmsh.model.mesh.field
-            smallest = field.add("Min")
-            field.setNumbers(smallest, "FieldsList", sizes)
-            field.setAsBackgroundMesh(smallest)
+        use_smallest(sizes)
         if job.get("refined_places"):
             gmsh.model.mesh.setSizeCallback(size_near(job["refined_places"]))
         if job.get("size_floor_m") and job.get("solid_quality") and len(volumes) == 1:
             mesh_one_solid(volume_regions, job, boundary_regions, work)
             gmsh.finalize()
             return
+        straight = None
         for method in (FRONTAL_DELAUNAY, MESH_ADAPT):
             gmsh.model.mesh.clear()
             mesh_with(method, volumes, job)
-            if job["element_order"] == 2 and not job.get("solid_quality") and not mesh_accepted(job):
-                print(f"isogaze_settled {settle_curved_cells(gmsh.model)}", flush=True)
-            straight = accept_with_straight_edges(job)
             if job["element_order"] == 1 or mesh_accepted(job):
                 break
             if not job.get("solid_quality"):
-                gmsh.model.mesh.setOrder(1)
+                if method == FRONTAL_DELAUNAY and (narrow := narrow_faces(surfaces, largest_edge)):
+                    print(f"isogaze_narrow_faces {len(narrow)} {min(size for _, size in narrow):.6g}", flush=True)
+                    use_smallest(sizes + narrow_sizes(narrow, largest_edge))
+                    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", max(job["edges_per_turn"] or 0, LEAST_EDGES_PER_TURN))
+                    gmsh.model.mesh.clear()
+                    mesh_with(method, volumes, job)
+                    if mesh_accepted(job):
+                        break
                 if write_repaired(volume_regions, job, boundary_regions, work):
                     gmsh.finalize()
                     return
+            move_nodes(job)
+            if not job.get("solid_quality") and not mesh_accepted(job):
+                print(f"isogaze_settled {settle_curved_cells(gmsh.model, visits=REPAIR_VISITS)}", flush=True)
+            straight = accept_with_straight_edges(job)
+            if mesh_accepted(job):
+                break
         if straight:
             print("isogaze_straight_edges {} {:.6g}".format(*straight), flush=True)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)

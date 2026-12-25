@@ -1,7 +1,7 @@
 use crate::{
     Case, CaseDocument, Docker, EquationSolver, Evidence, Physics, PreparedCase, SolveError,
-    SolveLimits, SolveResult, Template, calculix, geometry::Vector, prepared::Setup,
-    solid::SolidSetup, test_meshes, verification,
+    SolveLimits, SolveResult, Template, calculix, general::GeneralCase, geometry::Vector,
+    prepared::Setup, solid::SolidSetup, test_meshes, verification,
 };
 use isogaze_core::{
     Association, CellBlock, Dataset, Field, NumericBuffer, graph::CancellationToken,
@@ -113,20 +113,62 @@ fn a_direct_solve_passes_and_an_under_converged_solve_fails() {
 fn a_refined_iterative_solve_agrees_with_the_direct_solve() {
     let root = tempfile::tempdir().unwrap();
     let mesh = test_meshes::template_beam_mesh(root.path());
-    let direct = CaseDocument::parse(Template::LinearCantilever.document().as_bytes())
+    compare_solvers(general_beam(), &mesh);
+}
+
+#[test]
+fn a_refined_iterative_solve_is_in_equilibrium_under_pressure_on_a_curved_face() {
+    let root = tempfile::tempdir().unwrap();
+    let mesh = test_meshes::template_beam_mesh(root.path());
+    let mut in_nodes = false;
+    let domed = std::fs::read_to_string(&mesh)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with('*') {
+                in_nodes = line.starts_with("*NODE");
+            } else if in_nodes {
+                let mut words = line.split(", ");
+                let node = words.next().unwrap();
+                let [x, y, z]: [f64; 3] =
+                    std::array::from_fn(|_| words.next().unwrap().parse().unwrap());
+                let domed = x * (1. - 20. * (y * y + z * z));
+                return format!("{node}, {domed}, {y}, {z}\n");
+            }
+            format!("{line}\n")
+        })
+        .collect::<String>();
+    std::fs::write(&mesh, domed).unwrap();
+    let mut pushed = serde_json::to_value(general_beam()).unwrap();
+    pushed["outputs"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("expected");
+    let pushed = pushed.to_string().replace(
+        r#""condition":"surface_force","force_n":[0.0,0.0,-100.0]"#,
+        r#""condition":"pressure","pressure_pa":10000000.0"#,
+    );
+    assert!(pushed.contains("pressure_pa") && !pushed.contains("expected"));
+    let CaseDocument::General(case) = CaseDocument::parse(pushed.as_bytes()).unwrap() else {
+        unreachable!()
+    };
+    compare_solvers(case, &mesh);
+}
+
+fn general_beam() -> GeneralCase {
+    CaseDocument::parse(Template::LinearCantilever.document().as_bytes())
         .unwrap()
         .to_general()
         .unwrap()
-        .case;
+        .case
+}
+
+fn compare_solvers(direct: GeneralCase, mesh: &Path) {
     let iterative = direct.clone().with_iterative_solver().unwrap();
     let mut displacements = Vec::new();
     for case in [direct, iterative] {
-        let case = PreparedCase::new(
-            CaseDocument::General(case),
-            Some(&mesh),
-            &Default::default(),
-        )
-        .unwrap();
+        let case = PreparedCase::new(CaseDocument::General(case), Some(mesh), &Default::default())
+            .unwrap();
         let Some(result) = solve(&case) else { return };
         let report = &result.verification_report;
         assert!(

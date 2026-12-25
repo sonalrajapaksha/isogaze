@@ -35,6 +35,7 @@ pub(crate) struct SolidMeshes {
     pub log: String,
     pub compute_wall_ms: u64,
     pub container_peak_bytes: Option<u64>,
+    pub container_cpu: Option<Duration>,
 }
 
 impl Docker {
@@ -44,6 +45,7 @@ impl Docker {
         envelope_mesher: Option<&EnginePackages>,
         staging_root: &Path,
         limits: SolveLimits,
+        processor_time: Option<Duration>,
         cancellation: &CancellationToken,
     ) -> Result<SolidMeshes, SolveError> {
         let started = Instant::now();
@@ -60,17 +62,18 @@ impl Docker {
         let digest = envelope_mesher
             .and_then(|packages| packages.files.get(PROGRAM))
             .map_or("none", String::as_str);
-        let seconds = limits
-            .wall_time
-            .saturating_sub(started.elapsed() + START_AND_READING)
-            .as_secs_f64();
+        let (time, clock) = match processor_time {
+            Some(time) => (time, "processor"),
+            None => (limits.wall_time.saturating_sub(started.elapsed()), "wall"),
+        };
+        let seconds = time.saturating_sub(START_AND_READING).as_secs_f64();
         let run = self.run_container(
             &ContainerJob {
                 image: GMSH_IMAGE,
                 version: GMSH_VERSION,
                 platform: native_platform(),
                 script: &format!(
-                    "TIMEFORMAT=\"isogaze_compute_seconds %R\"\ntime python3 -I -B /input/solids.py {} {seconds:.3} {digest}\n",
+                    "TIMEFORMAT=\"isogaze_compute_seconds %R\"\ntime python3 -I -B /input/solids.py {} {seconds:.3} {digest} {clock}\n",
                     jobs.len()
                 ),
                 staging: &staging,
@@ -124,6 +127,7 @@ impl Docker {
             meshes,
             compute_wall_ms: run.compute_wall_ms()? as u64,
             container_peak_bytes: run.container_peak_bytes,
+            container_cpu: run.container_cpu,
             log: run.log,
         })
     }

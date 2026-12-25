@@ -423,6 +423,7 @@ impl Docker {
             exit_code,
             docker_client_peak_bytes,
             container_peak_bytes,
+            container_cpu: _,
             staging_peak_bytes,
         } = run;
         let generation = signature.max(1);
@@ -603,6 +604,10 @@ if test -r /sys/fs/cgroup/memory.peak; then
     read -r peak < /sys/fs/cgroup/memory.peak
     printf 'isogaze_container_peak_bytes %s\n' "$peak"
 fi
+if test -r /sys/fs/cgroup/cpu.stat; then
+    read -r _ used < /sys/fs/cgroup/cpu.stat
+    printf 'isogaze_container_cpu_us %s\n' "$used"
+fi
 exit "$status""#,
             "isogaze",
             &format!("{:.3}s", wall_time.as_secs_f64().max(0.001)),
@@ -716,16 +721,19 @@ exit "$status""#,
                 "expected {image} {version}"
             )));
         }
-        let container_peak_bytes = log.lines().rev().find_map(|line| {
-            line.strip_prefix("isogaze_container_peak_bytes ")?
-                .parse()
-                .ok()
-        });
+        let measured = |name: &str| -> Option<u64> {
+            log.lines()
+                .rev()
+                .find_map(|line| line.strip_prefix(name)?.trim().parse().ok())
+        };
+        let container_peak_bytes = measured("isogaze_container_peak_bytes ");
+        let container_cpu = measured("isogaze_container_cpu_us ").map(Duration::from_micros);
         Ok(ContainerRun {
             log,
             exit_code: status.code().unwrap_or(-1),
             docker_client_peak_bytes: exit.peak_footprint,
             container_peak_bytes,
+            container_cpu,
             staging_peak_bytes,
         })
     }
@@ -1015,6 +1023,7 @@ pub(crate) struct ContainerRun {
     pub exit_code: i32,
     pub docker_client_peak_bytes: Option<u64>,
     pub container_peak_bytes: Option<u64>,
+    pub container_cpu: Option<Duration>,
     pub staging_peak_bytes: u64,
 }
 

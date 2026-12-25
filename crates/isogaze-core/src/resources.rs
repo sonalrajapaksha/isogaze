@@ -422,6 +422,34 @@ pub fn host_memory_snapshot() -> std::io::Result<HostMemorySnapshot> {
     }
 }
 
+#[cfg(unix)]
+pub fn process_cpu_time() -> std::io::Result<std::time::Duration> {
+    [libc::RUSAGE_SELF, libc::RUSAGE_CHILDREN]
+        .into_iter()
+        .map(|who| {
+            let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+            if unsafe { libc::getrusage(who, &mut usage) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok([usage.ru_utime, usage.ru_stime]
+                .into_iter()
+                .map(|time| {
+                    std::time::Duration::from_secs(time.tv_sec.max(0) as u64)
+                        + std::time::Duration::from_micros(time.tv_usec.max(0) as u64)
+                })
+                .sum::<std::time::Duration>())
+        })
+        .sum()
+}
+
+#[cfg(not(unix))]
+pub fn process_cpu_time() -> std::io::Result<std::time::Duration> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "processor time is unavailable on this platform",
+    ))
+}
+
 pub fn process_memory_usage() -> std::io::Result<ProcessMemoryUsage> {
     #[cfg(unix)]
     {

@@ -6,7 +6,7 @@ use crate::{
     geometry::*,
     solid::Support,
 };
-use std::{fmt::Write, fs, path::Path};
+use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct MaterialCards {
@@ -160,18 +160,21 @@ pub(crate) fn inertia_of_moving_base(deck: &mut String, model: &SolidModel, acce
     }
 }
 
-pub(crate) fn loads(deck: &mut String, model: &SolidModel, step: &Step) {
-    let forces = model.nodal_forces(step);
+pub(crate) fn nodal_loads(deck: &mut String, forces: &BTreeMap<usize, Vector>) {
     if !forces.is_empty() {
         deck.push_str("*CLOAD\n");
     }
-    for (node, force) in &forces {
+    for (node, force) in forces {
         for (axis, component) in force.iter().enumerate() {
             if *component != 0. {
                 writeln!(deck, "{},{},{component:.10e}", node + 1, axis + 1).unwrap();
             }
         }
     }
+}
+
+pub(crate) fn loads(deck: &mut String, model: &SolidModel, step: &Step) {
+    nodal_loads(deck, &model.nodal_forces(step));
     let pressures = model.pressures(step);
     if !pressures.is_empty() {
         deck.push_str("*DLOAD\n");

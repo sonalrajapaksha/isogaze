@@ -66,7 +66,7 @@ A version that also moved nodes along cylinders left more bad cells in the pump,
 
 ### Straight edges at a cusp
 
-Where an arc runs smoothly into a line, the angle between them is zero. A quadratic cell with exact curved edges has a value near zero in that corner, for every mesh size. When an attempt fails for a job with `solid_quality`, `straighten_edges` makes the edges of such cells straight, if the cell then meets the limit. The surface of the mesh moves there. `MeshResult.straight_edges` gives the number of edges and the largest move, and the B29 report lists them as a simplification. A solver job never gets straight edges, because its reports do not show them yet.
+Where an arc runs smoothly into a line, the angle between them is zero. A quadratic cell with exact curved edges has a value near zero in that corner, for every mesh size. When an attempt fails for a job with `solid_quality`, `straighten_edges` makes the edges of such cells straight, if the cell then meets the limit. The surface of the mesh moves there. `MeshResult.straight_edges` gives the number of edges and the largest move, and the B29 report lists them as a simplification. A solver job gets them only after the local repair, and only for at most one edge in 100 cells. The answer to a draft solve then has `straight_edges` under `mesh`.
 
 Measured on 25 December 2026 for the B29 limits. The time covers the whole mesh step on one core.
 
@@ -86,6 +86,7 @@ A quadratic cell beside a round hole can fail although its corners are good, bec
 
 1. It spreads the curvature into the neighbour cells with the `HighOrderElastic` step of Gmsh. Nodes on the surface stay. This step needs much memory, so a mesh with more than 40,000 cells skips it.
 2. If the mesh still fails, `gmsh/curved.py` moves the nodes of the poor cells on the finished quadratic mesh. A node inside the solid may move in every direction, a node on a face only along that face, and a node on a curve only along that curve. Each moved surface node is projected back onto its own face or curve, so the shape of the part does not change. Corner nodes move first and take half of the step to their middle nodes. Then the middle nodes move alone, by at most a fifth of the edge length away from the middle, because the solver input allows a quarter. A move counts only if the worst cell around the node gets better by the rule of the pipeline. CAD vertices stay. A job with `solid_quality` skips this step.
+   A solver job tries the [local repair](#local-repair-of-the-connections) before these steps, because it is faster.
 3. If the mesh still fails, it starts again with the other surface method and repeats the repair and the earlier steps. The first attempt uses Frontal-Delaunay and the second MeshAdapt. The table below was measured when the order was the other way round.
 
 A job with limits of its own gets straight edges at a cusp after each attempt, as described above. The second attempt cannot open an angle of zero, so it starts only when the straight edges are not enough.
@@ -134,6 +135,38 @@ The repair remembers each surface point that it removes or moves, and the middle
 Nodes that two bodies share stay where they are. The log line `isogaze_repaired_cells` gives the number of changes and the largest distance of such a point to the new surface. `MeshResult.repaired_cells` has both numbers. The B29 report lists them as a simplification, and the answer to a draft solve has them under `mesh`.
 
 Measured on 26 December 2026 on the first Gmsh mesh of 29 public parts that failed the B29 limits, with 3,394 to 130,005 cells. The repair removed all bad cells in 26 of them and needed 0.1 to 2.8 s of processor time. Parts 055, 056 and 074 kept a few. An earlier version did not check the middles of the edges and could cut off a piece of a sharp edge without noticing it.
+
+When a corner moves, the middle nodes of its edges are computed again. A version before 26 December kept them, which bent the edges by half of the move and made good cells fail.
+
+### Steps that are much smaller than the elements
+
+A step of 0.2 mm has edges of 0.2 mm. Every cell at such an edge needs its other edges below about 0.8 mm, because an angle below 15° fails the skew limit. If the first mesh of a solver job fails, the mesher looks for faces that are narrower than a third of the element size. The width of a face is twice its area divided by the length of its edges. Around the edges of such a face the elements are three times as long as the face is wide, and they grow by 0.8 mm for each mm of distance. This second mesh also has at least 12 edges per turn. A face that needs elements below 1% of the element size is left to the local repair.
+
+Measured on 26 December 2026 with one core on a busy computer. Both assemblies have two loose bodies and spotfaces that are 0.2 mm deep.
+
+| Assembly | Elements | Before | Cells | Time |
+| --- | ---: | --- | ---: | ---: |
+| Bracket on a plate, 2 bolts | 16.4 mm | failed after 179 s | 19,523 | 6.7 s |
+| Flange, 8 bolts | 14.7 mm | stopped after 300 s | 66,952 | 15.9 s |
+
+Most of these cells are at the steps. Remove a step from the geometry if it does not matter for the result, and the mesh has a tenth of the cells.
+
+### Surface meshes that do not fit the plan
+
+The plan of the B29 runner estimates cells and sizes from volumes and round faces. For 410 solids the real number of cells was 1.7 times the estimate in the middle, and up to 8.8 times. Some plans also gave a round face too few elements, so the solid lost up to 4.4% of its volume. The job therefore names the number of cells to aim at, which is twice the first target, shared between the solids of the file. Each solid may have at least 5,000 cells, also when the plan expects only a few. The mesher checks the surface mesh before it fills the solid:
+
+- If the volume inside the surface differs from the CAD volume by more than 1.5%, it asks for 24 edges per turn and makes the smallest element 2, 4 and 8 times smaller, until the volume is right.
+- If the volume is right but the surface has too many triangles, it raises the element size just enough. It expects 2.5 cells for each triangle. The real number was 1.1 to 3.3 for 90% of these solids. If the larger size changes the volume by more than 1.5%, it tries half and a quarter of that size.
+
+If no trial has the right volume, the mesher keeps the planned sizes. The limit of 2% that judges the finished mesh is unchanged.
+
+Measured on 26 December 2026 with one core on a busy computer, in processor time and with 15,000 cells to aim at, except the second row with 5,000:
+
+| Solid | Volume error before | After | Time before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Assembly 012, body 1 | 0.32% | 0.22% | 21.2 s | 5.1 s |
+| Assembly 012, body 2 | 3.91% | 0.50% | 12.2 s | 7.3 s |
+| Assembly 029, body 7 | 4.43% | 1.35% | 0.6 s | 0.8 s |
 
 ### Envelope mesh
 

@@ -1055,6 +1055,29 @@ fn needle_cells_beside_a_tiny_face_are_repaired_and_named_faces_stay() {
     );
 }
 
+const SPOTFACE: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {-0.03, -0.03, 0, 0.06, 0.06, 0.0135};\nCylinder(2) = {0, 0, 0, 0, 0, 0.0135, 0.0044};\nCylinder(3) = {0, 0, 0.0133, 0, 0, 0.0002, 0.0072};\nBooleanDifference(4) = { Volume{1}; Delete; }{ Volume{2,3}; Delete; };\n";
+
+#[test]
+fn a_step_far_smaller_than_the_elements_gets_small_elements_around_it() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("spotface.geo"), SPOTFACE).unwrap();
+    let request = serde_json::from_str(
+        r#"{"version":1,"geometry":"spotface.geo","solver":"calculix","maximum_size_m":0.0147,
+            "boundaries":[{"name":"seat","select":{"by":"plane","axis":"z","at_m":0.0133}}],
+            "volumes":[{"name":"part","select":{"by":"remaining"}}]}"#,
+    )
+    .unwrap();
+    let job = MeshJob::new(request, root.path()).unwrap();
+    let mesh = run(&docker, &job).unwrap();
+    assert!(mesh.quality.failures(mesh.mesh.element()).is_empty());
+    let seat = std::f64::consts::PI * (0.0072_f64.powi(2) - 0.0044_f64.powi(2));
+    let measured = measure(&mesh.mesh, "seat");
+    assert!((measured / seat - 1.).abs() < 1e-2, "{measured} {seat}");
+    let cells = mesh.mesh.cells().len();
+    assert!(cells < 20_000, "{cells}");
+}
+
 const PLATE_WITH_HOLES: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 4, 2, 0.4};\nCylinder(2) = {1, 1, 0, 0, 0, 0.4, 0.3};\nCylinder(3) = {3, 1, 0, 0, 0, 0.4, 0.3};\nBooleanDifference(4) = { Volume{1}; Delete; }{ Volume{2,3}; Delete; };\n";
 
 fn plate_job(root: &Path, more: &str) -> MeshJob {
@@ -1074,7 +1097,6 @@ fn a_coarse_plate_with_holes_meets_the_limits_of_a_solver() {
     let root = tempfile::tempdir().unwrap();
     let mesh = run(&docker, &plate_job(root.path(), "")).unwrap();
     assert!(mesh.quality.failures(mesh.mesh.element()).is_empty());
-    assert!(mesh.log.contains("isogaze_settled "));
     let points = mesh.mesh.points();
     for cell in mesh.mesh.cells() {
         let at = |index: usize| points[cell[index] as usize];

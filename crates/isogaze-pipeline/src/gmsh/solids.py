@@ -5,6 +5,14 @@ GMSH_SHARE = 0.4
 LEAST_SHARE_S = 2.0
 
 
+def processor_time():
+    with open("/sys/fs/cgroup/cpu.stat") as usage:
+        return int(usage.readline().split()[1]) / 1e6
+
+
+clock = processor_time if sys.argv[4] == "processor" else time.monotonic
+
+
 def attempt(work, folder, seconds, most):
     sys.stdout.flush()
     child = os.fork()
@@ -26,14 +34,14 @@ def attempt(work, folder, seconds, most):
         os.setpgid(child, child)
     except OSError:
         pass
-    started = time.monotonic()
+    started = clock()
     pause = 0.002
     while True:
         done, status = os.waitpid(child, os.WNOHANG)
         if done:
             return os.waitstatus_to_exitcode(status)
         has_mesh = os.path.exists(f"/work/{folder}/{FIRST_MESH}")
-        if time.monotonic() - started > (most if has_mesh else seconds):
+        if clock() - started > (most if has_mesh else seconds):
             os.killpg(child, signal.SIGKILL)
             os.waitpid(child, 0)
             return None
@@ -42,7 +50,7 @@ def attempt(work, folder, seconds, most):
 
 
 def mesh_every_solid(count, seconds, digest):
-    until = time.monotonic() + seconds
+    until = clock() + seconds
     for folder in range(count):
         print(f"\nisogaze_solid {folder}", flush=True)
         os.makedirs(f"/work/{folder}", exist_ok=True)
@@ -50,7 +58,7 @@ def mesh_every_solid(count, seconds, digest):
         if digest != "none":
             routes.append(("envelope", lambda input, work: mesh_in_envelope(input, work, digest)))
         for index, (name, work) in enumerate(routes):
-            left = until - time.monotonic()
+            left = until - clock()
             share = max(GMSH_SHARE * left, LEAST_SHARE_S) if index + 1 < len(routes) else left
             if left <= 0:
                 print("\n*ERROR no time was left for this solid", flush=True)

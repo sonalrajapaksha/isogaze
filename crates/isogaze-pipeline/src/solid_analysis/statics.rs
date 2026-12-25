@@ -210,7 +210,11 @@ impl Connector for Statics {
             deck::equation_solver(&self.model)
         ));
         deck::displacements(&mut text, &self.model, step);
-        deck::loads(&mut text, &self.model, step);
+        if refined {
+            deck::nodal_loads(&mut text, &self.model.applied_loads(step));
+        } else {
+            deck::loads(&mut text, &self.model, step);
+        }
         text.push_str("*NODE PRINT,NSET=_NODES\nRF\n");
         text.push_str("*NODE FILE\nU,RF\n*EL FILE\nS\n*END STEP\n");
         deck::save(&text, directory)
