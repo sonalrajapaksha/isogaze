@@ -223,7 +223,7 @@ The draft solve uses this to make a mesh that is finer where the results are dec
 - Cells whose nodes carry almost the judged stress. The study takes 85% of the peak or more, and moves nearer to the peak if these cells would use too much of the room.
 - Cells with the largest product of strain energy and size, because they decide the displacement.
 
-If the direct solver has no room for a mesh that is 1.3 times finer, the study solves the finer mesh with the [iterative solver](connectors.md), which needs about 12 kB for a cell instead of 25 kB. This works only for a linear static step of solid bodies. It is slower, so the study uses it only when the direct solver has no room.
+If the direct solver has no room for a mesh that is 1.3 times finer, the study solves the finer mesh with the [iterative solver](connectors.md), which needs about 12 kB for a cell instead of 25 kB. This works only for a linear static step of solid bodies. It is slower, so the study uses it only when the direct solver has no room. The first mesh of a study is solved in the same order: if the direct solver runs out of memory, the iterative solver gets the same mesh. Then all finer meshes use the iterative solver too.
 
 The room comes from the peak memory of the coarse solve and the memory that the next solve may use. If the first mesh uses less than about 40% of the room, the study first adapts it to the result and only then compares it with a finer one. The smallest measured ratio must still reach 1.3. When the room does not allow this, the study stops and says so.
 

@@ -338,6 +338,28 @@ fn two_mated_parts_share_the_load_like_the_hand_calculation() {
     assert!((value - shortening).abs() < 1e-4 * shortening, "{result:#}");
     let stress = result["worst"]["von_mises_pa"].as_f64().unwrap();
     assert!((stress - 10e6).abs() < 1e4, "{result:#}");
+
+    let little_memory = SolveLimits {
+        memory_bytes: NonZeroU64::new(288 << 20).unwrap(),
+        ..limits()
+    };
+    let small_elements = draft
+        .edit(
+            &change(json!({"reason": "Use small elements", "solve": true, "mesh_size_mm": 2.0})),
+            &docker,
+            little_memory,
+            &token,
+        )
+        .unwrap()
+        .iteration
+        .result;
+    let value = small_elements["value"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("{small_elements:#}"));
+    assert!(
+        (value - shortening).abs() < 1e-4 * shortening,
+        "{small_elements:#}"
+    );
     let mass = result["mass"].as_f64().unwrap();
     assert!((mass - 12e-6 * (7850. + 2700.)).abs() < 1e-9, "{result:#}");
 }

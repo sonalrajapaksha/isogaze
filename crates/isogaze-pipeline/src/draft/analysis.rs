@@ -328,7 +328,10 @@ impl Analysis<'_> {
         let Some(target) = accuracy.filter(|_| solved.failed_checks.is_empty()) else {
             return Ok(solved);
         };
-        let affordable = self.affordable_cells(&solved);
+        let affordable = match solved.solver {
+            EquationSolver::Direct => self.affordable_cells(&solved),
+            EquationSolver::Iterative => self.iterative_cells(),
+        };
         if let Some(plan) = refined_places::adapted(&solved.refinement, affordable) {
             let adapted = Spacing::Finer(Finer {
                 size_mm: solved.mesh_size_mm,
@@ -337,7 +340,7 @@ impl Analysis<'_> {
                 coarse_cells: solved.cells,
                 aimed: plan.cells,
                 most_cells: plan.cells * MOST_ADAPTED,
-                solver: EquationSolver::Direct,
+                solver: solved.solver,
             });
             match self.solve(adapted) {
                 Ok(adapted) if adapted.failed_checks.is_empty() => solved = adapted,
@@ -605,6 +608,33 @@ impl Analysis<'_> {
     }
 
     fn solve(&self, spacing: Spacing) -> Result<Analysed, SolveError> {
+        let case = self.setup.parsed()?;
+        match &spacing {
+            Spacing::Even(size_mm, aimed) => {
+                let (request, mesh) = self.even_mesh(&case, *size_mm, *aimed)?;
+                match self.solve_on(&case, &request, &mesh, EquationSolver::Direct) {
+                    Err(SolveError::Budget(_))
+                        if case.clone().with_iterative_solver().is_some() =>
+                    {
+                        self.solve_on(&case, &request, &mesh, EquationSolver::Iterative)
+                    }
+                    solved => solved,
+                }
+            }
+            Spacing::Finer(finer) => {
+                let (request, mesh) = self.finer_mesh(&case, finer)?;
+                self.solve_on(&case, &request, &mesh, finer.solver)
+            }
+        }
+    }
+
+    fn solve_on(
+        &self,
+        case: &GeneralCase,
+        request: &MeshRequest,
+        mesh: &MeshResult,
+        solver: EquationSolver,
+    ) -> Result<Analysed, SolveError> {
         let Self {
             docker,
             directory,
@@ -614,18 +644,7 @@ impl Analysis<'_> {
             token,
             ..
         } = *self;
-        let case = setup.parsed()?;
         let document = &built.geometry.document;
-        let (request, mesh, solver) = match &spacing {
-            Spacing::Even(size_mm, aimed) => {
-                let (request, mesh) = self.even_mesh(&case, *size_mm, *aimed)?;
-                (request, mesh, EquationSolver::Direct)
-            }
-            Spacing::Finer(finer) => {
-                let (request, mesh) = self.finer_mesh(&case, finer)?;
-                (request, mesh, finer.solver)
-            }
-        };
         let solved_case = match solver {
             EquationSolver::Direct => Some(case.clone()),
             EquationSolver::Iterative => case.clone().with_iterative_solver(),
@@ -654,9 +673,9 @@ impl Analysis<'_> {
             .verify(&admitted)?;
         let solid = SolidMesh::read(&path, token)?;
         let stress = node_stress(&result.solution.dataset)?;
-        let (worst, site) = find_worst(&stress, &solid, built, setup, &case, mesh_size_mm * 1e-3)?;
+        let (worst, site) = find_worst(&stress, &solid, built, setup, case, mesh_size_mm * 1e-3)?;
         let evidence = json!(result.solution.evidence);
-        let mass = mass_kg(document, &case)?;
+        let mass = mass_kg(document, case)?;
         let judged = judge(requirements, mass, Some((&evidence, worst.von_mises_pa)))?;
         let failed_checks: Vec<String> = result
             .verification_report
@@ -674,7 +693,7 @@ impl Analysis<'_> {
             ),
         ];
         let data = &result.solution.dataset;
-        let model = crate::solid_analysis::SolidModel::new(&case, solid);
+        let model = crate::solid_analysis::SolidModel::new(case, solid);
         let energies = crate::local_refinement::strain_energies(data, model.elastic_of_cells())?;
         let mut sampling = crate::MeshSampling::displacement(
             data,
@@ -714,7 +733,7 @@ impl Analysis<'_> {
         Ok(Analysed {
             sampling,
             refinement: refined_places::measured(data, &energies, &nearness)?,
-            refined_places: request.refined_places,
+            refined_places: request.refined_places.clone(),
             cells: result.solution.dataset.cells.types.len(),
             solver,
             result,
