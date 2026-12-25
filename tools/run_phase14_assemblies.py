@@ -24,6 +24,10 @@ MEMORY_PAUSE_S = 5
 STAGES = (("mesh", "mesh"), ("case", "case"), ("solve", "solver"))
 
 
+class HostFull(Exception):
+    pass
+
+
 class Stopped(Exception):
     def __init__(self, stage, reason):
         super().__init__(reason)
@@ -222,7 +226,7 @@ def solve(name, shape, plan, folder, memory_gb, in_parts):
     if not (folder / "result.json").exists():
         finished = {path.name for path in folder.glob("*/*") if path.is_dir()}
         if is_host_full(done.stderr):
-            raise SystemExit(f"{name} is not counted: {done.stderr.strip()}")
+            raise HostFull(done.stderr.strip()[-300:])
         stage = next((words for name, words in STAGES if name not in finished), "solver")
         raise Stopped(stage, done.stderr.strip()[-900:])
     return json.loads((folder / "result.json").read_text())
@@ -235,7 +239,7 @@ def patiently(*words):
             break
         time.sleep(MEMORY_PAUSE_S)
     else:
-        raise SystemExit(f"{words[1]} is not counted: {done.stderr.strip()[-300:]}")
+        raise HostFull(done.stderr.strip()[-300:])
     return done
 
 
@@ -310,12 +314,18 @@ def main():
         if arguments.only and name not in arguments.only.split(","):
             continue
         tries = len(list(work.glob(f"{name}-try-*")))
-        entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb, arguments.in_parts)
+        try:
+            entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb, arguments.in_parts)
+        except HostFull as refusal:
+            print(f"{name} is not measured, the computer is full: {refusal}", flush=True)
+            continue
         known[name] = entry
         print(json.dumps(entry), flush=True)
         report.write_text(json.dumps(list(known.values()), indent=1))
     entries = list(known.values())
     contact = [entry for entry in entries if entry["has_contact"] and entry["stage"] in ("solver", "checks", "done")]
+    missing = [name for name, _, _ in jobs if name not in known]
+    print("not measured yet:", ", ".join(missing) or "none")
     print("solved without help:", share(entries))
     print("contact alone:", share(contact))
 

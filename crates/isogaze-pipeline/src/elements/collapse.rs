@@ -128,6 +128,7 @@ impl TwoBarArch {
             step.analysis,
             Analysis::Static {
                 displacement: DisplacementTheory::Large,
+                dynamic_start_s: None,
                 ..
             }
         ) || !(8..=500).contains(&self.increments)
