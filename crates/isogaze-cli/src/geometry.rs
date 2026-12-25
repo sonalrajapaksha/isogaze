@@ -16,7 +16,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         return Err(CliError::invalid(USAGE));
     };
     match action.as_str() {
-        "shell" => crate::sections::solve(&Arguments::parse(args, &["--skins", "--out"])?),
+        "shell" => {
+            crate::sections::solve(&Arguments::parse(args, &["--skins", "--out", "--size-m"])?)
+        }
         "read" => read(&Arguments::parse(args, &["--unit", "--engineer", "--out"])?),
         "faults" => faults(&Arguments::parse(args, &["--unit", "--engineer", "--out"])?),
         "repair" => repair(&Arguments::parse(
