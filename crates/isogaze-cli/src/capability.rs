@@ -5,13 +5,14 @@ use isogaze_pipeline::{
     MEMORY_BYTES, RegisteredCapability, ResultStanding, capability_folder, read_present_evidence,
     record_evidence, registry, run_capability,
 };
-use isogaze_verify::CaseEvidence;
+use isogaze_verify::{CaseEvidence, CaseOutcome};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
 const HELP: &str = "usage: isogaze capability list [--cases <folder>]
        isogaze capability show <id>
        isogaze capability check <id> [options]
+       isogaze capability compare <id> <case> <aster-digest>
 
 options of check:
   --cases <folder>          the folder <id> with its cases, or the folder that holds it
@@ -49,6 +50,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             println!("{HELP}");
             Ok(())
         }
+        ["compare", id, name, digest] => compare(id, name, digest),
         ["check", id, ref options @ ..] => check(id, options),
         _ => Err(CliError::invalid(USAGE)),
     }
@@ -156,4 +158,115 @@ pub(crate) fn state_level(standing: &ResultStanding) {
             standing.reasons.join("; ")
         );
     }
+}
+
+fn compare(id: &str, name: &str, digest: &str) -> Result<(), CliError> {
+    let capability = RegisteredCapability::find(id).map_err(CliError::from_case)?;
+    if capability.solver != isogaze_pipeline::Solver::Calculix {
+        return Err(CliError::invalid(
+            "Choose a CalculiX solid case for comparison.",
+        ));
+    }
+    let digest = EngineDigest::new(digest.into()).map_err(CliError::from_case)?;
+    let _lease = product_budgets()?
+        .reserve(
+            Resources {
+                memory: MEMORY_BYTES * 2,
+                disk: DISK_BYTES * 2,
+                shared: 0,
+            },
+            "solver comparison",
+        )
+        .map_err(CliError::from_admission)?;
+    let docker = Docker::local().map_err(CliError::from_case)?;
+    let run = |stored| {
+        run_capability(
+            capability,
+            Path::new(CASES_DIRECTORY),
+            Some(name),
+            Default::default(),
+            CaseEngine {
+                docker: Some(&docker),
+                stored,
+            },
+            &CancellationToken::default(),
+            |_| {},
+        )
+        .map_err(CliError::from_case)
+    };
+    let second = run(Some(&digest))?;
+    if second.engine.name != "Code_Aster" {
+        return Err(CliError::invalid(
+            "Use the receipt digest of a Code_Aster installation.",
+        ));
+    }
+    let first = run(None)?;
+    let a = &first.cases[0];
+    let b = &second.cases[0];
+    let (
+        CaseOutcome::Reference {
+            comparisons: left, ..
+        },
+        CaseOutcome::Reference {
+            comparisons: right, ..
+        },
+    ) = (&a.outcome, &b.outcome)
+    else {
+        print(&json!({"calculix":view(a),"code_aster":view(b),"verdict":"incomplete"}))?;
+        return Err(CliError::invalid(
+            "Both engines must finish the same reference case.",
+        ));
+    };
+    if a.case_sha256 != b.case_sha256 || left.is_empty() || left.len() != right.len() {
+        return Err(CliError::invalid(
+            "The cases or outputs changed between runs. Run the comparison again.",
+        ));
+    }
+    let mut passed = a.passed() && b.passed();
+    let mut rows = Vec::new();
+    for (x, y) in left.iter().zip(right) {
+        if x.reference != y.reference
+            || x.measure
+                .as_ref()
+                .zip(y.measure.as_ref())
+                .is_some_and(|(a, b)| a != b)
+        {
+            return Err(CliError::invalid(
+                "The reference quantities differ between engines.",
+            ));
+        }
+        let difference = x.measured.zip(y.measured).map(|(u, v)| (u - v).abs());
+        let tolerance = x.reference.value.abs() * x.reference.relative_tolerance;
+        let agrees = difference.is_some_and(|delta| delta.is_finite() && delta <= tolerance);
+        passed &= agrees;
+        rows.push(json!({
+            "quantity":x.reference.quantity,
+            "unit":x.reference.unit,
+            "reference":x.reference.value,
+            "calculix":x.measured,
+            "code_aster":y.measured,
+            "absolute_difference":difference,
+            "allowed_difference":tolerance,
+            "agrees":agrees
+        }));
+    }
+    print(&json!({
+        "case":name,
+        "sha256":a.case_sha256,
+        "engines":[first.engine,second.engine],
+        "outputs":rows,
+        "passed":passed,
+        "calculix_checks":a.passed(),
+        "code_aster_checks":b.passed(),
+        "calculix_case":view(a),
+        "code_aster_case":view(b),
+    }))?;
+    if !passed {
+        return Err(CliError {
+            code: EXIT_VERIFICATION_FAILED,
+            message: "Check the two routes against the reference and inspect their force balance."
+                .into(),
+        });
+    }
+    Ok(())
 }

@@ -1,3 +1,4 @@
+mod aster;
 mod buckling;
 mod conditions;
 pub(crate) mod deck;

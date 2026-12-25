@@ -98,6 +98,61 @@ impl Buckling {
     }
 }
 
+impl Buckling {
+    fn fields(
+        &self,
+        generation: u64,
+        factors: Vec<f64>,
+        shapes: Vec<Vec<Vector>>,
+        movement: &[Vector],
+        stress: Vec<[f64; 6]>,
+        sources: ResultSources,
+    ) -> Result<ConnectorResult, SolveError> {
+        let model = &self.model;
+        let outputs = model.outputs(|output| match output.quantity {
+            Quantity::BucklingFactor { mode } => Ok(factors[mode as usize - 1]),
+            ref other => unreachable!("a parsed buckling case has no output {other:?}"),
+        })?;
+        let elements: Vec<_> = model.mesh.elements.iter().collect();
+        let maximum_stress_pa: BTreeMap<String, f64> = model
+            .case
+            .bodies()
+            .iter()
+            .zip(&model.bodies)
+            .map(|(body, parts)| {
+                let largest = parts
+                    .elements
+                    .iter()
+                    .flat_map(|&element| elements[element])
+                    .map(|&node| results::von_mises(stress[node]))
+                    .fold(0., f64::max);
+                (body.name.to_string(), largest)
+            })
+            .collect();
+        let evidence = BucklingEvidence {
+            factors,
+            largest_movement_m: movement.iter().map(|&u| norm(u)).fold(0., f64::max),
+            maximum_stress_pa,
+            midside_deviation: shapes
+                .iter()
+                .map(|shape| modes::midside_deviation(&model.mesh.elements, shape))
+                .collect(),
+        };
+        let mut fields = modes::shape_fields(&shapes);
+        fields.push(results::point_field("displacement_m", movement));
+        fields.push(results::point_field("stress_pa", &stress));
+        Ok(ConnectorResult {
+            dataset: results::dataset(model, generation, fields)?.into(),
+            evidence: GeneralEvidence {
+                capability: model.case.capability(),
+                outputs,
+                details: AnalysisEvidence::Buckling(evidence),
+            },
+            sources,
+        })
+    }
+}
+
 impl Connector for Buckling {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let supports = self.model.supports(self.step());
@@ -162,47 +217,44 @@ impl Connector for Buckling {
         let stress = blocks.first_stress(points)?;
         let factors: Vec<f64> = shapes.iter().map(|shape| shape.printed_value).collect();
         let shapes: Vec<_> = shapes.iter().map(modes::ModeShape::scaled_to_one).collect();
-        let outputs = model.outputs(|output| match output.quantity {
-            Quantity::BucklingFactor { mode } => Ok(factors[mode as usize - 1]),
-            ref other => unreachable!("a parsed buckling case has no output {other:?}"),
-        })?;
-        let elements: Vec<_> = model.mesh.elements.iter().collect();
-        let maximum_stress_pa: BTreeMap<String, f64> = model
-            .case
-            .bodies()
-            .iter()
-            .zip(&model.bodies)
-            .map(|(body, parts)| {
-                let largest = parts
-                    .elements
-                    .iter()
-                    .flat_map(|&element| elements[element])
-                    .map(|&node| results::von_mises(stress[node]))
-                    .fold(0., f64::max);
-                (body.name.to_string(), largest)
-            })
-            .collect();
-        let evidence = BucklingEvidence {
+        self.fields(
+            generation,
             factors,
-            largest_movement_m: given.movement.iter().map(|&u| norm(u)).fold(0., f64::max),
-            maximum_stress_pa,
-            midside_deviation: shapes
-                .iter()
-                .map(|shape| modes::midside_deviation(&model.mesh.elements, shape))
-                .collect(),
-        };
-        let mut fields = modes::shape_fields(&shapes);
-        fields.push(results::point_field("displacement_m", &given.movement));
-        fields.push(results::point_field("stress_pa", &stress));
-        Ok(ConnectorResult {
-            dataset: results::dataset(model, generation, fields)?.into(),
-            evidence: GeneralEvidence {
-                capability: model.case.capability(),
-                outputs,
-                details: AnalysisEvidence::Buckling(evidence),
-            },
-            sources: ResultSources::calculix(work)?,
-        })
+            shapes,
+            &given.movement,
+            stress,
+            ResultSources::calculix(work)?,
+        )
+    }
+
+    fn write_aster(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        if self.uniform_displacement.is_some() {
+            return Err(SolveError::Unsupported("Replace the rigid end coupling with an explicit force and supports for the Code_Aster buckling route.".into()));
+        }
+        super::aster::write(&self.model, directory)
+    }
+
+    fn read_aster(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        let (fields, sources) =
+            super::aster::read::<(Vec<f64>, Vec<Vec<Vector>>, Vec<Vector>, Vec<[f64; 6]>)>(
+                work, log,
+            )?;
+        let (factors, mut shapes, movement, stress) = fields;
+        let count = self.modes as usize;
+        let nodes = self.model.mesh.points.len();
+        if factors.len() != count || movement.len() != nodes || stress.len() != nodes {
+            return Err(SolveError::Failed(
+                "Code_Aster returned incomplete buckling results. Check the preload and mesh."
+                    .into(),
+            ));
+        }
+        super::aster::normalize(&mut shapes, nodes, count)?;
+        self.fields(generation, factors, shapes, &movement, stress, sources)
     }
 
     fn checks(
@@ -217,8 +269,12 @@ impl Connector for Buckling {
         let lowest = found.factors.first().copied().unwrap_or(f64::NAN);
         Ok(vec![
             solver_finished(
-                results::finished(&solution.log),
-                "CalculiX did not finish the buckling step.",
+                if solution.provenance.solver == Solver::CodeAster {
+                    solution.log.contains("ARRET NORMAL")
+                } else {
+                    results::finished(&solution.log)
+                },
+                "The solver did not finish the buckling step.",
             )?,
             finite_element_mesh(model.quality(), &model.mesh_limits())?,
             load_direction(&found.factors)?,
