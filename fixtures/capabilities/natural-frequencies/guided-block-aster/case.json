@@ -1,0 +1,78 @@
+{
+  "version": 3,
+  "intent": "Compute the first axial mode of a symmetry-guided block with zero Poisson coupling.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.0
+      },
+      "density_kg_m3": 7850.0
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "frequency",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bottom",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "back",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "free"
+        },
+        {
+          "region": "front",
+          "condition": "free"
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        }
+      ],
+      "modes": 4
+    }
+  ],
+  "outputs": [
+    {
+      "name": "first",
+      "quantity": "natural_frequency",
+      "mode": 1,
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 1261.886162812672,
+        "relative_tolerance": 0.01,
+        "source": "Quarter-wave rod frequency sqrt(E/rho)/(4L) with zero transverse coupling"
+      }
+    }
+  ]
+}

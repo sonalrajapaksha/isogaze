@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/first/value",
+  "unit": "Hz",
+  "value": 1261.886162812672,
+  "relative_tolerance": 0.01,
+  "source": "Quarter-wave rod frequency sqrt(E/rho)/(4L) with zero transverse coupling",
+  "set": "known"
+}
