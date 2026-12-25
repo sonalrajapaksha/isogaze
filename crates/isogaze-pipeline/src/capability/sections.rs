@@ -66,7 +66,7 @@ pub(super) fn run(
             "Use 1 to 10000 divisions and positive rectangular dimensions.".into(),
         ));
     }
-    let document=read_document(&folder.join("case.json"))?;
+    let document = read_document(&folder.join("case.json"))?;
     let prepare = || {
         let case = GeneralCase::parse(&document)?;
         let section = case
@@ -83,10 +83,11 @@ pub(super) fn run(
     if folder.join("mistake.json").is_file() {
         let seed: super::run::Mistake = read_json(&folder.join("mistake.json"))?;
         let outcome = prepare();
-        let found = seed.flagged_by=="refusal" && matches!(
-            outcome,
-            Err(SolveError::InvalidCase(_) | SolveError::Case(_))
-        );
+        let found = seed.flagged_by == "refusal"
+            && matches!(
+                outcome,
+                Err(SolveError::InvalidCase(_) | SolveError::Case(_))
+            );
         evidence.outcome = CaseOutcome::Mistake {
             mistake: seed.mistake,
             flagged_by: seed.flagged_by,
@@ -97,7 +98,16 @@ pub(super) fn run(
     }
     let (case, mesh, regions) = prepare()?;
     let reference: Reference = read_json(&folder.join("reference.json"))?;
-    if reference.quantity != "mean_extension_m" || reference.unit != "m" {
+    let axis = match reference.quantity.as_str() {
+        "mean_extension_m" => 0,
+        "mean_tip_z_m" => 2,
+        _ => {
+            return Err(SolveError::InvalidCase(
+                "Measure axial extension or vertical tip motion.".into(),
+            ));
+        }
+    };
+    if reference.unit != "m" {
         return Err(SolveError::InvalidCase(
             "Measure mean_extension_m in metres.".into(),
         ));
@@ -114,23 +124,23 @@ pub(super) fn run(
     let tip = &regions["x_max"];
     let value = tip
         .iter()
-        .map(|&id| result.translations_m[id][0])
+        .map(|&id| result.translations_m[id][axis])
         .sum::<f64>()
         / tip.len() as f64;
     let applied = case.steps()[0]
         .conditions
         .iter()
         .filter_map(|c| match c.kind {
-            ConditionKind::SurfaceForce { force_n } => Some(force_n[0]),
+            ConditionKind::SurfaceForce { force_n } => Some(force_n[axis]),
             _ => None,
         })
         .sum::<f64>();
     let support = regions["x_min"]
         .iter()
-        .map(|&id| result.forces_n[id][0])
+        .map(|&id| result.forces_n[id][axis])
         .sum::<f64>();
     let mut failures = vec![];
-    if applied == 0. || (support + applied).abs() > 0.001 * applied.abs() {
+    if (support + applied).abs() > 0.001 * applied.abs().max(1.) {
         failures.push("sections.support-reaction".into())
     }
     evidence.conditions = Some(Conditions {
@@ -197,7 +207,7 @@ pub(super) fn run(
                     runner.token,
                 )?;
                 tip.iter()
-                    .map(|&i| solution.translations_m[i][0])
+                    .map(|&i| solution.translations_m[i][axis])
                     .sum::<f64>()
                     / tip.len() as f64
             };

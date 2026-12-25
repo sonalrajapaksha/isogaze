@@ -255,6 +255,26 @@ impl ReducedMesh {
                         writeln!(boundary, "R{i},4,6").unwrap()
                     }
                 }
+                ConditionKind::Moment { vector_n_m } if rotational => {
+                    for (axis, moment) in vector_n_m.into_iter().enumerate() {
+                        if moment != 0. {
+                            writeln!(
+                                loads,
+                                "R{i},{},{:.10e}",
+                                axis + 4,
+                                moment / ids.len() as f64
+                            )
+                            .unwrap()
+                        }
+                    }
+                }
+                ConditionKind::Displacement { displacement_m } => {
+                    for (axis, value) in displacement_m.into_iter().enumerate() {
+                        if let Some(value) = value {
+                            writeln!(boundary, "R{i},{0},{0},{value:.10e}", axis + 1).unwrap()
+                        }
+                    }
+                }
                 ConditionKind::SurfaceForce { force_n } => {
                     for (axis, f) in force_n.into_iter().enumerate() {
                         if f != 0. {

@@ -1,1 +1,1038 @@
-{"version":1,"capability":"reduced-sections","cases":[]}
+{
+  "version": 1,
+  "capability": "reduced-sections",
+  "cases": [
+    {
+      "name": "bad-offset",
+      "set": "known",
+      "case_sha256": "3c477e25dfc4ce4b3c664cf1f74e4c028bdcf6209e1c6affc6116b2cbb763bec",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:21:55Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "bad-offset",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: bodies[0].section.offset is 0.75, outside the supported range -5e-1 to 5e-1"
+      }
+    },
+    {
+      "name": "beam-cantilever",
+      "set": "known",
+      "case_sha256": "a8d6d1423280dbbffd8f514ba35d109066a7c9b878e8a94037add9ecb536948b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:21:55Z",
+      "conditions": {
+        "setting": {
+          "section": "beam"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_tip_z_m",
+              "unit": "m",
+              "value": -0.00019047619047619045,
+              "relative_tolerance": 0.02,
+              "source": "Euler cantilever -PL³/(3EI) with slenderness 100",
+              "set": "known"
+            },
+            "measured": -0.0001904392
+          }
+        ],
+        "mesh_study": {
+          "quantity": "mean_tip_z_m",
+          "against": "differences",
+          "reference": -0.00019047619047619045,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.125,
+              "measured": -0.0001897417
+            },
+            {
+              "size": 0.0625,
+              "measured": -0.0001902997
+            },
+            {
+              "size": 0.03125,
+              "measured": -0.0001904392
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "beam-end-couple",
+      "set": "known",
+      "case_sha256": "e2e7217b7cfee8ba3889d311adae9638681c8f34e1ead8b6fd06e77c6ff1e6e9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:08Z",
+      "conditions": {
+        "setting": {
+          "section": "beam"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_tip_z_m",
+              "unit": "m",
+              "value": -0.0002857142857142857,
+              "relative_tolerance": 0.02,
+              "source": "Constant curvature under pure moment with no shear, -ML^2/(2EI)",
+              "set": "known"
+            },
+            "measured": -0.0002857143
+          }
+        ]
+      }
+    },
+    {
+      "name": "beam-extension-1",
+      "set": "known",
+      "case_sha256": "c7e223425edef9f1e70b93869836ca59a5ee4d8b1884fd1c25e744c9c121a3cd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:12Z",
+      "conditions": {
+        "setting": {
+          "section": "beam"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 4.7619047619047615e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 4.761905e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "beam-extension-2",
+      "set": "known",
+      "case_sha256": "ee74079cef1637ef2da01958da2bdc1266e392a7fc237e936c3f86ae26ff5670",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:16Z",
+      "conditions": {
+        "setting": {
+          "section": "beam"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.8,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 4.2857142857142855e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 4.285714e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "beam-extension-3",
+      "set": "known",
+      "case_sha256": "39cbe2082c509c209ebabd913540483bc21253a10a40da14f8b534ac32613d29",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:20Z",
+      "conditions": {
+        "setting": {
+          "section": "beam"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.4,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 7.272727272727272e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 7.272727e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "beam-extension-4",
+      "set": "known",
+      "case_sha256": "2e05dcf6327b2998119da51b8a5aed22337112b862df8607e161e94e6c6af25d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:24Z",
+      "conditions": {
+        "setting": {
+          "section": "beam"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.2,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 8e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 8e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "beam-extension-5",
+      "set": "known",
+      "case_sha256": "837e0571e811cf6a8cb055ab2a375583bb5d176889589ce540e418438b7c1027",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:28Z",
+      "conditions": {
+        "setting": {
+          "section": "beam"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.6,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.000027397260273972603,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 0.00002739726
+          }
+        ]
+      }
+    },
+    {
+      "name": "membrane-extension-1",
+      "set": "known",
+      "case_sha256": "6a47ac58e3ce5eed1650da4b0020814853fb3f9058a70d55811d6d1308fb49e8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:31Z",
+      "conditions": {
+        "setting": {
+          "section": "membrane"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 4.7619047619047615e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 4.761905e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "membrane-extension-2",
+      "set": "known",
+      "case_sha256": "420b129e9c8626d83e92dd52da6be2d155b6025c0b2592d3db9b1bdc71ffce72",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:35Z",
+      "conditions": {
+        "setting": {
+          "section": "membrane"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.8,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 4.2857142857142855e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 4.285714e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "membrane-extension-3",
+      "set": "known",
+      "case_sha256": "1de6365dfefc80496fa68e85481304ef446ea118bd0ff7b34f1788eeb2a5f8e5",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:38Z",
+      "conditions": {
+        "setting": {
+          "section": "membrane"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.4,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 7.272727272727272e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 7.272727e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "membrane-extension-4",
+      "set": "known",
+      "case_sha256": "1683c0aaa242d6a6e1da746ddd115967101e60010a0a2a451cabc182b1d34020",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:41Z",
+      "conditions": {
+        "setting": {
+          "section": "membrane"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.2,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 8e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 8e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "membrane-extension-5",
+      "set": "known",
+      "case_sha256": "567ea279db409b9442876b78bb217ffa03b864d482b79d7bf10fdf4b20b55e15",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:45Z",
+      "conditions": {
+        "setting": {
+          "section": "membrane"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.6,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.000027397260273972603,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 0.00002739726
+          }
+        ]
+      }
+    },
+    {
+      "name": "shell-cantilever",
+      "set": "known",
+      "case_sha256": "9671d481b673fd235a304a018b9fb5389f81b5115be340c011548fcaf3240c6b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:48Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_tip_z_m",
+              "unit": "m",
+              "value": -0.00019047619047619045,
+              "relative_tolerance": 0.02,
+              "source": "Euler cantilever -PL³/(3EI) with slenderness 100",
+              "set": "known"
+            },
+            "measured": -0.0001904392
+          }
+        ],
+        "mesh_study": {
+          "quantity": "mean_tip_z_m",
+          "against": "differences",
+          "reference": -0.00019047619047619045,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.125,
+              "measured": -0.0001897417
+            },
+            {
+              "size": 0.0625,
+              "measured": -0.0001902997
+            },
+            {
+              "size": 0.03125,
+              "measured": -0.0001904392
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "shell-end-couple",
+      "set": "known",
+      "case_sha256": "da0a4d753f8cc74c4792b5de9ce29be181eb5ddaab4b2fcd9735f181f119fd42",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:22:57Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_tip_z_m",
+              "unit": "m",
+              "value": -0.0002857142857142857,
+              "relative_tolerance": 0.02,
+              "source": "Constant curvature under pure moment with no shear, -ML^2/(2EI)",
+              "set": "known"
+            },
+            "measured": -0.0002857143
+          }
+        ]
+      }
+    },
+    {
+      "name": "shell-extension-1",
+      "set": "known",
+      "case_sha256": "b4e984d267bf9bbe9cacb03113b846827c46107d2d89fb6fa35686e3ec6d21e6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:01Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 4.7619047619047615e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 4.761905e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "shell-extension-2",
+      "set": "known",
+      "case_sha256": "1baafdaa3c01e4034d69e6e9fb9ca93fbb8c2083552736c05fb8ac95c63edcd1",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:04Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.8,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 4.2857142857142855e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 4.285714e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "shell-extension-3",
+      "set": "known",
+      "case_sha256": "b3c5825e05aef5a1ce3c6b44f958788627691fc1ec5fd7c127c31d4dacb92a26",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:09Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.4,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 7.272727272727272e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 7.272727e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "shell-extension-4",
+      "set": "known",
+      "case_sha256": "581d69175d7e7522729267f31c4b6af17e44c1771e104ef7e280920582b1d724",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:14Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.2,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 8e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 8e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "shell-extension-5",
+      "set": "known",
+      "case_sha256": "45777999d5175705d827b35eb15d15f56e84f4e9823565500e2e97dd2c6a2469",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:18Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.6,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.000027397260273972603,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 0.00002739726
+          }
+        ]
+      }
+    },
+    {
+      "name": "truss-extension-1",
+      "set": "known",
+      "case_sha256": "17a8b2d0f683221f88e267d09fa1bac074ad857b2a13ab76284cc5b2fa01835b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:22Z",
+      "conditions": {
+        "setting": {
+          "section": "truss"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 4.7619047619047615e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 4.761905e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "truss-extension-2",
+      "set": "known",
+      "case_sha256": "be2fe78f83e2b0563c51046274c90a25a58e8ec14504f9b1d058aa31ea0eb50f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:26Z",
+      "conditions": {
+        "setting": {
+          "section": "truss"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.8,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 4.2857142857142855e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 4.285714e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "truss-extension-3",
+      "set": "known",
+      "case_sha256": "fe3198525e778e523d76b67ac327657a5774f8f9a7a29cb1e55ae26e711bc008",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:28Z",
+      "conditions": {
+        "setting": {
+          "section": "truss"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.4,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 7.272727272727272e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 7.272727e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "truss-extension-4",
+      "set": "known",
+      "case_sha256": "00bbd680d6c63ef5c5da12b7fd8f29e17366d50cb72f60e598b0536d658b2bac",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:32Z",
+      "conditions": {
+        "setting": {
+          "section": "truss"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.2,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 8e-6,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 8e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "truss-extension-5",
+      "set": "known",
+      "case_sha256": "af36e860c2c801eb61d89f8db2734b7388337c5a89adbecbc5b1b63f0f43e2b4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:35Z",
+      "conditions": {
+        "setting": {
+          "section": "truss"
+        },
+        "parameters": {
+          "length": {
+            "value": 0.6,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.000027397260273972603,
+              "relative_tolerance": 0.0002,
+              "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+              "set": "known"
+            },
+            "measured": 0.00002739726
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong-direction",
+      "set": "known",
+      "case_sha256": "32b9dbc578424b672a1c14513e9e8d1ac06be2787f2792848cb2ad5116b4ffa1",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:39Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "wrong-direction",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: Match the section type and dimensions to the CAD reduction and choose a beam direction transverse to its line."
+      }
+    },
+    {
+      "name": "wrong-thickness",
+      "set": "known",
+      "case_sha256": "30f9cead4071e634679695b4702dae550d68e82ee4012cc6f54eae2c674e4df3",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:23:39Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "wrong-thickness",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: Match the section type and dimensions to the CAD reduction and choose a beam direction transverse to its line."
+      }
+    }
+  ]
+}
