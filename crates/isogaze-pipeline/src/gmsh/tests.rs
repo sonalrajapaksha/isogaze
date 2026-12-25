@@ -548,7 +548,7 @@ fn equal_touching_faces_are_told_apart_by_their_body() {
             serde_json::from_str(r#"[{"name":"both","select":{"by":"remaining"}}]"#).unwrap();
         run(&docker, &MeshJob::new(request, root.path())?)
     };
-    let stacked = "Box(1) = {0,0,0,1,1,1}; Box(2) = {0,0,1,1,1,2};";
+    let stacked = "Box(1) = {0,0,0,1,1,1}; Box(2) = {0,0,1,1,1,2}; Box(3) = {1,0,0,1,1,3}; BooleanFragments{ Volume{1}; Delete; }{ Volume{3}; Delete; } BooleanFragments{ Volume{2}; Delete; }{ Volume{3}; Delete; }";
     let lower = r#","body":{"volume_m3":1,"centre_m":[0.5,0.5,0.5]}"#;
     let upper = r#","body":{"volume_m3":2,"centre_m":[0.5,0.5,2]}"#;
     let result = meshed(stacked, [lower, upper], false).unwrap();

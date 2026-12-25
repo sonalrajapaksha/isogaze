@@ -1,5 +1,4 @@
 import os
-import resource
 import signal
 
 GMSH_SHARE = 0.4

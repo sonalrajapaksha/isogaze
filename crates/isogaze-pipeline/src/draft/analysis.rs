@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 const MOST_CELLS: f64 = 150_000.;
@@ -42,6 +42,7 @@ const STRESS_OUTSIDE_SUPPORTS: &str = "stress_outside_support_zone_pa";
 const MASS: &str = "mass_kg";
 const SURFACE_TOLERANCE: f64 = 0.02;
 const CORNER_REACH: f64 = 1. / 3.;
+const TIME_TO_STORE: u32 = 10;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Judged {
@@ -471,10 +472,8 @@ impl Analysis<'_> {
     }
 
     fn time_left(&self) -> Result<SolveLimits, SolveError> {
-        let wall_time = self.limits.wall_time.saturating_sub(self.started.elapsed());
-        if wall_time.is_zero() {
-            return Err(self.limits.exceeded());
-        }
+        let wall_time = solving_time(self.limits.wall_time, self.started.elapsed())
+            .ok_or_else(|| self.limits.exceeded())?;
         Ok(SolveLimits {
             wall_time,
             ..self.limits
@@ -1124,6 +1123,11 @@ fn on_edge(edge: &Edge, view: &GeometryView, point: Vector, tolerance: f64) -> b
     }
 }
 
+fn solving_time(limit: Duration, elapsed: Duration) -> Option<Duration> {
+    let left = (limit - limit / TIME_TO_STORE).saturating_sub(elapsed);
+    (!left.is_zero()).then_some(left)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1137,6 +1141,16 @@ mod tests {
             faces: vec![],
             edges,
         }
+    }
+
+    #[test]
+    fn a_solve_ends_before_the_time_limit_so_that_an_earlier_result_can_be_stored() {
+        let seconds = Duration::from_secs;
+        let limit = seconds(600);
+        assert_eq!(solving_time(limit, seconds(0)), Some(seconds(540)));
+        assert_eq!(solving_time(limit, seconds(500)), Some(seconds(40)));
+        assert_eq!(solving_time(limit, seconds(540)), None);
+        assert_eq!(solving_time(limit, seconds(700)), None);
     }
 
     #[test]

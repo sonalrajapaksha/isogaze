@@ -188,6 +188,23 @@ class Repair:
                 return None
         return largest
 
+    def middle(self, a, b):
+        return tuple((x + y) / 2 for x, y in zip(self.points[a], self.points[b]))
+
+    def on_faces(self, sides, old_sides):
+        old = [self.sides[key] for key in old_sides]
+        if len({label for _, label in old}) == 1:
+            return sides
+        found = []
+        for face, label in sides:
+            centre = tuple(sum(axis) / 3 for axis in zip(*(self.points[node] for node in face)))
+            near = {}
+            for before, name in old:
+                near[name] = min(near.get(name, float("inf")), self.away(centre, before))
+            closest = min(near, key=near.get)
+            found.append((face, label if near[label] <= near[closest] + LEAST_GAIN * self.reach else closest))
+        return found
+
     def replace(self, old, new, old_sides, new_sides, fresh):
         for cell in old:
             for node in self.cells[cell]:
@@ -255,7 +272,10 @@ class Repair:
                 if dot(self.normal(before), self.normal(after)) < NORMAL_AGREEMENT:
                     return None
                 new_sides.append((after, label))
-            fresh = () if gone in self.shifted else (self.points[gone],)
+            new_sides = self.on_faces(new_sides, old_sides)
+            fresh = [self.middle(gone, node) for node in rim - {gone}]
+            if gone not in self.shifted:
+                fresh.append(self.points[gone])
             moved = self.departure(fresh, old_sides, new_sides)
             if moved is None:
                 return None
@@ -296,8 +316,8 @@ class Repair:
             return None
         if any(tuple(sorted(face)) in self.sides for face in faces):
             return None
-        middle = tuple((x + y) / 2 for x, y in zip(self.points[a], self.points[b]))
-        new_sides = [(face, self.sides[key][1]) for face, key in zip(faces, old_sides)]
+        middle = self.middle(a, b)
+        new_sides = self.on_faces([(face, self.sides[key][1]) for face, key in zip(faces, old_sides)], old_sides)
         moved = self.departure((middle,), old_sides, new_sides)
         return None if moved is None else (moved, old_sides, new_sides, (middle,))
 
