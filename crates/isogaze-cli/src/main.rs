@@ -5,6 +5,7 @@ mod durability;
 mod file_formats;
 mod filters;
 mod geometry;
+mod hand_calc;
 mod material;
 mod parent_lifetime;
 mod part;
@@ -463,6 +464,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "regions" => regions::run(rest),
         "part" => part::run(rest),
         "capability" if !rest.is_empty() => capability::run(rest),
+        "hand-calc" if !rest.is_empty() => hand_calc::run(rest),
         "convert" if rest.len() == 2 => file_formats::convert(&rest[0], &rest[1]),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),

@@ -1,0 +1,8 @@
+{
+  "quantity": "mean_tip_z_m",
+  "unit": "m",
+  "value": -0.0005714285714285714,
+  "relative_tolerance": 0.02,
+  "source": "Euler cantilever -PL\u00b3/(3EI) with slenderness 100",
+  "set": "known"
+}

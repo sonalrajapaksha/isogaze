@@ -1,0 +1,8 @@
+{
+  "quantity": "mean_extension_m",
+  "unit": "m",
+  "value": 1.2195121951219513e-05,
+  "relative_tolerance": 0.002,
+  "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+  "set": "known"
+}

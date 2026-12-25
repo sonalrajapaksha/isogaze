@@ -1,0 +1,123 @@
+{
+  "version": 3,
+  "intent": "Find fundamental prestressed natural frequency of rotating-steel-blade-50rads.",
+  "materials": [
+    {
+      "name": "mat",
+      "density_kg_m3": 7850.0,
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "preload",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "ymin",
+          "condition": "free"
+        },
+        {
+          "region": "ymax",
+          "condition": "free"
+        },
+        {
+          "region": "zmin",
+          "condition": "free"
+        },
+        {
+          "region": "zmax",
+          "condition": "free"
+        },
+        {
+          "body": "beam",
+          "condition": "centrifugal",
+          "origin_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "rad_s": 50.0
+        }
+      ]
+    },
+    {
+      "name": "modes",
+      "after": "preload",
+      "analysis": "frequency",
+      "modes": 4,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "ymin",
+          "condition": "free"
+        },
+        {
+          "region": "ymax",
+          "condition": "free"
+        },
+        {
+          "region": "zmin",
+          "condition": "free"
+        },
+        {
+          "region": "zmax",
+          "condition": "free"
+        }
+      ],
+      "operating_speed_rad_s": 74.88127673579389
+    }
+  ],
+  "outputs": [
+    {
+      "name": "first_mode",
+      "step": "modes",
+      "quantity": "natural_frequency",
+      "mode": 1,
+      "relative_accuracy": 0.04
+    }
+  ]
+}

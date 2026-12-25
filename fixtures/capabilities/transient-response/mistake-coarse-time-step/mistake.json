@@ -1,0 +1,4 @@
+{
+  "mistake": "Time step has fewer than 10 steps per fundamental period",
+  "flagged_by": "transient.time-step"
+}

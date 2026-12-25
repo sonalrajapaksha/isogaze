@@ -182,7 +182,7 @@ impl DeckModel {
             .take(if nodes.len() == 10 { 4 } else { 8 })
             .filter_map(|node| self.points.get(node).copied())
             .collect();
-        extent(&corners) / 3_f64.sqrt()
+        extent(&corners)
     }
 
     fn element_size_at(&self, node: usize) -> Option<f64> {

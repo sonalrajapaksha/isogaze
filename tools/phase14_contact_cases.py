@@ -488,8 +488,8 @@ def smooth_contact():
 
         def model(n):
             return [
-                sector("roller", bore, radius, 90, thick, [n, n, 1], {"start_angle": "roller_middle", "end_angle": "roller_top", "bottom": "roller_near", "top": "roller_far", "outer": "roller_side"}, grading=[-1.5, 1.5, 1]),
-                block("bed", [radius, 0, 0], [reach, reach, thick], [n, n + n // 4, 1], {"x_min": "bed_top", "x_max": "bed_foot", "y_min": "bed_middle", "z_min": "bed_near", "z_max": "bed_far"}, grading=[1.5, 1.5, 1]),
+                sector("roller", bore, radius, 90, thick, [n, n, 1], {"start_angle": "roller_middle", "end_angle": "roller_top", "bottom": "roller_near", "top": "roller_far", "outer": "roller_side"}, grading=[-1.35, 1.35, 1]),
+                block("bed", [radius, 0, 0], [reach, reach, thick], [n, n + n // 4, 1], {"x_min": "bed_top", "x_max": "bed_foot", "y_min": "bed_middle", "z_min": "bed_near", "z_max": "bed_far"}, grading=[1.35, 1.35, 1]),
             ]
 
         flat = [fixed(region, "z") for region in ("roller_near", "roller_far", "bed_near", "bed_far")]
@@ -667,7 +667,7 @@ def rough_contact():
             "Pull a shaft out of a press fit",
             f"The pressure of the fit is {found:.6e} Pa after Lamé. When the shaft slides along its axis, a quarter of the seat resists with mu p (pi/2) r L = {value:.6e} N.",
         ),
-        fit(3),
+        fit(4),
         [material("steel", *law)],
         "steel",
         [contact("fit", ("shaft", "shaft_side"), ("ring", "ring_bore"), "friction", friction_coefficient=mu, clearance_m=-interference)],
@@ -676,7 +676,7 @@ def rough_contact():
             static("pull", [*ring_supports(), moved("shaft_z", [None, None, 2e-5]), fixed("ring_z", "z")], after="press"),
         ],
         [output("friction_z", "contact_force", -value, 0.03, "Lamé and Coulomb", contact="fit", component="z")],
-        study=("friction_z", "reference", 2.0, 1.0, [("coarse", 3.0, fit(1)), ("medium", 1.5, fit(2)), (None, 1.0, None)]),
+        study=("friction_z", "reference", 2.0, 1.0, [("coarse", 2.0, fit(2)), ("medium", 1.3333, fit(3)), (None, 1.0, None)]),
     )
     drum, thickness, wide = 0.05, 0.0005, 0.01
     mu, slack = 0.25, 50.0
@@ -692,10 +692,10 @@ def rough_contact():
             "which changes the result by up to 1%.",
         ),
         [
-            sector("drum", 0.04, drum, 90, wide, [2, 16, 1], {"inner": "drum_bore", "outer": "drum_side"}),
-            sector("belt", drum, drum + thickness, 90, wide, [1, 24, 2], {"inner": "belt_foot", "start_angle": "belt_pull", "end_angle": "belt_slack", "bottom": "belt_edge"}),
+            sector("drum", 0.04, drum, 90, wide, [2, 8, 1], {"inner": "drum_bore", "outer": "drum_side"}),
+            sector("belt", drum, drum + thickness, 90, wide, [1, 12, 2], {"inner": "belt_foot", "start_angle": "belt_pull", "end_angle": "belt_slack", "bottom": "belt_edge"}),
         ],
-        [material("steel", 2.1e11, 0.0), material("belt_material", 2e9, 0.0)],
+        [material("steel", 2.1e11, 0.0), material("belt_material", 2e10, 0.0)],
         {"drum": "steel", "belt": "belt_material"},
         [contact("wrap", ("belt", "belt_foot"), ("drum", "drum_side"), "friction", friction_coefficient=mu, clearance_m=0)],
         [
@@ -705,7 +705,7 @@ def rough_contact():
             ),
             static(
                 "pull",
-                [fixed("drum_bore", "xyz"), fixed("belt_edge", "z"), moved("belt_pull", [None, -8e-4, None]), force("belt_slack", [-slack, 0, 0])],
+                [fixed("drum_bore", "xyz"), fixed("belt_edge", "z"), moved("belt_pull", [None, -1.2e-4, None]), force("belt_slack", [-slack, 0, 0])],
                 after="tighten",
             ),
         ],

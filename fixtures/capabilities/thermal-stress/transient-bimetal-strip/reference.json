@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_deflection/value",
+    "unit": "m",
+    "value": 0.003324625,
+    "relative_tolerance": 0.03,
+    "source": "Exact Timoshenko (1925) bimetallic strip at thermal equilibrium",
+    "set": "known"
+  }
+]

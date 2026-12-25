@@ -1,5 +1,618 @@
 {
   "version": 1,
   "capability": "response-spectrum",
-  "cases": []
+  "cases": [
+    {
+      "name": "aluminum-bar-srss",
+      "set": "known",
+      "case_sha256": "d061a783611f6eb7e8cd51b0f75371e48381308eee21369dc0f6338a16761a22",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:05:06Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then response spectrum",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_spectrum_displacement/value",
+              "unit": "m",
+              "value": 2.987729430376069e-7,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar SRSS modal spectrum",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "spectrum_displacement",
+              "place": "mean"
+            },
+            "measured": 2.9877064995222697e-7
+          }
+        ]
+      }
+    },
+    {
+      "name": "brass-bar-cqc",
+      "set": "known",
+      "case_sha256": "3206032dcf09774c938a9e14520fcf995f7bad14cbaecdd8583bf2233a93d933",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:05:08Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then response spectrum",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.625000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 22.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.3555555555555554,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_spectrum_displacement/value",
+              "unit": "m",
+              "value": 4.265834979990278e-7,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar CQC modal spectrum",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "spectrum_displacement",
+              "place": "mean"
+            },
+            "measured": 4.2658035935479937e-7
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-low-effective-mass",
+      "set": "known",
+      "case_sha256": "921e82f9527e5d284c364b22603e79257d2f17136b49ecb3064619e8acfd4277",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:05:11Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then response spectrum",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.2399999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Only 1 mode captures 81% effective mass, below 85% requirement",
+        "flagged_by": "spectrum.effective-mass-fraction",
+        "found": true,
+        "detail": "spectrum.effective-mass-fraction: Extracted modes miss too much effective mass along the excitation direction. Extract more modes."
+      }
+    },
+    {
+      "name": "mistake-missing-frequency-step",
+      "set": "known",
+      "case_sha256": "9c7fa9eed1ac416977a1cb2299eab55ef751d65582453f326da250fb2c57d755",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:05:15Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Response spectrum without a frequency step",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step spec cannot run: a response spectrum step needs a frequency step before it, which gives its modes and supports"
+      }
+    },
+    {
+      "name": "mistake-no-damping-source",
+      "set": "known",
+      "case_sha256": "fba88930444031b2610a2c27bf3047a2cf7da1462dc882f83501d285d62d5a26",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:05:15Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then response spectrum",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.2399999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Missing damping source",
+        "flagged_by": "spectrum.damping-source",
+        "found": true,
+        "detail": "spectrum.damping-source: The case gives no source for the damping. Dynamic amplitudes depend directly on this value."
+      }
+    },
+    {
+      "name": "steel-bar-cqc",
+      "set": "known",
+      "case_sha256": "2f97d6823ada3a41b86cc66bfcb1d7a053c471bc49c1d4d24d7f058aeeedb533",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:05:18Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then response spectrum",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 7.500000000000006,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 30.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.26666666666666644,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_spectrum_displacement/value",
+              "unit": "m",
+              "value": 2.7790430517848887e-7,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar CQC modal spectrum",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "spectrum_displacement",
+              "place": "mean"
+            },
+            "measured": 2.7790231188349394e-7
+          }
+        ]
+      }
+    },
+    {
+      "name": "steel-bar-srss",
+      "set": "known",
+      "case_sha256": "6f6ad69e9dbaa4871a2c36c97eca65693857e1fd86e5afdee087e5b701be7917",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:05:22Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then response spectrum",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.125,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.64,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_spectrum_displacement/value",
+              "unit": "m",
+              "value": 1.9883505344121089e-7,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar SRSS modal spectrum",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "spectrum_displacement",
+              "place": "mean"
+            },
+            "measured": 1.9883519378249002e-7
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/tip_spectrum_displacement/value",
+          "measure": {
+            "kind": "spectrum_displacement",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": 1.9883505344121089e-7,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.25,
+              "measured": 1.9881254013427624e-7
+            },
+            {
+              "size": 0.125,
+              "measured": 1.98833347024715e-7
+            },
+            {
+              "size": 0.0625,
+              "measured": 1.9883519378249002e-7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "titanium-bar-srss",
+      "set": "known",
+      "case_sha256": "73ced768fd70c764de621c8fca2d4c35ee43b21a3305c33d9727afd35d001c66",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:05:32Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then response spectrum",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 7.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 27.999999999999996,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.28571428571428564,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_spectrum_displacement/value",
+              "unit": "m",
+              "value": 3.2609292872993997e-7,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar SRSS modal spectrum",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "spectrum_displacement",
+              "place": "mean"
+            },
+            "measured": 3.260909790970697e-7
+          }
+        ]
+      }
+    }
+  ]
 }

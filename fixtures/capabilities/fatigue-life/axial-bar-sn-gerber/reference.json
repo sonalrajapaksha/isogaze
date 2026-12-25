@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/life_cycles/value",
+    "unit": "cycles",
+    "value": 31137577.234136913,
+    "relative_tolerance": 0.05,
+    "source": "Exact Basquin + gerber + scatter formula",
+    "set": "known"
+  }
+]

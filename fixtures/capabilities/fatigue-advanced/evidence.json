@@ -1,5 +1,583 @@
 {
   "version": 1,
   "capability": "fatigue-advanced",
-  "cases": []
+  "cases": [
+    {
+      "name": "mistake-missing-weld-source",
+      "set": "known",
+      "case_sha256": "0f89ee04fe03501a9707c38781bf9ec1765449231a6a9c3fdfb65bb4e95c0f55",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:44Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Weld FAT class given without a source",
+        "flagged_by": "fatigue.curve-source",
+        "found": true,
+        "detail": "fatigue.curve-source: No source was given for the fatigue curve. Document the material test or standard class."
+      }
+    },
+    {
+      "name": "mistake-singular-weld-corner",
+      "set": "known",
+      "case_sha256": "2ed1a54921d660bc697bcfc9c5261a5e2de5ec00a1b017dbdf910b62fc70ae15",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:46Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5625000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.56,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Peak stress sits at a singular clamped support corner",
+        "flagged_by": "fatigue.singular-corner",
+        "found": false,
+        "detail": "no check failed or warned"
+      }
+    },
+    {
+      "name": "mistake-vibration-without-random-step",
+      "set": "known",
+      "case_sha256": "f33a5f6301b48618f984c1ac4a08e3ae93eb8feb73ce856977a81a2615e6aceb",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:52Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Vibration Dirlik fatigue after a static step instead of random vibration",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the step sequence static, then fatigue is not supported"
+      }
+    },
+    {
+      "name": "weld-fat100-pulsating",
+      "set": "known",
+      "case_sha256": "adb293e23b39e9d6c4d44434f98f4a2c8767c423c46193142285f013b11c6934",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:52Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 701155.9061443955,
+              "relative_tolerance": 0.05,
+              "source": "Exact FAT 100 S-N relation",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 701182.2747711985
+          }
+        ]
+      }
+    },
+    {
+      "name": "weld-fat63-high-load",
+      "set": "known",
+      "case_sha256": "be19900735d2649763f3ef7593f0877ab5cb0b76940b98dfca4263f17f65e9ff",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:10:57Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 511142.6555792641,
+              "relative_tolerance": 0.05,
+              "source": "Exact FAT 63 S-N relation",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 511161.8783075254
+          }
+        ]
+      }
+    },
+    {
+      "name": "weld-fat80-pulsating",
+      "set": "known",
+      "case_sha256": "f663105adfe4f8c7fac0bf3125444531a4471a7cd2fad4ba09767acc75563449",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:11:00Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 701155.9061443955,
+              "relative_tolerance": 0.05,
+              "source": "Exact FAT 80 S-N relation",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 701182.2747760976
+          }
+        ]
+      }
+    },
+    {
+      "name": "weld-fat80-reversed",
+      "set": "known",
+      "case_sha256": "1728946ab293da6e102a09e7ed05dcdc9e50f9e48c6daaadaa56c03a6fcb8858",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:11:03Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.125,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.64,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 171180.64114853402,
+              "relative_tolerance": 0.05,
+              "source": "Exact FAT 80 S-N relation",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 171187.07879987362
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/life_cycles/value",
+          "measure": {
+            "kind": "fatigue_life_cycles",
+            "place": "mean"
+          },
+          "against": "reference",
+          "reference": 171180.64114853402,
+          "expected_order": 0.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.25,
+              "measured": 171187.07880187122
+            },
+            {
+              "size": 0.125,
+              "measured": 171187.07880126318
+            },
+            {
+              "size": 0.0625,
+              "measured": 171187.07879987362
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "weld-fat90-surface-factor",
+      "set": "known",
+      "case_sha256": "a378a6efe91a6ff8f8a922ddc95590799af47548933ce83024719754faf14c95",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:11:09Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then fatigue",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/life_cycles/value",
+              "unit": "cycles",
+              "value": 727779.2889009445,
+              "relative_tolerance": 0.05,
+              "source": "Exact FAT 90 S-N relation",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "fatigue_life_cycles",
+              "place": "mean"
+            },
+            "measured": 727806.6587681331
+          }
+        ]
+      }
+    }
+  ]
 }

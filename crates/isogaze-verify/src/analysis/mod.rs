@@ -1,5 +1,7 @@
 pub mod buckling;
 pub mod contact;
+pub mod dynamics;
+pub mod fatigue;
 pub mod flow;
 pub mod frequency;
 pub mod harmonic;
@@ -29,7 +31,7 @@ const SHARED_CHECKS: [&str; 3] = [
 impl Capability {
     pub const fn own_checks(self) -> &'static [&'static str] {
         match self {
-            Self::LinearStaticSolid => &[
+            Self::LinearStaticSolid | Self::SolidElements => &[
                 "statics.force-balance",
                 "statics.moment-balance",
                 "statics.small-displacement",
@@ -56,7 +58,9 @@ impl Capability {
                 "nonlinear.mesh-resolution",
                 "large-displacement.small-strain",
             ],
-            Self::ReducedSections => &["sections.support-reaction", "sections.section-match"],
+            Self::ReducedSections | Self::LayeredComposites => {
+                &["sections.support-reaction", "sections.section-match"]
+            }
             Self::MetalPlasticity => &[
                 "nonlinear.force-balance",
                 "nonlinear.moment-balance",
@@ -152,6 +156,7 @@ impl Capability {
                 "contact.penetration",
                 "contact.missing-pair",
                 "contact.small-sliding",
+                "contact.pressure-resolution",
             ],
             Self::BoltedJoints => &[
                 "nonlinear.force-balance",
@@ -164,6 +169,7 @@ impl Capability {
                 "contact.penetration",
                 "contact.missing-pair",
                 "contact.small-sliding",
+                "contact.pressure-resolution",
                 "bolt.preload",
                 "bolt.strength",
             ],

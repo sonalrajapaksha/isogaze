@@ -22,7 +22,12 @@ pub struct OutputValue {
 pub enum AnalysisEvidence {
     Static(StaticEvidence),
     Frequency(FrequencyEvidence),
+    PrestressedModes(PrestressedModesEvidence),
     Harmonic(HarmonicEvidence),
+    Transient(TransientEvidence),
+    RandomVibration(RandomVibrationEvidence),
+    ResponseSpectrum(ResponseSpectrumEvidence),
+    Fatigue(FatigueEvidence),
     Buckling(BucklingEvidence),
     Nonlinear(NonlinearEvidence),
     Thermal(isogaze_verify::analysis::thermal::ThermalEvidence),
@@ -94,6 +99,68 @@ pub struct FrequencyEvidence {
     pub effective_mass_kg: Vec<[f64; 3]>,
     pub moving_mass_kg: [f64; 3],
     pub midside_deviation: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PrestressedModesEvidence {
+    pub frequencies_hz: Vec<f64>,
+    pub effective_mass_kg: Vec<[f64; 3]>,
+    pub moving_mass_kg: [f64; 3],
+    pub midside_deviation: Vec<f64>,
+    pub preload_net_force_n: f64,
+    pub preload_force_scale_n: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operating_speed_hz: Option<f64>,
+    #[serde(default)]
+    pub is_cyclic_symmetry: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TransientEvidence {
+    pub frequencies_hz: Vec<f64>,
+    pub time_step_s: f64,
+    pub duration_s: f64,
+    pub peak_displacement_m: f64,
+    pub energy_balance_relative_error: Option<f64>,
+    pub is_modal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RandomVibrationEvidence {
+    pub frequencies_hz: Vec<f64>,
+    pub effective_mass_kg: Vec<[f64; 3]>,
+    pub moving_mass_kg: [f64; 3],
+    pub peak_rms_displacement_m: f64,
+    pub peak_3sigma_displacement_m: f64,
+    pub peak_rms_stress_pa: f64,
+    pub peak_3sigma_stress_pa: f64,
+    pub min_psd: f64,
+    pub max_psd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ResponseSpectrumEvidence {
+    pub frequencies_hz: Vec<f64>,
+    pub effective_mass_kg: Vec<[f64; 3]>,
+    pub moving_mass_kg: [f64; 3],
+    pub captured_mass_fraction: f64,
+    pub peak_displacement_m: f64,
+    pub peak_stress_pa: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FatigueEvidence {
+    pub min_life_cycles: f64,
+    pub median_life_cycles: f64,
+    pub max_damage: f64,
+    pub min_safety_factor: f64,
+    pub critical_point_m: [f64; 3],
+    pub critical_stress_pa: f64,
+    pub is_singular_corner: bool,
+    pub singular_cause: String,
+    pub survival_probability: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scatter_log10_std: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

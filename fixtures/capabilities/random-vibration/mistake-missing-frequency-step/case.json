@@ -1,0 +1,66 @@
+{
+  "version": 3,
+  "intent": "Compute 1-sigma axial tip displacement under white-noise base PSD.",
+  "materials": [
+    {
+      "name": "mat",
+      "density_kg_m3": 7850.0,
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "rand",
+      "analysis": "random_vibration",
+      "from_hz": 252.3772325625344,
+      "to_hz": 2523.772325625344,
+      "damping_ratio": 0.02,
+      "damping_source": "Specified benchmark modal damping",
+      "direction": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "psd_points": [
+        {
+          "frequency_hz": 252.3772325625344,
+          "value_m2_s4_hz": 10.0
+        },
+        {
+          "frequency_hz": 2523.772325625344,
+          "value_m2_s4_hz": 10.0
+        }
+      ],
+      "conditions": []
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_rms_displacement",
+      "step": "rand",
+      "quantity": "rms_displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "sigma": 1,
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 1.4208792622394546e-05,
+        "relative_tolerance": 0.03,
+        "source": "Exact 1D axial bar modal random vibration"
+      }
+    }
+  ]
+}

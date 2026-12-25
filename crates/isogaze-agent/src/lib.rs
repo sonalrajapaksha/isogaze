@@ -185,6 +185,9 @@ record!(FluidArgs {
 record!(ProposalStatusArgs {
     proposal_id: Option<isogaze_pipeline::ProposalId>
 });
+record!(HandCalcArgs {
+    request: isogaze_verify::hand_calc::HandCalcRequest
+});
 
 impl SliceArgs {
     pub fn plane(&self) -> isogaze_core::operators::Plane {
@@ -367,6 +370,7 @@ tools! {
     ProposalSubmit: ProposalSubmitArgs, "proposal_submit", Bounded, ChangesDesign, isogaze_pipeline::Proposal;
     ProposalStatus: ProposalStatusArgs, "proposal_status", Bounded, None, ProposalStatusResult;
     Capabilities: ProjectArgs, "capability_list", Instant, None, CapabilityListResult;
+    HandCalc: HandCalcArgs, "hand_calculate", Instant, None, isogaze_verify::hand_calc::HandCalcResult;
     ProductRead: ProjectArgs, "product_read", Bounded, None, ProductResult;
     PartStart: PartStartArgs, "part_start", Bounded, WritesOutputs, PartResult;
     PartEdit: PartEditArgs, "part_edit", Long, StartsProcess, JobHandle;

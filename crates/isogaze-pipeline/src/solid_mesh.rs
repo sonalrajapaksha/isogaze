@@ -113,9 +113,13 @@ impl SolidMesh {
     }
 
     pub(crate) fn surface(&self, name: &RegionName) -> Result<&SolidSurface, CaseError> {
+        self.surface_by_str(name.as_str())
+    }
+
+    pub(crate) fn surface_by_str(&self, name: &str) -> Result<&SolidSurface, CaseError> {
         self.surfaces
             .iter()
-            .find(|surface| surface.name == *name)
+            .find(|surface| surface.name.as_str() == name)
             .ok_or_else(|| CaseError::UnknownRegion {
                 region: name.to_string(),
             })

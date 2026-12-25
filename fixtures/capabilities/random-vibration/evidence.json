@@ -1,5 +1,618 @@
 {
   "version": 1,
   "capability": "random-vibration",
-  "cases": []
+  "cases": [
+    {
+      "name": "aluminum-bar-white-noise",
+      "set": "known",
+      "case_sha256": "dff5eea15b161eaecbe66d08e87ca4351c12eda26519ec22db2f05c7057b8310",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:57:32Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then random vibration",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_rms_displacement/value",
+              "unit": "m",
+              "value": 8.082683544151406e-6,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar modal random vibration",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "rms_displacement",
+              "place": "mean"
+            },
+            "measured": 8.102810325124241e-6
+          }
+        ]
+      }
+    },
+    {
+      "name": "brass-bar-3sigma",
+      "set": "known",
+      "case_sha256": "7d56e9ef13efb05306a77666cb10852919b5d99f50084c852fb5e27a71f0c964",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:57:36Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then random vibration",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000004,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999963,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_rms_displacement/value",
+              "unit": "m",
+              "value": 0.000030774695731213316,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar modal random vibration",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "rms_displacement",
+              "place": "mean"
+            },
+            "measured": 0.00003085736405433857
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-missing-frequency-step",
+      "set": "known",
+      "case_sha256": "8bf48f9477020081cd47e0025ff1160992dacd29786149fae88bdc50763d43a3",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:57:40Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Random vibration without a preceding frequency step",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step rand cannot run: a random vibration step needs a frequency step before it, which gives its modes and supports"
+      }
+    },
+    {
+      "name": "mistake-no-damping-source",
+      "set": "known",
+      "case_sha256": "2892706f6c31e1ad0d89838c6f5ce07afcd48f15451c9cecbf149326151706df",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:57:40Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then random vibration",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.2399999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Damping ratio given without a source",
+        "flagged_by": "random.damping-source",
+        "found": true,
+        "detail": "random.damping-source: The case gives no source for the damping. Dynamic amplitudes depend directly on this value."
+      }
+    },
+    {
+      "name": "mistake-too-few-modes",
+      "set": "known",
+      "case_sha256": "02c9e8d50ba660270c8bb1b0801efdd76c62beeec1157b28ae0a9024834e75aa",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:57:44Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then random vibration",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.2399999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Only 1 mode extracted for a range reaching 2*f1",
+        "flagged_by": "random.modes-cover-range",
+        "found": true,
+        "detail": "random.modes-cover-range: Too few modes were extracted for the frequency range. Increase modes in the frequency step."
+      }
+    },
+    {
+      "name": "steel-bar-high-damping",
+      "set": "known",
+      "case_sha256": "b169011a7a928f348d75a15f8f9ce2018bb98c8ce2c7c21024832cff4e2736ed",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:57:48Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then random vibration",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 7.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 30.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.26666666666666666,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_rms_displacement/value",
+              "unit": "m",
+              "value": 0.000025031797987418482,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar modal random vibration",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "rms_displacement",
+              "place": "mean"
+            },
+            "measured": 0.000025062642428856794
+          }
+        ]
+      }
+    },
+    {
+      "name": "steel-bar-white-noise",
+      "set": "known",
+      "case_sha256": "7258cd71a22198e9f30ef997392dbdbfb1ca82a1d8850919f1ae6637338f0bfd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:57:50Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then random vibration",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.125,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.64,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_rms_displacement/value",
+              "unit": "m",
+              "value": 0.000014208792622394546,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar modal random vibration",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "rms_displacement",
+              "place": "mean"
+            },
+            "measured": 0.000014256244810074424
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/tip_rms_displacement/value",
+          "measure": {
+            "kind": "rms_displacement",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": 0.000014208792622394546,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.25,
+              "measured": 0.00001425507445633284
+            },
+            {
+              "size": 0.125,
+              "measured": 0.000014256143597791917
+            },
+            {
+              "size": 0.0625,
+              "measured": 0.000014256244810074424
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "titanium-bar-2sigma",
+      "set": "known",
+      "case_sha256": "0fc8d9060ef98344da0fb4debe39c002d5ecc258c702721a72e8de3667009f3a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T10:57:59Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then random vibration",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 7.500000000000006,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 30.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.26666666666666644,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_rms_displacement/value",
+              "unit": "m",
+              "value": 0.000019683334738340126,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D axial bar modal random vibration",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "rms_displacement",
+              "place": "mean"
+            },
+            "measured": 0.00001976367187396766
+          }
+        ]
+      }
+    }
+  ]
 }

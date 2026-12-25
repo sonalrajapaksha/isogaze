@@ -12,7 +12,8 @@ use crate::{
     connector::{Connector, ConnectorResult},
     faces::integrate,
     general::{
-        Analysis, ConditionKind, DisplacementTheory, Hardening, Increments, Plastic, Quantity, Step,
+        Analysis, ConditionKind, DisplacementTheory, Hardening, Increments, Plastic, Quantity,
+        Sliding, Step,
     },
     general_evidence::{AnalysisEvidence, GeneralEvidence, NonlinearEvidence, StepEvidence},
     geometry::*,
@@ -69,6 +70,7 @@ const DEFAULT_INCREMENTS: Increments = Increments {
     limit: 200,
 };
 const BACK_BEFORE_RELEASE: f64 = 0.999;
+const NEARLY_THERE: f64 = 0.998;
 const EQUILIBRIUM_TOLERANCE: &str = "*CONTROLS,PARAMETERS=FIELD\n1e-4,1e-2,,,1e-4\n";
 const HEXAHEDRON_SIDE_COUNT: usize = 6;
 
@@ -86,6 +88,7 @@ enum SolverStep {
     Tighten,
     StepBack,
     Start,
+    Approach,
     Load,
 }
 
@@ -150,11 +153,17 @@ impl Nonlinear {
     fn solver_steps(&self) -> Vec<(SolverStep, &Step)> {
         let steps = self.model.case.steps();
         let mut all = Vec::new();
+        let slides_far = self.slides_far();
         let load = |step| {
-            dynamic_start(step)
-                .map(|_| (SolverStep::Start, step))
+            let before = [
+                dynamic_start(step).map(|_| SolverStep::Start),
+                slides_far.then_some(SolverStep::Approach),
+            ];
+            before
                 .into_iter()
-                .chain([(SolverStep::Load, step)])
+                .flatten()
+                .chain([SolverStep::Load])
+                .map(move |kind| (kind, step))
         };
         if self.assembly.as_ref().is_some_and(Assembly::has_bolts) {
             all.push((SolverStep::Tighten, &steps[0]));
@@ -167,6 +176,11 @@ impl Nonlinear {
             all.extend(load(&pair[1]));
         }
         all
+    }
+
+    fn slides_far(&self) -> bool {
+        let mut contacts = self.model.case.contacts();
+        contacts.any(|contact| contact.sliding == Sliding::Large)
     }
 
     fn starts_with_inertia(&self) -> bool {
@@ -199,6 +213,10 @@ impl Nonlinear {
                 DEFAULT_INCREMENTS
             },
         );
+        self.header_with(increments)
+    }
+
+    fn header_with(&self, increments: Increments) -> String {
         format!(
             "*STEP{},INC={}\n*STATIC{}\n{:.10e},1.,{:.10e},{:.10e}\n",
             if self.is_large() { ",NLGEOM" } else { "" },
@@ -600,6 +618,9 @@ impl Connector for Nonlinear {
                     duration * 1e-8,
                     duration / 50.,
                 )),
+                (SolverStep::Load, _) if self.slides_far() => {
+                    text.push_str(&self.header_with(ONE_INCREMENT));
+                }
                 _ => text.push_str(&self.header(step)),
             }
             if index > 0 {
@@ -611,7 +632,13 @@ impl Connector for Nonlinear {
                 deck::part_of_displacements(&mut text, model, step, 0.);
                 BoltPhase::Tighten
             } else {
-                deck::displacements(&mut text, model, step);
+                if kind == SolverStep::Approach {
+                    let mut steps = model.case.steps().iter();
+                    let before = steps.find(|before| Some(&before.name) == step.after.as_ref());
+                    deck::displacements_between(&mut text, model, before, step, NEARLY_THERE);
+                } else {
+                    deck::displacements(&mut text, model, step);
+                }
                 deck::loads(&mut text, model, step);
                 BoltPhase::Hold
             };

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "block": {
+    "origin_m": [0.0, 0.0, 0.0],
+    "size_m": [0.1, 0.0004, 0.002],
+    "divisions": [32, 2],
+    "layers": [
+      {"name": "brass_vol", "divisions": 2},
+      {"name": "invar_vol", "divisions": 2}
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "x_min": "root",
+      "x_max": "tip",
+      "z_min": "bottom",
+      "z_max": "top"
+    }
+  }
+}

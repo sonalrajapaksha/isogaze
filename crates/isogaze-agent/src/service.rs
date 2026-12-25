@@ -493,6 +493,12 @@ impl Agent {
                 proposals::status(&project.proposals()?, args, budget)?
             }
             ToolArgs::Capabilities(_) => product::capabilities()?,
+            ToolArgs::HandCalc(args) => {
+                let result = isogaze_verify::hand_calc::evaluate(&args.request)
+                    .map_err(|err| ToolError::new(ErrorCode::InvalidInput, err.to_string()))?;
+                serde_json::to_value(result)
+                    .map_err(|err| ToolError::new(ErrorCode::ToolFailed, err.to_string()))?
+            }
             ToolArgs::ProductRead(_) => {
                 provenance.push(project.path().display().to_string());
                 product::read(&isogaze_pipeline::ProductStore::new(project.path()))?

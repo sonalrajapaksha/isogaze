@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/life_cycles/value",
+    "unit": "cycles",
+    "value": 788585.6819182255,
+    "relative_tolerance": 0.05,
+    "source": "Exact Basquin + swt + scatter formula",
+    "set": "known"
+  }
+]

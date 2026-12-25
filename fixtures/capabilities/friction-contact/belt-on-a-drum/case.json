@@ -12,7 +12,7 @@
     {
       "name": "belt_material",
       "elastic": {
-        "young_modulus_pa": 2000000000.0,
+        "young_modulus_pa": 20000000000.0,
         "poisson_ratio": 0.0
       }
     }
@@ -117,7 +117,7 @@
           "condition": "displacement",
           "displacement_m": [
             null,
-            -0.0008,
+            -0.00012,
             null
           ]
         },

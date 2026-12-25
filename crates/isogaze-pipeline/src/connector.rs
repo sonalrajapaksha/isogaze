@@ -120,7 +120,7 @@ pub(crate) fn connect(
             require_areas(case, &mesh)?;
             let sha256 = mesh.sha256.clone();
             let connector: Arc<dyn Connector> = match case.capability() {
-                Capability::LinearStaticSolid => {
+                Capability::LinearStaticSolid | Capability::SolidElements => {
                     Arc::new(solid_analysis::Statics::new(case, mesh)?)
                 }
                 Capability::LargeDisplacement
@@ -131,6 +131,21 @@ pub(crate) fn connect(
                 | Capability::BoltedJoints => Arc::new(solid_analysis::Nonlinear::new(case, mesh)?),
                 Capability::HarmonicResponse => {
                     Arc::new(solid_analysis::Harmonic::new(case, mesh)?)
+                }
+                Capability::PrestressedModes => {
+                    Arc::new(solid_analysis::PrestressedModes::new(case, mesh)?)
+                }
+                Capability::TransientResponse => {
+                    Arc::new(solid_analysis::TransientResponse::new(case, mesh)?)
+                }
+                Capability::RandomVibration => {
+                    Arc::new(solid_analysis::RandomVibration::new(case, mesh)?)
+                }
+                Capability::ResponseSpectrum => {
+                    Arc::new(solid_analysis::ResponseSpectrum::new(case, mesh)?)
+                }
+                Capability::FatigueLife | Capability::FatigueAdvanced => {
+                    Arc::new(solid_analysis::FatigueAnalysis::new(case, mesh)?)
                 }
                 Capability::LinearBuckling => Arc::new(solid_analysis::Buckling::new(case, mesh)?),
                 Capability::NaturalFrequencies => {

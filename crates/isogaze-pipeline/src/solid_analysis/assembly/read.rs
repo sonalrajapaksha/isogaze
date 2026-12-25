@@ -500,7 +500,8 @@ mod tests {
             .iter()
             .fold([0.; 3], |sum, &push| add(sum, push));
         let smooth = ContactBehaviour::Frictionless;
-        let error = |factor| pressure_error(&smooth, &quarter_ring, scale(sum, -factor)).unwrap();
+        let error =
+            |factor: f64| pressure_error(&smooth, &quarter_ring, scale(sum, -factor)).unwrap();
         assert!(error(1.) < 1e-12);
         assert!((error(0.5) - 0.5).abs() < 1e-12);
         let rough = ContactBehaviour::Friction {

@@ -56,6 +56,7 @@ Isogaze tightens every bolt before the first step of the case. Then it keeps the
 - The surface with the finer mesh carries the contact points. If both are equal, the first one does.
 - A bond closes a gap of up to a quarter of an element. The solver input moves the nodes of one surface onto the other. A wider gap is refused.
 - `clearance_m` moves one contact surface as a whole along its normals, until its smallest distance to the other one has this value. It may move by half an element at most. The setting of the solver for this purpose is not used. On a press fit with arcs that do not match, it made the contact force 4.7% to 20% too low, and the moved surface gives 0.05%.
+- With large sliding, the last 0.2 % of every prescribed movement gets a load increment of its own. CalculiX keeps the contact points where they were at the start of each increment. A block that slid 1 mm in its last increment left an unbalanced moment of 1 mm times the contact force. A final hold without movement removes this moment too, but it also lets the friction relax, by 9 % in the same test.
 - Distances between curved surfaces of quadratic elements follow the curve and not its flat facets.
 - A part that only contact holds gets very soft springs along the axes that nothing else holds. Without them, the equations have no solution before the contact closes. The report says how much force they carry.
 - A surface that touches itself is split into two halves that look at each other, so that the report can name the force between them.
