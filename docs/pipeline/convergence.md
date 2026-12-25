@@ -52,3 +52,11 @@ The stop of the 40 degree arch is a seeded mistake of `large-displacement`. The 
 ### A smaller first step
 
 The bent titanium strip `cantilever-elastica-titanium-alpha4` got load steps that are too coarse: `first` 0.5, `smallest` 0.4 and `largest` 0.5. The solver stopped at 50% of the load. Isogaze made the first step smaller by itself and reached the full load. The tip moved by 0.40142 m and -0.19691 m. The exact values are 0.401979 m and -0.197365 m. The whole run with the repair took 22 s.
+
+### A setting that swings
+
+A press fit of a shaft in a ring did not converge, because the contact stuck too stiffly to its partner. The solver tried the second part of the load more than 60 times and reached the time limit after 300 s. A repair starts only after the solver gives up, so none started. Two things changed. The contact now sticks more softly, and the same press fit takes 10 tries for each part of the load. The message at the time limit now tells such swinging from slow progress.
+
+### Repairs without a real stop yet
+
+The repairs "contact settled before the load" and "a better mesh at that place" have unit tests, but no real solve has needed them so far. None of the assemblies that solved in the [set of 50](assembly-set.md) used a repair.
