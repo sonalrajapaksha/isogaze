@@ -18,10 +18,14 @@ pub enum Capability {
     ThermalStress,
     LaminarFlowGeneral,
     NaturalConvection,
+    OrthotropicThermalElasticity,
+    CreepAndRateDependence,
+    RubberFoamViscoelastic,
+    UserMaterialLaws,
 }
 
 impl Capability {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 16] = [
         Self::LinearStaticSolid,
         Self::LaminarDuctFlow,
         Self::NaturalFrequencies,
@@ -34,6 +38,10 @@ impl Capability {
         Self::ThermalStress,
         Self::LaminarFlowGeneral,
         Self::NaturalConvection,
+        Self::OrthotropicThermalElasticity,
+        Self::CreepAndRateDependence,
+        Self::RubberFoamViscoelastic,
+        Self::UserMaterialLaws,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -50,6 +58,10 @@ impl Capability {
             Self::ThermalStress => "thermal-stress",
             Self::LaminarFlowGeneral => "laminar-flow-general",
             Self::NaturalConvection => "natural-convection",
+            Self::OrthotropicThermalElasticity => "orthotropic-thermal-elasticity",
+            Self::CreepAndRateDependence => "creep-and-rate-dependence",
+            Self::RubberFoamViscoelastic => "rubber-foam-viscoelastic",
+            Self::UserMaterialLaws => "user-material-laws",
         }
     }
 
@@ -67,6 +79,10 @@ impl Capability {
             Self::ThermalStress => "Thermal stress",
             Self::LaminarFlowGeneral => "Laminar flow",
             Self::NaturalConvection => "Natural convection",
+            Self::OrthotropicThermalElasticity => "Orthotropic and thermal elasticity",
+            Self::CreepAndRateDependence => "Creep and rate dependence",
+            Self::RubberFoamViscoelastic => "Rubber, foam and viscoelasticity",
+            Self::UserMaterialLaws => "User material laws",
         }
     }
 

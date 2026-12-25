@@ -53,6 +53,10 @@ capabilities! {
     LaminarDuctFlow, "laminar-duct-flow", OpenFoam;
     LaminarFlowGeneral, "laminar-flow-general", OpenFoam;
     NaturalConvection, "natural-convection", OpenFoam;
+    OrthotropicThermalElasticity, "orthotropic-thermal-elasticity", Calculix;
+    CreepAndRateDependence, "creep-and-rate-dependence", Calculix;
+    RubberFoamViscoelastic, "rubber-foam-viscoelastic", Calculix;
+    UserMaterialLaws, "user-material-laws", Calculix;
 }
 
 impl RegisteredCapability {

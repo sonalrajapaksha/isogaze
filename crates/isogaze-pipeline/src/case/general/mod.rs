@@ -1,4 +1,5 @@
 mod convert;
+mod materials;
 mod parse;
 mod rules;
 
@@ -8,6 +9,7 @@ use isogaze_verify::{Capability, Measure};
 use serde::Serialize;
 
 pub use convert::ConvertedCase;
+pub use materials::*;
 pub(in crate::case) use parse::axes;
 
 pub(crate) const VERSION: u32 = 3;
@@ -91,6 +93,24 @@ pub struct Material {
     pub fluid: Option<FluidLaw>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<MaterialOrigin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elastic_temperature: Option<Vec<ElasticTemperaturePoint>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orthotropic: Option<OrthotropicElastic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anisotropic: Option<AnisotropicElastic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creep: Option<CreepLaw>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_dependent: Option<RateDependentLaw>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperelastic: Option<HyperelasticLaw>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperfoam: Option<HyperfoamLaw>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viscoelastic: Option<ViscoelasticLaw>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_law: Option<UserMaterialLaw>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -131,6 +151,8 @@ pub struct Elastic {
 pub struct Plastic {
     pub hardening: Hardening,
     pub curve: Vec<YieldPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cyclic_hardening: Option<Vec<YieldPoint>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -138,12 +160,15 @@ pub struct Plastic {
 pub enum Hardening {
     Isotropic,
     Kinematic,
+    Combined,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct YieldPoint {
     pub plastic_strain: f64,
     pub true_stress_pa: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_k: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -175,6 +200,8 @@ pub struct Body {
     pub material: RegionName,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_temperature_k: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<MaterialOrientation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -199,6 +226,12 @@ pub struct Step {
 pub enum Analysis {
     Static {
         displacement: DisplacementTheory,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        increments: Option<Increments>,
+    },
+    Visco {
+        displacement: DisplacementTheory,
+        duration_s: f64,
         #[serde(skip_serializing_if = "Option::is_none")]
         increments: Option<Increments>,
     },
@@ -379,6 +412,15 @@ pub enum Quantity {
         #[serde(flatten)]
         place: Place,
     },
+    Strain {
+        #[serde(flatten)]
+        place: Place,
+        component: StressComponent,
+    },
+    CreepStrain {
+        #[serde(flatten)]
+        place: Place,
+    },
     ReactionForce {
         region: RegionName,
         component: VectorComponent,
@@ -445,6 +487,8 @@ impl Quantity {
             Self::Displacement { place, .. } => ("displacement", Some(place)),
             Self::Stress { place, .. } => ("stress", Some(place)),
             Self::PlasticStrain { place } => ("plastic_strain", Some(place)),
+            Self::Strain { place, .. } => ("strain", Some(place)),
+            Self::CreepStrain { place } => ("creep_strain", Some(place)),
             Self::ReactionForce { .. } => ("reaction_force", None),
             Self::ResponseAmplitude { place, .. } => ("response_amplitude", Some(place)),
             Self::ResonanceFrequency { place, .. } => ("resonance_frequency", Some(place)),
@@ -479,6 +523,8 @@ impl Quantity {
             Self::NaturalFrequency { .. } | Self::ResonanceFrequency { .. } => "Hz",
             Self::BucklingFactor { .. }
             | Self::PlasticStrain { .. }
+            | Self::Strain { .. }
+            | Self::CreepStrain { .. }
             | Self::NusseltNumber { .. } => "1",
             Self::Displacement { .. } | Self::ResponseAmplitude { .. } => "m",
             Self::Stress { .. } | Self::PressureDrop { .. } => "Pa",
