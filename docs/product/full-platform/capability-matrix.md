@@ -64,6 +64,7 @@ On the evening of 24 December 2026 the registry computed level 2 for nine more r
 | Natural convection | 2 | Mean Nusselt number of square air cavities at Rayleigh numbers of 1000 to 1,000,000 | Tall slots, water |
 | Laminar flow, general inlets and outlets | 2 | Pressure drop in straight rectangular ducts with a developed inlet | Round pipes on a wedge mesh, whose only case fails on its reference. Annuli, moving walls and crosses each pass one case |
 | Linear static, assemblies | 2 | Displacement of blocks and beams of two bonded materials, with meshes that do not match. Added on 26 December 2026 | Stress (one case), curved bonds |
+| Bonded and frictionless contact | 2 | Contact pressure and displacement of pressed blocks, press fits and rollers. Added on 26 December 2026 | Meshes of tetrahedra, more than two parts |
 
 The range of a capability is shared by all its cases, so it admits some combinations that no case resembles. The registry page describes this [known limit](../../pipeline/capabilities.md#known-limit-one-range-for-all-shapes).
 
@@ -92,7 +93,7 @@ The range of a capability is shared by all its cases, so it admits some combinat
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
-| Bonded and frictionless contact | Both | 0 | CalculiX | Code_Aster | 14 |
+| Bonded and frictionless contact | Both | 2 | CalculiX | Code_Aster | 14 |
 | Friction, large sliding, self contact | Both | 0 | CalculiX | Own engine | 14 |
 | Solid elements, linear and quadratic | Both | 1 | CalculiX | Code_Aster | 14 |
 | Shells, beams, trusses and membranes | Both | `V` | CalculiX | Code_Aster | 14 |
