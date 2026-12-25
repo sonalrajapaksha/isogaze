@@ -4,6 +4,7 @@ use crate::workspace::DockPane;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum WorkArea {
+    Model,
     SetUp,
     #[default]
     Results,
@@ -11,10 +12,11 @@ pub(crate) enum WorkArea {
 }
 
 impl WorkArea {
-    pub(crate) const ALL: [Self; 3] = [Self::SetUp, Self::Results, Self::Review];
+    pub(crate) const ALL: [Self; 4] = [Self::Model, Self::SetUp, Self::Results, Self::Review];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::Model => "Model",
             Self::SetUp => "Set up",
             Self::Results => "Results",
             Self::Review => "Review",

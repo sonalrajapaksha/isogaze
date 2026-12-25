@@ -6,7 +6,7 @@ use std::{
 
 use eframe::egui;
 use isogaze_pipeline::{
-    ClaimState, Limit, ProductContent, ProductEntry, ProductError, ProductStore,
+    ClaimState, ContactModel, Limit, ProductContent, ProductEntry, ProductError, ProductStore,
 };
 
 use crate::design::{
@@ -44,9 +44,15 @@ pub struct ProductPanelState {
     engineer: String,
     reason: String,
     reviewed: Option<String>,
+    wanted: Option<String>,
 }
 
 impl ProductPanelState {
+    pub fn show(&mut self, project: PathBuf, entry: String) {
+        self.set_project(project);
+        self.wanted = Some(entry);
+    }
+
     pub fn set_project(&mut self, project: PathBuf) {
         if self.project.as_ref() != Some(&project) {
             self.message = None;
@@ -88,6 +94,12 @@ impl ProductPanelState {
                     return;
                 }
                 self.loaded = Some(answer.loaded);
+                if let Some(Ok(loaded)) = &self.loaded
+                    && let Some(wanted) = self.wanted.take()
+                    && let Some(at) = loaded.entries.iter().position(|entry| entry.id == wanted)
+                {
+                    self.selected = at;
+                }
                 if let Some(decision) = answer.decision {
                     self.message = Some(match decision {
                         Ok(done) => (done, false),
@@ -275,6 +287,26 @@ fn headline(entry: &ProductEntry) -> String {
             claim.requirement,
             100. * claim.evidence.margin
         ),
+        ProductContent::Contact(contact) => format!(
+            "{} between {} and {}",
+            match contact.model {
+                ContactModel::Bonded => "Bonded",
+                ContactModel::Contact => "Contact",
+            },
+            clean(&contact.first_name),
+            clean(&contact.second_name)
+        ),
+        ProductContent::Regions(change) => format!(
+            "Faces for {}",
+            clean(
+                &change
+                    .regions
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        ),
     }
 }
 
@@ -297,6 +329,16 @@ fn draw_entry(ui: &mut egui::Ui, entry: &ProductEntry, claims: &[(String, ClaimS
             ("Level", claim.evidence.level.to_string()),
             ("Engine", claim.evidence.used.engine.to_string()),
         ],
+        ProductContent::Contact(contact) => vec![
+            ("Area", format!("{} m²", number(contact.area_m2))),
+            ("Distance", format!("{} m", number(contact.distance_m))),
+        ],
+        ProductContent::Regions(change) => std::iter::once(("Reason", change.reason.clone()))
+            .chain(change.regions.iter().map(|(name, faces)| {
+                let faces: Vec<_> = faces.iter().map(ToString::to_string).collect();
+                ("Region", format!("{name}: {}", faces.join(", ")))
+            }))
+            .collect(),
     };
     for (name, text) in facts {
         fact(ui, name, &text);

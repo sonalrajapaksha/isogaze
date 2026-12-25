@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "stress_outside_support_zone_pa",
+    "unit": "Pa",
+    "limit": { "at_most": 165000000.0 },
+    "load_case": "3 bar in the chamber and 200 N on the shaft end",
+    "safety_factor": 2.0,
+    "source": "Request: nothing may yield. 165 MPa is a usual yield strength of cast A356-T6, the weaker material, and an estimate to confirm with the foundry"
+  },
+  {
+    "quantity": "maximum_displacement_m",
+    "unit": "m",
+    "limit": { "at_most": 0.0001 },
+    "load_case": "3 bar in the chamber and 200 N on the shaft end",
+    "safety_factor": 1.0,
+    "source": "Request: nothing may move by more than 0.1 mm"
+  },
+  {
+    "quantity": "mass_kg",
+    "unit": "kg",
+    "limit": { "at_most": 1.6 },
+    "load_case": "the whole pump without water",
+    "safety_factor": 1.0,
+    "source": "Request: at most 1.6 kg"
+  }
+]

@@ -16,7 +16,7 @@ const FACES: [[usize; 6]; 4] = [
     [1, 3, 2, 8, 9, 5],
     [2, 3, 0, 9, 7, 6],
 ];
-const MID_NODE_OFFSET: f64 = 0.25;
+pub(crate) const MID_NODE_OFFSET: f64 = 0.25;
 pub(crate) const QUADRATURE: [([f64; 3], f64); 7] = [
     ([1. / 3., 1. / 3., 1. / 3.], 0.225),
     (

@@ -5,8 +5,25 @@ use super::wording;
 use super::work_areas::{ReviewTab, SetUpTab, WorkArea};
 use super::*;
 use crate::design::{Control, ControlKind, ControlState, Metrics, emphasis_label};
+use crate::studio::StudioAction;
 
 impl DesktopTabViewer<'_> {
+    pub(super) fn ui_model_area(&mut self, ui: &mut egui::Ui, open_project: Option<&Path>) {
+        let project = self.shown_project.or(open_project);
+        let action = self.studio.ui(ui, *self.viewport_background, project);
+        self.area_state.review_tab = match action {
+            None => return,
+            Some(StudioAction::ReviewProposal) => ReviewTab::Agent,
+            Some(StudioAction::ReviewEntry(entry)) => {
+                if let Some(project) = project {
+                    self.product_panel.show(project.to_path_buf(), entry);
+                }
+                ReviewTab::Requirements
+            }
+        };
+        self.area_state.active = WorkArea::Review;
+    }
+
     pub(super) fn ui_setup_area(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = panel_palette(ui);
         ui.horizontal(|ui| {

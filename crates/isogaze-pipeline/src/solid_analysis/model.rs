@@ -52,6 +52,18 @@ impl SolidModel {
         }
     }
 
+    pub(crate) fn elastic_of_cells(&self) -> impl Fn(usize) -> (f64, f64) {
+        let mut found = vec![(1., 0.3); self.mesh.elements.len()];
+        for body in &self.bodies {
+            if let Some(elastic) = &body.material.elastic {
+                for &element in &body.elements {
+                    found[element] = (elastic.young_modulus_pa, elastic.poisson_ratio);
+                }
+            }
+        }
+        move |cell| found[cell]
+    }
+
     pub(crate) fn on_surfaces<'a>(
         &'a self,
         step: &'a Step,

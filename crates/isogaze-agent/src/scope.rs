@@ -20,12 +20,16 @@ use isogaze_core::{
 };
 use isogaze_pipeline::{
     DISK_BYTES, Docker, MEMORY_BYTES, PipelineDocument, ProposalStore, SolveLimits, StageStore,
+    draft::Draft,
 };
 use isogaze_verify::ReportError;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{ErrorCode, ProposalStatusArgs, ToolArgs, ToolError};
+use crate::{
+    ErrorCode, PartFinishArgs, PartLookArgs, PartReadArgs, PartStartArgs, ProposalStatusArgs,
+    ToolArgs, ToolError,
+};
 
 const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
 const LOCK_WAIT: Duration = Duration::from_secs(3);
@@ -338,8 +342,38 @@ impl ScopedProject {
                 self.source()?;
                 return Ok(None);
             }
-            ToolArgs::ProductPropose(_) => {
+            ToolArgs::PartEdit(args) => {
+                self.allow_process("geometry service and solver")?;
+                self.check_draft(&args.draft, true)?;
+                return Ok(None);
+            }
+            ToolArgs::PartLook(PartLookArgs { draft, .. })
+            | ToolArgs::PartRead(PartReadArgs { draft }) => {
+                self.check_draft(draft, false)?;
+                return Ok(None);
+            }
+            ToolArgs::PartStart(PartStartArgs { draft, .. })
+            | ToolArgs::PartFinish(PartFinishArgs { draft, .. }) => {
+                self.check_draft(draft, true)?;
+                return Ok(None);
+            }
+            ToolArgs::ProductPropose(_) | ToolArgs::RegionPropose(_) => {
                 self.check_root(&self.path, true)?;
+                return Ok(None);
+            }
+            ToolArgs::ContactPropose(_) => {
+                self.allow_process("contact search")?;
+                self.check_root(&self.path, true)?;
+                return Ok(None);
+            }
+            ToolArgs::Fluid(args) => {
+                self.allow_process("fluid volume")?;
+                self.check_root(&self.path, true)?;
+                args.destination = self.destination(&args.destination)?;
+                return Ok(None);
+            }
+            ToolArgs::RegionRead(_) | ToolArgs::ContactRead(_) => {
+                self.check_root(&self.path, false)?;
                 return Ok(None);
             }
             ToolArgs::ProposalSubmit(_)
@@ -714,6 +748,12 @@ impl ScopedProject {
         }
         inputs.push(mesh);
         Ok(inputs)
+    }
+
+    fn check_draft(&self, draft: &str, write: bool) -> Result<(), ToolError> {
+        let directory = Draft::directory(&self.path, draft).map_err(ToolError::solve)?;
+        self.check_root(&self.path, write)?;
+        self.check_root(&directory, write)
     }
 
     fn check_root(&self, path: &Path, write: bool) -> Result<(), ToolError> {

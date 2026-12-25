@@ -1,10 +1,11 @@
 use super::{
-    ChangeRequest, DesignDocument, DesignInputs, DesignParameter, DocumentRevision,
+    ChangeRequest, DesignDocument, DesignInputs, DesignParameter, DocumentRevision, ParameterValue,
     ProjectRevision, Proposal, ProposalError, ProposedChange, Staleness, parameter::Editor,
 };
 use crate::{
     CaseDocument, MeshRequest, Pipeline, PipelineDocument, SolveError,
     case::read_document,
+    draft::PartDocument,
     gmsh::{GeometryFormat, MAX_REQUEST_BYTES, read_bounded, resolve_geometry},
     parent_directory,
     pipeline::resolve,
@@ -42,6 +43,13 @@ pub(super) struct Rewrite {
     pub path: String,
     pub before: String,
     pub after: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Replacement {
+    pub document: DesignDocument,
+    pub text: String,
 }
 
 impl Design {
@@ -191,6 +199,60 @@ impl Design {
                 before: self.text(input.document)?,
                 after: editor.text()?,
             });
+        }
+        self.validate(&rewrites)?;
+        Ok((changes, rewrites))
+    }
+
+    pub(super) fn texts(&self) -> Result<[String; 3], ProposalError> {
+        Ok([
+            self.text(DesignDocument::Geometry)?,
+            self.text(DesignDocument::Mesh)?,
+            self.text(DesignDocument::Case)?,
+        ])
+    }
+
+    pub(super) fn replace(
+        &self,
+        replacements: &[Replacement],
+    ) -> Result<(Vec<ProposedChange>, Vec<Rewrite>), ProposalError> {
+        let mut changes = Vec::new();
+        let mut rewrites = Vec::new();
+        for input in &self.documents {
+            let Some(new) = replacements
+                .iter()
+                .find(|replacement| replacement.document == input.document)
+            else {
+                continue;
+            };
+            let before = self.text(input.document)?;
+            if before == new.text {
+                continue;
+            }
+            if input.document == DesignDocument::Geometry {
+                let old = PartDocument::parse(before.as_bytes())?;
+                changes.extend(old.changes_to(&PartDocument::parse(new.text.as_bytes())?));
+            } else {
+                changes.push(ProposedChange {
+                    document: input.document,
+                    parameter: "document".into(),
+                    label: format!("whole {} document", input.document),
+                    unit: None,
+                    old: ParameterValue::Text(before.clone()),
+                    new: ParameterValue::Text(new.text.clone()),
+                });
+            }
+            rewrites.push(Rewrite {
+                document: input.document,
+                path: self.relative(&input.path),
+                before,
+                after: new.text.clone(),
+            });
+        }
+        if changes.is_empty() {
+            return Err(ProposalError::Invalid(
+                "the draft does not change the design".into(),
+            ));
         }
         self.validate(&rewrites)?;
         Ok((changes, rewrites))

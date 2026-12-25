@@ -2,29 +2,31 @@
 
 [Capability matrix](capability-matrix.md) · [Evidence rules](evidence.md) · [Exit criteria](../../../plans/12-engine-foundation.md)
 
-**Open until Phase 12 merges.** For Phases 13–21, the provisional middle estimate is **1,316 worker hours or 333 continuous hours** with six agents working around the clock. This buys [level 2](evidence.md#capability-levels) within narrow tested ranges. It excludes level 3 experimental validation, level 4 comparisons with commercial tools, pilot programmes and the time engineers need to trust the product. The [phase budgets](#phase-budgets-with-six-workers) estimate technical work only. They give no product release date.
+**Closed at the merge of Phase 12** (25 December 2026, 00:34:38 UTC+13). For Phases 13–21, the middle estimate is **2,053 worker hours or 517 continuous hours** with six agents working around the clock. This buys [level 2](evidence.md#capability-levels) within narrow tested ranges. It excludes level 3 experimental validation, level 4 comparisons with commercial tools, pilot programmes and the time engineers need to trust the product. The [phase budgets](#phase-budgets-with-six-workers) estimate technical work only. They give no product release date.
 
 **Final level-2 count: ten of ten**, each for the quantities and ranges that `isogaze capability show` lists. Thirty [hidden problems](../../science/phase12-held-out.md) pass after repairs, and 25 of the first 30 passed at once. The ten subjects below are attempts. A failed check still consumes time. Use the Phase 12 stop rule before committing the next phase.
 
-## Full team cost through the cutoff
+## Phase 13 measurement after the forecast
 
-The six worktrees appear in `orca orchestration worker-list --run run_fa531018e248`. The listing lacks dispatch timestamps. I used the creation entry of each local branch from `git reflog show --date=iso --format='%h %gd %gs' <branch>` as the start of that worker slot. All six started from `a2834005`. The last individual commit is an activity check. Every slot runs through the same cutoff, the timestamp of the original forecast commit `6cc6bad0` at 22:19:43 on 24 December 2026 UTC+13. That keeps idle time, queue waits, failed runs, repairs, reviews, handovers, registry work, the general case model and coordination inside the six slots. A replacement in the same worktree counts once. There is no separate time record for an additional coordinator or for human review outside those slots.
+The [B29 visible record](../phase-13-status.md) at `56496111` missed the 95% target. The 30-second campaign gained four parts and lost one, from 61 to 64 of 137. Assemblies increased from 7 to 15 of 37. The total was 79 of 174 (45.40%). The [failure groups](../../quality/geometry-release.md) include 33 quality refusals and 30 timeouts. The Phase 12 cost estimates below retain their original basis. The hidden files reached 37 of 87 (42.53%).
 
-| Orca worktree | Created | Last local commit by cutoff | Commit time | Seconds through cutoff |
+## Full team cost through the merge
+
+The six worktrees appear in `orca orchestration worker-list --run run_fa531018e248`. The listing lacks dispatch timestamps. I used the creation entry of each local branch from `git reflog show --date=iso --format='%h %gd %gs' <branch>` as the start of that worker slot. All six started from `a2834005`. The last individual commit is an activity check. Every slot runs through the same end, the merge `e0df0d63` at 00:34:38 on 25 December 2026 UTC+13. The first version of this page stopped at 22:19:43 on 24 December, before the review and its repairs. That keeps idle time, queue waits, failed runs, repairs, reviews, handovers, registry work, the general case model and coordination inside the six slots. A replacement in the same worktree counts once. There is no separate time record for an additional coordinator or for human review outside those slots.
+
+| Orca worktree | Created | Last local commit by cutoff | Commit time | Seconds through merge |
 | --- | --- | --- | --- | ---: |
-| p12-case | 18:19:42 | `a5f83b69` | 22:06:44 | 14401 |
-| p12-engines | 18:19:41 | `96d520fb` | 21:49:52 | 14402 |
-| p12-examiner | 18:21:27 | `6cc6bad0` | 22:19:43 | 14296 |
-| p12-leftovers | 18:21:27 | `5d1aeddb` | 21:23:51 | 14296 |
-| p12-limits | 18:19:41 | `75c71981` | 22:12:40 | 14402 |
-| p12-registry | 18:19:41 | `a61e5e55` | 21:51:00 | 14402 |
-| **Team** | | | | **86199** |
+| p12-case | 18:19:42 | `a5f83b69` | 22:06:44 | 22496 |
+| p12-engines | 18:19:41 | `96d520fb` | 21:49:52 | 22497 |
+| p12-examiner | 18:21:27 | `6cc6bad0` | 22:19:43 | 22391 |
+| p12-leftovers | 18:21:27 | `5d1aeddb` | 21:23:51 | 22391 |
+| p12-limits | 18:19:41 | `75c71981` | 22:12:40 | 22497 |
+| p12-registry | 18:19:41 | `a61e5e55` | 21:51:00 | 22497 |
+| **Team** | | | | **134769** |
 
-The team used **23.94 worker hours** through that cutoff. Dividing by the ten targets gives **2.3944 worker hours per target**. The difference from the allocated ledger below includes unlogged work and occupied time. Adding either the ledger or fixture commit windows again would double count it. This is a provisional cost per attempt until the exit count is confirmed.
+The team used **37.44 worker hours** through the merge. Dividing by the ten verified analyses gives **3.7436 worker hours for each**. The difference from the allocated ledger below includes unlogged work and occupied time. Adding either the ledger or fixture commit windows again would double count it. The review and its repairs raised the cost by more than half.
 
-**Close at merge** — Loaded hours per verified capability = sum over the six rows of (Phase 12 merge timestamp − worktree creation timestamp) in seconds ÷ 3,600 ÷ final verified cohort count.
-
-Use timestamps with offsets, including any change of date. At merge update the seconds column, the denominator, the rate and the phase table together. If the stop rule applies, revisit the route before publishing a delivery estimate.
+**How the rate is calculated** — Loaded hours per verified capability = sum over the six rows of (Phase 12 merge timestamp − worktree creation timestamp) in seconds ÷ 3,600 ÷ final verified cohort count.
 
 ## What the workers recorded
 
@@ -80,16 +82,16 @@ Group A uses the rounded logged mean of 0.94 hours for the low case and the full
 | Middle in the original draft `6cc6bad0` | 2 | 12 | 12 | 8 | 48 | 8 |
 | High in the original draft `6cc6bad0` | 4 | 40 | 48 | 32 | 192 | 40 |
 
-Multiply the original middle and high rows by the loaded rate divided by the original A middle of 2. The current multiplier is 1.19721. Rates below are rounded for display. Use the exact fraction from the team seconds for the phase arithmetic. The allowances are scenarios without probabilities. The original ratios reflect the cost of packaging, mapping and comparison for a new engine, changing topology for geometry, and numerical method development for an in-house engine.
+Multiply the original middle and high rows by the loaded rate divided by the original A middle of 2. The multiplier is 1.87179. Rates below are rounded for display. Use the exact fraction from the team seconds for the phase arithmetic. The allowances are scenarios without probabilities. The original ratios reflect the cost of packaging, mapping and comparison for a new engine, changing topology for geometry, and numerical method development for an in-house engine.
 
 | Group | Matrix row numbers | Count | Low / middle / high hours per row | Reason |
 | --- | --- | ---: | --- | --- |
-| A | 1–8, 10, 14–15, 17–25, 30–31, 36–43, 45, 48–57, 59, 64, 66, 70, 92–93, 95 | 48 | 1 / 2.39 / 4.79 | Analysis on an installed engine. Reuse the case model, input writer, output reader and evidence checks. Includes local calculations from existing fields. |
-| B | 9, 11–13, 16, 26–29, 32–34, 44, 46–47, 58, 60–63, 65, 68–69, 94, 96 | 25 | 4 / 14.37 / 47.89 | New engine or coupling library. Build, package, license, map boundary conditions and cross-check. A shared adapter can serve later rows. A new data model or incompatible licence can consume the high allowance. |
-| G | 71–80 | 10 | 4 / 14.37 / 57.47 | Geometry and meshing. Stable selections, repair and remeshing must survive changed topology and unseen parts. |
-| R | 81–91, 105–106 | 13 | 2 / 9.58 / 38.31 | Results and reporting. A derived field may be small. Readers, large data and graphical agreement require separate comparison sets. |
-| O | 35, 67, 97–98 | 4 | 12 / 57.47 / 229.86 | Own engine or numerical infrastructure. A prototype can reuse a reference answer. Contact, scaling and precision across hardware can require a rewrite. |
-| D | 99–104, 107 | 7 | 2 / 9.58 / 47.89 | Documents and manufacture. Catalogues and reports can reuse metadata. Tolerances, revisions and machine-specific release checks depend on physical trials. |
+| A | 1–8, 10, 14–15, 17–25, 30–31, 36–43, 45, 48–57, 59, 64, 66, 70, 92–93, 95 | 48 | 1 / 3.74 / 7.49 | Analysis on an installed engine. Reuse the case model, input writer, output reader and evidence checks. Includes local calculations from existing fields. |
+| B | 9, 11–13, 16, 26–29, 32–34, 44, 46–47, 58, 60–63, 65, 68–69, 94, 96 | 25 | 4 / 22.46 / 74.87 | New engine or coupling library. Build, package, license, map boundary conditions and cross-check. A shared adapter can serve later rows. A new data model or incompatible licence can consume the high allowance. |
+| G | 71–80 | 10 | 4 / 22.46 / 89.85 | Geometry and meshing. Stable selections, repair and remeshing must survive changed topology and unseen parts. |
+| R | 81–91, 105–106 | 13 | 2 / 14.97 / 59.90 | Results and reporting. A derived field may be small. Readers, large data and graphical agreement require separate comparison sets. |
+| O | 35, 67, 97–98 | 4 | 12 / 89.85 / 359.38 | Own engine or numerical infrastructure. A prototype can reuse a reference answer. Contact, scaling and precision across hardware can require a rewrite. |
+| D | 99–104, 107 | 7 | 2 / 14.97 / 74.87 | Documents and manufacture. Catalogues and reports can reuse metadata. Tolerances, revisions and machine-specific release checks depend on physical trials. |
 
 ## Phase budgets with six workers
 
@@ -102,16 +104,16 @@ The [work packages](../../../plans/work-packages.md) set the phase boundaries. T
 | Phase | A | B | G | R | O | D | Rows | Extra packages and rationale | Worker hours, low / middle / high | Calendar hours, low / middle / high |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
 | [12](../../../plans/12-engine-foundation.md) | 1 | 0 | 0 | 1 | 0 | 2 | 4 | Covered by foundation scope | 0 / 0 / 0 | 0 / 0 / 0 |
-| [13](../../../plans/13-geometry-and-meshing.md) | 0 | 0 | 10 | 0 | 0 | 0 | 10 | 1 × Selection persistence and workflow tooling | 44 / 159 / 623 | 8 / 40 / 312 |
-| [14](../../../plans/14-structures.md) | 22 | 8 | 0 | 0 | 0 | 1 | 31 | 3 × Assembly, contact and fatigue comparisons | 68 / 221 / 681 | 12 / 56 / 341 |
-| [15](../../../plans/15-fluids-and-heat.md) | 12 | 2 | 0 | 0 | 0 | 0 | 14 | 2 × Turbulence, heat and pump reference suites | 28 / 87 / 250 | 5 / 22 / 125 |
-| [16](../../../plans/16-results-beyond-paraview.md) | 0 | 0 | 0 | 10 | 0 | 0 | 10 | 1 × Workflow automation and result-reader comparisons | 24 / 111 / 431 | 4 / 28 / 216 |
-| [17](../../../plans/17-coupled-physics.md) | 10 | 13 | 0 | 0 | 2 | 0 | 25 | 3 × Conservation and time-step tests across interacting engines | 98 / 369 / 1274 | 17 / 93 / 637 |
-| [18](../../../plans/18-own-engines-and-scale.md) | 0 | 0 | 0 | 2 | 2 | 0 | 4 | 6 × Implicit solid solver beyond the scale rows, with optional flow development in the high case | 52 / 221 / 824 | 9 / 56 / 412 |
-| [19](../../../plans/19-design-search.md) | 3 | 2 | 0 | 0 | 0 | 0 | 5 | 1 × Independent design comparisons and uncertainty checks | 15 / 51 / 159 | 3 / 13 / 80 |
-| [20](../../../plans/20-design-to-manufacture.md) | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 1 × Workshop file release and measurement import | 12 / 53 / 240 | 2 / 14 / 120 |
-| [21](../../../plans/21-assurance-and-ecosystem.md) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 × Evidence packaging, extension review, recovery and cross-platform replay | 12 / 44 / 144 | 2 / 11 / 72 |
-| **Full inventory** | 48 | 25 | 10 | 13 | 4 | 7 | **107** | **Future work only** | **353 / 1316 / 4626** | **62 / 333 / 2315** |
+| [13](../../../plans/13-geometry-and-meshing.md) | 0 | 0 | 10 | 0 | 0 | 0 | 10 | 1 × Selection persistence and workflow tooling | 44 / 248 / 974 | 8 / 62 / 487 |
+| [14](../../../plans/14-structures.md) | 22 | 8 | 0 | 0 | 0 | 1 | 31 | 3 × Assembly, contact and fatigue comparisons | 68 / 345 / 1064 | 12 / 87 / 532 |
+| [15](../../../plans/15-fluids-and-heat.md) | 12 | 2 | 0 | 0 | 0 | 0 | 14 | 2 × Turbulence, heat and pump reference suites | 28 / 135 / 390 | 5 / 34 / 195 |
+| [16](../../../plans/16-results-beyond-paraview.md) | 0 | 0 | 0 | 10 | 0 | 0 | 10 | 1 × Workflow automation and result-reader comparisons | 24 / 173 / 674 | 4 / 44 / 337 |
+| [17](../../../plans/17-coupled-physics.md) | 10 | 13 | 0 | 0 | 2 | 0 | 25 | 3 × Conservation and time-step tests across interacting engines | 98 / 577 / 1992 | 17 / 145 / 996 |
+| [18](../../../plans/18-own-engines-and-scale.md) | 0 | 0 | 0 | 2 | 2 | 0 | 4 | 6 × Implicit solid solver beyond the scale rows, with optional flow development in the high case | 52 / 345 / 1288 | 9 / 87 / 644 |
+| [19](../../../plans/19-design-search.md) | 3 | 2 | 0 | 0 | 0 | 0 | 5 | 1 × Independent design comparisons and uncertainty checks | 15 / 79 / 248 | 3 / 20 / 124 |
+| [20](../../../plans/20-design-to-manufacture.md) | 0 | 0 | 0 | 0 | 0 | 4 | 4 | 1 × Workshop file release and measurement import | 12 / 83 / 375 | 2 / 21 / 188 |
+| [21](../../../plans/21-assurance-and-ecosystem.md) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 × Evidence packaging, extension review, recovery and cross-platform replay | 12 / 68 / 225 | 2 / 17 / 113 |
+| **Full inventory** | 48 | 25 | 10 | 13 | 4 | 7 | **107** | **Future work only** | **353 / 2053 / 7230** | **62 / 517 / 3616** |
 
 As a cross-check, remove the Phase 12 foundation row costs from the inventory, then add the 21 extra B packages in the phase table. At the original middle rates that gives 47 × 2 + (25 + 21) × 12 + 10 × 12 + 12 × 8 + 4 × 48 + 5 × 8 = 1,094 worker hours before loading and phase rounding.
 

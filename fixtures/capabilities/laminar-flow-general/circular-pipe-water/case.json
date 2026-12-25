@@ -28,7 +28,7 @@
           "region": "inlet",
           "condition": "velocity_inlet",
           "mean_velocity_m_s": 0.02,
-          "profile": "uniform"
+          "profile": "fully_developed"
         },
         {
           "region": "outlet",

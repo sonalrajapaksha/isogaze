@@ -289,6 +289,8 @@ fn b17_no_tool_call_approves_a_proposal_or_writes_a_design_input() {
         "project.json.proposals",
         "project.json.proposals/p-0002.json",
         "PROJECT.json.Proposals/p-0002.json",
+        "project.json.drafts/bracket/0.json",
+        "project.json.Drafts/bracket/draft.json",
         "project.json.stages",
         "project.json.STAGES",
         "project.json.journal.jsonl",
@@ -396,7 +398,7 @@ fn b17_a_scope_that_names_an_approval_tool_still_has_none() {
         .filter(|tool| tool.side_effects == isogaze_agent::SideEffects::ChangesDesign)
         .map(|tool| tool.name)
         .collect();
-    assert_eq!(changing, ["proposal_submit"]);
+    assert_eq!(changing, ["proposal_submit", "part_finish"]);
 }
 
 #[test]

@@ -1,0 +1,219 @@
+{
+  "request": "A printed enclosure for a control board, made of PA12. Outside 160 x 100 x 50 mm, with a lid, a 40 mm fan in one end wall and air slots in the other. It stands on four feet. Somebody may lean on the lid with 150 N. It must not break with a safety factor of 2, the lid must give way by at most 1.5 mm, and the enclosure with fan and board may weigh at most 300 g.",
+  "state": "finished",
+  "proposal_id": "p-0001",
+  "start": {
+    "from_design": false,
+    "part": {
+      "source": "",
+      "parameters": {},
+      "features": [],
+      "regions": {},
+      "sketch": null
+    },
+    "setup": {
+      "case": {
+        "bodies": [
+          {
+            "material": "pa12",
+            "name": "base",
+            "regions": [
+              "base"
+            ]
+          },
+          {
+            "material": "pa12",
+            "name": "lid",
+            "regions": [
+              "lid"
+            ]
+          },
+          {
+            "material": "pa12",
+            "name": "fan",
+            "regions": [
+              "fan"
+            ]
+          },
+          {
+            "material": "board-material",
+            "name": "board",
+            "regions": [
+              "board"
+            ]
+          }
+        ],
+        "intent": "A person leans on the lid of the enclosure with 150 N while it stands on its four feet.",
+        "interactions": [
+          {
+            "bodies": [
+              "base",
+              "lid",
+              "fan",
+              "board"
+            ],
+            "kind": "bonded"
+          }
+        ],
+        "materials": [
+          {
+            "density_kg_m3": 1010.0,
+            "elastic": {
+              "poisson_ratio": 0.39,
+              "young_modulus_pa": 1700000000.0
+            },
+            "name": "pa12"
+          },
+          {
+            "density_kg_m3": 1850.0,
+            "elastic": {
+              "poisson_ratio": 0.14,
+              "young_modulus_pa": 18000000000.0
+            },
+            "name": "board-material"
+          }
+        ],
+        "steps": [
+          {
+            "analysis": "static",
+            "conditions": [
+              {
+                "axes": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "condition": "fixed",
+                "region": "feet"
+              },
+              {
+                "condition": "surface_force",
+                "force_n": [
+                  0.0,
+                  0.0,
+                  -150.0
+                ],
+                "region": "lid-top"
+              }
+            ],
+            "displacement": "small",
+            "name": "lean"
+          }
+        ],
+        "version": 3
+      },
+      "interfaces": {
+        "feet": [
+          {
+            "centre_mm": [
+              -70.0,
+              -40.0,
+              -3.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              -1.0
+            ]
+          },
+          {
+            "centre_mm": [
+              70.0,
+              -40.0,
+              -3.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              -1.0
+            ]
+          },
+          {
+            "centre_mm": [
+              -70.0,
+              40.0,
+              -3.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              -1.0
+            ]
+          },
+          {
+            "centre_mm": [
+              70.0,
+              40.0,
+              -3.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              -1.0
+            ]
+          }
+        ],
+        "lid-top": [
+          {
+            "centre_mm": [
+              0.0,
+              0.0,
+              50.0
+            ],
+            "direction": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          }
+        ]
+      },
+      "support_zone_mm": 3.0
+    },
+    "requirements": [
+      {
+        "id": "requirement-1",
+        "requirement": {
+          "quantity": "stress_outside_support_zone_pa",
+          "unit": "Pa",
+          "limit": {
+            "at_most": 45000000.0
+          },
+          "load_case": "150 N on the lid",
+          "safety_factor": 2.0,
+          "source": "Request: must not break. 45 MPa is a usual tensile strength of printed PA12, an estimate to confirm with the printer"
+        }
+      },
+      {
+        "id": "requirement-2",
+        "requirement": {
+          "quantity": "maximum_displacement_m",
+          "unit": "m",
+          "limit": {
+            "at_most": 0.0015
+          },
+          "load_case": "150 N on the lid",
+          "safety_factor": 1.0,
+          "source": "Request: the lid gives way by at most 1.5 mm"
+        }
+      },
+      {
+        "id": "requirement-3",
+        "requirement": {
+          "quantity": "mass_kg",
+          "unit": "kg",
+          "limit": {
+            "at_most": 0.3
+          },
+          "load_case": "enclosure with fan and board",
+          "safety_factor": 1.0,
+          "source": "Request: at most 300 g"
+        }
+      }
+    ],
+    "budget": {
+      "iterations": 32,
+      "solve_ms": 1800000
+    }
+  }
+}

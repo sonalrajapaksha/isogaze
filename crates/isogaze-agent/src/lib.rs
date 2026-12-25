@@ -110,8 +110,73 @@ record!(ProposalSubmitArgs {
     changes: Vec<isogaze_pipeline::ChangeRequest>,
     rationale: String,
 });
+pub mod modelling;
+mod pictures;
+
+record!(PartStartArgs {
+    draft: String,
+    request: String,
+    setup: Option<isogaze_pipeline::draft::Setup>,
+});
+record!(PartEditArgs {
+    draft: String,
+    change: Box<isogaze_pipeline::draft::Change>,
+});
+record!(PartReadArgs { draft: String });
+record!(PartLookArgs {
+    draft: String,
+    iteration: Option<usize>,
+    #[serde(default)] show: Show,
+    #[serde(default)] views: Vec<View>,
+});
+record!(PartFinishArgs {
+    draft: String,
+    iteration: usize,
+    rationale: String,
+});
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Show {
+    #[default]
+    Shape,
+    Stress,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    Front,
+    Back,
+    Side,
+    OtherSide,
+    Top,
+    Bottom,
+    Corner,
+    LowCorner,
+}
+
 record!(ProductProposeArgs {
     draft: isogaze_pipeline::ProductDraft
+});
+record!(RegionReadArgs {
+    #[serde(default)]
+    first_face: usize
+});
+record!(RegionProposeArgs {
+    regions: std::collections::BTreeMap<String, Vec<isogaze_pipeline::FaceId>>,
+    reason: String,
+});
+record!(ContactProposeArgs {
+    search: Option<isogaze_pipeline::ContactSearch>,
+    #[serde(default)]
+    choices: Vec<isogaze_pipeline::ContactChoice>,
+    wall_time_s: Option<u64>,
+});
+record!(FluidArgs {
+    request: isogaze_pipeline::FluidRequest,
+    destination: PathBuf,
+    wall_time_s: Option<u64>,
 });
 record!(ProposalStatusArgs {
     proposal_id: Option<isogaze_pipeline::ProposalId>
@@ -187,9 +252,34 @@ pub struct ToolResult<T = Value> {
     pub provenance: Vec<String>,
     pub warnings: Vec<String>,
     pub data: T,
+    #[serde(skip)]
+    pub picture: Option<Vec<u8>>,
 }
 
 record!(JobHandle { job_id: u64 });
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct PartResult {
+    #[serde(flatten)]
+    pub entries: std::collections::BTreeMap<String, Value>,
+}
+
+fn about(name: &str) -> &'static str {
+    match name {
+        "part_start" => {
+            "Start a draft of a CAD part from a request in words. Answers with the requirements, the load case and a guide to the modelling tools"
+        }
+        "part_edit" => {
+            "Build a draft change. A solve checks mesh accuracy at 5% by default. Read job_status for all judged values, their margins and the mesh comparison."
+        }
+        "part_look" => "Show a picture of the part, or of its stress, from the sides you choose",
+        "part_read" => "Read the draft: the current source, every iteration and the budget left",
+        "part_finish" => {
+            "Propose an iteration that meets every requirement and has a checked mesh effect or a recorded engineer waiver."
+        }
+        _ => "",
+    }
+}
 
 mod results;
 pub use results::*;
@@ -274,7 +364,17 @@ tools! {
     ProposalStatus: ProposalStatusArgs, "proposal_status", Bounded, None, ProposalStatusResult;
     Capabilities: ProjectArgs, "capability_list", Instant, None, CapabilityListResult;
     ProductRead: ProjectArgs, "product_read", Bounded, None, ProductResult;
+    PartStart: PartStartArgs, "part_start", Bounded, WritesOutputs, PartResult;
+    PartEdit: PartEditArgs, "part_edit", Long, StartsProcess, JobHandle;
+    PartLook: PartLookArgs, "part_look", Bounded, None, PartResult;
+    PartRead: PartReadArgs, "part_read", Bounded, None, PartResult;
+    PartFinish: PartFinishArgs, "part_finish", Bounded, ChangesDesign, isogaze_pipeline::Proposal;
     ProductPropose: ProductProposeArgs, "product_propose", Bounded, WritesOutputs, isogaze_pipeline::ProductEntry;
+    RegionRead: RegionReadArgs, "region_read", Bounded, None, RegionReadResult;
+    RegionPropose: RegionProposeArgs, "region_propose", Bounded, WritesOutputs, isogaze_pipeline::ProductEntry;
+    ContactRead: ProjectArgs, "contact_read", Bounded, None, ContactReadResult;
+    ContactPropose: ContactProposeArgs, "contact_propose", Long, StartsProcess, JobHandle;
+    Fluid: FluidArgs, "fluid_extract", Long, StartsProcess, JobHandle;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;
 }
@@ -284,6 +384,8 @@ mod operations;
 mod pipeline;
 mod product;
 mod proposals;
+mod regions;
+pub use regions::{ContactProposeResult, ContactReadResult, FaceSummary, RegionReadResult};
 mod service;
 mod verification;
 

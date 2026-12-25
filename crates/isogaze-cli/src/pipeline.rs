@@ -116,6 +116,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         )));
     }
     let project = entry.open()?;
+    project
+        .pipeline
+        .require_solvable_contacts(&entry.loaded.project)
+        .map_err(CliError::from_case)?;
     let limits = project.pipeline.limits();
     limits
         .validate_host(&std::env::temp_dir())
@@ -159,6 +163,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         serde_json::json!({
             "status": "completed",
             "stages": run.stages,
+            "accuracy":run.accuracy,
             "mesher_wall_ms": run.mesher_wall_ms,
             "solver_wall_ms": run.solver_wall_ms,
             "overhead_ms": run.overhead_ms(),

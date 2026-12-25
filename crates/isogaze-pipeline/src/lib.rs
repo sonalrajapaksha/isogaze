@@ -1,9 +1,11 @@
 mod agent_journal;
+mod b29;
 mod beam_accuracy;
 mod boundary_flow;
 mod built_mesh;
 #[cfg(test)]
 mod built_mesh_tests;
+mod cad;
 mod calculix;
 mod capability;
 mod case;
@@ -11,6 +13,7 @@ mod checkpoint;
 mod checkpoint_calculix;
 mod connector;
 mod docker;
+pub mod draft;
 pub mod durability;
 mod elmer_flow;
 mod engine_store;
@@ -24,6 +27,14 @@ mod flow_outputs;
 mod flow_range;
 mod flow_settling;
 mod general_evidence;
+mod local_refinement;
+mod refined_places;
+mod static_study;
+mod stress_peak;
+pub use local_refinement::{Comparison as MeshComparison, Sampling as MeshSampling};
+pub use refined_places::RefinedPlace;
+pub use static_study::{AccuracyDecision, AccuracyGoal, StaticStudy};
+pub use stress_peak::{PeakCause, StressPeak};
 mod general_flow;
 mod geometry;
 mod gmsh;
@@ -46,8 +57,11 @@ mod product;
 mod project_evidence;
 mod proposal;
 mod quality;
+mod regions;
 mod result_fields;
 mod section;
+pub mod sketch;
+pub mod sketch_solver;
 mod solid;
 mod solid_analysis;
 mod solid_cylinder;
@@ -66,10 +80,18 @@ mod verification;
 mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
+pub use b29::{
+    B29Comparison, B29FailureCause, B29FailureGroup, B29FailureOwner, B29FileResult, B29Limits,
+    B29Metrics, B29Options, B29Report, B29Simplification, B29StageTimes, B29Summary,
+    DEFAULT_B29_AREA_DEVIATION, DEFAULT_B29_MAX_ASPECT_RATIO, DEFAULT_B29_MIN_SCALED_JACOBIAN,
+    DEFAULT_B29_TARGET_PASS_RATE, DEFAULT_B29_VOLUME_DEVIATION, DEFAULT_B29_WALL_TIME_SECS,
+    build_report, discover_step_files, evaluate_metrics,
+};
 pub use built_mesh::{
     Annulus, Block, BlockFace, BlockLine, BuiltMesh, CylinderSector, HexahedronOrder, HollowSphere,
     Layer, LineAxis, PipeWedge, SectorFace, SphereFace,
 };
+pub use cad::*;
 pub use capability::*;
 pub use case::*;
 pub use checkpoint::{CheckpointPart, CheckpointUnit, Continuation, ContinuedRun};
@@ -86,9 +108,9 @@ pub use general_evidence::{
     NonlinearEvidence, OutputValue, StaticEvidence, StepEvidence,
 };
 pub use gmsh::{
-    Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
+    Axis, BoundarySelection, BoundarySelector, FacePlace, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    Sweep, VolumeSelection, VolumeSelector, requested_geometry,
+    StraightEdges, Sweep, VolumeSelection, VolumeSelector, requested_geometry,
 };
 pub use interior_drop::InteriorPressureDrop;
 use isogaze_core::graph::{CancellationToken, StageOperation};
@@ -96,7 +118,7 @@ pub use mesh::{
     BoundaryRegion, CellFace, Element, MeshParts, RegionSummary, VolumeMesh, VolumeRegion,
 };
 pub use mesh_export::{write_calculix_mesh, write_poly_mesh};
-pub use mesh_quality::MeshQuality;
+pub use mesh_quality::{MeshQuality, TetrahedronQuality};
 pub use pipeline::{
     Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
 };
@@ -111,6 +133,7 @@ pub use proposal::{
     design_inputs,
 };
 pub use quality::AdmittedCase;
+pub use regions::*;
 pub use result_fields::{
     SolverView, is_solver_result, read_solver_result, read_solver_result_cancellable,
     read_solver_view,
@@ -158,6 +181,16 @@ pub enum SolveError {
         mesh_sha256: String,
         failures: Vec<isogaze_verify::MeshFailure>,
     },
+    #[error(
+        "the shape changed and these named regions could not be found again, so nothing was run: {0}. An engineer can assign them again"
+    )]
+    Regions(RegionRefusal),
+    #[error("no fluid volume: {0}")]
+    Fluid(FluidRefusal),
+    #[error("geometry refused: {0}")]
+    Geometry(String),
+    #[error("{0}")]
+    Draft(String),
     #[error("run cancelled")]
     Cancelled,
     #[error(

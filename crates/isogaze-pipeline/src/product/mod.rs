@@ -1,9 +1,15 @@
+mod contacts;
 mod judge;
+mod region_change;
 mod store;
 #[cfg(test)]
 mod tests;
 
+pub use contacts::{
+    AssemblyContact, ContactChoice, ContactView, contact_views, require_solvable_contacts,
+};
 pub use judge::{ClaimEvidence, ClaimState};
+pub use region_change::RegionChange;
 pub use store::{ProductStore, ProductUpdate};
 
 use crate::engineer_override::alters_display;
@@ -45,6 +51,12 @@ pub enum ProductError {
     Copy(std::io::Error),
     #[error("the agent journal cannot be written, so nothing was changed: {0}")]
     Audit(std::io::Error),
+    #[error("the region record cannot be written, so nothing was changed: {0}")]
+    Record(std::io::Error),
+    #[error(
+        "the decision is stored, but the region record could not be replaced: {0}. The regions may still use their old faces. Withdraw the entry and propose it again"
+    )]
+    RecordKept(std::io::Error),
     #[error(transparent)]
     Project(#[from] ProjectError),
     #[error(transparent)]
@@ -106,6 +118,8 @@ pub enum ProductContent {
     Requirement(Requirement),
     Assumption(Assumption),
     Claim(Box<Claim>),
+    Contact(Box<AssemblyContact>),
+    Regions(RegionChange),
 }
 
 impl ProductContent {
@@ -114,6 +128,8 @@ impl ProductContent {
             Self::Requirement(_) => "requirement",
             Self::Assumption(_) => "assumption",
             Self::Claim(_) => "claim",
+            Self::Contact(_) => "contact",
+            Self::Regions(_) => "regions",
         }
     }
 }

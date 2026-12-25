@@ -350,6 +350,8 @@ pub enum CompletedData {
     Solve(Box<isogaze_pipeline::SolveSummary>),
     Mesh(Box<MeshResult>),
     Case(CaseResult),
+    Contacts(crate::ContactProposeResult),
+    Fluid(Box<isogaze_pipeline::FluidView>),
 }
 
 record!(CapabilityListResult {

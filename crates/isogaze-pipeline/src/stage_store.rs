@@ -15,9 +15,12 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 const RECORD_VERSION: u32 = 1;
+const LOCK_PATIENCE: Duration = Duration::from_secs(1);
+const LOCK_RETRY: Duration = Duration::from_millis(20);
 pub(crate) const RECORD_FILE: &str = "record.json";
 const INPUTS_VERSION: u32 = 1;
 const INPUTS_FILE: &str = "inputs.json";
@@ -217,11 +220,26 @@ pub(crate) struct StoredInputs {
     record_sha256: String,
     pub mesh_request_sha256: String,
     pub case_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_size_bits: Option<u64>,
+}
+
+fn lock_within(lock: &File, patience: Duration) -> Result<(), TryLockError> {
+    let started = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) if started.elapsed() < patience => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            result => return result,
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct StageStore {
     root: PathBuf,
+    trial: Option<tempfile::TempDir>,
     _lock: File,
 }
 
@@ -250,7 +268,7 @@ impl StageStore {
             OpenOptions::new().create(true).truncate(false).write(true),
             &root.join(LOCK_FILE),
         )?;
-        lock.try_lock().map_err(|error| match error {
+        lock_within(&lock, LOCK_PATIENCE).map_err(|error| match error {
             TryLockError::WouldBlock => SolveError::Failed(format!(
                 "another run is using the stage store {}",
                 root.display()
@@ -259,6 +277,7 @@ impl StageStore {
         })?;
         let store = Self {
             root: root.canonicalize()?,
+            trial: None,
             _lock: lock,
         };
         if !store.root.join(RECORD_FILE).is_file() {
@@ -269,7 +288,44 @@ impl StageStore {
     }
 
     pub(crate) fn directory(&self, stage: StageName) -> PathBuf {
-        self.root.join(stage.directory())
+        self.work_root().join(stage.directory())
+    }
+
+    fn work_root(&self) -> &Path {
+        self.trial
+            .as_ref()
+            .map_or(&self.root, tempfile::TempDir::path)
+    }
+
+    pub(crate) fn refinement(&self) -> Result<Self, SolveError> {
+        let scratch = Self {
+            root: self.root.clone(),
+            trial: Some(self.staging()?),
+            _lock: self._lock.try_clone()?,
+        };
+        scratch.save(&[])?;
+        Ok(scratch)
+    }
+
+    pub(crate) fn accept_refinement(&self, trial: &Self) -> Result<(), SolveError> {
+        let records = stored_stages(trial.work_root())?;
+        if records.iter().map(|record| record.stage).ne(StageName::ALL) {
+            return Err(SolveError::InvalidMesh(
+                "The refinement is missing a completed stage".into(),
+            ));
+        }
+        let inputs = stored_inputs(trial.work_root())
+            .ok_or_else(|| SolveError::InvalidMesh("Missing refinement inputs".into()))?;
+        self.save(&[])?;
+        for record in &records {
+            self.install_directory(record.stage, &trial.directory(record.stage))?;
+        }
+        self.save(&records)?;
+        self.save_inputs(
+            inputs.mesh_request_sha256,
+            inputs.case_sha256,
+            inputs.trial_size_bits.map(f64::from_bits),
+        )
     }
 
     pub(crate) fn set_active_run_dir(&self, run_dir: &Path) -> Result<(), SolveError> {
@@ -494,7 +550,7 @@ impl StageStore {
     }
 
     pub(crate) fn intact(&self) -> Vec<StageRecord> {
-        stored_stages(&self.root)
+        stored_stages(self.work_root())
             .unwrap_or_default()
             .into_iter()
             .zip(StageName::ALL)
@@ -514,29 +570,48 @@ impl StageStore {
         };
         let bytes =
             serde_json::to_vec(&record).map_err(|error| SolveError::Failed(error.to_string()))?;
-        Ok(replace_regular(&self.root.join(RECORD_FILE), &bytes)?)
+        Ok(replace_regular(
+            &self.work_root().join(RECORD_FILE),
+            &bytes,
+        )?)
     }
 
     pub(crate) fn save_inputs(
         &self,
         mesh_request_sha256: String,
         case_sha256: String,
+        trial_size_m: Option<f64>,
     ) -> Result<(), SolveError> {
         let inputs = StoredInputs {
             version: INPUTS_VERSION,
-            record_sha256: sha256_file(self.root.join(RECORD_FILE))?,
+            record_sha256: sha256_file(self.work_root().join(RECORD_FILE))?,
             mesh_request_sha256,
             case_sha256,
+            trial_size_bits: trial_size_m.map(f64::to_bits),
         };
         let bytes =
             serde_json::to_vec(&inputs).map_err(|error| SolveError::Failed(error.to_string()))?;
-        Ok(replace_regular(&self.root.join(INPUTS_FILE), &bytes)?)
+        Ok(replace_regular(
+            &self.work_root().join(INPUTS_FILE),
+            &bytes,
+        )?)
     }
 
     pub(crate) fn staging(&self) -> Result<tempfile::TempDir, SolveError> {
         Ok(tempfile::Builder::new()
             .prefix(STAGED_PREFIX)
-            .tempdir_in(&self.root)?)
+            .tempdir_in(self.work_root())?)
+    }
+
+    fn install_directory(&self, stage: StageName, staged: &Path) -> Result<(), SolveError> {
+        let directory = self.directory(stage);
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&directory)?,
+            Ok(_) => fs::remove_file(&directory)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(fs::rename(staged, &directory)?)
     }
 
     pub(crate) fn publish(
@@ -546,14 +621,7 @@ impl StageStore {
         staged: tempfile::TempDir,
     ) -> Result<StageRecord, SolveError> {
         let artifact_sha256 = tree_sha256(staged.path())?;
-        let directory = self.directory(stage);
-        match fs::symlink_metadata(&directory) {
-            Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&directory)?,
-            Ok(_) => fs::remove_file(&directory)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        fs::rename(staged.path(), &directory)?;
+        self.install_directory(stage, staged.path())?;
         Ok(StageRecord {
             stage,
             signature,
@@ -888,6 +956,21 @@ mod tests {
             )
         );
         assert_ne!(mesh, sign(StageName::Case, &[first], &[b"ab", b"c"]));
+    }
+
+    #[test]
+    fn a_lock_that_is_released_within_a_moment_does_not_stop_the_next_run() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("stages");
+        drop(StageStore::open(&path).unwrap());
+        let held = File::create(path.join(LOCK_FILE)).unwrap();
+        held.try_lock().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(LOCK_PATIENCE / 5);
+            drop(held);
+        });
+        StageStore::open(&path).unwrap();
+        release.join().unwrap();
     }
 
     #[test]

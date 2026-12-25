@@ -12,6 +12,7 @@ Protect simulation inputs, project integrity, credentials, analytical correctnes
 | Worker and protocol | Use established authenticated transport, SSH host verification and scoped identities. Authorize project/session/action, approve roots, verify data integrity and audit remote events. | Reject invalid identities, authorization failures, expiry and revoked access. Run upgrade, fault and version compatibility tests. |
 | Agent tools | Treat model output, file contents and solver logs as untrusted. Parse every tool input at the boundary. Enforce project scope for roots, tools, budgets and approval after symlink resolution. Confine adapter file opens to readable roots and trusted runtime paths. Grant writes only in private staging and deny network use. Refuse by default if confinement is unavailable and journal explicit fallback approval. No shell or script execution. Journal every call. Design changes go through engineer-approved proposals. See [agent interface](../agent/interface.md). | B17 adversarial suite: path escapes, indirect adapter reads, symlinked parents, out-of-scope tools, oversized requests, budget overruns and injected instructions. Zero unapproved design writes. |
 | External solvers and meshers | Run only pinned versions under the supervisor in scoped working directories with memory, disk and wall-time budgets. Apply the supervised filesystem policy to solver connectors as they land. Generate inputs from validated case documents. Never interpret log text as commands. | Cancel and kill descendants, refuse unpinned versions, contain disk-filling and hung runs, check outputs stay inside the working directory. |
+| Geometry service | Treat a CAD file as untrusted input to a native library, and a build123d source as untrusted code. Read it only in a container with no network, a read-only file system, no capabilities and limits for memory, disk, processes and time. Limit file size, bodies, faces, edges and assembly depth. Compare every package file with its recorded checksum before loading it. Read the output with size limits and refuse a document with unknown fields or ids. Run a source in its own process and measure only the STEP file that it leaves. Make only changes that match a reviewed one. The command line accepts a repair or a stated unit only after an engineer types a code at a terminal. See [geometry service](../pipeline/geometry.md). | Damaged files, false sizes and units, missing, changed and added package files, a decision on another change, and a result beyond the declared deviation. Sources that open a file or a connection, start a program, never end or fill the memory. A repair and a stated unit without a terminal. |
 | Extensions | Trust manifests, sandbox isolation, explicit permissions and quotas. Validate graph changes and authority independently of plugin output. | Unapproved actions fail safely. Show approved scopes and prove core workflows work with all optional services disabled. |
 | Build and distribution | Pin dependencies, inventory licenses, scan and generate SBOM, isolate signing, review unsafe/FFI, protect installer/update integrity. | Reproducible provenance, signed candidate verification and rollback exercise for each supported OS. |
 
@@ -45,6 +46,26 @@ An agent proposes design changes, and only an engineer applies them. [What appro
 An agent also proposes requirements, assumptions and claims, and only an engineer confirms them. It cannot raise a capability level, because the evidence is compiled into Isogaze. It cannot state a value or a margin, because Isogaze reads both from the stored result. A draft with a `confirmed` field is refused. [Product model](../pipeline/product-model.md)
 
 An agent with a shell under the engineer's account can bypass all of these. Run it under another account that cannot write to the project directory.
+
+## Drafts of a part
+
+An agent writes the source of a part and solves it in a [draft](../pipeline/parametric-parts.md#the-draft-folder). The source is untrusted code.
+
+| Route | Defense |
+| --- | --- |
+| Source that opens a file or a connection, starts a program, never ends or fills the memory | The geometry service refuses it with the feature and the line, and its container has no network, no writable system files and fixed limits |
+| Source that hides a path behind `..` or a link, or opens a file while Isogaze reads its shape and regions | The path is resolved before the check, and the check stays on until the process ends. The process may write only its own result |
+| Draft folder, draft or file in it that is a link | Every part tool refuses it. The draft folder must also lie in the permitted roots. Reading a draft takes no lock and removes nothing. Only a permitted change removes unfinished work, under the lock |
+| Source that names a face like a load or a support | The load case comes from the draft record, and each load needs a face at its recorded place. The part cannot name or move one |
+| Change with a field for a load, a limit, a budget or an approval | Unknown fields are refused |
+| Easier requirement or a changed design during a draft | The draft keeps the first requirements and stops when the project differs from them |
+| Tool output written over a draft record | Every name that starts with the name of the project file is refused as a destination |
+| Finish without a result, or with one that fails | Refused. A finished draft is only a proposal, and the engineer decides |
+
+Two limits stay open:
+
+- The checks on a source run in the same Python process as the source. They give a clear refusal, but code that changes the interpreter itself can get around them. The container is the boundary. A second process reads and measures the shape, and it takes the names of the regions as plain data. A separate exporter process would close this gap.
+- A draft is checked for links before it is used. A program under the engineer's account that swaps a folder for a link between the check and the use is not stopped. No agent tool can make a link.
 
 Define data retention, enterprise audit access and privacy obligations before exposing hosted capabilities. Review distributor rights on optional adapters and fixture permissions before publication. Document incident reporting and readiness gates in [release engineering](../delivery/release.md).
 

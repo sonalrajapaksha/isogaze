@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "stress_outside_support_zone_pa",
+    "unit": "Pa",
+    "limit": { "at_most": 276000000.0 },
+    "load_case": "50 kg hang at 80 mm from the wall",
+    "safety_factor": 3.0,
+    "source": "Request: must not yield. 276 MPa is the yield strength of 6061-T6"
+  },
+  {
+    "quantity": "maximum_displacement_m",
+    "unit": "m",
+    "limit": { "at_most": 0.0003 },
+    "load_case": "50 kg hang at 80 mm from the wall",
+    "safety_factor": 1.0,
+    "source": "Request: must not sag visibly, at most 0.3 mm"
+  },
+  {
+    "quantity": "mass_kg",
+    "unit": "kg",
+    "limit": { "at_most": 0.2 },
+    "load_case": "the finished part",
+    "safety_factor": 1.0,
+    "source": "Request: at most 200 g"
+  }
+]

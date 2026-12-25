@@ -1,0 +1,167 @@
+{
+  "case": {
+    "version": 3,
+    "intent": "The belt pulls the shaft end down with 200 N while the chamber of the pump holds 3 bar.",
+    "materials": [
+      {
+        "name": "cast-aluminium",
+        "density_kg_m3": 2680.0,
+        "elastic": {
+          "young_modulus_pa": 72000000000.0,
+          "poisson_ratio": 0.33
+        }
+      },
+      {
+        "name": "steel",
+        "density_kg_m3": 7850.0,
+        "elastic": {
+          "young_modulus_pa": 210000000000.0,
+          "poisson_ratio": 0.3
+        }
+      }
+    ],
+    "bodies": [
+      {
+        "name": "casing",
+        "regions": [
+          "casing"
+        ],
+        "material": "cast-aluminium"
+      },
+      {
+        "name": "cover",
+        "regions": [
+          "cover"
+        ],
+        "material": "cast-aluminium"
+      },
+      {
+        "name": "shaft",
+        "regions": [
+          "shaft"
+        ],
+        "material": "steel"
+      },
+      {
+        "name": "impeller",
+        "regions": [
+          "impeller"
+        ],
+        "material": "cast-aluminium"
+      }
+    ],
+    "interactions": [
+      {
+        "kind": "bonded",
+        "bodies": [
+          "casing",
+          "cover",
+          "shaft",
+          "impeller"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "name": "run",
+        "analysis": "static",
+        "displacement": "small",
+        "conditions": [
+          {
+            "region": "foot",
+            "condition": "fixed",
+            "axes": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          {
+            "region": "chamber",
+            "condition": "pressure",
+            "pressure_pa": 300000.0
+          },
+          {
+            "region": "shaft-end",
+            "condition": "surface_force",
+            "force_n": [
+              0.0,
+              0.0,
+              -200.0
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "interfaces": {
+    "foot": [
+      {
+        "centre_mm": [
+          15.0,
+          0.0,
+          -62.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      }
+    ],
+    "chamber": [
+      {
+        "centre_mm": [
+          15.0,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "radius_mm": 45.0
+      },
+      {
+        "centre_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "centre_mm": [
+          33.0,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          -1.0,
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "shaft-end": [
+      {
+        "centre_mm": [
+          100.0,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      }
+    ]
+  },
+  "support_zone_mm": 5.0
+}

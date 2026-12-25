@@ -422,6 +422,12 @@ fn a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it() {
         return;
     }
     let project = Project::new("cantilever", Template::LinearCantilever.document());
+    isogaze_test_support::make_the_beam_ten_times_thinner(&project.path("cantilever.step"));
+    project.edit("case.json", |case| {
+        for name in ["width_m", "height_m"] {
+            case["reference"][name] = json!(0.004);
+        }
+    });
     project.edit("mesh.json", |mesh| {
         mesh["maximum_size_m"] = json!(1.0);
     });
@@ -913,4 +919,120 @@ fn a_claim_holds_on_a_real_solve_until_its_requirement_is_withdrawn() {
         "Replaced",
     ]));
     assert_ne!(state(), json!("current"));
+}
+
+#[test]
+fn failed_refinement_keeps_the_completed_solve_and_its_stages() {
+    let _containers = CONTAINERS.lock().unwrap_or_else(|e| e.into_inner());
+    if !tools_available(Solver::Calculix) {
+        return;
+    }
+    let project = Project::new("cantilever", Template::LinearCantilever.document());
+    project.edit("project.json", |manifest| {
+        manifest["pipeline"]["accuracy"] =
+            json!({"relative_target":0.05,"max_cells":150000,"max_solves":2});
+    });
+    let wrapper = project.path("bin/docker");
+    let original = fs::read_to_string(&wrapper).unwrap();
+    let inject = format!(
+        "if test \"$5\" = start && test -s '{}'; then echo '*ERROR refinement stopped'; exit 1; fi\n",
+        project.stage("verify").join("report.json").display()
+    );
+    fs::write(
+        &wrapper,
+        original.replace("exec '", &format!("{inject}exec '")),
+    )
+    .unwrap();
+    let (output, starts) = project.attempt();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(starts.iter().filter(|s| s.as_str() == GMSH).count(), 2);
+    let first = &summary["accuracy"][0];
+    assert_eq!(first["reached"], false);
+    assert!(first["next_size_m"].is_null());
+    assert!(
+        first["reason"]
+            .as_str()
+            .unwrap()
+            .contains("refinement stopped")
+    );
+    assert_eq!(inspected(&project), ResultCurrency::Current);
+}
+
+#[test]
+fn requested_accuracy_solves_a_hole_and_a_reentrant_plate_on_successive_meshes() {
+    if !tools_available(Solver::Calculix) {
+        return;
+    }
+    let case = json!({
+        "version":3,
+        "intent":"Measure static deflection of a shaped plate",
+        "materials":[{"name":"steel","elastic":{"young_modulus_pa":210e9,"poisson_ratio":0.3}}],
+        "bodies":[{"name":"plate","regions":["beam"],"material":"steel"}],
+        "steps":[{"name":"load","analysis":"static","displacement":"small","conditions":[
+            {"region":"root","condition":"fixed","axes":["x","y","z"]},
+            {"region":"tip","condition":"surface_force","force_n":[0.,0.,-10.]},
+            {"region":"sides","condition":"free"}
+        ]}],
+        "outputs":[{"name":"tip_deflection","quantity":"displacement","region":"tip","statistic":"mean","component":"z","relative_accuracy":0.02}]
+    });
+    for cutter in [
+        "Cylinder(2) = {0.06,0.04,-0.01,0,0,0.04,0.015};",
+        "Box(2) = {0.06,0.04,-0.01,0.08,0.06,0.04};",
+    ] {
+        let project = Project::new("cantilever", &case.to_string());
+        fs::write(project.path("part.geo"),format!("SetFactory(\"OpenCASCADE\");\nBox(1) = {{0,0,0,0.12,0.08,0.02}};\n{cutter}\nBooleanDifference(3) = {{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }};\n")).unwrap();
+        project.edit("mesh.json", |request| {
+            request["geometry"] = json!("part.geo");
+            request["maximum_size_m"] = json!(0.008);
+            request["boundaries"][1]["select"]["at_m"] = json!(0.12);
+        });
+        project.edit("project.json", |manifest| {
+            manifest["pipeline"]["accuracy"] =
+                json!({"relative_target":0.05,"max_cells":150000,"max_solves":2});
+        });
+        let (output, launches) = project.attempt();
+        assert!(
+            output.status.success(),
+            "{cutter}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(inspected(&project), ResultCurrency::Current);
+        project.edit("mesh.json", |req| req["maximum_size_m"] = json!(0.006));
+        assert_out_of_date(&project, "mesh");
+        let history = summary["accuracy"].as_array().unwrap();
+        assert_eq!(history.len(), 2);
+        let pair = &history[1]["comparison"];
+        for site in ["displacement", "outputs/tip_deflection/value"] {
+            let ratio = pair["ratios"][site].as_f64().unwrap();
+            let change = pair["change"][site].as_f64().unwrap();
+            if ratio > 1. {
+                let error = pair["remaining_error"][site].as_f64().unwrap();
+                assert!((error - change / (ratio - 1.)).abs() < 1e-10);
+            }
+            if ratio < 1.3 {
+                assert_eq!(history[1]["reached"], false);
+                assert!(
+                    history[1]["reason"]
+                        .as_str()
+                        .unwrap()
+                        .contains(&format!("{ratio:.4}"))
+                );
+            }
+        }
+        assert_eq!(
+            launches
+                .iter()
+                .filter(|launch| launch.as_str() == CALCULIX)
+                .count(),
+            history.len()
+        );
+        assert!(history.last().unwrap()["next_size_m"].is_null());
+        println!("{cutter}: {}", summary["accuracy"]);
+    }
 }

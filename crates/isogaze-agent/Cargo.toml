@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 isogaze-pipeline = { path = "../isogaze-pipeline" }
 isogaze-core = { path = "../isogaze-core" }
+isogaze-render = { path = "../isogaze-render" }
 isogaze-verify = { path = "../isogaze-verify" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -17,4 +18,5 @@ unicode-normalization = "0.1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
+isogaze-test-support = { path = "../isogaze-test-support" }
 tempfile = "3"
