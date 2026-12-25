@@ -317,7 +317,34 @@ impl GeneralCase {
         }
     }
 
+    fn check_dynamic_starts(&self) -> Result<(), CaseError> {
+        let started = self.steps.iter().find_map(|step| match step.analysis {
+            Analysis::Static {
+                displacement,
+                dynamic_start_s: Some(_),
+                ..
+            } => Some((step, displacement)),
+            _ => None,
+        });
+        let Some((step, displacement)) = started else {
+            return Ok(());
+        };
+        let detail = if displacement == DisplacementTheory::Small {
+            "a start with inertia needs \"displacement\": \"large\", because it helps only where the shape of the part jumps"
+        } else if self
+            .bodies
+            .iter()
+            .any(|body| self.material_of(body).density_kg_m3.is_none())
+        {
+            "a start with inertia needs the density of every material"
+        } else {
+            return Ok(());
+        };
+        Err(refused(step, detail))
+    }
+
     fn classify(&self) -> Result<Capability, CaseError> {
+        self.check_dynamic_starts()?;
         for (index, step) in self.steps.iter().enumerate() {
             let previous = index.checked_sub(1).map(|index| &self.steps[index].name);
             if step.after.as_ref() != previous {
@@ -688,6 +715,7 @@ impl GeneralCase {
                 require(
                     is_heated
                         || step.after.is_some()
+                        || self.is_stressed_before_any_load()
                         || step.conditions.iter().any(|c| moves(&c.kind)),
                     "it has no load, no temperature and no displacement, so nothing happens",
                 )

@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/bolt/value",
+    "unit": "N",
+    "value": 29273.48643006263,
+    "relative_tolerance": 0.01,
+    "source": "Joint diagram",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/clamp/value",
+    "unit": "N",
+    "value": -41273.48643006263,
+    "relative_tolerance": 0.01,
+    "source": "Joint diagram",
+    "set": "known"
+  }
+]

@@ -1,0 +1,137 @@
+{
+  "version": 3,
+  "intent": "Pull harder than the preload.",
+  "materials": [
+    {
+      "name": "plate_steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    },
+    {
+      "name": "bolt_steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "origin": {
+        "strength_pa": 640000000.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "lower",
+      "regions": [
+        "lower"
+      ],
+      "material": "plate_steel"
+    },
+    {
+      "name": "upper",
+      "regions": [
+        "upper"
+      ],
+      "material": "plate_steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "joint",
+      "bodies": [
+        "lower",
+        "upper"
+      ],
+      "surfaces": [
+        "lower_top",
+        "upper_foot"
+      ],
+      "behaviour": "frictionless",
+      "may_stay_open": true
+    },
+    {
+      "kind": "bolt",
+      "name": "m10",
+      "model": "simple",
+      "bodies": [
+        "upper",
+        "lower"
+      ],
+      "surfaces": [
+        "head_seat",
+        "nut_seat"
+      ],
+      "material": "bolt_steel",
+      "stress_area_m2": 5.8e-05,
+      "preload_n": 20000.0
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "nut_seat",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "lower_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "upper_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "lower_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "upper_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "head_seat",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            25000.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "bolt",
+      "quantity": "bolt_force",
+      "bolt": "m10",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 25000.0,
+        "relative_tolerance": 0.01,
+        "source": "Joint diagram"
+      }
+    }
+  ]
+}

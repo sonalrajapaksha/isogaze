@@ -1,0 +1,86 @@
+{
+  "version": 3,
+  "intent": "Bend a bar that has a bonded seam in the middle.",
+  "materials": [
+    {
+      "name": "rigid_ratio",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "lower",
+      "regions": [
+        "lower"
+      ],
+      "material": "rigid_ratio"
+    },
+    {
+      "name": "upper",
+      "regions": [
+        "upper"
+      ],
+      "material": "rigid_ratio"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "seam",
+      "bodies": [
+        "lower",
+        "upper"
+      ],
+      "surfaces": [
+        "lower_top",
+        "upper_foot"
+      ],
+      "behaviour": "bonded"
+    }
+  ],
+  "steps": [
+    {
+      "name": "bend",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "head",
+          "condition": "moment",
+          "vector_n_m": [
+            0,
+            100.0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "end_movement",
+      "quantity": "displacement",
+      "region": "head",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 3.527336860670195e-05,
+        "relative_tolerance": 0.01,
+        "source": "Beam theory, M L\u00b2/(2 E I)"
+      }
+    }
+  ]
+}

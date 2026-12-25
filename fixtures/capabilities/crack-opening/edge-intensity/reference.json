@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/opening/value",
+  "unit": "Pa sqrt(m)",
+  "value": 500961.92528530787,
+  "relative_tolerance": 0.08,
+  "source": "Single edge tension finite width correction with a/W=0.5, Tada Paris Irwin handbook",
+  "set": "known"
+}

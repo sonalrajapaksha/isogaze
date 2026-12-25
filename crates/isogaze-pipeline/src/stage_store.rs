@@ -222,6 +222,8 @@ pub(crate) struct StoredInputs {
     pub case_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trial_size_bits: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refined_at: Option<crate::RefinedPlace>,
 }
 
 fn lock_within(lock: &File, patience: Duration) -> Result<(), TryLockError> {
@@ -325,6 +327,7 @@ impl StageStore {
             inputs.mesh_request_sha256,
             inputs.case_sha256,
             inputs.trial_size_bits.map(f64::from_bits),
+            inputs.refined_at,
         )
     }
 
@@ -581,6 +584,7 @@ impl StageStore {
         mesh_request_sha256: String,
         case_sha256: String,
         trial_size_m: Option<f64>,
+        refined_at: Option<crate::RefinedPlace>,
     ) -> Result<(), SolveError> {
         let inputs = StoredInputs {
             version: INPUTS_VERSION,
@@ -588,6 +592,7 @@ impl StageStore {
             mesh_request_sha256,
             case_sha256,
             trial_size_bits: trial_size_m.map(f64::to_bits),
+            refined_at,
         };
         let bytes =
             serde_json::to_vec(&inputs).map_err(|error| SolveError::Failed(error.to_string()))?;

@@ -1,0 +1,103 @@
+{
+  "version": 3,
+  "intent": "Evaluate a compact tension coupon under opposed bearing forces on square loading holes.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "flat",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "pin_y",
+          "condition": "free"
+        },
+        {
+          "region": "pin_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bearing_a",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            5.0,
+            0.0
+          ]
+        },
+        {
+          "region": "bearing_b",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "free"
+        },
+        {
+          "region": "lower",
+          "condition": "free"
+        },
+        {
+          "region": "outside",
+          "condition": "free"
+        },
+        {
+          "region": "symmetry",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "opening",
+      "quantity": "mode_i",
+      "upper_face": "upper",
+      "lower_face": "lower",
+      "tip_m": [
+        0.01,
+        0.0,
+        0.00025
+      ],
+      "distance_m": 0.0015,
+      "plane_strain": true,
+      "release_rate": false,
+      "relative_accuracy": 0.08,
+      "expected": {
+        "value": 683000.0,
+        "relative_tolerance": 0.08,
+        "source": "Compact tension handbook K=P f(a/W)/(B sqrt(W)), a/W=0.5"
+      }
+    }
+  ]
+}

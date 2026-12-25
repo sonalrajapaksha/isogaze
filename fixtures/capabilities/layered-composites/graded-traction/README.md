@@ -1,0 +1,2 @@
+For a thin uniform strip distribute the resultant on paired node rows. Load with a linear ramp and use the original 0.2% displacement tolerance. Require at least 1.5 order relative to the exact reference.
+The one-row 8/16/32 trial gave a displacement that increased with refinement under corner-only loads. The first midside distribution at 2/4/8 divisions gave 6.569317, 6.986646 and 7.272315 µm. Verify the force across all constrained midsides and use a square-element family to avoid variable aspect ratios.

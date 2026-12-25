@@ -27,6 +27,8 @@ pub struct Provenance {
     pub staging_peak_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation: Option<ContinuedRun>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repairs: Vec<crate::RepairRecord>,
     pub wall_time_limit_ms: u64,
     pub case: CaseDocument,
     #[serde(default, skip_serializing_if = "Option::is_none")]

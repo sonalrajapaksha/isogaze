@@ -5,7 +5,6 @@ use crate::{
 };
 use isogaze_pipeline::{CaseDocument, FaceId, ReducedMesh, SolveLimits};
 use serde_json::json;
-use std::collections::BTreeMap;
 
 pub(crate) fn solve(arguments: &Arguments) -> Result<(), CliError> {
     let [step, document] = arguments.files()?;
@@ -34,19 +33,39 @@ pub(crate) fn solve(arguments: &Arguments) -> Result<(), CliError> {
             Ok([FaceId(a.into()), FaceId(b.into())])
         })
         .collect::<Result<Vec<_>, CliError>>()?;
+    let view = if let Some(text) = arguments.option("--size-m") {
+        let size = text
+            .parse::<f64>()
+            .map_err(|_| CliError::invalid("Choose a positive mesh size in metres."))?;
+        let skins = pairs.iter().map(|pair| pair[0].clone()).collect::<Vec<_>>();
+        docker()?
+            .even_skins(
+                &source.document,
+                &source.shape,
+                &skins,
+                size,
+                &std::env::temp_dir(),
+                SolveLimits::default(),
+                &Default::default(),
+            )
+            .map_err(CliError::from_case)?
+    } else {
+        source.view
+    };
     let mesh = source
         .document
-        .mid_surface(&source.view, &pairs, 100_000)
+        .mid_surface(&view, &pairs, 100_000)
         .map_err(CliError::from_case)?;
     let ReducedMesh::Sheet {
         points_m,
         triangles,
+        borders,
         ..
     } = &mesh
     else {
         return Err(CliError::invalid("Select opposing sheet faces."));
     };
-    let mut selections = BTreeMap::new();
+    let mut selections = borders.clone();
     for (axis, letter) in ["x", "y", "z"].iter().enumerate() {
         for (side, sign) in [("min", -1.), ("max", 1.)] {
             let bound = points_m
@@ -59,7 +78,7 @@ pub(crate) fn solve(arguments: &Arguments) -> Result<(), CliError> {
                 .filter_map(|(id, p)| ((sign * p[axis] - bound).abs() <= 1e-10).then_some(id))
                 .collect::<Vec<_>>();
             if ids.len() < points_m.len() {
-                selections.insert(format!("{letter}_{side}"), ids);
+                selections.entry(format!("{letter}_{side}")).or_insert(ids);
             }
         }
     }

@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/far_support/value",
+    "unit": "N",
+    "value": 50.0,
+    "relative_tolerance": 0.01,
+    "source": "Balance of the second beam",
+    "set": "known"
+  }
+]

@@ -1,3 +1,4 @@
+mod assembly;
 mod aster;
 mod buckling;
 mod conditions;

@@ -25,7 +25,7 @@ use isogaze_verify::{
 };
 use std::{collections::BTreeMap, path::Path};
 
-const LIMITS: StaticLimits = StaticLimits {
+pub(super) const LIMITS: StaticLimits = StaticLimits {
     force_balance_relative: 1.01e-4,
     displacement_to_size: 0.1,
     volume_above_strength: 0.01,

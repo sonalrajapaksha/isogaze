@@ -1,0 +1,138 @@
+{
+  "version": 3,
+  "intent": "Press a steel ring on a hollow steel shaft.",
+  "materials": [
+    {
+      "name": "shaft_steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    },
+    {
+      "name": "ring_metal",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "shaft",
+      "regions": [
+        "shaft"
+      ],
+      "material": "shaft_steel"
+    },
+    {
+      "name": "ring",
+      "regions": [
+        "ring"
+      ],
+      "material": "ring_metal"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "fit",
+      "bodies": [
+        "shaft",
+        "ring"
+      ],
+      "surfaces": [
+        "shaft_side",
+        "ring_bore"
+      ],
+      "behaviour": "frictionless",
+      "clearance_m": -2e-05
+    }
+  ],
+  "steps": [
+    {
+      "name": "press",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "shaft_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "shaft_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "ring_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ring_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "shaft_z",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "ring_z",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "shaft_bore",
+          "condition": "free"
+        },
+        {
+          "region": "ring_side",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "pressure",
+      "quantity": "contact_pressure",
+      "region": "shaft_side",
+      "statistic": "mean",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 24609375.000000007,
+        "relative_tolerance": 0.02,
+        "source": "Lam\u00e9, press fit of two rings"
+      }
+    },
+    {
+      "name": "growth",
+      "quantity": "displacement",
+      "region": "ring_side",
+      "statistic": "mean",
+      "component": "magnitude",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 1.1250000000000004e-05,
+        "relative_tolerance": 0.02,
+        "source": "Lam\u00e9, ring under internal pressure"
+      }
+    }
+  ]
+}

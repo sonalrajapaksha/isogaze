@@ -72,3 +72,22 @@ The eccentric connection test comparing constraint equations found a 1% cut erro
 ## Two-bar limit point
 
 The shallow arch has two elastic pin-jointed links and a symmetric initial crown offset in metres. Fix both feet and prescribe increasing downward crown movement. The nonlinear deck requests every displacement and reaction pair and refuses a history that ends on the rising branch. For half-span a, initial imperfect height h, current height z and axial rigidity EA, the elastic link force balance gives P = 2EAz(1/L − 1/L₀), with L² = a² + z². Its stationary height satisfies L³ = a²L₀. The 4% error budget is specific to the small initial slope and includes the strain-measure difference between a Hookean link and the finite-strain solver. The reference does not cover a cylinder or an arbitrary post-buckling path.
+
+For an even mesh use `isogaze geometry shell part.step case.json --skins face-3,face-5 --size-m 0.003 --out shell.json`. A named side face in the STEP document now selects its mid-surface border. The axis-based region names still work. The even mesh uses the reviewed source digest and the same geometry service budget. Each paired skin must meet the single-thickness check. Select separate bodies for walls of different thickness.
+
+Generate a local displacement boundary with CutTransfer::boundary_records. Give the cut indices in the order of the projected coordinates, starting at zero. Use it once before the local static step. For a condensed part call assemble on the receiving stiffness matrix and load vector before prescribing boundary values. Use the same displacement order when recovering interior values. The routine rejects repeated or missing degrees of freedom before changing any entries.
+
+For the same patch a rigid-body MPC at a beam node was refused by CalculiX during internal expansion. Multipoint equations did solve, but summing both master and dependent-node forces counted the transferred load twice. The 1 kN case returned 1990.0001 N and 9.52381 µm. Report the master reaction, the dependent sum and the first cell stress separately to keep the discrepancy visible.
+
+The four dependent solid corners and the beam master represent the same transfer. Compare the signed master result with P. The 1 kN case gives 1 kN at the master and 9.52381 µm of tip motion. Adding the slave forces counts transferred work twice. Only the axial beam-to-block patch has solver evidence. A shell edge or a bending moment requires a separate test.
+
+
+## Stored limits and incomplete checks
+
+The section and solid-order references reached Level 2. The beam-to-brick interface has five axial force and motion comparisons and three seeded refusals. The uniform stress patch is exact across divisions, leaving the order unmeasured. Its RIGID constraint trial failed during beam expansion. A bending connection and shell-to-brick patch still need verification.
+
+For the layered model, only the five uniform ply references and the single-axis edge study passed. A refined cross-ply fixture exceeded its bound. The graded extension failed equilibrium and convergence. First-ply checks have analytical patch coverage only. Do not use this range to certify failure load.
+
+The two-link arch solver reproduced all six individual peak references. The refinement trial under displacement control gave apparent order 0.534. The reported failure is retained. Neither a measured cylinder imperfection nor a plate collapse history has been qualified.
+
+The affine tetrahedral check, cut motion transfer, static condensation, and recovery are API-level checks. A global-to-local paired solve, a condensed system coupled through an ordinary case and full quadratic locking evidence remain open. The solid brick registry covers patch and bending cases only. The available STEP checks validate load balance and motion under refinement. Additional curved shell benchmarks and face stress recovery remain unverified.

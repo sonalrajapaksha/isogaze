@@ -1,6 +1,6 @@
 use crate::{
-    ContactProposeArgs, ErrorCode, FluidArgs, RegionProposeArgs, RegionReadArgs, ToolError,
-    proposals::value,
+    ContactDraftArgs, ContactProposeArgs, ErrorCode, FluidArgs, RegionProposeArgs, RegionReadArgs,
+    ToolError, proposals::value,
 };
 use isogaze_core::{
     admission::ProductBudgets, graph::CancellationToken, resources::Lease, resources::Resources,
@@ -154,6 +154,20 @@ pub(crate) fn propose_contacts(
         proposed: proposed.into_iter().map(|update| update.entry.id).collect(),
         contacts: contacts_of(project)?,
     })
+}
+
+pub(crate) fn draft_contacts(
+    project: &Path,
+    args: &ContactDraftArgs,
+    limits: SolveLimits,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+) -> Result<Value, ToolError> {
+    let _lease = reserve(budget, limits, "contact draft")?;
+    let draft = Docker::local()
+        .and_then(|docker| docker.draft_contacts(project, args.friction_coefficient, token))
+        .map_err(ToolError::solve)?;
+    value(&draft)
 }
 
 pub(crate) fn fluid(

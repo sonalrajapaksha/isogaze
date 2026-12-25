@@ -201,7 +201,7 @@ impl TryFrom<MeshParts> for VolumeMesh {
 
         let (internal, open) = topology(&parts.connectivity, parts.element)?;
         let mut boundary: BTreeSet<_> = open.into_values().collect();
-        require_connected(count, &internal)?;
+        require_named_bodies(&body_of_cells(count, &internal), &parts.volumes)?;
         for region in &parts.boundaries {
             if region.faces.is_empty() {
                 return Err(invalid(format!("boundary region {} is empty", region.name)));
@@ -254,7 +254,7 @@ pub(crate) fn topology(connectivity: &[u32], element: Element) -> Result<Topolog
     Ok((internal, open))
 }
 
-fn require_connected(cells: usize, internal: &[InternalFace]) -> Result<(), SolveError> {
+fn body_of_cells(cells: usize, internal: &[InternalFace]) -> Vec<usize> {
     fn root(parents: &mut [usize], mut cell: usize) -> usize {
         while parents[cell] != cell {
             parents[cell] = parents[parents[cell]];
@@ -263,22 +263,30 @@ fn require_connected(cells: usize, internal: &[InternalFace]) -> Result<(), Solv
         cell
     }
     let mut parents: Vec<_> = (0..cells).collect();
-    let mut components = cells;
     for face in internal {
         let owner = root(&mut parents, face.owner as usize);
         let neighbour = root(&mut parents, face.neighbour as usize);
-        if owner != neighbour {
-            parents[neighbour] = owner;
-            components -= 1;
+        parents[neighbour] = owner;
+    }
+    (0..cells).map(|cell| root(&mut parents, cell)).collect()
+}
+
+fn require_named_bodies(bodies: &[usize], volumes: &[VolumeRegion]) -> Result<(), SolveError> {
+    for region in volumes {
+        let found: BTreeSet<_> = region
+            .cells
+            .iter()
+            .map(|&cell| bodies[cell as usize])
+            .collect();
+        if found.len() > 1 {
+            return Err(SolveError::InvalidMesh(format!(
+                "volume region {} has {} disconnected bodies. Solids must share their interfaces, or each needs its own volume region",
+                region.name,
+                found.len()
+            )));
         }
     }
-    if components == 1 {
-        Ok(())
-    } else {
-        Err(SolveError::InvalidMesh(format!(
-            "mesh has {components} disconnected bodies; solids must share their interfaces"
-        )))
-    }
+    Ok(())
 }
 
 pub(crate) fn face_key(corners: impl Iterator<Item = u32>) -> FaceKey {
@@ -307,6 +315,18 @@ pub(crate) fn require_region_names<'a>(
 }
 
 impl VolumeMesh {
+    pub(crate) fn require_one_body(&self) -> Result<(), SolveError> {
+        let cells = self.parts.connectivity.len() / self.parts.element.nodes();
+        let bodies: BTreeSet<_> = body_of_cells(cells, &self.internal).into_iter().collect();
+        if bodies.len() == 1 {
+            return Ok(());
+        }
+        Err(SolveError::InvalidMesh(format!(
+            "a flow needs one connected region, and this mesh has {} disconnected bodies",
+            bodies.len()
+        )))
+    }
+
     pub fn element(&self) -> Element {
         self.parts.element
     }

@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/bore/value",
+  "unit": "1",
+  "value": 0.0013708782735272179,
+  "relative_tolerance": 0.05,
+  "source": "At the bore radial stress is minus pressure and each hoop stress exceeds it by the yield strength. Plastic incompressibility gives equivalent plastic strain 2(1-nu)Y((f/a)^3-1)/E for front f=1.15a. Evaluate the endpoint Rice Tracey index at mean stress divided by yield strength",
+  "set": "known"
+}

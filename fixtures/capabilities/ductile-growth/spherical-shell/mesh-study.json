@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/bore/value",
+  "against": "reference",
+  "expected_order": 2.0,
+  "order_tolerance": 0.6,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 0.0038099999999999996
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.0019049999999999998
+    },
+    {
+      "mesh": "mesh-fine.json",
+      "size": 0.0009524999999999999
+    }
+  ]
+}

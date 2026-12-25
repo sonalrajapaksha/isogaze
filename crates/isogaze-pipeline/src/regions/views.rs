@@ -8,7 +8,9 @@ use crate::{
     gmsh::{GeometryFormat, read_bounded},
     parent_directory,
     pipeline::resolve,
-    product::{ContactChoice, ContactView, contact_views},
+    product::{
+        ContactChoice, ContactDraft, ContactView, accepted_contacts, contact_views, draft_contacts,
+    },
 };
 use isogaze_core::{
     graph::CancellationToken,
@@ -233,6 +235,19 @@ impl Docker {
         let report = self.find_contacts(&path, &geometry, search, staging.path(), limits, token)?;
         ProductStore::new(project)
             .propose_contacts(&report, &geometry, choices, proposer)
+            .map_err(|error| SolveError::InvalidCase(error.to_string()))
+    }
+
+    pub fn draft_contacts(
+        &self,
+        project: &Path,
+        friction_coefficient: Option<f64>,
+        token: &CancellationToken,
+    ) -> Result<ContactDraft, SolveError> {
+        let staging = tempfile::tempdir_in(parent_directory(project))?;
+        let (_, geometry) = self.describe_design(project, staging.path(), token)?;
+        accepted_contacts(&contact_states(project)?)
+            .and_then(|accepted| draft_contacts(&geometry, &accepted, friction_coefficient))
             .map_err(|error| SolveError::InvalidCase(error.to_string()))
     }
 
