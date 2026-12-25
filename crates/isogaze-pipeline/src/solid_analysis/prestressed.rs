@@ -56,10 +56,16 @@ impl PrestressedModes {
             rigid_body_modes,
             operating_speed_rad_s,
             cyclic_symmetry,
+            mass_scaling_time_s,
         } = freq_step.analysis
         else {
             unreachable!("prestressed modes ends with a frequency step");
         };
+        if mass_scaling_time_s.is_some() {
+            return Err(SolveError::InvalidCase(
+                "Selective mass scaling is unavailable for preloaded or cyclic modes".into(),
+            ));
+        }
         require_quadratic(&model.mesh.elements)?;
         let support_step = &case.steps()[0];
         if rigid_body_modes == 0 {

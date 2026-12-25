@@ -1,6 +1,6 @@
 mod check;
 pub mod fit;
-pub mod import_model;
+pub use crate::model_import as import_model;
 mod library;
 mod plausible;
 

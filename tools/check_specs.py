@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Check the Isogaze specification's local navigation and source coverage."""
 
+import argparse
 from collections import Counter, deque
+import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 from urllib.parse import unquote, urlsplit
 
@@ -116,7 +119,42 @@ def verify_links(documents, errors):
         errors.append(f"{file.relative_to(ROOT)} is unreachable from README.md")
 
 
+def check_structure_levels(source, registry, errors):
+    tables = source.split("## Structures: analysis types", 1)[1]
+    claims, coverage = tables.split("### Structure and durability evidence limits", 1)
+    levels = {entry["id"]: entry["level"] for entry in registry["capabilities"]}
+    mapped = {}
+    for cells in rows(coverage.split("\n## ", 1)[0]):
+        if len(cells) != 3 or cells[0] in ("Matrix row", "---"):
+            continue
+        keys = re.findall(r"`([a-z0-9-]+)`", cells[1])
+        if not keys or not cells[2] or cells[0] in mapped:
+            errors.append(f"Missing or duplicate registry mapping for {cells[0]}")
+        mapped[cells[0]] = keys
+    seen = set()
+    for cells in rows(claims):
+        if len(cells) != 6 or cells[-1] not in {"12", "14"}:
+            continue
+        name, grade = cells[0], cells[2]
+        if name in seen:
+            errors.append(f"Duplicate structure claim for {name}")
+        seen.add(name)
+        if not grade.isdigit():
+            errors.append(f"{name} needs a numerical structure grade")
+            continue
+        for key in mapped.get(name, []) or [None]:
+            if key is None and grade == "0":
+                continue
+            if key not in levels or int(grade) > levels[key]:
+                errors.append(f"{name} claims {grade} but {key} has {levels.get(key, 'no registry entry')}")
+    for name in mapped.keys() - seen:
+        errors.append(f"Unmatched structure evidence row: {name}")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--registry-cli", type=Path, help="Compare structure and durability levels to this built Isogaze CLI")
+    args = parser.parse_args()
     paths = [ROOT / "README.md", MASTER]
     for folder in ("docs", "plans"):
         paths.extend(sorted((ROOT / folder).rglob("*.md")))
@@ -125,7 +163,14 @@ def main():
         errors = []
         verify_sources(documents, errors)
         verify_links(documents, errors)
-    except (KeyError, OSError, IndexError) as error:
+        if args.registry_cli:
+            result = subprocess.run(
+                [str(args.registry_cli.resolve()), "capability", "list", "--cases", "fixtures/capabilities"],
+                cwd=ROOT, capture_output=True, text=True, check=True,
+            )
+            matrix = ROOT / "docs/product/full-platform/capability-matrix.md"
+            check_structure_levels(documents[matrix], json.loads(result.stdout), errors)
+    except (KeyError, OSError, IndexError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Cannot read specification structure: {error}", file=sys.stderr)
         return 1
     if errors:

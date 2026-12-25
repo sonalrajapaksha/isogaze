@@ -2,17 +2,17 @@
   "version": 1,
   "block": {
     "origin_m": [
-      0.0,
-      0.0,
-      0.0
+      0,
+      0,
+      0
     ],
     "size_m": [
-      0.1,
-      0.08,
-      0.06
+      1.0,
+      0.8,
+      0.6
     ],
     "divisions": [
-      4,
+      6,
       2
     ],
     "layers": [
@@ -23,10 +23,12 @@
     ],
     "element": "hexahedron20",
     "faces": {
-      "x_min": "x0",
-      "x_max": "x1",
-      "y_min": "y0",
-      "z_min": "z0"
+      "x_min": "root",
+      "x_max": "tip",
+      "y_min": "bottom",
+      "z_min": "back",
+      "y_max": "upper",
+      "z_max": "front"
     }
   }
 }

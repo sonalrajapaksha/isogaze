@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "hollow_sphere": {
+    "inner_radius_m": 0.0254,
+    "outer_radius_m": 0.03302,
+    "angular_divisions": 6,
+    "element": "hexahedron20",
+    "layers": [
+      {
+        "name": "body",
+        "divisions": 8
+      }
+    ],
+    "faces": {
+      "inner": "inner",
+      "outer": "outer",
+      "x_symmetry": "sym_x",
+      "y_symmetry": "sym_y",
+      "z_symmetry": "sym_z"
+    }
+  }
+}

@@ -5,13 +5,13 @@
     {
       "name": "arch-1",
       "set": "known",
-      "case_sha256": "6d0a8ed9036148f8c1090ffe2902ac40a1c1d1c93ba97044441c7c51cbba6389",
+      "case_sha256": "1cc8dcecaeb3be700098a2fb6e979028a4fbdf5563a9a5a25f4cdefbd21a0e41",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:08Z",
+      "recorded_at": "2026-12-25T13:34:38Z",
       "conditions": {
         "setting": {
           "path": "shallow two-bar arch"
@@ -30,9 +30,30 @@
               "source": "Two elastic links, P=2EAz(1/L−1/L0), dP/dz=0",
               "set": "known"
             },
-            "measured": 77286.84
+            "measured": 77281.13
           }
-        ]
+        ],
+        "mesh_study": {
+          "quantity": "first_peak_n",
+          "against": "differences",
+          "reference": null,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.1,
+              "measured": 77033.23
+            },
+            {
+              "size": 0.05,
+              "measured": 77179.84
+            },
+            {
+              "size": 0.025,
+              "measured": 77281.13
+            }
+          ]
+        }
       }
     },
     {
@@ -44,7 +65,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:13Z",
+      "recorded_at": "2026-12-25T13:34:50Z",
       "conditions": {
         "setting": {
           "path": "shallow two-bar arch"
@@ -77,7 +98,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:17Z",
+      "recorded_at": "2026-12-25T13:34:56Z",
       "conditions": {
         "setting": {
           "path": "shallow two-bar arch"
@@ -110,7 +131,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:22Z",
+      "recorded_at": "2026-12-25T13:35:01Z",
       "conditions": {
         "setting": {
           "path": "shallow two-bar arch"
@@ -143,7 +164,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:26Z",
+      "recorded_at": "2026-12-25T13:35:08Z",
       "conditions": {
         "setting": {
           "path": "shallow two-bar arch"
@@ -176,7 +197,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:30Z",
+      "recorded_at": "2026-12-25T13:35:14Z",
       "conditions": {
         "setting": {
           "path": "shallow two-bar arch"
@@ -209,7 +230,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:34Z",
+      "recorded_at": "2026-12-25T13:35:22Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "negative-height",
@@ -227,7 +248,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:34Z",
+      "recorded_at": "2026-12-25T13:35:22Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "one-increment",
@@ -245,7 +266,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:34Z",
+      "recorded_at": "2026-12-25T13:35:22Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "zero-mode",

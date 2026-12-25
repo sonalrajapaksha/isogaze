@@ -1,0 +1,98 @@
+{
+  "version": 3,
+  "intent": "Measure the tensile void index at the inner radius of an internally pressurized thin spherical shell.",
+  "materials": [
+    {
+      "name": "copper",
+      "elastic": {
+        "young_modulus_pa": 117000000000.0,
+        "poisson_ratio": 0.34
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 140000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 140000000.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "sphere",
+      "regions": [
+        "body"
+      ],
+      "material": "copper"
+    }
+  ],
+  "steps": [
+    {
+      "name": "pressurize",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.05,
+        "smallest": 0.001,
+        "largest": 0.1,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "sym_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "sym_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "sym_z",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "inner",
+          "condition": "pressure",
+          "pressure_pa": 67856602.85457562
+        },
+        {
+          "region": "outer",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "bore",
+      "quantity": "void_growth",
+      "point_m": [
+        0.0254,
+        0.0,
+        0.0
+      ],
+      "critical_radius_ratio": 1.25,
+      "relative_accuracy": 0.05,
+      "expected": {
+        "value": 0.0013708782735272179,
+        "relative_tolerance": 0.05,
+        "source": "At the bore radial stress is minus pressure and each hoop stress exceeds it by the yield strength. Plastic incompressibility gives equivalent plastic strain 2(1-nu)Y((f/a)^3-1)/E for front f=1.15a. Evaluate the endpoint Rice Tracey index at mean stress divided by yield strength"
+      }
+    }
+  ]
+}

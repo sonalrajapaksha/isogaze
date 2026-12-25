@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/opening/value",
+  "unit": "J/m^2",
+  "value": 2.12252495,
+  "relative_tolerance": 0.08,
+  "source": "Compact tension handbook K=P f(a/W)/(B sqrt(W)), a/W=0.5",
+  "set": "known"
+}

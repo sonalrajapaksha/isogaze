@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:35:44Z",
+      "recorded_at": "2026-12-25T13:26:34Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -102,7 +102,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:35:47Z",
+      "recorded_at": "2026-12-25T13:26:36Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Compression closes the void",
@@ -120,7 +120,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:35:50Z",
+      "recorded_at": "2026-12-25T13:26:39Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -211,7 +211,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:35:53Z",
+      "recorded_at": "2026-12-25T13:26:41Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -302,7 +302,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:35:55Z",
+      "recorded_at": "2026-12-25T13:26:43Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -393,7 +393,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:35:57Z",
+      "recorded_at": "2026-12-25T13:26:45Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "A fractional increase was entered as a radius ratio",
@@ -411,13 +411,129 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:35:57Z",
+      "recorded_at": "2026-12-25T13:26:45Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "A changing load is evaluated by a proportional loading law",
         "flagged_by": "refusal",
         "found": true,
         "detail": "invalid case: step unload cannot run: Use one monotonic plastic step and one material under proportional tension for void growth. Use a calibrated history law for a changing triaxiality."
+      }
+    },
+    {
+      "name": "spherical-shell",
+      "set": "known",
+      "case_sha256": "29db6a443057dd7073020de5260645e08842c3475dca5379bb3814b2474960f3",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:26:45Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "pressure",
+          "shape": "eighth of a hollow sphere",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.235686474784424,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.000781432583867924,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 8.66666666666665,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 8.66666666666665,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.8624905470858857,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.001231996340852857,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.9443569593293827,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bore/value",
+              "unit": "1",
+              "value": 0.0013708782735272179,
+              "relative_tolerance": 0.05,
+              "source": "At the bore radial stress is minus pressure and each hoop stress exceeds it by the yield strength. Plastic incompressibility gives equivalent plastic strain 2(1-nu)Y((f/a)^3-1)/E for front f=1.15a. Evaluate the endpoint Rice Tracey index at mean stress divided by yield strength",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "void_growth",
+              "place": "point"
+            },
+            "measured": 0.0013402631977149431
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/bore/value",
+          "measure": {
+            "kind": "void_growth",
+            "place": "point"
+          },
+          "against": "reference",
+          "reference": 0.0013708782735272179,
+          "expected_order": 2.0,
+          "order_tolerance": 0.6,
+          "points": [
+            {
+              "size": 0.0038099999999999996,
+              "measured": 0.0012476908776571497
+            },
+            {
+              "size": 0.0019049999999999998,
+              "measured": 0.0013402631977149431
+            },
+            {
+              "size": 0.0009524999999999999,
+              "measured": 0.00136062949594621
+            }
+          ]
+        }
       }
     },
     {
@@ -429,7 +545,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:35:57Z",
+      "recorded_at": "2026-12-25T13:28:15Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

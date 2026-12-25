@@ -11,7 +11,7 @@
       },
       "fatigue": {
         "scatter_log10_std": 0.1,
-        "source": "Published IIW FAT 100"
+        "source": "Synthetic median weld curve, 100 MPa range at two million cycles"
       }
     }
   ],
@@ -78,7 +78,7 @@
       "load_ratio": 0.0,
       "weld_class_fat_mpa": 100.0,
       "weld_slope": 3.0,
-      "weld_source": "Published IIW FAT 100 weld class",
+      "weld_source": "Synthetic median weld curve, 100 MPa range at two million cycles",
       "survival_probability": 0.95,
       "conditions": []
     }
@@ -94,7 +94,7 @@
       "expected": {
         "value": 701155.9061443955,
         "relative_tolerance": 0.05,
-        "source": "Exact FAT 100 S-N relation"
+        "source": "Synthetic median S-N curve with log-life scatter"
       }
     }
   ]

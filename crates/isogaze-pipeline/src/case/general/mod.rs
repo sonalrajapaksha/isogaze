@@ -297,6 +297,8 @@ pub enum Analysis {
         operating_speed_rad_s: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         cyclic_symmetry: Option<CyclicSymmetry>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mass_scaling_time_s: Option<f64>,
     },
     Buckling {
         modes: u32,
