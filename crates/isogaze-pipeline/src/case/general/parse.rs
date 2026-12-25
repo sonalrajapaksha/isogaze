@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    interactions::{INTERACTIONS, InteractionName},
+    *,
+};
 use crate::{
     CaseError,
     case::{
@@ -9,7 +12,7 @@ use crate::{
 
 const NAMES: usize = 4096;
 const STEPS: usize = 64;
-const TABLE_ROWS: usize = 4096;
+pub(super) const TABLE_ROWS: usize = 4096;
 const SENTENCE_BYTES: usize = 2000;
 const TEMPERATURE_K: (f64, f64) = (0., 1e5);
 const LENGTH_M: (f64, f64) = (1e-9, 1e5);
@@ -58,7 +61,7 @@ fn bounded(value: Value, limit: usize) -> Result<Vec<Value>, CaseError> {
     Ok(items)
 }
 
-fn some<T>(
+pub(super) fn some<T>(
     value: Value,
     limit: usize,
     read: fn(Value) -> Result<T, CaseError>,
@@ -97,7 +100,7 @@ fn sentence(value: Value) -> Result<String, CaseError> {
     Ok(text)
 }
 
-fn optional<T>(
+pub(super) fn optional<T>(
     fields: &mut Fields,
     name: &'static str,
     read: impl FnOnce(Value) -> Result<T, CaseError>,
@@ -105,7 +108,7 @@ fn optional<T>(
     fields.optional(name).map(read).transpose()
 }
 
-fn object<T>(
+pub(super) fn object<T>(
     value: Value,
     read: impl FnOnce(&mut Fields) -> Result<T, CaseError>,
 ) -> Result<T, CaseError> {
@@ -115,7 +118,7 @@ fn object<T>(
     Ok(result)
 }
 
-fn temperature(value: Value) -> Result<f64, CaseError> {
+pub(super) fn temperature(value: Value) -> Result<f64, CaseError> {
     value.within(TEMPERATURE_K.0, TEMPERATURE_K.1)
 }
 
@@ -138,7 +141,7 @@ fn vector(value: Value, limit: f64) -> Result<[f64; 3], CaseError> {
     numbers(value, "three numbers", |item| item.within(-limit, limit))
 }
 
-fn nonzero_vector(value: Value, limit: f64) -> Result<[f64; 3], CaseError> {
+pub(super) fn nonzero_vector(value: Value, limit: f64) -> Result<[f64; 3], CaseError> {
     let field = value.path().to_owned();
     let found = vector(value, limit)?;
     if found == [0.; 3] {
@@ -203,7 +206,21 @@ fn material(value: Value) -> Result<Material, CaseError> {
                     })
                 })
             })?,
+            fatigue: optional(fields, "fatigue", fatigue_law)?,
             origin: optional(fields, "origin", origin)?,
+            elastic_temperature: optional(
+                fields,
+                "elastic_temperature",
+                materials::parse_elastic_temperature,
+            )?,
+            orthotropic: optional(fields, "orthotropic", materials::parse_orthotropic)?,
+            anisotropic: optional(fields, "anisotropic", materials::parse_anisotropic)?,
+            creep: optional(fields, "creep", materials::parse_creep)?,
+            rate_dependent: optional(fields, "rate_dependent", materials::parse_rate_dependent)?,
+            hyperelastic: optional(fields, "hyperelastic", materials::parse_hyperelastic)?,
+            hyperfoam: optional(fields, "hyperfoam", materials::parse_hyperfoam)?,
+            viscoelastic: optional(fields, "viscoelastic", materials::parse_viscoelastic)?,
+            user_law: optional(fields, "user_law", materials::parse_user_law)?,
         })
     })
 }
@@ -213,6 +230,7 @@ fn plastic(value: Value) -> Result<Plastic, CaseError> {
         let hardening = fields.required("hardening")?.choice(&[
             ("isotropic", Hardening::Isotropic),
             ("kinematic", Hardening::Kinematic),
+            ("combined", Hardening::Combined),
         ])?;
         let value = fields.required("curve")?;
         let field = value.path().to_owned();
@@ -221,29 +239,76 @@ fn plastic(value: Value) -> Result<Plastic, CaseError> {
                 Ok(YieldPoint {
                     plastic_strain: fields.required("plastic_strain")?.within(0., 10.)?,
                     true_stress_pa: fields.required("true_stress_pa")?.within(1., 1e11)?,
+                    temperature_k: optional(fields, "temperature_k", temperature)?,
                 })
             })
         })?;
-        if curve[0].plastic_strain != 0.
-            || curve
+        let has_temps = curve.iter().any(|p| p.temperature_k.is_some());
+        if has_temps {
+            if !curve.iter().all(|p| p.temperature_k.is_some()) {
+                return Err(CaseError::WrongType {
+                    field,
+                    expected: "either every plastic point has temperature_k or none does",
+                });
+            }
+        } else {
+            if curve[0].plastic_strain != 0.
+                || curve
+                    .windows(2)
+                    .any(|pair| pair[1].plastic_strain <= pair[0].plastic_strain)
+            {
+                return Err(CaseError::WrongType {
+                    field,
+                    expected: "a curve that starts at zero plastic strain and has rising strains",
+                });
+            }
+            if curve
                 .windows(2)
-                .any(|pair| pair[1].plastic_strain <= pair[0].plastic_strain)
-        {
-            return Err(CaseError::WrongType {
-                field,
-                expected: "a curve that starts at zero plastic strain and has rising strains",
-            });
+                .any(|pair| pair[1].true_stress_pa < pair[0].true_stress_pa)
+            {
+                return Err(CaseError::WrongType {
+                    field,
+                    expected: "a curve of true stress that never falls, because a softening material needs a method that Isogaze does not have",
+                });
+            }
         }
-        if curve
-            .windows(2)
-            .any(|pair| pair[1].true_stress_pa < pair[0].true_stress_pa)
-        {
-            return Err(CaseError::WrongType {
-                field,
-                expected: "a curve of true stress that never falls, because a softening material needs a method that Isogaze does not have",
-            });
-        }
-        Ok(Plastic { hardening, curve })
+        let cyclic_hardening = materials::parse_optional_yield_curve(fields, "cyclic_hardening")?;
+        Ok(Plastic {
+            hardening,
+            curve,
+            cyclic_hardening,
+        })
+    })
+}
+
+fn fatigue_law(value: Value) -> Result<FatigueLaw, CaseError> {
+    object(value, |fields| {
+        Ok(FatigueLaw {
+            ultimate_strength_pa: optional(fields, "ultimate_strength_pa", |v| {
+                v.within(1e4, 1e11)
+            })?,
+            yield_strength_pa: optional(fields, "yield_strength_pa", |v| v.within(1e4, 1e11))?,
+            sn_coefficient_pa: optional(fields, "sn_coefficient_pa", |v| v.within(1e4, 1e12))?,
+            sn_exponent: optional(fields, "sn_exponent", |v| v.within(-1.0, -1e-4))?,
+            endurance_limit_pa: optional(fields, "endurance_limit_pa", |v| v.within(0., 1e11))?,
+            endurance_cycles: optional(fields, "endurance_cycles", |v| v.within(1e3, 1e12))?,
+            ductility_coefficient: optional(fields, "ductility_coefficient", |v| {
+                v.within(1e-4, 100.)
+            })?,
+            ductility_exponent: optional(fields, "ductility_exponent", |v| {
+                v.within(-2.0, -1e-3)
+            })?,
+            cyclic_strength_coefficient_pa: optional(
+                fields,
+                "cyclic_strength_coefficient_pa",
+                |v| v.within(1e4, 1e12),
+            )?,
+            cyclic_hardening_exponent: optional(fields, "cyclic_hardening_exponent", |v| {
+                v.within(1e-3, 1.0)
+            })?,
+            scatter_log10_std: optional(fields, "scatter_log10_std", |v| v.within(0., 2.0))?,
+            source: optional(fields, "source", sentence)?,
+        })
     })
 }
 
@@ -288,34 +353,47 @@ fn body(value: Value) -> Result<Body, CaseError> {
             name: region(fields.required("name")?)?,
             regions: some(fields.required("regions")?, NAMES, region)?,
             material: region(fields.required("material")?)?,
+            section: optional(fields, "section", section)?,
             initial_temperature_k: optional(fields, "initial_temperature_k", temperature)?,
+            orientation: optional(fields, "orientation", materials::parse_orientation)?,
         })
     })
 }
 
 fn interaction(value: Value) -> Result<Interaction, CaseError> {
     object(value, |fields| {
-        fields.required("kind")?.choice(&[("bonded", ())])?;
-        let value = fields.required("bodies")?;
-        let field = value.path().to_owned();
-        let bodies = some(value, NAMES, region)?;
-        distinct(bodies.iter())?;
-        if bodies.len() < 2 {
-            return Err(CaseError::WrongType {
-                field,
-                expected: "a list of at least two bodies",
-            });
+        match fields.required("kind")?.choice(&INTERACTIONS)? {
+            InteractionName::Bonded => {
+                let value = fields.required("bodies")?;
+                let field = value.path().to_owned();
+                let bodies = some(value, NAMES, region)?;
+                distinct(bodies.iter())?;
+                if bodies.len() < 2 {
+                    return Err(CaseError::WrongType {
+                        field,
+                        expected: "a list of at least two bodies",
+                    });
+                }
+                Ok(Interaction::Bonded { bodies })
+            }
+            InteractionName::Contact => interactions::contact(fields),
+            InteractionName::Bolt => interactions::bolt(fields),
+            InteractionName::Joint => interactions::joint(fields, vector, nonzero_vector),
         }
-        Ok(Interaction::Bonded { bodies })
     })
 }
 
 #[derive(Clone, Copy)]
 enum AnalysisName {
     Static,
+    Visco,
     Frequency,
     Buckling,
     Harmonic,
+    Transient,
+    RandomVibration,
+    ResponseSpectrum,
+    Fatigue,
     SteadyHeat,
     TransientHeat,
     SteadyFlow,
@@ -338,9 +416,14 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
     Ok(
         match fields.required("analysis")?.choice(&[
             ("static", AnalysisName::Static),
+            ("visco", AnalysisName::Visco),
             ("frequency", AnalysisName::Frequency),
             ("buckling", AnalysisName::Buckling),
             ("harmonic", AnalysisName::Harmonic),
+            ("transient", AnalysisName::Transient),
+            ("random_vibration", AnalysisName::RandomVibration),
+            ("response_spectrum", AnalysisName::ResponseSpectrum),
+            ("fatigue", AnalysisName::Fatigue),
             ("steady_heat", AnalysisName::SteadyHeat),
             ("transient_heat", AnalysisName::TransientHeat),
             ("steady_flow", AnalysisName::SteadyFlow),
@@ -353,11 +436,23 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                 ])?,
                 increments: optional(fields, "increments", increments)?,
             },
+            AnalysisName::Visco => Analysis::Visco {
+                displacement: fields.required("displacement")?.choice(&[
+                    ("small", DisplacementTheory::Small),
+                    ("large", DisplacementTheory::Large),
+                ])?,
+                duration_s: fields.required("duration_s")?.within(1e-9, 1e10)?,
+                increments: optional(fields, "increments", increments)?,
+            },
             AnalysisName::Frequency => Analysis::Frequency {
                 modes: modes(fields)?,
                 covers_up_to_hz: optional(fields, "covers_up_to_hz", |v| v.within(1e-6, 1e9))?,
                 rigid_body_modes: optional(fields, "rigid_body_modes", |v| v.integer(0, 6))?
                     .unwrap_or(0),
+                operating_speed_rad_s: optional(fields, "operating_speed_rad_s", |v| {
+                    v.within(0., 1e6)
+                })?,
+                cyclic_symmetry: optional(fields, "cyclic_symmetry", cyclic_symmetry)?,
             },
             AnalysisName::Buckling => Analysis::Buckling {
                 modes: modes(fields)?,
@@ -389,6 +484,176 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     })?,
                 }
             }
+            AnalysisName::Transient => {
+                let method = fields.required("method")?.choice(&[
+                    ("modal", TransientMethod::Modal),
+                    ("direct", TransientMethod::Direct),
+                ])?;
+                let duration_s = fields.required("duration_s")?.within(1e-9, 1e6)?;
+                let time_step_s = fields
+                    .required("time_step_s")?
+                    .within(duration_s * 1e-6, duration_s)?;
+                let damping_ratio = optional(fields, "damping_ratio", |v| v.within(0., 0.99))?;
+                let rayleigh_alpha_per_s =
+                    optional(fields, "rayleigh_alpha_per_s", |v| v.within(0., 1e6))?;
+                let rayleigh_beta_s = optional(fields, "rayleigh_beta_s", |v| v.within(0., 1e2))?;
+                let damping_source = optional(fields, "damping_source", sentence)?;
+                let base_acceleration = optional(fields, "base_acceleration", |value| {
+                    object(value, |fields| {
+                        Ok(BaseAcceleration {
+                            vector_m_s2: nonzero_vector(fields.required("vector_m_s2")?, 1e9)?,
+                        })
+                    })
+                })?;
+                let base_history = any(fields, "base_history", TABLE_ROWS, history_point)?;
+                if base_history
+                    .windows(2)
+                    .any(|pair| pair[1].time_s <= pair[0].time_s)
+                {
+                    return Err(CaseError::WrongType {
+                        field: "base_history".into(),
+                        expected: "a history with rising times",
+                    });
+                }
+                Analysis::Transient {
+                    method,
+                    duration_s,
+                    time_step_s,
+                    damping_ratio,
+                    rayleigh_alpha_per_s,
+                    rayleigh_beta_s,
+                    damping_source,
+                    base_acceleration,
+                    base_history,
+                }
+            }
+            AnalysisName::RandomVibration => {
+                let from_hz = fields.required("from_hz")?.within(1e-6, 1e9)?;
+                let value = fields.required("to_hz")?;
+                let field = value.path().to_owned();
+                let to_hz = value.within(1e-6, 1e9)?;
+                if to_hz <= from_hz {
+                    return Err(CaseError::OutOfRange {
+                        field,
+                        value: to_hz,
+                        range: format!("above from_hz, which is {from_hz}"),
+                    });
+                }
+                let psd_value = fields.required("psd_points")?;
+                let psd_field = psd_value.path().to_owned();
+                let psd_points = some(psd_value, TABLE_ROWS, |value| {
+                    object(value, |fields| {
+                        Ok(PsdPoint {
+                            frequency_hz: fields.required("frequency_hz")?.within(1e-6, 1e9)?,
+                            value_m2_s4_hz: fields
+                                .required("value_m2_s4_hz")?
+                                .within(0., 1e12)?,
+                        })
+                    })
+                })?;
+                if psd_points.len() < 2
+                    || psd_points
+                        .windows(2)
+                        .any(|pair| pair[1].frequency_hz <= pair[0].frequency_hz)
+                {
+                    return Err(CaseError::WrongType {
+                        field: psd_field,
+                        expected: "at least two PSD points with rising frequencies",
+                    });
+                }
+                Analysis::RandomVibration {
+                    from_hz,
+                    to_hz,
+                    damping_ratio: fields.required("damping_ratio")?.within(1e-5, 0.5)?,
+                    damping_source: optional(fields, "damping_source", sentence)?,
+                    direction: nonzero_vector(fields.required("direction")?, 1e6)?,
+                    psd_points,
+                }
+            }
+            AnalysisName::ResponseSpectrum => {
+                let combination = fields.required("combination")?.choice(&[
+                    ("srss", SpectrumCombination::Srss),
+                    ("cqc", SpectrumCombination::Cqc),
+                ])?;
+                let sp_value = fields.required("spectrum_points")?;
+                let sp_field = sp_value.path().to_owned();
+                let spectrum_points = some(sp_value, TABLE_ROWS, |value| {
+                    object(value, |fields| {
+                        Ok(SpectrumPoint {
+                            frequency_hz: fields.required("frequency_hz")?.within(1e-6, 1e9)?,
+                            acceleration_m_s2: fields
+                                .required("acceleration_m_s2")?
+                                .within(0., 1e9)?,
+                        })
+                    })
+                })?;
+                if spectrum_points.len() < 2
+                    || spectrum_points
+                        .windows(2)
+                        .any(|pair| pair[1].frequency_hz <= pair[0].frequency_hz)
+                {
+                    return Err(CaseError::WrongType {
+                        field: sp_field,
+                        expected: "at least two spectrum points with rising frequencies",
+                    });
+                }
+                Analysis::ResponseSpectrum {
+                    combination,
+                    damping_ratio: fields.required("damping_ratio")?.within(1e-5, 0.5)?,
+                    damping_source: optional(fields, "damping_source", sentence)?,
+                    direction: nonzero_vector(fields.required("direction")?, 1e6)?,
+                    spectrum_points,
+                }
+            }
+            AnalysisName::Fatigue => {
+                let method = fields.required("method")?.choice(&[
+                    ("stress_life", FatigueMethod::StressLife),
+                    ("strain_life", FatigueMethod::StrainLife),
+                    (
+                        "multiaxial_critical_plane",
+                        FatigueMethod::MultiaxialCriticalPlane,
+                    ),
+                    ("weld_hot_spot", FatigueMethod::WeldHotSpot),
+                    ("vibration_dirlik", FatigueMethod::VibrationDirlik),
+                    ("vibration_narrow_band", FatigueMethod::VibrationNarrowBand),
+                ])?;
+                let mean_stress = optional(fields, "mean_stress", |v| {
+                    v.choice(&[
+                        ("none", MeanStressCorrection::None),
+                        ("goodman", MeanStressCorrection::Goodman),
+                        ("gerber", MeanStressCorrection::Gerber),
+                        ("swt", MeanStressCorrection::Swt),
+                    ])
+                })?;
+                let load_ratio = optional(fields, "load_ratio", |v| v.within(-10., 0.99))?;
+                let load_history = any(fields, "load_history", TABLE_ROWS, |v| {
+                    v.within(-1e6, 1e6)
+                })?;
+                Analysis::Fatigue {
+                    method,
+                    mean_stress,
+                    load_ratio,
+                    load_history,
+                    surface_factor: optional(fields, "surface_factor", |v| v.within(0.1, 1.5))?,
+                    surface_source: optional(fields, "surface_source", sentence)?,
+                    size_factor: optional(fields, "size_factor", |v| v.within(0.1, 1.5))?,
+                    size_source: optional(fields, "size_source", sentence)?,
+                    stress_concentration_kt: optional(fields, "stress_concentration_kt", |v| {
+                        v.within(1.0, 20.0)
+                    })?,
+                    weld_class_fat_mpa: optional(fields, "weld_class_fat_mpa", |v| {
+                        v.within(20.0, 200.0)
+                    })?,
+                    weld_slope: optional(fields, "weld_slope", |v| v.within(1.0, 10.0))?,
+                    weld_source: optional(fields, "weld_source", sentence)?,
+                    survival_probability: optional(fields, "survival_probability", |v| {
+                        v.between(0.01, 0.9999)
+                    })?,
+                    exposure_time_s: optional(fields, "exposure_time_s", |v| {
+                        v.within(1e-3, 1e12)
+                    })?,
+                }
+            }
             AnalysisName::SteadyHeat => Analysis::SteadyHeat,
             AnalysisName::TransientHeat => {
                 let duration_s = fields.required("duration_s")?.within(1e-9, 1e10)?;
@@ -409,6 +674,28 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
 }
 
 const LARGEST_INCREMENT: f64 = 0.5;
+
+fn cyclic_symmetry(value: Value) -> Result<CyclicSymmetry, CaseError> {
+    object(value, |fields| {
+        let sectors = fields.required("sectors")?.integer(2, 360)?;
+        let max_nd = sectors / 2;
+        Ok(CyclicSymmetry {
+            sectors,
+            axis: nonzero_vector(fields.required("axis")?, 1e6)?,
+            origin_m: vector(fields.required("origin_m")?, 1e6)?,
+            nodal_diameter: fields.required("nodal_diameter")?.integer(0, max_nd)?,
+        })
+    })
+}
+
+fn history_point(value: Value) -> Result<HistoryPoint, CaseError> {
+    object(value, |fields| {
+        Ok(HistoryPoint {
+            time_s: fields.required("time_s")?.within(0., 1e10)?,
+            factor: fields.required("factor")?.within(-1e6, 1e6)?,
+        })
+    })
+}
 
 fn increments(value: Value) -> Result<Increments, CaseError> {
     let field = value.path().to_owned();
@@ -443,6 +730,7 @@ enum ConditionName {
     SurfaceForce,
     Moment,
     Pressure,
+    Centrifugal,
     Free,
     UniformTemperature,
     Temperature,
@@ -475,7 +763,9 @@ fn condition(value: Value) -> Result<Condition, CaseError> {
         let is_on_body = matches!(target, Target::Body(_));
         let needs_body = matches!(
             kind,
-            ConditionKind::UniformTemperature { .. } | ConditionKind::HeatSource { .. }
+            ConditionKind::UniformTemperature { .. }
+                | ConditionKind::HeatSource { .. }
+                | ConditionKind::Centrifugal { .. }
         );
         if is_on_body != needs_body {
             return Err(CaseError::WrongType {
@@ -527,6 +817,7 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
             ("surface_force", ConditionName::SurfaceForce),
             ("moment", ConditionName::Moment),
             ("pressure", ConditionName::Pressure),
+            ("centrifugal", ConditionName::Centrifugal),
             ("free", ConditionName::Free),
             ("uniform_temperature", ConditionName::UniformTemperature),
             ("temperature", ConditionName::Temperature),
@@ -558,6 +849,11 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
             },
             ConditionName::Pressure => ConditionKind::Pressure {
                 pressure_pa: fields.required("pressure_pa")?.within(-1e12, 1e12)?,
+            },
+            ConditionName::Centrifugal => ConditionKind::Centrifugal {
+                origin_m: vector(fields.required("origin_m")?, 1e6)?,
+                axis: nonzero_vector(fields.required("axis")?, 1e6)?,
+                rad_s: fields.required("rad_s")?.within(0., 1e6)?,
             },
             ConditionName::Free => ConditionKind::Free,
             ConditionName::UniformTemperature => ConditionKind::UniformTemperature {
@@ -653,9 +949,24 @@ enum QuantityName {
     Displacement,
     Stress,
     PlasticStrain,
+    Strain,
+    CreepStrain,
     ReactionForce,
+    ContactForce,
+    ContactPressure,
+    BoltForce,
     ResponseAmplitude,
     ResonanceFrequency,
+    TransientDisplacement,
+    TransientStress,
+    RmsDisplacement,
+    RmsStress,
+    SpectrumDisplacement,
+    SpectrumStress,
+    CriticalSpeed,
+    FatigueLifeCycles,
+    FatigueDamage,
+    FatigueSafetyFactor,
     Temperature,
     HeatFlow,
     VolumeFlow,
@@ -704,9 +1015,24 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("displacement", QuantityName::Displacement),
             ("stress", QuantityName::Stress),
             ("plastic_strain", QuantityName::PlasticStrain),
+            ("strain", QuantityName::Strain),
+            ("creep_strain", QuantityName::CreepStrain),
             ("reaction_force", QuantityName::ReactionForce),
+            ("contact_force", QuantityName::ContactForce),
+            ("contact_pressure", QuantityName::ContactPressure),
+            ("bolt_force", QuantityName::BoltForce),
             ("response_amplitude", QuantityName::ResponseAmplitude),
             ("resonance_frequency", QuantityName::ResonanceFrequency),
+            ("transient_displacement", QuantityName::TransientDisplacement),
+            ("transient_stress", QuantityName::TransientStress),
+            ("rms_displacement", QuantityName::RmsDisplacement),
+            ("rms_stress", QuantityName::RmsStress),
+            ("spectrum_displacement", QuantityName::SpectrumDisplacement),
+            ("spectrum_stress", QuantityName::SpectrumStress),
+            ("critical_speed", QuantityName::CriticalSpeed),
+            ("fatigue_life_cycles", QuantityName::FatigueLifeCycles),
+            ("fatigue_damage", QuantityName::FatigueDamage),
+            ("fatigue_safety_factor", QuantityName::FatigueSafetyFactor),
             ("temperature", QuantityName::Temperature),
             ("heat_flow", QuantityName::HeatFlow),
             ("volume_flow", QuantityName::VolumeFlow),
@@ -738,9 +1064,34 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             QuantityName::PlasticStrain => Quantity::PlasticStrain {
                 place: place(fields)?,
             },
+            QuantityName::Strain => Quantity::Strain {
+                place: place(fields)?,
+                component: fields.required("component")?.choice(&[
+                    ("xx", StressComponent::Xx),
+                    ("yy", StressComponent::Yy),
+                    ("zz", StressComponent::Zz),
+                    ("xy", StressComponent::Xy),
+                    ("yz", StressComponent::Yz),
+                    ("zx", StressComponent::Zx),
+                    ("von_mises", StressComponent::VonMises),
+                ])?,
+            },
+            QuantityName::CreepStrain => Quantity::CreepStrain {
+                place: place(fields)?,
+            },
             QuantityName::ReactionForce => Quantity::ReactionForce {
                 region: named(fields, "region")?,
                 component: vector_component(fields)?,
+            },
+            QuantityName::ContactForce => Quantity::ContactForce {
+                contact: named(fields, "contact")?,
+                component: vector_component(fields)?,
+            },
+            QuantityName::ContactPressure => Quantity::ContactPressure {
+                place: place(fields)?,
+            },
+            QuantityName::BoltForce => Quantity::BoltForce {
+                bolt: named(fields, "bolt")?,
             },
             QuantityName::ResponseAmplitude => Quantity::ResponseAmplitude {
                 place: place(fields)?,
@@ -750,6 +1101,46 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             QuantityName::ResonanceFrequency => Quantity::ResonanceFrequency {
                 place: place(fields)?,
                 component: vector_component(fields)?,
+            },
+            QuantityName::TransientDisplacement => Quantity::TransientDisplacement {
+                place: place(fields)?,
+                component: vector_component(fields)?,
+                time_s: optional(fields, "time_s", |v| v.within(0., 1e10))?,
+            },
+            QuantityName::TransientStress => Quantity::TransientStress {
+                place: place(fields)?,
+                component: stress_component(fields)?,
+                time_s: optional(fields, "time_s", |v| v.within(0., 1e10))?,
+            },
+            QuantityName::RmsDisplacement => Quantity::RmsDisplacement {
+                place: place(fields)?,
+                component: vector_component(fields)?,
+                sigma: optional(fields, "sigma", |v| v.integer(1, 3))?,
+            },
+            QuantityName::RmsStress => Quantity::RmsStress {
+                place: place(fields)?,
+                component: stress_component(fields)?,
+                sigma: optional(fields, "sigma", |v| v.integer(1, 3))?,
+            },
+            QuantityName::SpectrumDisplacement => Quantity::SpectrumDisplacement {
+                place: place(fields)?,
+                component: vector_component(fields)?,
+            },
+            QuantityName::SpectrumStress => Quantity::SpectrumStress {
+                place: place(fields)?,
+                component: stress_component(fields)?,
+            },
+            QuantityName::CriticalSpeed => Quantity::CriticalSpeed {
+                mode: mode(fields)?,
+            },
+            QuantityName::FatigueLifeCycles => Quantity::FatigueLifeCycles {
+                place: optional_place(fields)?,
+            },
+            QuantityName::FatigueDamage => Quantity::FatigueDamage {
+                place: optional_place(fields)?,
+            },
+            QuantityName::FatigueSafetyFactor => Quantity::FatigueSafetyFactor {
+                place: optional_place(fields)?,
             },
             QuantityName::Temperature => Quantity::Temperature {
                 place: place(fields)?,
@@ -798,6 +1189,37 @@ fn vector_component(fields: &mut Fields) -> Result<VectorComponent, CaseError> {
     ])
 }
 
+fn stress_component(fields: &mut Fields) -> Result<StressComponent, CaseError> {
+    fields.required("component")?.choice(&[
+        ("xx", StressComponent::Xx),
+        ("yy", StressComponent::Yy),
+        ("zz", StressComponent::Zz),
+        ("xy", StressComponent::Xy),
+        ("yz", StressComponent::Yz),
+        ("zx", StressComponent::Zx),
+        ("von_mises", StressComponent::VonMises),
+    ])
+}
+
+fn optional_place(fields: &mut Fields) -> Result<Option<Place>, CaseError> {
+    if let Some(point) = fields.optional("point_m") {
+        return Ok(Some(Place::Point {
+            point_m: vector(point, 1e6)?,
+        }));
+    }
+    if let Some(name) = fields.optional("region") {
+        return Ok(Some(Place::Region {
+            region: region(name)?,
+            statistic: fields.required("statistic")?.choice(&[
+                ("mean", Statistic::Mean),
+                ("minimum", Statistic::Minimum),
+                ("maximum", Statistic::Maximum),
+            ])?,
+        }));
+    }
+    Ok(None)
+}
+
 fn place(fields: &mut Fields) -> Result<Place, CaseError> {
     if let Some(point) = fields.optional("point_m") {
         return Ok(Place::Point {
@@ -842,6 +1264,40 @@ fn engine(value: Value) -> Result<EngineSettings, CaseError> {
                     })
                 })
             })?,
+        })
+    })
+}
+
+fn section(value: Value) -> Result<Section, CaseError> {
+    object(value, |fields| {
+        let dimension = |item: Value| item.within(1e-12, 1e6);
+        let kind = fields.required("kind")?;
+        let field = kind.path().to_owned();
+        Ok(match kind.text()?.as_str() {
+            "shell" => Section::Shell {
+                thickness_m: dimension(fields.required("thickness_m")?)?,
+                offset: optional(fields, "offset", |v| v.within(-0.5, 0.5))?.unwrap_or_default(),
+            },
+            "membrane" => Section::Membrane {
+                thickness_m: dimension(fields.required("thickness_m")?)?,
+            },
+            "beam" => Section::Beam {
+                size_m: numbers(
+                    fields.required("size_m")?,
+                    "two positive section dimensions in metres",
+                    dimension,
+                )?,
+                direction: nonzero_vector(fields.required("direction")?, 1e6)?,
+            },
+            "truss" => Section::Truss {
+                area_m2: fields.required("area_m2")?.within(1e-24, 1e12)?,
+            },
+            _ => {
+                return Err(CaseError::WrongType {
+                    field,
+                    expected: "shell, membrane, beam or truss",
+                });
+            }
         })
     })
 }

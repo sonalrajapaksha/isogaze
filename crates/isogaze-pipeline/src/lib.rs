@@ -12,6 +12,8 @@ mod case;
 mod checkpoint;
 mod checkpoint_calculix;
 mod connector;
+mod elements;
+pub use elements::SectionSolution;
 mod docker;
 pub mod draft;
 pub mod durability;

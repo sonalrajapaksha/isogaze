@@ -356,6 +356,7 @@ fn plastic_cards(law: &Plastic) -> String {
     let mut cards = String::from(match law.hardening {
         Hardening::Isotropic => "*PLASTIC\n",
         Hardening::Kinematic => "*PLASTIC,HARDENING=KINEMATIC\n",
+        Hardening::Combined => "*PLASTIC,HARDENING=COMBINED\n",
     });
     for point in &law.curve {
         writeln!(
