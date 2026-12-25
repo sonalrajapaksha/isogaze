@@ -233,6 +233,27 @@ impl GeneralCase {
         }
         self.check_interactions()?;
         self.require_joined_bodies()?;
+        if self.bodies.iter().any(|body| body.solid_order.is_some())
+            && (self.bodies.iter().any(|b| b.section.is_some())
+                || self.steps.len() != 1
+                || !matches!(
+                    self.steps[0].analysis,
+                    Analysis::Static {
+                        displacement: DisplacementTheory::Small,
+                        ..
+                    }
+                )
+                || self.has_plastic_material())
+        {
+            return Err(unsupported(
+                "Use solid_order on a small-displacement elastic solid in one static step.",
+            ));
+        }
+        for body in &self.bodies {
+            if !body.plies.is_empty() && !matches!(body.section, Some(Section::Shell { .. })) {
+                return Err(unsupported("Select a shell section before adding plies."));
+            }
+        }
         self.capability = self.classify()?;
         for step in &self.steps {
             self.check_conditions(step)?;
@@ -412,7 +433,11 @@ impl GeneralCase {
                 {
                     Capability::JointTraction
                 } else if all.len() == 1 {
-                    Capability::LinearStaticSolid
+                    if self.bodies().iter().any(|body| body.solid_order.is_some()) {
+                        Capability::SolidElements
+                    } else {
+                        Capability::LinearStaticSolid
+                    }
                 } else {
                     return Err(unsupported(
                         "a series of linear static steps. Write one case for each load case. The series",

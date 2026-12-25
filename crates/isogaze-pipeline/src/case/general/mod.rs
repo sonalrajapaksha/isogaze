@@ -235,6 +235,10 @@ pub struct Body {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub solid_order: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plies: Vec<crate::Ply>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_temperature_k: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orientation: Option<MaterialOrientation>,

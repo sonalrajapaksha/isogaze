@@ -46,12 +46,23 @@ Version 3 cases store material values inline (scalars and curves) so solver inpu
   - `isogaze material list`
   - `isogaze material show <id-or-file>`
   - `isogaze material resolve <id-or-file> [--temperature-k <K>] [--thickness-m <m>]`
+  - `isogaze material fit <test-data.json>`
+  - `isogaze material import <model.inp|model.cdb>`
   - `isogaze material custom --id <id> --name <name> --source <text> --condition <text> --scatter <text> --rank <rank> --young-modulus-pa <Pa> --poisson-ratio <v> --density-kg-m3 <kg/m3> [--yield-strength-pa <Pa>] [--lower-bound] [--thickness-range-m <min,max>] --temperature-range-k <min,max> --out <file.json>`
 - Desktop:
-  - Open **Set up -> Materials** to browse built-in materials, enter operating temperature and thickness, inspect provenance, curves, and range/estimate warnings, or add custom customer-supplied material records.
+  - Open **Set up -> Materials** to browse built-in materials, enter operating temperature and thickness, inspect provenance, curves, and range/estimate warnings, add custom customer-supplied material records, or open **Fit law from test data** to fit hyperelastic, creep, or plasticity laws from tension, biaxial, shear, creep, or cyclic tables with engineering-to-true conversion, Drucker stability checks, and an overlaid data/fit chart.
+
+## Phase 14 material laws, test-data fitting, and model import
+
+- **Version 3 material laws:** `elastic_temperature`, `orthotropic` (with body `orientation`), `anisotropic` (21-constant symmetric stiffness checked for positive-definiteness via Cholesky decomposition), `creep` (Norton-Bailey in `visco` steps), `rate_dependent` (Cowper-Symonds power law), `hyperelastic` (Neo-Hooke, Mooney-Rivlin, Yeoh, Ogden, Arruda-Boyce), `hyperfoam`, `viscoelastic` (Prony relaxation), `plastic` with `combined` cyclic hardening (`cyclic_hardening`), and `user_law` (`calculix_umat` or `mfront`, compiled only inside the solver container).
+- **Nearly incompressible elements:** Nearly incompressible hyperelastic materials on `C3D10` tetrahedra are refused in plain words in favor of reduced-integration hexahedra (`hexahedron20` / `C3D20R`) to prevent volumetric locking.
+- **Test-data fitting (`isogaze_pipeline::materials::fit`):** Fits tension, equibiaxial, shear, creep, and cyclic tables to Neo-Hooke, Mooney-Rivlin, Yeoh, Ogden (N=1), Arruda-Boyce, Norton creep, or plasticity laws. Engineering stress-strain curves with necking peaks are automatically detected and converted to true stress and logarithmic strain. Each fit returns fitted constants, RMS/relative error, $R^2$, valid range, a Drucker/monotonicity stability check, and chartable `measured_series` / `fitted_series`. Queries outside the measured range warn or refuse via `OutOfRangePolicy`.
+- **Abaqus `.inp` and Ansys `.cdb` import (`isogaze_pipeline::materials::import_model`):** Imports nodes, elements, sets, materials, sections, contacts, loads, boundaries, and steps into a version 3 case preview. Every keyword line is either imported or recorded in `report.unsupported_keywords` with its 1-based line number so zero keywords are dropped silently. Benchmark B27 uses 60 licensed models (48 CalculiX 2.23 `.inp` under GPL-2.0-or-later and 12 Ansys `pymapdl-reader` `.cdb` under MIT; 8.42 MB total; fixed split seed `20261427` into 40 visible models in `fixtures/b27/` and 20 held-out models).
 
 ## Known limits
 
 - Built-in strength values and plasticity curves are `estimate` entries until verified against licensed or open primary standard tables; engineers making strength claims must enter verified lower-bound standard or customer-measured values.
 - Custom material entry in the desktop form creates scalar solid records in the current session; curve editing and fluid custom entry use JSON files via the CLI.
 - `check_general_case_materials` is wired into `Statics::checks`; future analysis connectors call the same function to emit `material.valid-range`. It compares each strength only with the peak stress of the bodies that use that material. A mesh point that two bodies share holds the mean stress of both, so its value counts for both bodies.
+- Stock `ale10tech/calculix-core` 2.23 includes `gcc` and `gfortran` inside the container, but its `ccx` binary was compiled without `CALCULIX_EXTERNAL_BEHAVIOURS_SUPPORT` (`dlopen`), so arbitrary dynamically loaded UMAT shared libraries require a `dlopen`-enabled CalculiX build or Code_Aster with MFront.
+- The CalculiX connector refuses Prony relaxation because linear Norton creep loses the equilibrium modulus.

@@ -214,3 +214,4 @@ In a small-displacement elastic case, request `joint_utilization` and give the p
 | `gasket` | `minimum_pa`, `maximum_pa` | larger of minimum/pressure and pressure/maximum |
 
 The quantity is dimensionless. A value above one exceeds a supplied limit. Evaluate gasket seating only in compression, with shear below one percent of the pressure. Check preload and opening separately. These checks average over a single plane. They cannot locate a weld toe concentration, a growing debond or a local leak. Use a qualified physical test or design procedure to set each strength. The coupon references cover homogeneous stress.
+A small-displacement elastic body may specify its [solid element order](solid-elements.md).

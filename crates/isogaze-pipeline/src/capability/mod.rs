@@ -59,6 +59,8 @@ capabilities! {
     FatigueLife, "fatigue-life", Calculix;
     FatigueAdvanced, "fatigue-advanced", Calculix;
     ReducedSections, "reduced-sections", Calculix;
+    SolidElements, "solid-elements", Calculix;
+    LayeredComposites, "layered-composites", Calculix;
     SteadyConduction, "steady-conduction", Calculix;
     TransientConduction, "transient-conduction", Calculix;
     ThermalStress, "thermal-stress", Calculix;

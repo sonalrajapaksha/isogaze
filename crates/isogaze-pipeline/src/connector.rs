@@ -117,6 +117,7 @@ pub(crate) fn connect(
             let sha256 = mesh.sha256.clone();
             let connector: Arc<dyn Connector> = match case.capability() {
                 Capability::LinearStaticSolid
+                | Capability::SolidElements
                 | Capability::CrackOpening
                 | Capability::JointTraction => Arc::new(solid_analysis::Statics::new(case, mesh)?),
                 Capability::LargeDisplacement
@@ -150,6 +151,12 @@ pub(crate) fn connect(
                 Capability::SteadyConduction
                 | Capability::TransientConduction
                 | Capability::ThermalStress => Arc::new(solid_analysis::Thermal::new(case, mesh)?),
+                Capability::OrthotropicThermalElasticity
+                | Capability::CreepAndRateDependence
+                | Capability::RubberFoamViscoelastic
+                | Capability::UserMaterialLaws => {
+                    Arc::new(solid_analysis::MaterialLaws::new(case, mesh)?)
+                }
                 other => return Err(without_connector(other)),
             };
             Ok((Setup::General(connector), sha256))

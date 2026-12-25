@@ -257,6 +257,64 @@ impl HyperfoamLaw {
     }
 }
 
+impl super::Material {
+    pub fn reference_young_modulus_pa(&self) -> Option<f64> {
+        if let Some(law) = self.elastic {
+            return Some(law.young_modulus_pa);
+        }
+        if let Some(table) = &self.elastic_temperature {
+            return table.first().map(|p| p.young_modulus_pa);
+        }
+        if let Some(law) = self.orthotropic {
+            return Some(law.reference_modulus_pa());
+        }
+        if let Some(law) = self.anisotropic {
+            return Some(law.reference_modulus_pa());
+        }
+        if let Some(law) = &self.hyperelastic {
+            return Some(3. * law.initial_shear_modulus_pa());
+        }
+        if let Some(law) = &self.hyperfoam {
+            return Some(2.5 * law.initial_shear_modulus_pa());
+        }
+        if let Some(law) = &self.user_law {
+            return law
+                .constants
+                .first()
+                .copied()
+                .filter(|v| *v > 0.)
+                .or(Some(1e9));
+        }
+        None
+    }
+
+    pub fn reference_poisson_ratio(&self) -> Option<f64> {
+        if let Some(law) = self.elastic {
+            return Some(law.poisson_ratio);
+        }
+        if let Some(table) = &self.elastic_temperature {
+            return table.first().map(|p| p.poisson_ratio);
+        }
+        if let Some(law) = self.orthotropic {
+            return Some(law.max_poisson_ratio());
+        }
+        if self.anisotropic.is_some() || self.user_law.is_some() {
+            return Some(0.3);
+        }
+        if let Some(law) = &self.hyperelastic {
+            return Some(if law.is_nearly_incompressible() {
+                0.49
+            } else {
+                0.4
+            });
+        }
+        if self.hyperfoam.is_some() {
+            return Some(0.25);
+        }
+        None
+    }
+}
+
 pub(super) fn parse_elastic_temperature(
     value: Value,
 ) -> Result<Vec<ElasticTemperaturePoint>, CaseError> {

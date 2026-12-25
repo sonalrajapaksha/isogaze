@@ -109,6 +109,13 @@ pub(super) fn run(
     let document = read_document(&folder.join("case.json"))?;
     let prepare = || {
         let case = GeneralCase::parse(&document)?;
+        if case.bodies().iter().any(|b| !b.plies.is_empty())
+            != (runner.capability.id == "layered-composites")
+        {
+            return Err(SolveError::InvalidCase(
+                "Match the reference folder to the ply stack.".into(),
+            ));
+        }
         let section = case
             .bodies()
             .first()

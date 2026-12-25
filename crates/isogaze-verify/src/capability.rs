@@ -24,6 +24,8 @@ pub enum Capability {
     FatigueLife,
     FatigueAdvanced,
     ReducedSections,
+    SolidElements,
+    LayeredComposites,
     SteadyConduction,
     TransientConduction,
     ThermalStress,
@@ -40,7 +42,7 @@ pub enum Capability {
 }
 
 impl Capability {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 33] = [
         Self::LinearStaticSolid,
         Self::CrackOpening,
         Self::LimitPressure,
@@ -59,6 +61,8 @@ impl Capability {
         Self::FatigueLife,
         Self::FatigueAdvanced,
         Self::ReducedSections,
+        Self::SolidElements,
+        Self::LayeredComposites,
         Self::SteadyConduction,
         Self::TransientConduction,
         Self::ThermalStress,
@@ -94,6 +98,8 @@ impl Capability {
             Self::FatigueLife => "fatigue-life",
             Self::FatigueAdvanced => "fatigue-advanced",
             Self::ReducedSections => "reduced-sections",
+            Self::SolidElements => "solid-elements",
+            Self::LayeredComposites => "layered-composites",
             Self::SteadyConduction => "steady-conduction",
             Self::TransientConduction => "transient-conduction",
             Self::ThermalStress => "thermal-stress",
@@ -130,6 +136,8 @@ impl Capability {
             Self::FatigueLife => "Stress-life and strain-life fatigue",
             Self::FatigueAdvanced => "Multiaxial, weld and vibration fatigue",
             Self::ReducedSections => "Shells, beams, trusses and membranes",
+            Self::SolidElements => "Linear and quadratic solids",
+            Self::LayeredComposites => "Layered composites and first ply failure",
             Self::SteadyConduction => "Steady heat conduction",
             Self::TransientConduction => "Transient heat conduction",
             Self::ThermalStress => "Thermal stress",
