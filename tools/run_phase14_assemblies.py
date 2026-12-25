@@ -19,6 +19,8 @@ MATERIALS = {
 BOLT = {"name": "bolt_steel", "elastic": {"young_modulus_pa": 2.1e11, "poisson_ratio": 0.3}, "origin": {"strength_pa": 6.4e8}}
 WALL_S = 300
 TEMPLATE = ROOT / "fixtures/phase12/engine-comparison/project-conduction"
+MEMORY_TRIES = 12
+MEMORY_PAUSE_S = 5
 STAGES = (("mesh", "mesh"), ("case", "case"), ("solve", "solver"))
 
 
@@ -200,22 +202,30 @@ def solve(name, shape, plan, folder, memory_gb):
         "mesh": "mesh.json",
         "case": "case.json",
         "wall_time_s": WALL_S,
-        "solve_resources": {"cores": 2, "memory_bytes": int(memory_gb * 1024**3), "disk_bytes": 8 * 1024**3},
+        "solve_resources": {"cores": 2, "memory_bytes": int(memory_gb * 1024**3), "disk_bytes": 1024**3},
     }
     (folder / "cube.vtu").write_bytes((TEMPLATE / "cube.vtu").read_bytes())
     (folder / "project.json").write_text(json.dumps(template, indent=1))
-    done = subprocess.run(
-        [str(PROGRAM), "run", str(folder / "project.json"), "--out", str(folder / "result.json")],
-        capture_output=True, text=True,
-    )
+    for _ in range(MEMORY_TRIES):
+        done = subprocess.run(
+            [str(PROGRAM), "run", str(folder / "project.json"), "--out", str(folder / "result.json")],
+            capture_output=True, text=True,
+        )
+        if not is_host_full(done.stderr):
+            break
+        time.sleep(MEMORY_PAUSE_S)
     (folder / "solve.log").write_text(done.stdout + done.stderr)
     if not (folder / "result.json").exists():
         finished = {path.name for path in folder.glob("*/*") if path.is_dir()}
-        if any(sign in done.stderr for sign in ("but the host has", "bytes of decode memory but only")):
+        if is_host_full(done.stderr):
             raise SystemExit(f"{name} is not counted: {done.stderr.strip()}")
         stage = next((words for name, words in STAGES if name not in finished), "solver")
         raise Stopped(stage, done.stderr.strip()[-900:])
     return json.loads((folder / "result.json").read_text())
+
+
+def is_host_full(message):
+    return any(sign in message for sign in ("but the host has", "bytes of decode memory but only", "bytes of staging disk but only"))
 
 
 def failing(result):

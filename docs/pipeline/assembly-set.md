@@ -30,7 +30,7 @@ A public assembly has no plan. Every part is steel. The runner holds the lowest 
 
 The mesh size follows one rule for all assemblies. Each body gets a third of the cube root of its volume, between 1/60 and 1/8 of the size of the assembly. The two surfaces of a contact get the smaller size of their bodies.
 
-Each solve may use 300 s, 4 GB of memory and 2 cores. `--memory-gb` gives it less on a busy computer, which only makes the test harder. When the computer itself has too little free memory, the runner stops and does not count that assembly. `--only` runs some assemblies by name. `report.json` keeps the last result of each one, so the set can run in small batches.
+Each solve may use 300 s, 4 GB of memory, 1 GB of disk and 2 cores. `--memory-gb` gives it less on a busy computer, which only makes the test harder. When the computer itself has too little free memory or disk, the runner tries again for a minute. Then it stops and does not count that assembly. `--only` runs some assemblies by name. `report.json` keeps the last result of each one, so the set can run in small batches.
 
 ## When an assembly counts as solved
 
