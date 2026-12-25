@@ -1,0 +1,74 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake where operating temperature exceeds material table.",
+  "materials": [
+    {
+      "name": "hot_steel",
+      "elastic_temperature": [
+        {
+          "temperature_k": 293.0,
+          "young_modulus_pa": 210000000000.0,
+          "poisson_ratio": 0.3
+        },
+        {
+          "temperature_k": 593.0,
+          "young_modulus_pa": 150000000000.0,
+          "poisson_ratio": 0.3
+        }
+      ]
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "part"
+      ],
+      "material": "hot_steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "body": "bar",
+          "condition": "uniform_temperature",
+          "temperature_k": 750.0
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            28800.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ]
+}

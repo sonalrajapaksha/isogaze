@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_displacement/value",
+    "unit": "m",
+    "value": 2.1603157024535572e-05,
+    "relative_tolerance": 0.01,
+    "source": "Exact inverse of 6x6 anisotropic stiffness matrix",
+    "set": "known"
+  }
+]

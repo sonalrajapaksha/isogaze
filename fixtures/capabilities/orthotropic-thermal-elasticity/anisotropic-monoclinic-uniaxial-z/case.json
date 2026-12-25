@@ -1,0 +1,97 @@
+{
+  "version": 3,
+  "intent": "Verify general 21-constant anisotropic elasticity under uniaxial stress.",
+  "materials": [
+    {
+      "name": "crystal",
+      "anisotropic": {
+        "stiffness_pa": [
+          100000000000.0,
+          20000000000.0,
+          60000000000.0,
+          15000000000.0,
+          12000000000.0,
+          50000000000.0,
+          5000000000.0,
+          0.0,
+          0.0,
+          25000000000.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          20000000000.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          18000000000.0
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "crystal"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "z_max",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            100000.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_displacement",
+      "quantity": "displacement",
+      "region": "z_max",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 2.1603157024535572e-05,
+        "relative_tolerance": 0.01,
+        "source": "Exact inverse of 6x6 anisotropic stiffness matrix"
+      }
+    }
+  ]
+}
