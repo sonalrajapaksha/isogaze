@@ -1055,6 +1055,35 @@ fn needle_cells_beside_a_tiny_face_are_repaired_and_named_faces_stay() {
     );
 }
 
+const BOX_WITH_A_CAVITY: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 1, 1, 1};\nCylinder(2) = {0.5, 0.5, 0.2, 0, 0, 0.6, 0.3};\nBooleanDifference(3) = { Volume{1}; Delete; }{ Volume{2}; Delete; };\n";
+
+#[test]
+fn a_surface_that_is_too_fine_gets_fewer_cells_and_keeps_the_volume() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("cavity.geo"), BOX_WITH_A_CAVITY).unwrap();
+    let request = serde_json::from_str(
+        r#"{"version":1,"geometry":"cavity.geo","solver":"calculix","maximum_size_m":0.05,
+            "boundaries":[],"volumes":[{"name":"part","select":{"by":"remaining"}}],
+            "edges_per_turn":24}"#,
+    )
+    .unwrap();
+    let mut job = MeshJob::new(request, root.path()).unwrap();
+    job.solid_quality = Some([0.05, 50.]);
+    job.size_floor_m = Some(0.02);
+    let planned = run(&docker, &job).unwrap().mesh.cells().len();
+    job.aimed_cells = Some(8_000);
+    let fitted = run(&docker, &job).unwrap().mesh;
+    assert!(
+        2 * fitted.cells().len() < planned,
+        "{} {planned}",
+        fitted.cells().len()
+    );
+    let exact = 1. - std::f64::consts::PI * 0.3_f64.powi(2) * 0.6;
+    let volume = measure(&fitted, "part");
+    assert!((volume / exact - 1.).abs() < 0.02, "{volume} {exact}");
+}
+
 const SPOTFACE: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {-0.03, -0.03, 0, 0.06, 0.06, 0.0135};\nCylinder(2) = {0, 0, 0, 0, 0, 0.0135, 0.0044};\nCylinder(3) = {0, 0, 0.0133, 0, 0, 0.0002, 0.0072};\nBooleanDifference(4) = { Volume{1}; Delete; }{ Volume{2,3}; Delete; };\n";
 
 #[test]
