@@ -431,7 +431,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:40:51Z",
+      "recorded_at": "2026-12-25T14:25:22Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
