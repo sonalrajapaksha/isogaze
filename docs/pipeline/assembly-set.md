@@ -1,0 +1,50 @@
+# The set of 50 assemblies
+
+This set measures how many typical assemblies the program solves without help.
+The rules on this page were written on 2026-12-25, before the first solve of any assembly in the set.
+
+## What is in the set
+
+| Part | Count | Source |
+| --- | ---: | --- |
+| Public assemblies | 11 | Every visible assembly of `fixtures/geometry-corpus` with 2 to 12 solids and at most 150 faces, by the numbers in its manifest |
+| Generated, visible | 22 | `tools/generate_phase14_assemblies.py --seed 1401 --count 22` |
+| Generated, hidden | 17 | The same command with a secret seed and `--count 17`. Only the coordinator makes and runs it |
+
+The generator takes eight families in turn: flange, bracket on a plate, clevis with a pin, press fit, bearing seat, clamp, stacked plates and snap fit.
+The seed chooses every size, material, load and number of bolts.
+It writes one STEP file and one `plan.json` for each assembly.
+The plan names the held faces, the loads and the bolts, as an engineer would.
+It does not name the contacts, because the program must find them.
+
+## What the runner does
+
+`tools/run_phase14_assemblies.py` uses only commands that a user has:
+
+1. It reads the STEP file and lets the program propose the contacts.
+2. It accepts every proposal. In a generated assembly it chooses contact with a friction coefficient of 0.15, because no part is glued. In a public assembly it keeps the model that the program proposes.
+3. It takes the surfaces and contacts from the program, and adds the supports, loads and bolts of the plan.
+4. It writes a project with the mesh request and the case, and calls `isogaze run` once. Each body gets its own mesh.
+
+A public assembly has no plan. Every part is steel. The runner holds the lowest flat face of the largest body, and it puts 100 N, straight down, on the highest flat face that looks up. It leaves out faces that belong to a contact, because a support or a load there would act on a covered face.
+
+The mesh size follows one rule for all assemblies. Each body gets a third of the cube root of its volume, between 1/60 and 1/8 of the size of the assembly. The two surfaces of a contact get the smaller size of their bodies.
+
+Each solve may use 300 s, 4 GB of memory and 2 cores. `--memory-gb` gives it less on a busy computer, which only makes the test harder. When the computer itself has too little free memory, the runner stops and does not count that assembly. `--only` runs some assemblies by name. `report.json` keeps the last result of each one, so the set can run in small batches.
+
+## When an assembly counts as solved
+
+All of these must hold:
+
+- No person changed anything between the STEP file and the result. Repairs of the program itself are allowed, because they are part of the product.
+- The solver finished every step with the full load.
+- No check of the report has the verdict `fail`.
+
+Every other end counts as not solved, also when the program refuses with a good reason. The report names the stage where it stopped: reading, contact search, mesh, case, solver or checks.
+
+## The numbers to report
+
+- The share of all assemblies that are solved. The target is 95%.
+- The share for contact alone. It counts the assemblies that reached the solver with at least one contact that is not bonded. Below 80%, the plan starts an own contact engine early.
+
+An assembly never leaves the set because it fails. A change of a rule needs a reason on this page.

@@ -1,0 +1,1 @@
+An exact constant-strain study on an eight-node composite quadrilateral. The constant-strain-trial.json records the original order request. Its identical or nonmonotone values do not qualify as a refinement study. Compare extension to the axial stack sum at the original tolerance.

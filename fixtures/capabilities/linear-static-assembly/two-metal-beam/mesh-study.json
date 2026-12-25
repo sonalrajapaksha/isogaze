@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/tip_movement/value",
+  "against": "differences",
+  "expected_order": 2.0,
+  "order_tolerance": 0.8,
+  "meshes": [
+    {
+      "mesh": "mesh.json",
+      "size": 0.0125
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 0.00833333
+    },
+    {
+      "mesh": "mesh-fine.json",
+      "size": 0.00625
+    }
+  ]
+}

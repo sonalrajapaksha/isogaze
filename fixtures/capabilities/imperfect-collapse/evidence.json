@@ -1,1 +1,258 @@
-{"version":1,"capability":"imperfect-collapse","cases":[]}
+{
+  "version": 1,
+  "capability": "imperfect-collapse",
+  "cases": [
+    {
+      "name": "arch-1",
+      "set": "known",
+      "case_sha256": "6d0a8ed9036148f8c1090ffe2902ac40a1c1d1c93ba97044441c7c51cbba6389",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:08Z",
+      "conditions": {
+        "setting": {
+          "path": "shallow two-bar arch"
+        },
+        "parameters": {}
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "first_peak_n",
+              "unit": "N",
+              "value": 77666.7085506556,
+              "relative_tolerance": 0.04,
+              "source": "Two elastic links, P=2EAz(1/L−1/L0), dP/dz=0",
+              "set": "known"
+            },
+            "measured": 77286.84
+          }
+        ]
+      }
+    },
+    {
+      "name": "arch-2",
+      "set": "known",
+      "case_sha256": "e84b6b728f7cb20bb7409270b9b73910f42f55a8c0c506b927e61756213fe886",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:13Z",
+      "conditions": {
+        "setting": {
+          "path": "shallow two-bar arch"
+        },
+        "parameters": {}
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "first_peak_n",
+              "unit": "N",
+              "value": 132082.38220854272,
+              "relative_tolerance": 0.04,
+              "source": "Two elastic links, P=2EAz(1/L−1/L0), dP/dz=0",
+              "set": "known"
+            },
+            "measured": 131164.5
+          }
+        ]
+      }
+    },
+    {
+      "name": "arch-3",
+      "set": "known",
+      "case_sha256": "94b3deb41f67f31221288102ed3eed1dbbd16eef4c293fb7337b159d032b8077",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:17Z",
+      "conditions": {
+        "setting": {
+          "path": "shallow two-bar arch"
+        },
+        "parameters": {}
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "first_peak_n",
+              "unit": "N",
+              "value": 74211.30753491445,
+              "relative_tolerance": 0.04,
+              "source": "Two elastic links, P=2EAz(1/L−1/L0), dP/dz=0",
+              "set": "known"
+            },
+            "measured": 73859.1
+          }
+        ]
+      }
+    },
+    {
+      "name": "arch-4",
+      "set": "known",
+      "case_sha256": "d5dd3e1e60c0ba351fc48370aae7cfc8db3cfeeefeaa302500b4069d157b25a6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:22Z",
+      "conditions": {
+        "setting": {
+          "path": "shallow two-bar arch"
+        },
+        "parameters": {}
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "first_peak_n",
+              "unit": "N",
+              "value": 52567.651099150564,
+              "relative_tolerance": 0.04,
+              "source": "Two elastic links, P=2EAz(1/L−1/L0), dP/dz=0",
+              "set": "known"
+            },
+            "measured": 52368.98
+          }
+        ]
+      }
+    },
+    {
+      "name": "arch-5",
+      "set": "known",
+      "case_sha256": "41e70e557952bf3233b2e2413602a22dfb77cff1279573d9d05833e113376627",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:26Z",
+      "conditions": {
+        "setting": {
+          "path": "shallow two-bar arch"
+        },
+        "parameters": {}
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "first_peak_n",
+              "unit": "N",
+              "value": 233220.70821447903,
+              "relative_tolerance": 0.04,
+              "source": "Two elastic links, P=2EAz(1/L−1/L0), dP/dz=0",
+              "set": "known"
+            },
+            "measured": 230859.3
+          }
+        ]
+      }
+    },
+    {
+      "name": "arch-6",
+      "set": "known",
+      "case_sha256": "337596ca864f48fc84d8903a34961a9783ee04a392af163de50507ddb07b96ca",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:30Z",
+      "conditions": {
+        "setting": {
+          "path": "shallow two-bar arch"
+        },
+        "parameters": {}
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "first_peak_n",
+              "unit": "N",
+              "value": 17570.556258385546,
+              "relative_tolerance": 0.04,
+              "source": "Two elastic links, P=2EAz(1/L−1/L0), dP/dz=0",
+              "set": "known"
+            },
+            "measured": 17538.26
+          }
+        ]
+      }
+    },
+    {
+      "name": "negative-height",
+      "set": "known",
+      "case_sha256": "302c8ba476167ba534d39b31391b5ffc0b630f1a204521aaf14fa1609a7ee42d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:34Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "negative-height",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: Use two equal truss members with both feet fixed and a downward displacement at the crown. Specify a nonzero symmetric imperfection smaller than the rise and 8 to 500 increments."
+      }
+    },
+    {
+      "name": "one-increment",
+      "set": "known",
+      "case_sha256": "b6f11d69f0001e613b020d1e522fd6c158a9951d99cadb95211325e016e5d6dc",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:34Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "one-increment",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: Use two equal truss members with both feet fixed and a downward displacement at the crown. Specify a nonzero symmetric imperfection smaller than the rise and 8 to 500 increments."
+      }
+    },
+    {
+      "name": "zero-mode",
+      "set": "known",
+      "case_sha256": "1d4ed92c08187a1d6ff258bc9fd7155295db4dd9be43eaf2eecc1725c577ea3b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:07:34Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "zero-mode",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: Select a finite non-rigid buckling shape on this mesh and specify its signed peak amplitude in metres."
+      }
+    }
+  ]
+}

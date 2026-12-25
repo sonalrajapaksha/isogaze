@@ -32,7 +32,8 @@ impl EndBlock {
             step.analysis,
             Analysis::Static {
                 displacement: DisplacementTheory::Small,
-                increments: None
+                increments: None,
+                dynamic_start_s: None,
             }
         ) || block.section.is_some()
             || size_m != [self.depth_m, self.width_m]
@@ -157,15 +158,15 @@ impl EndBlock {
             reference_m: [self.length_m, 0., 0.],
             nodes_m: [points[0], points[1], points[2]],
         };
-        patch.rigid_motion([0.; 3], [0.; 3])?;
-        writeln!(
-            input,
-            "*NSET,NSET=FACE,GENERATE\n{}, {},1\n*RIGID BODY,NSET=FACE,REF NODE={}",
-            n + 2,
-            n + 5,
-            n + 1
-        )
-        .unwrap();
+        input.push_str(&patch.equations(n, [n + 1, n + 2, n + 3])?);
+        let other = SolidPatch {
+            nodes_m: [points[3], points[0], points[1]],
+            ..patch
+        };
+        let extra = other.equations(n, [n + 4, n + 1, n + 2])?;
+        for line in extra.lines().take(9) {
+            writeln!(input, "{line}").unwrap()
+        }
         writeln!(input, "*BOUNDARY\n1,1,6\n*STEP\n*STATIC\n*CLOAD").unwrap();
         for node in n + 2 + 4 * n..n + 6 + 4 * n {
             writeln!(input, "{node},1,{:.10e}", force / 4.).unwrap()
@@ -179,6 +180,7 @@ impl EndBlock {
 pub struct JointSolution {
     pub end_motion_m: f64,
     pub cut_force_n: f64,
+    pub slave_sum_n: f64,
     pub mean_axial_stress_pa: f64,
     pub support_force_n: f64,
 }
@@ -187,6 +189,7 @@ impl EndBlock {
     fn recover(&self, text: &str) -> Result<JointSolution, SolveError> {
         let mut displacement = Vec::new();
         let mut support = None;
+        let mut endpoint = None;
         let mut stress = Vec::new();
         let mut cut = Vec::new();
         let mut header = "";
@@ -218,6 +221,7 @@ impl EndBlock {
                     displacement.push(value)
                 }
                 "forces" if id == 1 => support = Some(value),
+                "forces" if id == n + 1 => endpoint = Some(value),
                 "forces" if (n + 2..n + 6).contains(&id) => cut.push(value),
                 "stresses" if id == n + 1 => stress.push(value),
                 _ => (),
@@ -228,7 +232,8 @@ impl EndBlock {
         }
         Ok(JointSolution {
             end_motion_m: displacement.iter().sum::<f64>() / 4.,
-            cut_force_n: -cut.iter().sum::<f64>(),
+            cut_force_n: endpoint.ok_or_else(invalid)?,
+            slave_sum_n: -cut.iter().sum::<f64>(),
             mean_axial_stress_pa: stress.iter().sum::<f64>() / 8.,
             support_force_n: support.ok_or_else(invalid)?,
         })

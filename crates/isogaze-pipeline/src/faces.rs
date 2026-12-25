@@ -137,19 +137,8 @@ pub(crate) fn integrate(points: &[Vector], face: &[usize], mut visit: impl FnMut
     match face.len() {
         6 => {
             for ([a, b, c], weight) in QUADRATURE {
-                at(
-                    &[
-                        a * (2. * a - 1.),
-                        b * (2. * b - 1.),
-                        c * (2. * c - 1.),
-                        4. * a * b,
-                        4. * b * c,
-                        4. * c * a,
-                    ],
-                    &[1. - 4. * a, 4. * b - 1., 0., 4. * (a - b), 4. * c, -4. * c],
-                    &[1. - 4. * a, 0., 4. * c - 1., -4. * b, 4. * b, 4. * (a - c)],
-                    0.5 * weight,
-                );
+                let [shape, along_b, along_c] = quadratic_triangle([a, b, c]);
+                at(&shape, &along_b, &along_c, 0.5 * weight);
             }
         }
         4 => {
@@ -173,6 +162,62 @@ pub(crate) fn integrate(points: &[Vector], face: &[usize], mut visit: impl FnMut
             }
         }
         other => unreachable!("a solid element has no face with {other} nodes"),
+    }
+}
+
+fn quadratic_triangle([a, b, c]: [f64; 3]) -> [[f64; 6]; 3] {
+    [
+        [
+            a * (2. * a - 1.),
+            b * (2. * b - 1.),
+            c * (2. * c - 1.),
+            4. * a * b,
+            4. * b * c,
+            4. * c * a,
+        ],
+        [1. - 4. * a, 4. * b - 1., 0., 4. * (a - b), 4. * c, -4. * c],
+        [1. - 4. * a, 0., 4. * c - 1., -4. * b, 4. * b, 4. * (a - c)],
+    ]
+}
+
+pub(crate) const PLACES_ON_SQUARE: [[f64; 2]; 8] = [
+    [-1., -1.],
+    [1., -1.],
+    [1., 1.],
+    [-1., 1.],
+    [0., -1.],
+    [1., 0.],
+    [0., 1.],
+    [-1., 0.],
+];
+pub(crate) const PLACES_ON_TRIANGLE: [[f64; 2]; 6] = [
+    [0., 0.],
+    [1., 0.],
+    [0., 1.],
+    [0.5, 0.],
+    [0.5, 0.5],
+    [0., 0.5],
+];
+
+pub(crate) fn on_curved_face(corners: &[Vector], [r, s]: [f64; 2]) -> Option<(Vector, Vector)> {
+    let combine = |factors: &[f64]| {
+        corners
+            .iter()
+            .zip(factors)
+            .fold([0.; 3], |sum, (&point, &factor)| {
+                add(sum, scale(point, factor))
+            })
+    };
+    match corners.len() {
+        8 => {
+            let [shape, along_r, along_s] = serendipity(r, s);
+            Some((combine(&shape), cross(combine(&along_r), combine(&along_s))))
+        }
+        6 => {
+            let [shape, along_r, along_s] = quadratic_triangle([1. - r - s, r, s]);
+            Some((combine(&shape), cross(combine(&along_r), combine(&along_s))))
+        }
+        _ => None,
     }
 }
 

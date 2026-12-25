@@ -1,0 +1,5 @@
+{
+  "increments": [15, 30, 60],
+  "expected_order": 2.0,
+  "order_tolerance": 0.5
+}

@@ -107,12 +107,14 @@ Each new shape of a draft is compared with the last one that was built. A region
 | State | Meaning | Effect on `isogaze run` |
 | --- | --- | --- |
 | `proposed` | Nobody decided yet | None. The contact is not applied |
-| `accepted` as `bonded` | The engineer confirmed it | Refused unless a `bonded` interaction of the [case](case-model.md) names both bodies and the mesh request has `joins_bodies` set to true |
-| `accepted` as `contact` | The engineer confirmed it | Refused, because no solver of this version can calculate contact. The entry stays stored for a later version |
+| `accepted` as `bonded` | The engineer confirmed it | Refused unless the case joins both bodies: either with a contact with the behaviour `bonded`, or with a `bonded` interaction and `joins_bodies` in the mesh request |
+| `accepted` as `contact` | The engineer confirmed it | Refused unless a `frictionless` or `friction` contact of the [case](assemblies.md) names both bodies |
 | `refused` | The engineer withdrew it, with a reason | None |
 | `out_of_date` | The shape changed after the contact was found | Refused if it was accepted. Find the contacts again and withdraw the old entry |
 
-A bonded pair is not joined by itself. The case must name the bond, and `joins_bodies` gives both bodies one mesh with shared cells at the common face. It joins all bodies that touch, not only the accepted pairs. A load or support on a face that another body partly covers acts on the free part of that face. A face that is covered completely is refused. The join can number the faces anew. So the mesher finds each face again by its area, centre and bounding box, or by pieces that together have the area and centre of the old face. If neither fits, it refuses the mesh request. When two separate bodies touch with equal faces, both faces have the same area and centre. A face in a mesh request can then name its `body` by `volume_m3` and `centre_m`, and only a face of that body fits. This needs `joins_bodies: false`. The mesher refuses the request when two bodies have the same volume and centre.
+A contact does not enter the case by itself. `isogaze regions draft-contacts project.json` and the agent tool `contact_draft` write the accepted contacts as `interactions` for the case, with the `boundaries` and `volumes` that the mesh request needs for them. Add `--friction 0.15` for contact with friction. They change nothing in the project. They refuse while a proposal is undecided. Contacts that share a face of a body also share one named surface.
+
+There are two ways to join a bonded pair. A contact with the behaviour `bonded` joins separate meshes and works for each pair on its own. A `bonded` interaction needs `joins_bodies`, which gives both bodies one mesh with shared cells at the common face. It joins all bodies that touch, not only the accepted pairs. A load or support on a face that another body partly covers acts on the free part of that face. A face that is covered completely is refused. The join can number the faces anew. So the mesher finds each face again by its area, centre and bounding box, or by pieces that together have the area and centre of the old face. If neither fits, it refuses the mesh request. When two separate bodies touch with equal faces, both faces have the same area and centre. A face in a mesh request can then name its `body` by `volume_m3` and `centre_m`, and only a face of that body fits. This needs `joins_bodies: false`. The mesher refuses the request when two bodies have the same volume and centre. `draft-contacts` writes the body of each face.
 
 `isogaze solve` and the agent tool `solve_run` take a case file without a project, so they do not know the contacts.
 
@@ -149,6 +151,7 @@ The openings must be flat. The place of a leak comes from a coarse mesh of the s
 | `region_propose` | Faces for lost or new regions, for the engineer to confirm |
 | `contact_read` | Contacts with their state |
 | `contact_propose` | Finds the contacts and stores them as proposals. A job |
+| `contact_draft` | Writes the accepted contacts as interactions, surfaces and bodies for the case and the mesh request. A job |
 | `fluid_extract` | Fluid volume with named openings, or its leaks. A job |
 
 No tool confirms, withdraws or assigns.

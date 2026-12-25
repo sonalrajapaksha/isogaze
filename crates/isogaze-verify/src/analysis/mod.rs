@@ -1,4 +1,5 @@
 pub mod buckling;
+pub mod contact;
 pub mod dynamics;
 pub mod fatigue;
 pub mod flow;
@@ -144,6 +145,36 @@ impl Capability {
                 "flow.output-settled",
                 "analysis.convection-heat-balance",
                 "analysis.convection-convergence",
+            ],
+            Self::LinearStaticAssembly
+            | Self::BondedFrictionlessContact
+            | Self::FrictionContact => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "nonlinear.mesh-resolution",
+                "contact.pair-forces",
+                "contact.stabilisation",
+                "contact.open-pairs",
+                "contact.penetration",
+                "contact.missing-pair",
+                "contact.small-sliding",
+                "contact.pressure-resolution",
+            ],
+            Self::BoltedJoints => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "nonlinear.mesh-resolution",
+                "contact.pair-forces",
+                "contact.stabilisation",
+                "contact.open-pairs",
+                "contact.penetration",
+                "contact.missing-pair",
+                "contact.small-sliding",
+                "contact.pressure-resolution",
+                "bolt.preload",
+                "bolt.strength",
             ],
             Self::OrthotropicThermalElasticity => &[
                 "statics.force-balance",

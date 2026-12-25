@@ -1,5 +1,654 @@
 {
   "version": 1,
   "capability": "linear-static-assembly",
-  "cases": []
+  "cases": [
+    {
+      "name": "bars-in-series-soft-end",
+      "set": "known",
+      "case_sha256": "31ec2f05416e7a09a872f1a2b594cf1d08138e0193dc506d4c0464698e6f12eb",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:14:16Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded surfaces",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.2500000000000007,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0016938099999999998,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.6666666666666667,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 70.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.003333200000008788,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.799999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/end_movement/value",
+              "unit": "m",
+              "value": -0.00016904761904761904,
+              "relative_tolerance": 0.01,
+              "source": "Bars in series, F/A (L/E1 + L/E2)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.00016938099999999992
+          }
+        ]
+      }
+    },
+    {
+      "name": "bars-in-series-steel-aluminium",
+      "set": "known",
+      "case_sha256": "5e1e66b2939b6cec04d0da1eef7e92fe94182c966506c527cf400a16e2039b58",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:14:19Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded surfaces",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.2500000000000007,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0009538099999999999,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.6666666666666667,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0014285142857305704,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.799999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/end_movement/value",
+              "unit": "m",
+              "value": 0.00009523809523809525,
+              "relative_tolerance": 0.01,
+              "source": "Bars in series, F/A (L/E1 + L/E2)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.00009538099999999996
+          }
+        ]
+      }
+    },
+    {
+      "name": "bent-bar-with-a-seam",
+      "set": "known",
+      "case_sha256": "b28416cc533b6d2a75fcd1b955cc0be109029050c5b4f9e9266a301deeb739e9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:14:26Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded surfaces",
+          "loads": "moment about the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.2500000000000007,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00036863266387014595,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.6666666666666667,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00010581761908633602,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.799999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/end_movement/value",
+              "unit": "m",
+              "value": 0.00003527336860670195,
+              "relative_tolerance": 0.01,
+              "source": "Beam theory, M L²/(2 E I)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.00003530859999999998
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-forgotten-bond",
+      "set": "known",
+      "case_sha256": "5d4e5d8ba8f9f387c9ed019d6d715a221494600f3c1c5480b8767027b168d9b7",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:14:30Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "No contact joins the loaded arm to the rest",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the constraints allow rigid body motion: nothing holds arm. No contact, bolt or joint leads from there to a part with enough support in every step. Add the missing contact, or a support"
+      }
+    },
+    {
+      "name": "mistake-part-inside-another",
+      "set": "known",
+      "case_sha256": "0e4ad6a3c2c8d5a1418eed161dc1e8dea1281eb0175b18f7165c2b4e777c1049",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:14:31Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded surfaces",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.2500000000000007,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 5.252842940972821e-7,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 6.244368789584045e-7,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.1999999999999993,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Two parts share the same space and no contact joins them",
+        "flagged_by": "contact.missing-pair",
+        "found": true,
+        "detail": "contact.missing-pair: lower passes through arm, and the case names no contact between them. Add the contact."
+      }
+    },
+    {
+      "name": "mistake-parts-that-do-not-meet",
+      "set": "known",
+      "case_sha256": "6369b09b29059a05daa1d412628f56230d3759efea244080e9496b5d58104a33",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:14:33Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The parts are 3 mm apart",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: contact seam cannot run: the surfaces are 3.000e-3 m apart, so they cannot be bonded. A bond closes a gap of at most a quarter of an element, here 2.500e-3 m. Correct the place of the parts, or describe the gap as contact"
+      }
+    },
+    {
+      "name": "two-metal-beam",
+      "set": "known",
+      "case_sha256": "d60d24cd125142224dbfe8ff6b29f025ff21891f9b5cf5cf9ac55ecfa8e0ac15",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:14:33Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded surfaces",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.00000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0017757810173611639,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00032825240101229435,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.4999999999999989,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_movement/value",
+              "unit": "m",
+              "value": -0.00035164835164835164,
+              "relative_tolerance": 0.025,
+              "source": "Beam theory for two materials, F L³/(3 E I)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.0003535884166666666
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/tip_movement/value",
+          "measure": {
+            "kind": "displacement",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": -0.00035164835164835164,
+          "expected_order": 2.0,
+          "order_tolerance": 0.8,
+          "points": [
+            {
+              "size": 0.0125,
+              "measured": -0.0003535884166666666
+            },
+            {
+              "size": 0.00833333,
+              "measured": -0.00035364472222222226
+            },
+            {
+              "size": 0.00625,
+              "measured": -0.0003536489999999998
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "uniform-stress-through-a-seam",
+      "set": "known",
+      "case_sha256": "e354f350d3d4524d5d75dd0bfaeedc5040e458483942b694cf693cd501e096d2",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:14:48Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded surfaces",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.2500000000000007,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00048050482924713676,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.6666666666666667,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00047617142924853104,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.799999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/end_movement/value",
+              "unit": "m",
+              "value": 0.00004761904761904762,
+              "relative_tolerance": 0.005,
+              "source": "F L/(E A)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.00004766669999999998
+          },
+          {
+            "reference": {
+              "quantity": "outputs/lowest_seam_stress/value",
+              "unit": "Pa",
+              "value": 100000000.0,
+              "relative_tolerance": 0.005,
+              "source": "F/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "minimum"
+            },
+            "measured": 99996000.0
+          },
+          {
+            "reference": {
+              "quantity": "outputs/highest_seam_stress/value",
+              "unit": "Pa",
+              "value": 100000000.0,
+              "relative_tolerance": 0.005,
+              "source": "F/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "maximum"
+            },
+            "measured": 99996000.0
+          }
+        ]
+      }
+    }
+  ]
 }

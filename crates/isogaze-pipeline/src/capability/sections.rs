@@ -93,6 +93,22 @@ pub(super) fn run(
                 }
                 weights.extend_from_within(..);
             }
+            if !case.bodies()[0].plies.is_empty() {
+                let mut edge_weights = vec![0.; mesh.nodes().len()];
+                for i in 0..count {
+                    let total = (2 * i + 1) as f64 / (count * count) as f64;
+                    for row in [0, count + 1] {
+                        edge_weights[row + i] += total / 12.;
+                        edge_weights[row + i + 1] += total / 12.;
+                    }
+                    if i == 0 {
+                        edge_weights.extend([total / 3., 0., total / 3., 0.])
+                    } else {
+                        edge_weights.extend([total / 3., 0., total / 3.])
+                    }
+                }
+                weights = edge_weights;
+            }
             Some(weights)
         } else {
             None

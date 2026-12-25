@@ -134,7 +134,8 @@ impl ReducedMesh {
             step.analysis,
             Analysis::Static {
                 displacement: DisplacementTheory::Small,
-                increments: None
+                increments: None,
+                dynamic_start_s: None,
             }
         ) || material.plastic.is_some()
             || !case.interactions().is_empty()
@@ -306,8 +307,10 @@ impl ReducedMesh {
                 )));
             }
             let mut selected = ids.clone();
+            let first_mid = selected.len();
             if layered
                 && (distribution.is_none()
+                    || distribution.is_some_and(|w| w.len() > nodes.len())
                     || matches!(
                         condition.kind,
                         ConditionKind::Fixed { .. } | ConditionKind::Displacement { .. }
@@ -318,6 +321,7 @@ impl ReducedMesh {
                     (corners.contains(&a) && corners.contains(&b)).then_some(mid)
                 }));
             }
+            selected[first_mid..].sort_unstable();
             let corner_count = ids.len();
             let ids = &selected;
             write_set(&mut deck, &format!("*NSET,NSET=R{i}"), ids);

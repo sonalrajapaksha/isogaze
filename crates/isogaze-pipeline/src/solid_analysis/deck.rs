@@ -5,6 +5,7 @@ use crate::{
     general::{CalculixSettings, ConditionKind, Material, Step},
     geometry::*,
     solid::Support,
+    solid_mesh::SolidSurface,
 };
 use std::{fmt::Write, fs, path::Path};
 
@@ -111,14 +112,53 @@ pub(crate) fn displacements(deck: &mut String, model: &SolidModel, step: &Step) 
     part_of_displacements(deck, model, step, 1.);
 }
 
-pub(crate) fn part_of_displacements(deck: &mut String, model: &SolidModel, step: &Step, part: f64) {
-    let moved: Vec<_> = model
+pub(crate) fn displacements_between(
+    deck: &mut String,
+    model: &SolidModel,
+    before: Option<&Step>,
+    step: &Step,
+    part: f64,
+) {
+    let earlier: Vec<_> = before
+        .into_iter()
+        .flat_map(|before| moved_surfaces(model, before))
+        .collect();
+    let moved = moved_surfaces(model, step)
+        .map(|(surface, target)| {
+            let start = earlier
+                .iter()
+                .find(|(known, _)| known.name == surface.name)
+                .map_or([None; 3], |(_, start)| *start);
+            let value = std::array::from_fn(|axis| {
+                let start = start[axis].unwrap_or(0.);
+                target[axis].map(|target| start + part * (target - start))
+            });
+            (surface, value)
+        })
+        .collect();
+    write_displacements(deck, moved);
+}
+
+fn moved_surfaces<'a>(
+    model: &'a SolidModel,
+    step: &'a Step,
+) -> impl Iterator<Item = (&'a SolidSurface, [Option<f64>; 3])> {
+    model
         .on_surfaces(step)
         .filter_map(|(surface, condition)| match condition.kind {
             ConditionKind::Displacement { displacement_m } => Some((surface, displacement_m)),
             _ => None,
         })
+}
+
+pub(crate) fn part_of_displacements(deck: &mut String, model: &SolidModel, step: &Step, part: f64) {
+    let moved = moved_surfaces(model, step)
+        .map(|(surface, target)| (surface, target.map(|value| value.map(|value| part * value))))
         .collect();
+    write_displacements(deck, moved);
+}
+
+fn write_displacements(deck: &mut String, moved: Vec<(&SolidSurface, [Option<f64>; 3])>) {
     if moved.is_empty() {
         return;
     }
@@ -133,7 +173,7 @@ pub(crate) fn part_of_displacements(deck: &mut String, model: &SolidModel, step:
                         node + 1,
                         axis + 1,
                         axis + 1,
-                        part * value
+                        value
                     )
                     .unwrap();
                 }

@@ -1,0 +1,201 @@
+{
+  "version": 3,
+  "intent": "Pull on a joint with a solid bolt.",
+  "materials": [
+    {
+      "name": "stiff",
+      "elastic": {
+        "young_modulus_pa": 2000000000000.0,
+        "poisson_ratio": 0.0
+      }
+    },
+    {
+      "name": "soft",
+      "elastic": {
+        "young_modulus_pa": 21000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "base",
+      "regions": [
+        "base"
+      ],
+      "material": "stiff"
+    },
+    {
+      "name": "cap",
+      "regions": [
+        "cap"
+      ],
+      "material": "stiff"
+    },
+    {
+      "name": "left",
+      "regions": [
+        "left"
+      ],
+      "material": "soft"
+    },
+    {
+      "name": "right",
+      "regions": [
+        "right"
+      ],
+      "material": "soft"
+    },
+    {
+      "name": "shank_nut",
+      "regions": [
+        "shank_nut"
+      ],
+      "material": "soft"
+    },
+    {
+      "name": "shank_head",
+      "regions": [
+        "shank_head"
+      ],
+      "material": "soft"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "bonded",
+      "bodies": [
+        "shank_nut",
+        "shank_head"
+      ]
+    },
+    {
+      "kind": "contact",
+      "name": "nut",
+      "bodies": [
+        "base",
+        "shank_nut"
+      ],
+      "surfaces": [
+        "base_top",
+        "shank_foot"
+      ],
+      "behaviour": "bonded"
+    },
+    {
+      "kind": "contact",
+      "name": "head",
+      "bodies": [
+        "shank_head",
+        "cap"
+      ],
+      "surfaces": [
+        "shank_top",
+        "cap_foot"
+      ],
+      "behaviour": "bonded"
+    },
+    {
+      "kind": "contact",
+      "name": "left_low",
+      "bodies": [
+        "left",
+        "base"
+      ],
+      "surfaces": [
+        "left_foot",
+        "base_top"
+      ],
+      "behaviour": "bonded"
+    },
+    {
+      "kind": "contact",
+      "name": "right_low",
+      "bodies": [
+        "right",
+        "base"
+      ],
+      "surfaces": [
+        "right_foot",
+        "base_top"
+      ],
+      "behaviour": "bonded"
+    },
+    {
+      "kind": "contact",
+      "name": "left_high",
+      "bodies": [
+        "left",
+        "cap"
+      ],
+      "surfaces": [
+        "left_top",
+        "cap_foot"
+      ],
+      "behaviour": "frictionless"
+    },
+    {
+      "kind": "contact",
+      "name": "right_high",
+      "bodies": [
+        "right",
+        "cap"
+      ],
+      "surfaces": [
+        "right_top",
+        "cap_foot"
+      ],
+      "behaviour": "frictionless"
+    },
+    {
+      "kind": "bolt",
+      "name": "solid",
+      "model": "detailed",
+      "bodies": [
+        "shank_nut",
+        "shank_head"
+      ],
+      "preload_n": 30000.0
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "base_foot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "cap_top",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            20000.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "bolt",
+      "quantity": "bolt_force",
+      "bolt": "solid",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 34000.0,
+        "relative_tolerance": 0.03,
+        "source": "Bars side by side between stiff plates"
+      }
+    }
+  ]
+}

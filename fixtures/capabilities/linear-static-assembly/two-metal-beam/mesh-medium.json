@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "parts": [
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0,
+            0,
+            0
+          ],
+          "size_m": [
+            0.2,
+            0.02,
+            0.01
+          ],
+          "divisions": [
+            24,
+            2
+          ],
+          "layers": [
+            {
+              "name": "sheet",
+              "divisions": 3
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "x_min": "sheet_root",
+            "x_max": "sheet_tip",
+            "z_max": "sheet_top"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0,
+            0,
+            0.01
+          ],
+          "size_m": [
+            0.2,
+            0.02,
+            0.01
+          ],
+          "divisions": [
+            15,
+            1
+          ],
+          "layers": [
+            {
+              "name": "cover",
+              "divisions": 3
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "x_min": "cover_root",
+            "x_max": "cover_tip",
+            "z_min": "cover_foot"
+          }
+        }
+      }
+    }
+  ]
+}

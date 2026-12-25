@@ -12,6 +12,7 @@ mod case;
 mod checkpoint;
 mod checkpoint_calculix;
 mod connector;
+mod convergence;
 mod elements;
 pub use elements::{
     Collapse, CondensedPart, CutTransfer, CutTriangle, EndBlock, JointSolution, LaminateResponse,
@@ -49,6 +50,7 @@ pub mod materials;
 mod mesh;
 mod mesh_budget;
 mod mesh_export;
+mod mesh_parts;
 mod mesh_quality;
 mod native_engine;
 mod natural_convection;
@@ -104,6 +106,7 @@ pub use cad::*;
 pub use capability::*;
 pub use case::*;
 pub use checkpoint::{CheckpointPart, CheckpointUnit, Continuation, ContinuedRun};
+pub use convergence::*;
 pub use docker::{Docker, RecoveredStaging};
 pub use durability::{
     PipelineDurabilityError, PipelineInputKind, PipelineRecoveryReport, PipelineRelinkOutcome,
@@ -211,6 +214,8 @@ pub enum SolveError {
     Interrupted { cause: Box<Self>, detail: String },
     #[error("external tool resource limit exceeded: {0}")]
     Budget(String),
+    #[error("the solve stopped. {0}")]
+    Stopped(Box<StoppedSolve>),
     #[error("external tool failed: {0}")]
     Failed(String),
     #[error(transparent)]

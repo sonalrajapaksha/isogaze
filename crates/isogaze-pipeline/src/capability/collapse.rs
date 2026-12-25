@@ -87,8 +87,8 @@ pub(super) fn run(
         mesh_study = Some(Box::new(MeshStudy {
             quantity: reference.quantity.clone(),
             measure: None,
-            against: StudyBasis::Reference,
-            reference: Some(reference.value),
+            against: StudyBasis::Differences,
+            reference: None,
             expected_order: plan.expected_order,
             order_tolerance: plan.order_tolerance,
             points,

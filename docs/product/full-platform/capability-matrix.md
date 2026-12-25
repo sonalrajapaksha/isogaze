@@ -63,6 +63,10 @@ On the evening of 24 December 2026 the registry computed level 2 for nine more r
 | Thermal stress, one way and two way | 2 | Stress, one way | Two way, displacement (three cases) |
 | Natural convection | 2 | Mean Nusselt number of square air cavities at Rayleigh numbers of 1000 to 1,000,000 | Tall slots, water |
 | Laminar flow, general inlets and outlets | 2 | Pressure drop in straight rectangular ducts with a developed inlet | Round pipes on a wedge mesh, whose only case fails on its reference. Annuli, moving walls and crosses each pass one case |
+| Linear static, assemblies | 2 | Displacement of blocks and beams of two bonded materials, with meshes that do not match. Added on 26 December 2026 | Stress (one case), curved bonds |
+| Bonded and frictionless contact | 2 | Contact pressure and displacement of pressed blocks, press fits and rollers. Added on 26 December 2026 | Meshes of tetrahedra, more than two parts |
+| Friction, large sliding, self contact | 2 | Contact force of sliding blocks, a belt, a shaft in a press fit and a slit that closes. Added on 26 December 2026 | Contact pressure and displacement, meshes of tetrahedra |
+| Bolt preload, joints and connectors | 2 | Bolt force of simple and solid bolts, also in later steps and in an opened joint. Added on 26 December 2026 | Forces and movements of joints (one case each for the hinge, the slider and the rigid link), meshes of tetrahedra |
 
 The range of a capability is shared by all its cases, so it admits some combinations that no case resembles. The registry page describes this [known limit](../../pipeline/capabilities.md#known-limit-one-range-for-all-shapes).
 
@@ -71,7 +75,7 @@ The range of a capability is shared by all its cases, so it admits some combinat
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
 | Linear static, one part | Both | 2 | CalculiX | Code_Aster | 14 |
-| Linear static, assemblies | Both | 0 | CalculiX | Code_Aster | 14 |
+| Linear static, assemblies | Both | 2 | CalculiX | Code_Aster | 14 |
 | Large displacement and rotation | Both | 2 | CalculiX | Code_Aster | 14 |
 | Natural frequencies and mode shapes | Both | 2 | CalculiX | Code_Aster | 12 |
 | Prestressed modes, rotating parts, cyclic symmetry | Both | 0 | CalculiX | Code_Aster† | 14 |
@@ -84,15 +88,15 @@ The range of a capability is shared by all its cases, so it admits some combinat
 | Limit load and shakedown | Ansys† | 0 | Code_Aster | Bridge | 14 |
 | Explicit dynamics: drop, crash, blast | Both | 0 | OpenCourant | CalculiX | 17 |
 | Sub-models and superelements | Both† | 0 | CalculiX | Code_Aster | 14 |
-| Bolt preload, joints and connectors | Both† | 0 | CalculiX | Code_Aster | 14 |
+| Bolt preload, joints and connectors | Both† | 2 | CalculiX | Code_Aster | 14 |
 | Welds, adhesives and gaskets | Both | 0 | Code_Aster | Bridge | 14 |
 
 ## Structures: contact, elements and materials
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
-| Bonded and frictionless contact | Both | 0 | CalculiX | Code_Aster | 14 |
-| Friction, large sliding, self contact | Both | 0 | CalculiX | Own engine | 14 |
+| Bonded and frictionless contact | Both | 2 | CalculiX | Code_Aster | 14 |
+| Friction, large sliding, self contact | Both | 2 | CalculiX | Own engine | 14 |
 | Solid elements, linear and quadratic | Both | 1 | CalculiX | Code_Aster | 14 |
 | Shells, beams, trusses and membranes | Both | `V` | CalculiX | Code_Aster | 14 |
 | Layered composites and their failure | Both | 0 | CalculiX | Code_Aster | 14 |

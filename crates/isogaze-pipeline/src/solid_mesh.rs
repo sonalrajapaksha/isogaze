@@ -60,7 +60,7 @@ impl SolidMesh {
         Ok(TetMesh::read(path, token)?.into())
     }
 
-    fn sides_per_element(&self) -> usize {
+    pub(crate) fn sides_per_element(&self) -> usize {
         match self.elements {
             Elements::Hexahedra(_) | Elements::QuadraticHexahedra(_) => HEXAHEDRON_SIDES.len(),
             Elements::QuadraticTetrahedra(_) => TETRAHEDRON_SIDES.len(),
