@@ -4,7 +4,7 @@
     "unit": "cycles",
     "value": 701155.9061443955,
     "relative_tolerance": 0.05,
-    "source": "Exact FAT 100 S-N relation",
+    "source": "Synthetic median S-N curve with log-life scatter",
     "set": "known"
   }
 ]

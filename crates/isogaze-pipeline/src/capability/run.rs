@@ -31,6 +31,7 @@ const TIME_STUDY: &str = "time-study.json";
 const MISTAKE: &str = "mistake.json";
 const VERIFICATION: &str = "verification.json";
 const REFUSAL: &str = "refusal";
+const STOP: &str = "stop";
 const MESHES: [&str; 3] = ["mesh.json", "mesh.inp", "polyMesh"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -512,7 +513,8 @@ impl Runner<'_> {
                 (found, detail)
             }
             Err(error) => (
-                flagged_by == REFUSAL && is_refusal(&error),
+                (flagged_by == REFUSAL && is_refusal(&error))
+                    || (flagged_by == STOP && matches!(error, SolveError::Stopped(_))),
                 case_failure(error)?,
             ),
         };

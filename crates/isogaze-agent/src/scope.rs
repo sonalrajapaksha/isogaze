@@ -366,6 +366,11 @@ impl ScopedProject {
                 self.check_root(&self.path, true)?;
                 return Ok(None);
             }
+            ToolArgs::ContactDraft(_) => {
+                self.allow_process("contact draft")?;
+                self.check_root(&self.path, false)?;
+                return Ok(None);
+            }
             ToolArgs::Fluid(args) => {
                 self.allow_process("fluid volume")?;
                 self.check_root(&self.path, true)?;
@@ -388,6 +393,7 @@ impl ScopedProject {
                 return Ok(None);
             }
             ToolArgs::Capabilities(_)
+            | ToolArgs::ModelImport(_)
             | ToolArgs::HandCalc(_)
             | ToolArgs::ProductRead(_)
             | ToolArgs::ProposalStatus(_)

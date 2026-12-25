@@ -547,6 +547,12 @@ impl MeshJob {
         Ok(self)
     }
 
+    pub(crate) fn refined_at(mut self, place: crate::RefinedPlace) -> Result<Self, SolveError> {
+        self.request.refined_places.push(place);
+        self.request.validate()?;
+        Ok(self)
+    }
+
     pub fn request(&self) -> &MeshRequest {
         &self.request
     }
@@ -989,6 +995,9 @@ impl Docker {
             &job.boundary_names,
             &job.volume_names,
         )?;
+        if job.request.solver == Solver::OpenFoam {
+            mesh.require_one_body()?;
+        }
         let quality = MeshQuality::of(job.request.solver, &mesh)?;
         let mut parser = ProgressParser::default();
         let progress = run

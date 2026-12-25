@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Verify hyperelastic/foam response (hyperfoam-compression-cube).",
+  "intent": "Check a traction-free lateral response at axial stretch 0.8.",
   "materials": [
     {
       "name": "foam",
@@ -72,9 +72,9 @@
       "component": "xx",
       "relative_accuracy": 0.03,
       "expected": {
-        "value": -253672.89,
+        "value": -253672.8933109776,
         "relative_tolerance": 0.03,
-        "source": "Exact analytical hyperelastic Cauchy stress"
+        "source": "CalculiX hyperfoam potential with zero transverse traction"
       }
     }
   ]

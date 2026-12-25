@@ -1241,7 +1241,7 @@ fn container_exit_reasons_are_typed() {
     );
     let out_of_memory = outcome("echo 'isogaze_container_peak_bytes 268435456'; exit 137");
     assert!(
-        matches!(&out_of_memory, SolveError::Budget(message) if message == "container memory"),
+        matches!(&out_of_memory, SolveError::Budget(message) if message.starts_with("container memory")),
         "{out_of_memory}"
     );
     let failed = outcome("echo '*ERROR gmsh: broken shell'; exit 1");

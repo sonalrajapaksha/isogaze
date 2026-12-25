@@ -552,6 +552,7 @@ fn belongs_to_the_part(error: &SolveError) -> bool {
         | SolveError::Regions(_)
         | SolveError::Budget(_)
         | SolveError::WallTimeExceeded { .. }
+        | SolveError::Stopped(_)
         | SolveError::Failed(_) => true,
         SolveError::Interrupted { cause, .. } => belongs_to_the_part(cause),
         _ => false,

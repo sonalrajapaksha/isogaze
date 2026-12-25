@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/end_movement/value",
+    "unit": "m",
+    "value": 9.523809523809525e-05,
+    "relative_tolerance": 0.01,
+    "source": "Bars in series, F/A (L/E1 + L/E2)",
+    "set": "known"
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/opening/value",
+  "unit": "J/m^2",
+  "value": 1.254814252927812,
+  "relative_tolerance": 0.08,
+  "source": "Single edge tension finite width correction with a/W=0.5, Tada Paris Irwin handbook",
+  "set": "known"
+}

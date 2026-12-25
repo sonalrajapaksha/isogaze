@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_movement/value",
+    "unit": "m",
+    "value": -0.00029761904761904765,
+    "relative_tolerance": 0.02,
+    "source": "Beam theory, two leaves in parallel",
+    "set": "known"
+  }
+]

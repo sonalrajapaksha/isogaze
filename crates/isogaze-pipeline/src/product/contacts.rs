@@ -187,46 +187,59 @@ pub fn require_solvable_contacts(
                 entry.id
             )));
         }
-        match contact.model {
-            ContactModel::Contact => {
-                return Err(SolveError::Unsupported(format!(
-                    "a solve with sliding or separating parts. {} accepts contact between {}, and no solver of this version can calculate it yet. The accepted contact stays stored with the design. Nothing was solved",
-                    entry.id,
-                    contact.describe()
+        let refused =
+            |detail: &str| format!("{} accepts {} as {detail}", entry.id, contact.describe());
+        match (contact.model, treatment(case, contact)) {
+            (ContactModel::Contact, Some(Treatment::Sliding))
+            | (ContactModel::Bonded, Some(Treatment::Tied)) => {}
+            (ContactModel::Bonded, Some(Treatment::Joined)) if mesh_joins_bodies => {}
+            (ContactModel::Contact, _) => {
+                return Err(SolveError::InvalidCase(refused(
+                    "parts that can slide or separate, but the case has no frictionless or friction contact that names both bodies. Add it to the case",
                 )));
             }
-            ContactModel::Bonded if !is_bonded(case, contact) => {
-                return Err(SolveError::InvalidCase(format!(
-                    "{} accepts {} as bonded, but the case has no bonded interaction that names both bodies. Add it to the case",
-                    entry.id,
-                    contact.describe()
+            (ContactModel::Bonded, Some(Treatment::Joined)) => {
+                return Err(SolveError::InvalidMesh(refused(
+                    "bonded, but the mesh request does not join the bodies. Set `joins_bodies` to true, so that they share their cells at the common face, or use a contact with the behaviour bonded, which joins separate meshes",
                 )));
             }
-            ContactModel::Bonded if !mesh_joins_bodies => {
-                return Err(SolveError::InvalidMesh(format!(
-                    "{} accepts {} as bonded, but the mesh request does not join the bodies. Set `joins_bodies` to true, so that they share their cells at the common face",
-                    entry.id,
-                    contact.describe()
+            (ContactModel::Bonded, _) => {
+                return Err(SolveError::InvalidCase(refused(
+                    "bonded, but the case has no bonded interaction that names both bodies. Add it to the case",
                 )));
             }
-            ContactModel::Bonded => {}
         }
     }
     Ok(())
 }
 
-fn is_bonded(case: &CaseDocument, contact: &AssemblyContact) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Treatment {
+    Joined,
+    Tied,
+    Sliding,
+}
+
+fn treatment(case: &CaseDocument, contact: &AssemblyContact) -> Option<Treatment> {
     let CaseDocument::General(case) = case else {
-        return false;
+        return None;
     };
     let fits = |body: &str, name: &str, id: &BodyId| body == name || body == id.0;
-    case.interactions().iter().any(|interaction| {
-        let crate::general::Interaction::Bonded { bodies } = interaction else {
-            return false;
+    case.interactions().iter().find_map(|interaction| {
+        let treatment = match interaction {
+            crate::general::Interaction::Bonded { .. } => Treatment::Joined,
+            crate::general::Interaction::Contact(known) if known.is_bonded() => Treatment::Tied,
+            crate::general::Interaction::Contact(_) => Treatment::Sliding,
+            _ => return None,
         };
-        let has =
-            |name: &str, id: &BodyId| bodies.iter().any(|body| fits(&body.to_string(), name, id));
-        has(&contact.first_name, &contact.first_body)
-            && has(&contact.second_name, &contact.second_body)
+        let has = |name: &str, id: &BodyId| {
+            interaction
+                .bodies()
+                .iter()
+                .any(|body| fits(&body.to_string(), name, id))
+        };
+        (has(&contact.first_name, &contact.first_body)
+            && has(&contact.second_name, &contact.second_body))
+        .then_some(treatment)
     })
 }

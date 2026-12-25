@@ -1,6 +1,6 @@
 use crate::{
     AdmittedCase, Continuation, MEMORY_BYTES, Progress, ProgressParser, Provenance, Solution,
-    SolveError, SolveLimits, Solver, calculix, checkpoint::Checkpoint,
+    SolveError, SolveLimits, Solver, calculix, checkpoint::Checkpoint, convergence,
     interior_drop::behind_uniform_inlet, openfoam, prepared::Setup, verification::ResultSources,
 };
 use crate::{CaseDocument, Evidence, flow_outputs};
@@ -25,6 +25,7 @@ use std::{
 const STAGING_LOCK_FILE: &str = ".isogaze-staging.lock";
 const STAGING_OWNER_FILE: &str = ".isogaze-staging-owner";
 const STAGING_OWNER_MARKER: &str = "isogaze-staging-v1";
+const SEEN_LOG_BYTES: usize = 1 << 20;
 const SOLVE_STAGING_PREFIX: &str = "isogaze-solve-";
 pub(crate) const MESH_STAGING_PREFIX: &str = "isogaze-mesh-";
 
@@ -366,14 +367,15 @@ impl Docker {
             None,
             engine.map(|engine| &engine.digest),
         ));
-        let run = match docker {
+        let seen = std::sync::Mutex::new(String::new());
+        let mut attempt = || match docker {
             None => engine.expect("a direct solve has a stored engine").run(
                 solver,
                 &staging,
                 limits,
                 started,
                 cancellation,
-                report,
+                &mut report,
             ),
             Some(docker) => {
                 let mut live = ProgressParser::default();
@@ -390,12 +392,20 @@ impl Docker {
                         limits,
                     },
                     cancellation,
-                    |line| live.line(line),
-                    report,
+                    |line| {
+                        let mut seen = seen.lock().expect("no holder of the log can panic");
+                        if seen.len() > SEEN_LOG_BYTES {
+                            seen.clear();
+                        }
+                        seen.push_str(line);
+                        seen.push('\n');
+                        live.line(line)
+                    },
+                    &mut report,
                 )
             }
-        }
-        .map_err(|error| match &checkpoint {
+        };
+        let mut run = attempt().map_err(|error| match &checkpoint {
             Some(checkpoint)
                 if matches!(
                     error,
@@ -409,8 +419,31 @@ impl Docker {
                     limits.disk_bytes.get(),
                 )
             }
+            None if solver == Solver::Calculix => match &case.setup {
+                Setup::General(connector) => convergence::explain_time_limit(
+                    error,
+                    &seen.lock().expect("no holder of the log can panic"),
+                    &staging,
+                    |index| connector.contact_name(index),
+                ),
+                _ => error,
+            },
             _ => error,
         })?;
+        let mut repairs = Vec::new();
+        if run.exit_code != 0
+            && checkpoint.is_none()
+            && solver == Solver::Calculix
+            && let Setup::General(connector) = &case.setup
+        {
+            (run, repairs) = convergence::repair(
+                run,
+                &staging,
+                limits,
+                |index| connector.contact_name(index),
+                attempt,
+            )?;
+        }
         if run.exit_code != 0 {
             return Err(run.failure(limits));
         }
@@ -507,6 +540,7 @@ impl Docker {
                 staging_limit_bytes: limits.disk_bytes.get(),
                 staging_peak_bytes: Some(staging_peak_bytes),
                 continuation: checkpoint.and_then(Checkpoint::continued_run),
+                repairs,
                 wall_time_limit_ms: limits.wall_time.as_millis() as u64,
                 case: case.document.clone(),
                 mesh_sha256: case.mesh_sha256.clone(),
@@ -1032,9 +1066,12 @@ impl ContainerRun {
         if self.exit_code == KILLED_EXIT
             && self
                 .container_peak_bytes
-                .is_some_and(|peak| peak >= limits.memory_bytes.get())
+                .is_some_and(|peak| peak >= limits.memory_bytes.get() / 100 * 99)
         {
-            return SolveError::Budget("container memory".into());
+            return SolveError::Budget(format!(
+                "container memory: the program needs more than its limit of {} MB. Raise the memory limit, or use larger elements away from the places that matter",
+                limits.memory_bytes.get() / 1_000_000
+            ));
         }
         let lines = self.log.lines().collect::<Vec<_>>();
         let start = lines

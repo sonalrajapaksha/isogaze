@@ -74,7 +74,9 @@ impl ToolError {
                     ErrorCode::Cancelled
                 }
                 SolveError::Interrupted { .. } => ErrorCode::BudgetRefused,
-                SolveError::Failed(_) | SolveError::Io(_) => ErrorCode::ToolFailed,
+                SolveError::Stopped(_) | SolveError::Failed(_) | SolveError::Io(_) => {
+                    ErrorCode::ToolFailed
+                }
             },
             error
                 .to_string()

@@ -337,6 +337,109 @@
       }
     },
     {
+      "name": "radial-seam",
+      "set": "known",
+      "case_sha256": "b12ee3f2f0e47f023c2410240eddf0f5aeaf50d7e0fb14d9bd804a6de4b25060",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:35:47Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "pressure",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.8000000000000065,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 3.333333333333334,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.29,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/throat/value",
+              "unit": "1",
+              "value": 0.5,
+              "relative_tolerance": 0.02,
+              "source": "Equilibrium of a half cylinder gives mean seam tension p times inner radius divided by wall width, with zero shear on the symmetry plane",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "joint_utilization"
+            },
+            "measured": 0.5007395904965001
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/throat/value",
+          "measure": {
+            "kind": "joint_utilization"
+          },
+          "against": "reference",
+          "reference": 0.5,
+          "expected_order": 2.0,
+          "order_tolerance": 0.6,
+          "points": [
+            {
+              "size": 0.0033333333333333335,
+              "measured": 0.5029961598646946
+            },
+            {
+              "size": 0.0016666666666666668,
+              "measured": 0.5007395904965001
+            },
+            {
+              "size": 0.0008333333333333334,
+              "measured": 0.5001700348226489
+            }
+          ]
+        }
+      }
+    },
+    {
       "name": "reversed-band",
       "set": "known",
       "case_sha256": "74748b181fb245f8f32f28ef04336f4122ba3c40d2df64ff1a018072da088521",

@@ -21,12 +21,21 @@ impl Shape {
             .into_iter()
             .map(|node| mesh.points[node])
             .collect();
-        let volume = mesh.element_volumes().iter().sum();
-        let (low, high) = bounds(&surface)?;
+        Self::of_surface(&surface, mesh.element_volumes().iter().sum())
+    }
+
+    pub(super) fn of_surface(surface: &[Vector], volume: f64) -> Option<Self> {
+        let (low, high) = bounds(surface)?;
         let size = std::array::from_fn(|axis| high[axis] - low[axis]);
         block(size, volume)
-            .or_else(|| cylinder(&surface, low, high, volume))
-            .or_else(|| sphere_eighth(&surface, volume))
+            .or_else(|| cylinder(surface, low, high, volume))
+            .or_else(|| sphere_eighth(surface, volume))
+    }
+
+    pub(super) fn around(points: &[Vector]) -> Option<Self> {
+        let (low, high) = bounds(points)?;
+        let size = std::array::from_fn(|axis| high[axis] - low[axis]);
+        Some(Self::new("assembly", size, size))
     }
 
     fn new(class: &'static str, mut sizes: Vector, along_axes: Vector) -> Self {

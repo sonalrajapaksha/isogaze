@@ -88,6 +88,18 @@ impl MaterialLaws {
             model.require_held_bodies(step)?;
         }
         model.require_places()?;
+        for body in &model.bodies {
+            if body.material.user_law.is_some() {
+                return Err(CaseError::UnsupportedAnalysis(
+                    "The CalculiX image lacks external material support. Select an engine with a user material interface.".into(),
+                ).into());
+            }
+            if body.material.rate_dependent.is_some() {
+                return Err(CaseError::UnsupportedAnalysis(
+                    "The CalculiX connector requires a user material for Cowper-Symonds rate dependence.".into(),
+                ).into());
+            }
+        }
         if model
             .bodies
             .iter()
@@ -103,6 +115,19 @@ impl MaterialLaws {
     }
 
     fn require_suitable_elements(&self) -> Result<(), CaseError> {
+        for body in &self.model.bodies {
+            if let Some(law) = &body.material.hyperelastic {
+                let shear = law.initial_shear_modulus_pa();
+                if law
+                    .initial_bulk_modulus_pa()
+                    .is_none_or(|bulk| bulk > 1000. * shear)
+                {
+                    return Err(CaseError::UnsupportedAnalysis(
+                        "The displacement formulation is limited to a finite bulk to shear modulus ratio up to 1000. Use a mixed pressure formulation for higher ratios.".into(),
+                    ));
+                }
+            }
+        }
         let nearly_incompressible = self.model.bodies.iter().any(|b| {
             b.material
                 .hyperelastic
@@ -121,6 +146,18 @@ impl MaterialLaws {
 
     fn is_linear_ortho_thermal(&self) -> bool {
         self.model.case.capability() == Capability::OrthotropicThermalElasticity
+    }
+
+    fn stress_unit_pa(&self) -> f64 {
+        if self.model.bodies.iter().all(|body| {
+            body.material.elastic.is_some()
+                && body.material.plastic.is_none()
+                && body.material.creep.is_some()
+        }) {
+            1e6
+        } else {
+            1.
+        }
     }
 
     fn is_large(&self) -> bool {
@@ -196,9 +233,9 @@ impl MaterialLaws {
                 ..
             } => {
                 let inc = increments.unwrap_or(Increments {
-                    first: 0.05,
-                    smallest: 1e-6,
-                    largest: 0.1,
+                    first: 1e-5,
+                    smallest: 1e-8,
+                    largest: 0.01,
                     limit: 1000,
                 });
                 let has_creep = self
@@ -289,7 +326,12 @@ impl Connector for MaterialLaws {
                     format!("@ABAQUS_{}", raw.to_ascii_uppercase())
                 }
             });
-        let mut text = write_model_with_materials(model, false, umat_name_owned.as_deref());
+        let mut text = write_model_with_materials(
+            model,
+            false,
+            umat_name_owned.as_deref(),
+            self.stress_unit_pa(),
+        );
 
         let first_temps = self.uniform_temperatures(&model.case.steps()[0]);
         if !first_temps.is_empty() {
@@ -324,7 +366,7 @@ impl Connector for MaterialLaws {
             }
             deck::fixed(&mut text, &model.supports(step));
             deck::displacements(&mut text, model, step);
-            deck::loads(&mut text, model, step);
+            deck::scaled_loads(&mut text, model, step, self.stress_unit_pa());
             let temps = self.uniform_temperatures(step);
             if !temps.is_empty() {
                 text.push_str("*TEMPERATURE\n");
@@ -389,8 +431,18 @@ impl Connector for MaterialLaws {
         let mut step_states = Vec::new();
         for (index, step) in model.case.steps().iter().enumerate() {
             let displacement = results::vectors(blocks.nth("DISP", index)?, "DISP", points)?;
-            let internal = results::vectors(blocks.nth("FORC", index)?, "FORC", points)?;
-            let stress = results::tensors(blocks.nth("STRESS", index)?, points)?;
+            let mut internal = results::vectors(blocks.nth("FORC", index)?, "FORC", points)?;
+            let mut stress = results::tensors(blocks.nth("STRESS", index)?, points)?;
+            let unit = self.stress_unit_pa();
+            if unit != 1. {
+                for component in internal
+                    .iter_mut()
+                    .flatten()
+                    .chain(stress.iter_mut().flatten())
+                {
+                    *component *= unit;
+                }
+            }
             let strain = blocks
                 .nth("TOSTRAIN", index)
                 .ok()
@@ -441,6 +493,7 @@ impl Connector for MaterialLaws {
                 maximum_plastic_strain: inelastic
                     .as_ref()
                     .map(|pe| model.largest_in_bodies(|node| pe[node])),
+                assembly: None,
             };
             step_states.push((
                 evidence,

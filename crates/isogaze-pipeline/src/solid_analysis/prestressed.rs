@@ -56,10 +56,16 @@ impl PrestressedModes {
             rigid_body_modes,
             operating_speed_rad_s,
             cyclic_symmetry,
+            mass_scaling_time_s,
         } = freq_step.analysis
         else {
             unreachable!("prestressed modes ends with a frequency step");
         };
+        if mass_scaling_time_s.is_some() {
+            return Err(SolveError::InvalidCase(
+                "Selective mass scaling is unavailable for preloaded or cyclic modes".into(),
+            ));
+        }
         require_quadratic(&model.mesh.elements)?;
         let support_step = &case.steps()[0];
         if rigid_body_modes == 0 {
@@ -197,7 +203,12 @@ impl Connector for PrestressedModes {
             )
             .unwrap();
         } else {
-            writeln!(text, "*STEP\n*FREQUENCY{solver}\n{}", self.modes).unwrap();
+            let roots = if self.cyclic_symmetry.is_some() {
+                2 * self.modes
+            } else {
+                self.modes
+            };
+            writeln!(text, "*STEP\n*FREQUENCY{solver}\n{roots}").unwrap();
             if let Some(cyc) = self.cyclic_symmetry {
                 writeln!(
                     text,
@@ -281,7 +292,7 @@ impl Connector for PrestressedModes {
             )));
         }
         let table = if self.cyclic_symmetry.is_some() {
-            modes::ModeTable::read_frequencies_only(work, modes, &shapes_raw)?
+            modes::ModeTable::cyclic_shapes(&shapes_raw)?
         } else {
             modes::ModeTable::read(work, modes)?.with_more_digits(&shapes_raw)?
         };

@@ -4,6 +4,15 @@ use crate::{SolveError, general::ConditionKind, solid::Elements, verification::R
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 pub(super) fn write(model: &SolidModel, directory: &Path) -> Result<&'static str, SolveError> {
+    write_step(model, directory, None, None)
+}
+
+pub(super) fn write_step(
+    model: &SolidModel,
+    directory: &Path,
+    dynamic: Option<(&crate::general::Step, Vec<f64>)>,
+    increments: Option<u32>,
+) -> Result<&'static str, SolveError> {
     let mesh = &model.mesh;
     if mesh.points.len() > 9_999_999 || mesh.elements.len() > 9_999_999 {
         return Err(SolveError::Unsupported(
@@ -57,7 +66,7 @@ pub(super) fn write(model: &SolidModel, directory: &Path) -> Result<&'static str
         _ => 0,
     };
     let buckling = matches!(step.analysis, crate::general::Analysis::Buckling { .. });
-    if modes > 0 && model.case.steps().len() != 1 {
+    if modes > 0 && dynamic.is_none() && model.case.steps().len() != 1 {
         return Err(SolveError::Unsupported(
             "Use a single step. The Code_Aster modal connector requires an unloaded base state."
                 .into(),
@@ -80,8 +89,28 @@ pub(super) fn write(model: &SolidModel, directory: &Path) -> Result<&'static str
             }
         }
     }
-    let loads = model.applied_loads(step);
-    if modes > 0 && !buckling && !loads.is_empty() {
+    let loads = model.applied_loads(dynamic.as_ref().map_or(step, |(loaded, _)| loaded));
+    let sweep = dynamic.map(|(_, values)| values);
+    let mut plastic = Vec::new();
+    if increments.is_some() {
+        for body in &model.bodies {
+            if let Some(law) = &body.material.plastic {
+                if model.bodies.len() != 1
+                    || law.hardening != crate::general::Hardening::Isotropic
+                    || law.curve.iter().any(|p| p.temperature_k.is_some())
+                {
+                    return Err(SolveError::Unsupported("Choose one isotropic hardening curve at constant temperature for Code_Aster.".into()));
+                }
+                for point in &law.curve {
+                    plastic.extend([
+                        point.plastic_strain + point.true_stress_pa / materials[0].0,
+                        point.true_stress_pa,
+                    ]);
+                }
+            }
+        }
+    }
+    if modes > 0 && !buckling && sweep.is_none() && !loads.is_empty() {
         return Err(SolveError::Unsupported("Remove the forces before computing natural frequencies, or select a prestressed frequency case.".into()));
     }
     for node in held
@@ -94,7 +123,7 @@ pub(super) fn write(model: &SolidModel, directory: &Path) -> Result<&'static str
     fs::write(directory.join("mesh.mail"), text)?;
     fs::write(
         directory.join("model.json"),
-        serde_json::json!({"buckling":buckling,"modes":modes,"materials":materials,"loads":loads,"held":held})
+        serde_json::json!({"plastic":plastic,"increments":increments,"sweep":sweep,"buckling":buckling,"modes":modes,"materials":materials,"loads":loads,"held":held})
             .to_string(),
     )?;
     fs::write(directory.join("solve.py"), include_str!("aster.py"))?;

@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:13Z",
+      "recorded_at": "2026-12-25T13:51:04Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -96,7 +96,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:16Z",
+      "recorded_at": "2026-12-25T13:51:09Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -181,7 +181,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:22Z",
+      "recorded_at": "2026-12-25T13:51:14Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -253,7 +253,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:25Z",
+      "recorded_at": "2026-12-25T13:51:17Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Modal transient without preceding frequency step",
@@ -265,13 +265,13 @@
     {
       "name": "mistake-no-damping-source",
       "set": "known",
-      "case_sha256": "07278a55469511e7c330dd0abe0e2a3489fd19e25e12188a868c9b3004422647",
+      "case_sha256": "79c61bfc151d2db050ccf1d80e1dafef9970e8e0e3a23b0a1fda07881ce2b579",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:25Z",
+      "recorded_at": "2026-12-25T13:51:17Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -300,7 +300,7 @@
             "covered": "between"
           },
           "modes": {
-            "value": 6.0,
+            "value": 32.0,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -331,7 +331,7 @@
         "mistake": "No source given for damping",
         "flagged_by": "transient.damping-source",
         "found": true,
-        "detail": "transient.time-step: The time step is too coarse for the highest active frequency. Reduce time_step_s so at least 10 steps fit in one period.; transient.damping-source: The case gives no source for the damping. Dynamic amplitudes depend directly on this value."
+        "detail": "transient.damping-source: The case gives no source for the damping. Dynamic amplitudes depend directly on this value."
       }
     },
     {
@@ -343,7 +343,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:27Z",
+      "recorded_at": "2026-12-25T13:51:25Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -423,7 +423,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:12:47Z",
+      "recorded_at": "2026-12-25T13:51:58Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -533,7 +533,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:00Z",
+      "recorded_at": "2026-12-25T13:52:13Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

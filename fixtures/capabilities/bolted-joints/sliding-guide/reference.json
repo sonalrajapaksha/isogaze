@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/force/value",
+    "unit": "N",
+    "value": -410.15625,
+    "relative_tolerance": 0.02,
+    "source": "Timoshenko beam with guided ends",
+    "set": "known"
+  }
+]

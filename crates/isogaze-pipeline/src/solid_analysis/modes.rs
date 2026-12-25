@@ -52,34 +52,18 @@ impl ModeTable {
         Self::parse(&fs::read_to_string(work.join("beam.dat"))?, modes)
     }
 
-    pub(crate) fn read_frequencies_only(
-        work: &Path,
-        modes: usize,
-        shapes: &[ModeShape],
-    ) -> Result<Self, SolveError> {
-        let text = fs::read_to_string(work.join("beam.dat"))?;
-        let frequencies_hz = numbered(section(&text, "E I G E N V A L U E   O U T P U T")?, modes)?
-            .into_iter()
-            .map(|row| match row[..] {
-                [_, _, cycles, growth] => Ok(if growth == 0. {
-                    cycles
-                } else {
-                    -growth.abs() / std::f64::consts::TAU
-                }),
-                [_, _, _, cycles, growth] => Ok(if growth == 0. {
-                    cycles
-                } else {
-                    -growth.abs() / std::f64::consts::TAU
-                }),
-                _ => Err(malformed()),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let table = Self {
+    pub(crate) fn cyclic_shapes(shapes: &[ModeShape]) -> Result<Self, SolveError> {
+        let frequencies_hz: Vec<_> = shapes.iter().map(|shape| shape.printed_value).collect();
+        if frequencies_hz.iter().any(|f| !f.is_finite() || *f < 0.0)
+            || frequencies_hz.windows(2).any(|pair| pair[0] > pair[1])
+        {
+            return Err(malformed());
+        }
+        Ok(Self {
             frequencies_hz,
-            effective_mass_kg: vec![[0.0; 3]; modes],
+            effective_mass_kg: vec![[0.0; 3]; shapes.len()],
             moving_mass_kg: [0.0; 3],
-        };
-        table.with_more_digits(shapes)
+        })
     }
 
     pub(crate) fn read_participation(work: &Path, modes: usize) -> Result<Vec<Vector>, SolveError> {
@@ -206,6 +190,22 @@ pub(crate) struct Blocks(String);
 impl Blocks {
     pub(crate) fn read(work: &Path) -> Result<Self, SolveError> {
         Ok(Self(fs::read_to_string(work.join("beam.frd"))?))
+    }
+
+    pub(crate) fn of_first_nodes(self, points: usize) -> Self {
+        let is_kept = |line: &&str| {
+            !line.starts_with(" -1")
+                || line
+                    .get(3..13)
+                    .and_then(|node| node.trim().parse::<usize>().ok())
+                    .is_none_or(|node| node <= points)
+        };
+        let mut kept = String::with_capacity(self.0.len());
+        for line in self.0.lines().filter(is_kept) {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+        Self(kept)
     }
 
     pub(crate) fn of<'a>(&'a self, field: &'a str) -> impl Iterator<Item = &'a str> {

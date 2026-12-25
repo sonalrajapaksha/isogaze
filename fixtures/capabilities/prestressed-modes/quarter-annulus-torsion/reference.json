@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/first_mode/value",
+    "unit": "Hz",
+    "value": 9782.357205391529,
+    "relative_tolerance": 0.01,
+    "source": "Exact full annular cylinder torsion, u_theta = r sin(pi z/(2L)), f = sqrt(G/rho)/(4L)",
+    "set": "known"
+  }
+]

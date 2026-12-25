@@ -25,7 +25,7 @@ use isogaze_verify::{
 };
 use std::{collections::BTreeMap, path::Path};
 
-const LIMITS: StaticLimits = StaticLimits {
+pub(super) const LIMITS: StaticLimits = StaticLimits {
     force_balance_relative: 1.01e-4,
     displacement_to_size: 0.1,
     volume_above_strength: 0.01,
@@ -92,6 +92,11 @@ impl Statics {
             })
         };
         let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::ContinuumIndex{place,law}=>{
+                let weights=model.weights(place)?;
+                let values=weights.keys().map(|&node|super::continuum::index(stress[node],*law).map(|index|(node,index))).collect::<Result<BTreeMap<_,_>,_>>()?;
+                model.at(place,|node|values[&node])
+            },
             Quantity::JointUtilization{face,law}=>{
                 let area=&model.mesh.surface(face)?.measure;
                 let refuse=|reason:&str| CaseError::UnsuitableRegion{region:face.to_string(),detail:reason.into()};
@@ -211,7 +216,7 @@ impl Connector for Statics {
         ));
         deck::displacements(&mut text, &self.model, step);
         if refined {
-            deck::nodal_loads(&mut text, &self.model.applied_loads(step));
+            deck::nodal_loads(&mut text, &self.model.applied_loads(step), 1.);
         } else {
             deck::loads(&mut text, &self.model, step);
         }

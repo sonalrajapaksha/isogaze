@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/unload_stress/value",
+    "unit": "Pa",
+    "value": -181818180.0,
+    "relative_tolerance": 0.02,
+    "source": "Exact 1D Prager kinematic hardening Bauschinger unloading",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/reload_stress/value",
+    "unit": "Pa",
+    "value": 272727270.0,
+    "relative_tolerance": 0.02,
+    "source": "Exact 1D Prager kinematic hardening reload",
+    "set": "known"
+  }
+]

@@ -493,6 +493,19 @@ impl Agent {
                 proposals::status(&project.proposals()?, args, budget)?
             }
             ToolArgs::Capabilities(_) => product::capabilities()?,
+            ToolArgs::ModelImport(args) => {
+                if args.text.len() > 262144 {
+                    return Err(ToolError::new(
+                        ErrorCode::InvalidInput,
+                        "For decks over 256 KiB use isogaze import",
+                    ));
+                }
+                let result =
+                    isogaze_pipeline::model_import::inspect(args.format, &args.text, args.units)
+                        .map_err(|err| ToolError::new(ErrorCode::InvalidInput, err.to_string()))?;
+                serde_json::to_value(result)
+                    .map_err(|err| ToolError::new(ErrorCode::ToolFailed, err.to_string()))?
+            }
             ToolArgs::HandCalc(args) => {
                 let result = isogaze_verify::hand_calc::evaluate(&args.request)
                     .map_err(|err| ToolError::new(ErrorCode::InvalidInput, err.to_string()))?;
@@ -550,6 +563,12 @@ impl Agent {
                 let host = project.solve_host(budget.limits(), token)?;
                 let limits = project.solve_limits(args.wall_time_s, host)?;
                 regions::propose_contacts(project.path(), args, client, limits, budget, token)?
+            }
+            ToolArgs::ContactDraft(args) => {
+                provenance.push(project.path().display().to_string());
+                let host = project.solve_host(budget.limits(), token)?;
+                let limits = project.solve_limits(args.wall_time_s, host)?;
+                regions::draft_contacts(project.path(), &args, limits, budget, token)?
             }
             ToolArgs::Fluid(args) => {
                 provenance.push(project.path().display().to_string());
