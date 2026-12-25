@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/axial_stress/value",
+    "unit": "Pa",
+    "value": 745555.5555555554,
+    "relative_tolerance": 0.03,
+    "source": "Incompressible planar neo-Hookean limit at stretch 1.2",
+    "set": "known"
+  }
+]

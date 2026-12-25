@@ -1,4 +1,4 @@
 {
   "mistake": "Peak stress lies at sharp clamped root edge",
-  "flagged_by": "fatigue.singular-corner"
+  "flagged_by": "refusal"
 }

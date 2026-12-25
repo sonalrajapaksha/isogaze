@@ -1,0 +1,78 @@
+{
+  "version": 3,
+  "intent": "Verify hyperelastic/foam response (arruda-boyce-uniaxial-cube).",
+  "materials": [
+    {
+      "name": "rubber",
+      "hyperelastic": {
+        "model": "arruda_boyce",
+        "mu_pa": 1000000.0,
+        "lambda_m": 7.0,
+        "d_per_pa": 2e-08
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "rubber"
+    }
+  ],
+  "steps": [
+    {
+      "name": "stretch",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.025,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "axial_stress",
+      "quantity": "stress",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "xx",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 772546.68,
+        "relative_tolerance": 0.03,
+        "source": "Exact analytical hyperelastic Cauchy stress"
+      }
+    }
+  ]
+}

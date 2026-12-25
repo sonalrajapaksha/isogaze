@@ -1,8 +1,8 @@
 use crate::{CliError, EXIT_VERIFICATION_FAILED, USAGE, product_budgets};
-use isogaze_core::{graph::CancellationToken, resources::Resources};
+use isogaze_core::graph::CancellationToken;
 use isogaze_pipeline::{
-    CAPABILITIES, CASES_DIRECTORY, CaseEngine, DISK_BYTES, Docker, EVIDENCE_FILE, EngineDigest,
-    MEMORY_BYTES, RegisteredCapability, ResultStanding, capability_folder, read_present_evidence,
+    CAPABILITIES, CASES_DIRECTORY, CaseEngine, Docker, EVIDENCE_FILE, EngineDigest,
+    RegisteredCapability, ResultStanding, capability_folder, read_present_evidence,
     record_evidence, registry, run_capability,
 };
 use isogaze_verify::{CaseEvidence, CaseOutcome};
@@ -97,16 +97,6 @@ fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
             missing.display()
         )));
     }
-    let _lease = product_budgets()?
-        .reserve(
-            Resources {
-                memory: MEMORY_BYTES * 2,
-                disk: DISK_BYTES * 2,
-                shared: 0,
-            },
-            "capability cases",
-        )
-        .map_err(CliError::from_admission)?;
     let docker = match Docker::local() {
         Err(_) if stored.is_some() => None,
         docker => Some(docker.map_err(CliError::from_case)?),
@@ -115,6 +105,18 @@ fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
         docker: docker.as_ref(),
         stored: stored.as_ref(),
     };
+    let installed = engine
+        .solver(capability.solver)
+        .map_err(CliError::from_case)?;
+    let _lease = product_budgets()?
+        .reserve(
+            installed
+                .capability_grant()
+                .limits(wall_time.unwrap_or_default())
+                .resources(2),
+            "capability cases",
+        )
+        .map_err(CliError::from_admission)?;
     let run = run_capability(
         capability,
         &cases,
@@ -168,13 +170,23 @@ fn compare(id: &str, name: &str, digest: &str) -> Result<(), CliError> {
         ));
     }
     let digest = EngineDigest::new(digest.into()).map_err(CliError::from_case)?;
+    let engine = CaseEngine {
+        docker: None,
+        stored: Some(&digest),
+    }
+    .solver(capability.solver)
+    .map_err(CliError::from_case)?;
+    if engine != isogaze_pipeline::Solver::CodeAster {
+        return Err(CliError::invalid(
+            "Choose the receipt digest of a Code_Aster installation.",
+        ));
+    }
     let _lease = product_budgets()?
         .reserve(
-            Resources {
-                memory: MEMORY_BYTES * 2,
-                disk: DISK_BYTES * 2,
-                shared: 0,
-            },
+            engine
+                .capability_grant()
+                .limits(Default::default())
+                .resources(2),
             "solver comparison",
         )
         .map_err(CliError::from_admission)?;
@@ -195,11 +207,6 @@ fn compare(id: &str, name: &str, digest: &str) -> Result<(), CliError> {
         .map_err(CliError::from_case)
     };
     let second = run(Some(&digest))?;
-    if second.engine.name != "Code_Aster" {
-        return Err(CliError::invalid(
-            "Use the receipt digest of a Code_Aster installation.",
-        ));
-    }
     let first = run(None)?;
     let a = &first.cases[0];
     let b = &second.cases[0];

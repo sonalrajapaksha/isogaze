@@ -562,4 +562,54 @@ mod tests {
         let n = weld_hot_spot_life(80e6, 80.0, 3.0);
         assert!((n - 2.0e6).abs() < 1e-6);
     }
+
+    #[test]
+    fn neuber_and_goodman_match_hand_solutions_in_pascal() {
+        let (stress, strain) = neuber_local_stress_strain(200e6, 2.0, 200e9, 1e9, 0.2);
+        assert!((stress * strain - 800000.0).abs() < 1e-5);
+        assert!((strain - stress / 200e9 - (stress / 1e9).powi(5)).abs() < 1e-12);
+        let corrected = equivalent_stress_amplitude(120e6, 150e6, 600e6, MeanStressModel::Goodman);
+        assert!((corrected - 160e6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn two_line_dirlik_range_damage_matches_integrated_density() {
+        let moments = SpectralMoments {
+            m0: 1.0,
+            m1: 2.0,
+            m2: 5.0,
+            m4: 41.0,
+        };
+        let damage = vibration_damage_dirlik(moments, 1.0, 1.0, 3.0);
+        assert!((damage - 56.683323415041635).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mathworks_reversal_sequence_counts_all_full_and_half_cycles() {
+        let mut cycles =
+            rainflow_count(&[-2., 1., -3., 5., -1., 3., -4., 4., -3., 1., -2., 3., 2., 6.]);
+        for (range, mean, count) in [
+            (3., -0.5, 0.5),
+            (4., -1., 0.5),
+            (4., 1., 1.),
+            (8., 1., 0.5),
+            (3., -0.5, 1.),
+            (1., 2.5, 1.),
+            (7., 0.5, 1.),
+            (9., 0.5, 0.5),
+            (10., 1., 0.5),
+        ] {
+            let expected = RainflowCycle { range, mean, count };
+            let index = cycles.iter().position(|cycle| *cycle == expected).unwrap();
+            cycles.swap_remove(index);
+        }
+        assert!(cycles.is_empty());
+    }
+
+    #[test]
+    fn published_4340_notch_example_uses_amplitudes() {
+        let (stress, strain) = neuber_local_stress_strain(300e6, 3.0, 200e9, 2050e6, 0.15);
+        assert!((stress / 1e6 - 768.0).abs() < 1.0);
+        assert!((strain - 0.00527).abs() < 1e-5);
+    }
 }

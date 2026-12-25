@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:10:44Z",
+      "recorded_at": "2026-12-25T12:06:38Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -72,68 +72,19 @@
     {
       "name": "mistake-singular-weld-corner",
       "set": "known",
-      "case_sha256": "2ed1a54921d660bc697bcfc9c5261a5e2de5ec00a1b017dbdf910b62fc70ae15",
+      "case_sha256": "22950d928c5e2dd2fc3fb63996bd9332165a8ff3d1e839e94e038250fa97962c",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:10:46Z",
-      "conditions": {
-        "setting": {
-          "mesh": "quadratic hexahedra"
-        },
-        "features": {
-          "bodies": "one",
-          "loads": "force along the shortest side",
-          "shape": "block",
-          "steps": "static with small displacement, then fatigue",
-          "supports": "clamped"
-        },
-        "parameters": {
-          "aspect_ratio": {
-            "value": 1.5625000000000002,
-            "unit": "1",
-            "covered": "at_most_largest"
-          },
-          "longest_to_thinnest_side": {
-            "value": 12.5,
-            "unit": "1",
-            "covered": "between"
-          },
-          "middle_to_thinnest_side": {
-            "value": 1.0,
-            "unit": "1",
-            "covered": "between"
-          },
-          "poisson_ratio": {
-            "value": 0.3,
-            "unit": "1",
-            "covered": "between"
-          },
-          "scaled_jacobian": {
-            "value": 1.0,
-            "unit": "1",
-            "covered": "at_least_smallest"
-          },
-          "stiffness_contrast": {
-            "value": 1.0,
-            "unit": "1",
-            "covered": "at_most_largest"
-          },
-          "thinnest_side_to_longest_edge": {
-            "value": 2.56,
-            "unit": "1",
-            "covered": "at_least_smallest"
-          }
-        }
-      },
+      "recorded_at": "2026-12-25T12:06:42Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Peak stress sits at a singular clamped support corner",
-        "flagged_by": "fatigue.singular-corner",
-        "found": false,
-        "detail": "no check failed or warned"
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: fatigue.singular-corner: stress at support rises from 2.81597189e8 Pa to 3.29406662e8 Pa on refinement. Life is refused until the local stress converges."
       }
     },
     {
@@ -145,7 +96,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:10:52Z",
+      "recorded_at": "2026-12-25T12:06:46Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Vibration Dirlik fatigue after a static step instead of random vibration",
@@ -163,7 +114,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:10:52Z",
+      "recorded_at": "2026-12-25T12:06:46Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -243,7 +194,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:10:57Z",
+      "recorded_at": "2026-12-25T12:06:50Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -323,7 +274,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:11:00Z",
+      "recorded_at": "2026-12-25T12:06:54Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -403,7 +354,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:11:03Z",
+      "recorded_at": "2026-12-25T12:06:56Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -508,7 +459,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:11:09Z",
+      "recorded_at": "2026-12-25T12:07:05Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

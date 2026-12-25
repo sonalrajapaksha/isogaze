@@ -1,0 +1,5 @@
+# Centre crack under remote tension
+
+Symmetry at x = 0 represents half a crack of total length 2a in a plate of width and height 8a. Both end planes through the thickness enforce plane strain. Opposite faces of the crack have separate nodes behind the tip. The remote force acts on the cross section. The Feddersen finite width approximation gives K = stress × sqrt(pi a / cos(pi a / width)) and G = K² (1 − ν²)/E. The relative bound of 8% covers finite boundaries, discretisation and extrapolation. The two sampled openings must give estimates within 10%. The mesh and case follow the project licence.
+
+The study varies the element span along the crack at its tip from 4 to 2 to 1 mm. The opening has a square-root singular term, so the target order is 0.5 with a 0.2 allowance for the change of grading. The opening stations stay fixed at 2 and 4 mm behind the tip. The transverse spacing is unchanged on the first refinement, so this measures sensitivity to the tip discretisation rather than uniform refinement.

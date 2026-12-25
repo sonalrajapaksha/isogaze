@@ -1,0 +1,874 @@
+{
+  "version": 1,
+  "capability": "crack-opening",
+  "cases": [
+    {
+      "name": "closed",
+      "set": "known",
+      "case_sha256": "a913efadd01c14dc6dee0daefe175026bdab8ef2b35dab0b3d0e24c87c618ecc",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:38:32Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The remote load closes the faces",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: region upper cannot carry its condition: The crack faces close or slide. Check the face order and opening direction. Choose mixed mode analysis if the shear is intentional."
+      }
+    },
+    {
+      "name": "joined",
+      "set": "known",
+      "case_sha256": "7b3ea343af81047c3db7943e3bbfb82f637032a3cc8f18f233e56281ec727622",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:38:39Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Identical names for both faces",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step load cannot run: For mode I, select two separate crack faces and one linear elastic body under small displacement. Use a nonlinear fracture analysis if the tip yields."
+      }
+    },
+    {
+      "name": "off-grid",
+      "set": "known",
+      "case_sha256": "8c8752e1043ac008cf267dceb201590030f88e69cc93a28e4b3f2b300e628fce",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:38:39Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Missing crack opening station",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: region upper cannot carry its condition: Put matching nodes on both faces at the requested distance and twice that distance behind the tip along negative x."
+      }
+    },
+    {
+      "name": "plate-aluminium",
+      "set": "known",
+      "case_sha256": "87ea0670b0dbd2d5485e4f43a808032b4462343fa26da8b209e448730ff2b3e8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:38:47Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.7320508075688805,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 40.00000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 20.000000000000004,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.5773502691896146,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.5773502691896247,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "Pa sqrt(m)",
+              "value": 571350.8527474005,
+              "relative_tolerance": 0.08,
+              "source": "Feddersen, centre crack in a tension panel of width 8a, K = stress sqrt(pi a sec(pi a/width))",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress_intensity"
+            },
+            "measured": 536632.6346240421
+          }
+        ]
+      }
+    },
+    {
+      "name": "plate-brass",
+      "set": "known",
+      "case_sha256": "bdde094142b68fbb7f4e514fa81ef978a27e33c919f715b2e2b17d6ef5cb881b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:39:01Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.7320508075688805,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 40.00000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 20.000000000000004,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.5773502691896146,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.5773502691896247,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "Pa sqrt(m)",
+              "value": 303004.54681080265,
+              "relative_tolerance": 0.08,
+              "source": "Feddersen, centre crack in a tension panel of width 8a, K = stress sqrt(pi a sec(pi a/width))",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress_intensity"
+            },
+            "measured": 284577.1710100477
+          }
+        ]
+      }
+    },
+    {
+      "name": "plate-glass",
+      "set": "known",
+      "case_sha256": "8593bdfbaf941d9852c1a6048a19f22e31aed3f0134304840485454149d0f70b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:39:14Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.7320508075688794,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.21,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.5773502691896182,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.5773502691896256,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "Pa sqrt(m)",
+              "value": 233253.00888919662,
+              "relative_tolerance": 0.08,
+              "source": "Feddersen, centre crack in a tension panel of width 8a, K = stress sqrt(pi a sec(pi a/width))",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress_intensity"
+            },
+            "measured": 218503.30578148403
+          }
+        ]
+      }
+    },
+    {
+      "name": "plate-steel",
+      "set": "known",
+      "case_sha256": "4c89d1ffec5fb2f574c1f57b417d6b5d7c9923ca29d43343a519ab4d4058c283",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:39:28Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.7320508075688807,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.5773502691896124,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.5773502691896254,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "Pa sqrt(m)",
+              "value": 184402.6947943407,
+              "relative_tolerance": 0.08,
+              "source": "Feddersen, centre crack in a tension panel of width 8a, K = stress sqrt(pi a sec(pi a/width))",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress_intensity"
+            },
+            "measured": 173147.1436346184
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/opening/value",
+          "measure": {
+            "kind": "stress_intensity"
+          },
+          "against": "reference",
+          "reference": 184402.6947943407,
+          "expected_order": 0.5,
+          "order_tolerance": 0.2,
+          "points": [
+            {
+              "size": 0.004,
+              "measured": 153030.43265277494
+            },
+            {
+              "size": 0.002,
+              "measured": 173147.1436346184
+            },
+            {
+              "size": 0.001,
+              "measured": 181244.63174413124
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "plate-titanium",
+      "set": "known",
+      "case_sha256": "542d94fa16ed06de1d9a211bd4979563c486f67c1cb2b07a2e357284fe2af638",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:39:56Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.7320508075688794,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.5773502691896182,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.5773502691896256,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "Pa sqrt(m)",
+              "value": 2474021.7647657543,
+              "relative_tolerance": 0.08,
+              "source": "Feddersen, centre crack in a tension panel of width 8a, K = stress sqrt(pi a sec(pi a/width))",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress_intensity"
+            },
+            "measured": 2323821.259185289
+          }
+        ]
+      }
+    },
+    {
+      "name": "release-aluminium",
+      "set": "known",
+      "case_sha256": "aef83b08900545ac63983919e31063bf08efd4b031d249ae9022e89b6faef750",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:40:09Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000075,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.00000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 40.00000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.2581988897471562,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.33333333333333254,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "J/m^2",
+              "value": 4.277827724249125,
+              "relative_tolerance": 0.08,
+              "source": "Irwin centre crack in a wide plate under uniform tension, width 8a",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "energy_release_rate"
+            },
+            "measured": 4.136087528740606
+          }
+        ]
+      }
+    },
+    {
+      "name": "release-brass",
+      "set": "known",
+      "case_sha256": "7fe61353b67329a3b540cf5496d1aad793b17a986cbea1c772af2e8eb407a74c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:40:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000075,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.00000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 40.00000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.2581988897471562,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.33333333333333254,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "J/m^2",
+              "value": 0.807943447414575,
+              "relative_tolerance": 0.08,
+              "source": "Irwin centre crack in a wide plate under uniform tension, width 8a",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "energy_release_rate"
+            },
+            "measured": 0.780720319684552
+          }
+        ]
+      }
+    },
+    {
+      "name": "release-glass",
+      "set": "known",
+      "case_sha256": "0c814bb307eabb69c209aa18a18eb263e85914f5b706f8fe41693c219ff2a5ae",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:40:43Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.21,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.2581988897471577,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.33333333333333326,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "J/m^2",
+              "value": 0.7124331362793157,
+              "relative_tolerance": 0.08,
+              "source": "Irwin centre crack in a wide plate under uniform tension, width 8a",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "energy_release_rate"
+            },
+            "measured": 0.684184137423608
+          }
+        ]
+      }
+    },
+    {
+      "name": "release-steel",
+      "set": "known",
+      "case_sha256": "b8897c53dd49b5a1186bf97c5855b2f31c69cd23031b88125b2603847a75bba6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:41:05Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.2581988897471579,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.33333333333333304,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "J/m^2",
+              "value": 0.1547198100057372,
+              "relative_tolerance": 0.08,
+              "source": "Irwin centre crack in a wide plate under uniform tension, width 8a",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "energy_release_rate"
+            },
+            "measured": 0.14933562144109508
+          }
+        ]
+      }
+    },
+    {
+      "name": "release-titanium",
+      "set": "known",
+      "case_sha256": "6e457b4dd884eec31072b67a9f295fd56d50887a94364eeb83b92e726ff053c7",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:41:22Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.2581988897471577,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.33333333333333326,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/opening/value",
+              "unit": "J/m^2",
+              "value": 47.07148780589261,
+              "relative_tolerance": 0.08,
+              "source": "Irwin centre crack in a wide plate under uniform tension, width 8a",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "energy_release_rate"
+            },
+            "measured": 45.53854984157103
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 use super::{RegisteredCapability, engine};
 use crate::{
-    CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError, SolveLimits,
+    CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError,
     Solver, WallTime, case,
     engine_store::StoredEngine,
     engineer_override::utc_time,
@@ -94,10 +94,17 @@ pub struct CaseEngine<'a> {
 }
 
 impl CaseEngine<'_> {
+    pub fn solver(self, solver: Solver) -> Result<Solver, SolveError> {
+        match self.stored {
+            Some(digest) => StoredEngine::metadata(digest, solver).map(|entry| entry.solver),
+            None => Ok(solver),
+        }
+    }
+
     fn identity(self, solver: Solver) -> Result<Engine, SolveError> {
         Ok(match self.stored {
             Some(digest) => {
-                let installed = StoredEngine::open(digest, solver)?.solver;
+                let installed = self.solver(solver)?;
                 engine(
                     installed,
                     installed.version(),
@@ -525,7 +532,11 @@ impl Runner<'_> {
         mesh: Option<&Path>,
         studied_output: Option<&str>,
     ) -> Result<Solved, SolveError> {
-        let limits: SolveLimits = self.wall_time.into();
+        let limits = self
+            .engine
+            .solver(self.capability.solver)?
+            .capability_grant()
+            .limits(self.wall_time);
         let work = tempfile::Builder::new()
             .prefix("isogaze-capability-")
             .tempdir_in(env::temp_dir())?;

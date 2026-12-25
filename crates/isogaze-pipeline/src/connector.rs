@@ -21,6 +21,10 @@ pub(crate) struct ConnectorResult {
 }
 
 pub(crate) trait Connector: Debug + Send + Sync {
+    fn fatigue_refinement(&self) -> Result<Option<crate::PreparedCase>, SolveError> {
+        Ok(None)
+    }
+
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError>;
 
     fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError>;
@@ -111,15 +115,20 @@ pub(crate) fn connect(
             unreachable!("the digest selects Elmer after preparing the case")
         }
         Solver::Calculix => {
+            let mesh_path = mesh;
             let mesh = SolidMesh::read(mesh, token)?;
             case.check_regions(&mesh.regions())?;
             require_areas(case, &mesh)?;
             let sha256 = mesh.sha256.clone();
             let connector: Arc<dyn Connector> = match case.capability() {
-                Capability::LinearStaticSolid | Capability::SolidElements => {
-                    Arc::new(solid_analysis::Statics::new(case, mesh)?)
-                }
-                Capability::LargeDisplacement | Capability::MetalPlasticity => {
+                Capability::LinearStaticSolid
+                | Capability::SolidElements
+                | Capability::CrackOpening
+                | Capability::JointTraction => Arc::new(solid_analysis::Statics::new(case, mesh)?),
+                Capability::LargeDisplacement
+                | Capability::MetalPlasticity
+                | Capability::DuctileGrowth
+                | Capability::LimitPressure => {
                     Arc::new(solid_analysis::Nonlinear::new(case, mesh)?)
                 }
                 Capability::HarmonicResponse => {
@@ -138,7 +147,12 @@ pub(crate) fn connect(
                     Arc::new(solid_analysis::ResponseSpectrum::new(case, mesh)?)
                 }
                 Capability::FatigueLife | Capability::FatigueAdvanced => {
-                    Arc::new(solid_analysis::FatigueAnalysis::new(case, mesh)?)
+                    let built = if BuiltMesh::is_document(mesh_path) {
+                        Some(BuiltMesh::read_hashed(mesh_path)?.0)
+                    } else {
+                        None
+                    };
+                    Arc::new(solid_analysis::FatigueAnalysis::new(case, mesh, built)?)
                 }
                 Capability::LinearBuckling => Arc::new(solid_analysis::Buckling::new(case, mesh)?),
                 Capability::NaturalFrequencies => {
@@ -147,6 +161,12 @@ pub(crate) fn connect(
                 Capability::SteadyConduction
                 | Capability::TransientConduction
                 | Capability::ThermalStress => Arc::new(solid_analysis::Thermal::new(case, mesh)?),
+                Capability::OrthotropicThermalElasticity
+                | Capability::CreepAndRateDependence
+                | Capability::RubberFoamViscoelastic
+                | Capability::UserMaterialLaws => {
+                    Arc::new(solid_analysis::MaterialLaws::new(case, mesh)?)
+                }
                 other => return Err(without_connector(other)),
             };
             Ok((Setup::General(connector), sha256))

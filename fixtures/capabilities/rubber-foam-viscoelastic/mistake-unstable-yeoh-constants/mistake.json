@@ -1,0 +1,4 @@
+{
+  "mistake": "Yeoh constants with large negative C20 fail Drucker stability.",
+  "flagged_by": "hyperelastic.stability"
+}

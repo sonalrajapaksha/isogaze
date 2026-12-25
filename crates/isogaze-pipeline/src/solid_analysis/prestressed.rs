@@ -65,9 +65,23 @@ impl PrestressedModes {
         if rigid_body_modes == 0 {
             model.require_held_bodies(support_step)?;
         }
-        if cyclic_symmetry.is_some() {
-            model.mesh.surface_by_str("start_angle")?;
-            model.mesh.surface_by_str("end_angle")?;
+        if let Some(cyclic) = cyclic_symmetry {
+            let start = model.mesh.surface_by_str("start_angle")?;
+            let end = model.mesh.surface_by_str("end_angle")?;
+            let side = |surface: &crate::solid_mesh::SolidSurface| {
+                surface
+                    .measure
+                    .nodes
+                    .iter()
+                    .map(|&node| model.mesh.points[node])
+                    .collect::<Vec<_>>()
+            };
+            if !matching_sector_faces(&side(start), &side(end), cyclic) {
+                return Err(SolveError::InvalidCase(
+                    "Cyclic faces must coincide after one sector rotation about the specified axis"
+                        .into(),
+                ));
+            }
         }
         Ok(Self {
             model,
@@ -94,7 +108,6 @@ impl PrestressedModes {
             } = condition.kind
             {
                 let Some(dir) = unit(axis) else { continue };
-                let p2 = add(origin_m, dir);
                 let omega2 = rad_s * rad_s;
                 if let Target::Body(name) = &condition.target
                     && let Some(index) = self
@@ -111,7 +124,7 @@ impl PrestressedModes {
                     writeln!(
                         text,
                         "SECTION{index},CENTRIF,{omega2:.10e},{:.10e},{:.10e},{:.10e},{:.10e},{:.10e},{:.10e}",
-                        origin_m[0], origin_m[1], origin_m[2], p2[0], p2[1], p2[2]
+                        origin_m[0], origin_m[1], origin_m[2], dir[0], dir[1], dir[2]
                     )
                     .unwrap();
                 }
@@ -122,7 +135,14 @@ impl PrestressedModes {
 
 impl Connector for PrestressedModes {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
-        let supports = self.model.supports(self.support_step());
+        let mut supports = self.model.supports(self.support_step());
+        if self.cyclic_symmetry.is_some() {
+            let slave = self.model.mesh.surface_by_str("start_angle")?;
+            for support in &mut supports {
+                support.nodes.retain(|node| !slave.measure.nodes.contains(node));
+            }
+            supports.retain(|support| !support.nodes.is_empty());
+        }
         let mut text = deck::model(&self.model, deck::MaterialCards { density: true });
         deck::node_sets(&mut text, &self.model, &supports);
         if let Some(cyc) = self.cyclic_symmetry {
@@ -391,5 +411,77 @@ impl Connector for PrestressedModes {
 
     fn mesh_failures(&self) -> Vec<MeshFailure> {
         self.model.mesh_failures()
+    }
+}
+
+fn matching_sector_faces(start: &[Vector], end: &[Vector], cyclic: CyclicSymmetry) -> bool {
+    let Some(axis) = unit(cyclic.axis) else {
+        return false;
+    };
+    if start.is_empty() || start.len() != end.len() || cyclic.sectors < 2 {
+        return false;
+    }
+    let angle = std::f64::consts::TAU / f64::from(cyclic.sectors);
+    let (sin, cos) = angle.sin_cos();
+    let size = start
+        .iter()
+        .map(|&point| norm(subtract(point, cyclic.origin_m)))
+        .fold(0.0, f64::max);
+    let tolerance = size * 1e-9;
+    let mut remaining = end.to_vec();
+    for &point in start {
+        let r = subtract(point, cyclic.origin_m);
+        let rotated = add(
+            cyclic.origin_m,
+            add(
+                scale(r, cos),
+                add(
+                    scale(cross(axis, r), sin),
+                    scale(axis, dot(axis, r) * (1.0 - cos)),
+                ),
+            ),
+        );
+        let Some(index) = remaining
+            .iter()
+            .position(|&p| norm(subtract(rotated, p)) <= tolerance)
+        else {
+            return false;
+        };
+        remaining.swap_remove(index);
+    }
+    true
+}
+
+#[cfg(test)]
+mod sector_tests {
+    use super::*;
+
+    #[test]
+    fn quarter_disc_faces_close_on_the_full_disc_about_an_offset_axis() {
+        let sector = CyclicSymmetry {
+            axis: [0., 0., 2.],
+            origin_m: [1., 2., 0.],
+            sectors: 4,
+            nodal_diameter: 0,
+        };
+        let start = [[1.1, 2., 0.], [1.2, 2., 0.], [1.2, 2., 0.01]];
+        let end = [[1., 2.2, 0.01], [1., 2.2, 0.], [1., 2.1, 0.]];
+        assert!(matching_sector_faces(&start, &end, sector));
+        assert!(!matching_sector_faces(
+            &start,
+            &end,
+            CyclicSymmetry {
+                sectors: 8,
+                ..sector
+            }
+        ));
+        assert!(!matching_sector_faces(
+            &start,
+            &end,
+            CyclicSymmetry {
+                origin_m: [0.; 3],
+                ..sector
+            }
+        ));
     }
 }

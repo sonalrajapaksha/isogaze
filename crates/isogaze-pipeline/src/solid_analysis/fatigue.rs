@@ -35,6 +35,7 @@ use std::{fmt::Write, path::Path};
 #[derive(Debug)]
 pub(crate) struct FatigueAnalysis {
     model: SolidModel,
+    built: Option<crate::BuiltMesh>,
     method: FatigueMethod,
     mean_stress: MeanStressCorrection,
     load_ratio: f64,
@@ -53,7 +54,11 @@ pub(crate) struct FatigueAnalysis {
 }
 
 impl FatigueAnalysis {
-    pub(crate) fn new(case: &GeneralCase, mesh: SolidMesh) -> Result<Self, SolveError> {
+    pub(crate) fn new(
+        case: &GeneralCase,
+        mesh: SolidMesh,
+        built: Option<crate::BuiltMesh>,
+    ) -> Result<Self, SolveError> {
         let model = SolidModel::new(case, mesh);
         let fatigue_step = case.steps().last().expect("fatigue case has steps");
         let Analysis::Fatigue {
@@ -85,6 +90,7 @@ impl FatigueAnalysis {
         model.require_held_bodies(&case.steps()[0])?;
         model.require_places()?;
         Ok(Self {
+            built,
             model,
             method,
             mean_stress: mean_stress.unwrap_or(MeanStressCorrection::None),
@@ -169,6 +175,36 @@ impl FatigueAnalysis {
 }
 
 impl Connector for FatigueAnalysis {
+    fn fatigue_refinement(&self) -> Result<Option<crate::PreparedCase>, SolveError> {
+        let Some(mut built) = self.built.clone() else {
+            return Ok(None);
+        };
+        let (divisions, layers) = if let Some(block) = &mut built.block {
+            (&mut block.divisions, &mut block.layers)
+        } else if let Some(sector) = &mut built.cylinder_sector {
+            (&mut sector.divisions, &mut sector.layers)
+        } else {
+            return Ok(None);
+        };
+        for count in divisions.iter_mut().chain(layers.iter_mut().map(|layer| &mut layer.divisions)) {
+            *count = count.checked_mul(2).ok_or_else(|| {
+                SolveError::InvalidCase("Fatigue refinement exceeds mesh capacity".into())
+            })?;
+        }
+        built.validate().map_err(SolveError::InvalidCase)?;
+        let bytes =
+            serde_json::to_vec(&built).map_err(|e| SolveError::InvalidCase(e.to_string()))?;
+        let digest = isogaze_core::project::sha256_bytes(&bytes);
+        let mesh = built.solid(digest.clone())?;
+        let case = &self.model.case;
+        let analysis = Self::new(case, mesh, None)?;
+        Ok(Some(crate::PreparedCase {
+            document: crate::CaseDocument::General(case.clone()),
+            setup: crate::prepared::Setup::General(std::sync::Arc::new(analysis)),
+            mesh_sha256: Some(digest),
+        }))
+    }
+
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let step0 = self.first_step();
         let supports = self.model.supports(step0);
@@ -223,9 +259,17 @@ impl Connector for FatigueAnalysis {
             .and_then(|f| f.scatter_log10_std);
         let std_val = scatter_std.unwrap_or(0.0);
 
-        let (life_field, damage_field, stress_field, is_singular, singular_cause) = if self
-            .is_vibration
-        {
+        let support_edge = |node: usize| {
+            held.get(&node).is_some_and(|axes| axes.iter().all(|&fixed| fixed))
+                && model.mesh.surfaces.iter().filter(|face| face.measure.nodes.contains(&node)).nth(1).is_some()
+        };
+        let local_peak = |field: &[[f64; 6]]| {
+            let held_node = |node| held.contains_key(&node);
+            let loaded_node = |node| applied.contains_key(&node);
+            StressPeak::locate_where(&model.mesh, field, held_node, loaded_node, support_edge)
+                .or_else(|| StressPeak::locate(&model.mesh, field, held_node, loaded_node))
+        };
+        let (life_field, damage_field, stress_field, stress_peak) = if self.is_vibration {
             let Analysis::Frequency { modes, .. } = self.first_step().analysis else {
                 unreachable!("vibration fatigue starts with frequency");
             };
@@ -297,24 +341,12 @@ impl Connector for FatigueAnalysis {
                 damages.push(dmg);
                 lives.push(n_cycles);
             }
-            let peak = StressPeak::locate(
-                &model.mesh,
-                &rms_stress,
-                |node| held.contains_key(&node),
-                |node| applied.contains_key(&node),
-            );
-            let (sing, cause) = singularity_from_peak(peak.as_ref(), &rms_stress);
-            (lives, damages, rms_stress, sing, cause)
+            let peak = local_peak(&rms_stress);
+            (lives, damages, rms_stress, peak)
         } else {
             let frd = results::frd(work)?;
             let stress = results::tensors(&frd, points)?;
-            let peak = StressPeak::locate(
-                &model.mesh,
-                &stress,
-                |node| held.contains_key(&node),
-                |node| applied.contains_key(&node),
-            );
-            let (sing, cause) = singularity_from_peak(peak.as_ref(), &stress);
+            let peak = local_peak(&stress);
             let mut lives = Vec::with_capacity(points);
             let mut damages = Vec::with_capacity(points);
             let cycles = if self.load_history.len() >= 2 {
@@ -401,7 +433,7 @@ impl Connector for FatigueAnalysis {
                 }
                 _ => unreachable!(),
             }
-            (lives, damages, stress, sing, cause)
+            (lives, damages, stress, peak)
         };
 
         let survival_lives: Vec<f64> = life_field
@@ -460,7 +492,9 @@ impl Connector for FatigueAnalysis {
             results::point_field("stress_pa", &stress_field),
         ];
 
+        let (is_singular, singular_cause) = singularity_from_peak(stress_peak.as_ref());
         let evidence = FatigueEvidence {
+            stress_peak,
             min_life_cycles,
             median_life_cycles,
             max_damage,
@@ -553,24 +587,15 @@ impl Connector for FatigueAnalysis {
     }
 }
 
-fn singularity_from_peak(peak: Option<&StressPeak>, stress: &[[f64; 6]]) -> (bool, String) {
+fn singularity_from_peak(peak: Option<&StressPeak>) -> (bool, String) {
     let Some(peak) = peak else {
-        return (false, "none".into());
+        return (false, "no peak".into());
     };
-    let mean_vm = if stress.is_empty() {
-        0.0
-    } else {
-        stress.iter().map(|&s| results::von_mises(s)).sum::<f64>() / stress.len() as f64
+    let cause = match peak.likely_cause {
+        PeakCause::Support => "support",
+        PeakCause::SurfaceJunction => "surface junction",
+        PeakCause::LoadTransfer => "load transfer",
+        PeakCause::Unresolved => "smooth surface or interior",
     };
-    let is_concentrated = peak.von_mises_pa > 1.15 * mean_vm;
-    match peak.likely_cause {
-        PeakCause::Support if is_concentrated => (true, "support edge".into()),
-        PeakCause::SurfaceJunction if is_concentrated => {
-            (true, "re-entrant surface junction".into())
-        }
-        PeakCause::Support => (false, "uniform stress near support".into()),
-        PeakCause::SurfaceJunction => (false, "uniform stress near surface junction".into()),
-        PeakCause::LoadTransfer => (false, "load transfer".into()),
-        PeakCause::Unresolved => (false, "interior or smooth surface".into()),
-    }
+    (false, cause.into())
 }

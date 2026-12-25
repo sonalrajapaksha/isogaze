@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/inner_radial_displacement/value",
+  "against": "differences",
+  "expected_order": 2.0,
+  "order_tolerance": 0.8,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 0.025
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 0.0125
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.00625
+    }
+  ]
+}

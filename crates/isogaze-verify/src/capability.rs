@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "kebab-case")]
 pub enum Capability {
     LinearStaticSolid,
+    CrackOpening,
+    LimitPressure,
+    DuctileGrowth,
+    JointTraction,
     LaminarDuctFlow,
     NaturalFrequencies,
     PrestressedModes,
@@ -40,8 +44,12 @@ pub enum Capability {
 }
 
 impl Capability {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 35] = [
         Self::LinearStaticSolid,
+        Self::CrackOpening,
+        Self::LimitPressure,
+        Self::DuctileGrowth,
+        Self::JointTraction,
         Self::LaminarDuctFlow,
         Self::NaturalFrequencies,
         Self::PrestressedModes,
@@ -77,6 +85,10 @@ impl Capability {
     pub const fn id(self) -> &'static str {
         match self {
             Self::LinearStaticSolid => "linear-static-solid",
+            Self::CrackOpening => "crack-opening",
+            Self::LimitPressure => "limit-pressure",
+            Self::DuctileGrowth => "ductile-growth",
+            Self::JointTraction => "joint-traction",
             Self::LaminarDuctFlow => "laminar-duct-flow",
             Self::NaturalFrequencies => "natural-frequencies",
             Self::PrestressedModes => "prestressed-modes",
@@ -113,6 +125,10 @@ impl Capability {
     pub const fn title(self) -> &'static str {
         match self {
             Self::LinearStaticSolid => "Linear static solid",
+            Self::CrackOpening => "Mode I stress intensity and energy release",
+            Self::LimitPressure => "Cylinder limit load and shakedown",
+            Self::DuctileGrowth => "Ductile void growth under proportional tension",
+            Self::JointTraction => "Weld, adhesive and gasket tractions",
             Self::LaminarDuctFlow => "Laminar duct flow",
             Self::NaturalFrequencies => "Natural frequencies",
             Self::PrestressedModes => "Prestressed and rotating modes",
