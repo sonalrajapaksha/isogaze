@@ -66,6 +66,17 @@ pub(crate) struct StoredEngine {
 
 impl StoredEngine {
     pub(crate) fn open(digest: &EngineDigest, solver: Solver) -> Result<Self, SolveError> {
+        let installed = Self::metadata(digest, solver)?;
+        let mut remaining = installed.files.clone();
+        remaining.insert("receipt.json".into(), digest.as_str().into());
+        verify_tree(&installed.entry, &installed.entry, &mut remaining)?;
+        if let Some(missing) = remaining.keys().next() {
+            return Err(changed(&installed.entry.join(missing)));
+        }
+        Ok(installed)
+    }
+
+    pub(crate) fn metadata(digest: &EngineDigest, solver: Solver) -> Result<Self, SolveError> {
         let store = store()?;
         let entries = directory(&store, "entries")?;
         let entry = directory(&entries, digest.as_str())?;
@@ -115,12 +126,6 @@ impl StoredEngine {
             return Err(SolveError::Unsupported(format!(
                 "engine receipt does not match the requested solver and platform {platform}",
             )));
-        }
-        let mut remaining = receipt.files.clone();
-        remaining.insert("receipt.json".into(), digest.as_str().into());
-        verify_tree(&entry, &entry, &mut remaining)?;
-        if let Some(missing) = remaining.keys().next() {
-            return Err(changed(&entry.join(missing)));
         }
         Ok(Self {
             digest: digest.clone(),
