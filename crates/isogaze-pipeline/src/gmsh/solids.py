@@ -65,7 +65,7 @@ def mesh_every_solid(count, seconds, digest):
             routes.append(("envelope", lambda input, work: mesh_in_envelope(input, work, digest)))
         status = 0
         for index, (name, work) in enumerate(routes):
-            if name == "gmsh_plain" and status != FAILED:
+            if name == "gmsh_plain" and status not in (FAILED, INVALID_REQUEST):
                 continue
             left = until - clock()
             share = max(GMSH_SHARE * left, LEAST_SHARE_S) if index + 1 < len(routes) else left

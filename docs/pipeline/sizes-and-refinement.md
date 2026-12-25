@@ -151,7 +151,7 @@ A step of 0.2 mm has edges of 0.2 mm. Every cell at such an edge needs short oth
 
 If three times the width is below 2% of the element size, the job is refused at once. A step of 0.04 mm around a 5 mm hole needed 146,000 cells and kept 1,300 bad ones. After an error in the tetrahedra step Gmsh makes no more meshes in the same process, so the mesher then starts a new process and begins with step 2.
 
-B29 accepts much flatter cells. Its second attempt uses only the width of the faces and leaves the edges per turn as planned.
+B29 accepts much flatter cells. Its second attempt uses only the width of the faces, without the shortest edges. It takes the element sizes of the first mesh as a size field and makes only the narrow places smaller. A smaller limit for all elements would also refine every small rounding of the part: in part 099, two faces 0.01 mm wide then led to 336,190 cells instead of 178,408. The attempt is skipped when more than 1,500 elements would lie along the edges of the narrow faces. Each of them brings 40 to 250 cells.
 
 The straight edges of a cone that meet in its tip can make Gmsh fail with "Impossible to mesh periodic surface", because it splits them again and again. The mesher then fixes the number of elements on these edges, so that they are as long as those on the rim. It also limits the repeated splitting to three rounds.
 
@@ -204,7 +204,7 @@ The local repair reads cells, points and surface triangles only where it works. 
 
 Gmsh needs a mesh of every CAD face first, and some files have faces that it cannot mesh. The B29 runner then uses [fTetWild](https://github.com/wildmeshing/fTetWild) at commit `8118f810`. It starts from the triangles of the solid and may move the surface within an envelope, so it needs no valid mesh of each face. The envelope is 0.001 of the diagonal, and at most 0.1 of volume divided by area. The local repair then finishes the cells. All edges are straight. While Gmsh has not meshed all faces once, it may use 40% of the remaining time. After that it may use all of it, because the volume and the repair are fast and usually work.
 
-Gmsh fails on some surfaces with an error such as "PLC Error: A segment and a facet intersect at point", and then refuses all further work in that process. The mesher starts a new process and tries once more without the edge swaps on narrow faces and without the fit of the surface, because both can cause such an error. The envelope mesher follows only after that.
+Gmsh fails on some surfaces with an error such as "PLC Error: A segment and a facet intersect at point", and then refuses all further work in that process. The mesher starts a new process and tries once more without the edge swaps on narrow faces and without the fit of the surface, because both can cause such an error. The new process also uses 12 edges per turn and allows elements down to an eighth of the planned size, because the plan can be too coarse for a thin hole, whose sides then touch. In part 051 a hole 0.4 mm wide had this problem with elements of 2.9 mm. The envelope mesher follows only after that.
 
 This mesh has no named faces, so a solver job cannot use it. The B29 report lists the envelope and the largest move as a simplification, and it measures volume and area on the mesh against the original.
 
