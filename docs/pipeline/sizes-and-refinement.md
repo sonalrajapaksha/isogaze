@@ -158,7 +158,7 @@ The room comes from the peak memory of the coarse solve and the memory that the 
 
 The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent checks and their limits.
 
-A draft uses nine tenths of its time limit to mesh and solve. The last tenth is for storing the result. When a finer mesh does not finish in that time, the draft keeps the result of the coarser mesh and says why in `mesh_check`. Before 26 December 2026 both clocks ended together, so the program lost a coarser result that it had already solved.
+A draft uses nine tenths of its time limit to mesh and solve. The last tenth is for storing the result. When a finer mesh does not finish in that time, the draft keeps the result of the coarser mesh and says why in `mesh.check`. Before 26 December 2026 both clocks ended together, so the program lost a coarser result that it had already solved.
 
 ### Operating limits
 
