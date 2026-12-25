@@ -1,0 +1,680 @@
+{
+  "version": 1,
+  "capability": "limit-pressure",
+  "cases": [
+    {
+      "name": "aluminium",
+      "set": "known",
+      "case_sha256": "44c4bdcfdf1e4664cda0499d383274e39d57c1cf8e62a8de440628402e670292",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:41:52Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "pressure",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.731396406513346,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0007699917574968335,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0018472122139274966,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/collapse/value",
+              "unit": "Pa",
+              "value": 220904168.62894163,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "limit_pressure"
+            },
+            "measured": 220904168.62894163
+          },
+          {
+            "reference": {
+              "quantity": "outputs/repeated/value",
+              "unit": "Pa",
+              "value": 220904168.62894163,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "shakedown_pressure"
+            },
+            "measured": 220904168.62894163
+          },
+          {
+            "reference": {
+              "quantity": "outputs/check/value",
+              "unit": "Pa",
+              "value": 92043403.59539235,
+              "relative_tolerance": 0.04,
+              "source": "Lame inner hoop stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 91906800.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "copper",
+      "set": "known",
+      "case_sha256": "e6018e015b42a181687716fabf3f9f3122353672c085fb984e81256ca61bd63f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:41:55Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "pressure",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.731396406513346,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00009708964460229525,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 4.000000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00036296656772101413,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/collapse/value",
+              "unit": "Pa",
+              "value": 101485456.09561026,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "limit_pressure"
+            },
+            "measured": 101485456.09561022
+          },
+          {
+            "reference": {
+              "quantity": "outputs/repeated/value",
+              "unit": "Pa",
+              "value": 82094742.77811342,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "shakedown_pressure"
+            },
+            "measured": 82094742.77811341
+          },
+          {
+            "reference": {
+              "quantity": "outputs/check/value",
+              "unit": "Pa",
+              "value": 25654607.118160445,
+              "relative_tolerance": 0.04,
+              "source": "Lame inner hoop stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 25611900.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "outside-pressure",
+      "set": "known",
+      "case_sha256": "7c9495d8a6085b1d9ec94f7a945e44f21e49fc5de2aa65e041a83e6e6474322b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:42:00Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The external pressure changes the load path",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: region inner cannot carry its condition: Apply internal pressure alone, starting from zero. Remove external loads and imposed motion."
+      }
+    },
+    {
+      "name": "pressure-over-limit",
+      "set": "known",
+      "case_sha256": "f93146b6b2be8ac2fd8522c918917940e4109494e93e9167b967b15200df61db",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:42:00Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The pressure exceeds plastic collapse",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: region inner cannot carry its condition: The requested pressure reaches the capacity. Reduce the pressure or increase the wall thickness before solving."
+      }
+    },
+    {
+      "name": "steel",
+      "set": "known",
+      "case_sha256": "76ba294e0177a0bbb9cd26e7079458ba2e764e8474926089d5561d1cde40c911",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:42:00Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "pressure",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.8000000000000065,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0002622100032368034,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 3.333333333333334,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.29,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0004473387125365211,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/collapse/value",
+              "unit": "Pa",
+              "value": 117047694.65662472,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "limit_pressure"
+            },
+            "measured": 117047694.65662469
+          },
+          {
+            "reference": {
+              "quantity": "outputs/repeated/value",
+              "unit": "Pa",
+              "value": 117047694.65662472,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "shakedown_pressure"
+            },
+            "measured": 117047694.65662469
+          },
+          {
+            "reference": {
+              "quantity": "outputs/check/value",
+              "unit": "Pa",
+              "value": 76081001.52680607,
+              "relative_tolerance": 0.04,
+              "source": "Lame inner hoop stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 76049000.0
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/check/value",
+          "measure": {
+            "kind": "stress",
+            "place": "point"
+          },
+          "against": "reference",
+          "reference": 76081001.52680607,
+          "expected_order": 1.0,
+          "order_tolerance": 0.25,
+          "points": [
+            {
+              "size": 0.0033333333333333335,
+              "measured": 76023000.0
+            },
+            {
+              "size": 0.0016666666666666668,
+              "measured": 76049000.0
+            },
+            {
+              "size": 0.0008333333333333334,
+              "measured": 76068400.0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "thin-steel",
+      "set": "known",
+      "case_sha256": "3c06a4fa5ac3f40db8997a2d0706093b11c235b2c3d8cd8cd0665b9371e1039b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:42:11Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "pressure",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.000000000000034,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00039511512950565487,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 9.999999999999993,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.9999999999999982,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0005299747357712274,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.5000000000000004,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/collapse/value",
+              "unit": "Pa",
+              "value": 91470712.48762354,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "limit_pressure"
+            },
+            "measured": 91470712.48762356
+          },
+          {
+            "reference": {
+              "quantity": "outputs/repeated/value",
+              "unit": "Pa",
+              "value": 91470712.48762354,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "shakedown_pressure"
+            },
+            "measured": 91470712.48762356
+          },
+          {
+            "reference": {
+              "quantity": "outputs/check/value",
+              "unit": "Pa",
+              "value": 104174978.11090459,
+              "relative_tolerance": 0.04,
+              "source": "Lame inner hoop stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 104218000.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "titanium",
+      "set": "known",
+      "case_sha256": "ae10ab6f154f56fd31a84eac8656c48d6f13ef9b8b9aa25bd83cbc1e4b005eec",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:42:13Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "pressure",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.731396406513346,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00073761,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 16.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818574,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0037322387409682305,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/collapse/value",
+              "unit": "Pa",
+              "value": 1376649166.818042,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "limit_pressure"
+            },
+            "measured": 1376649166.818042
+          },
+          {
+            "reference": {
+              "quantity": "outputs/repeated/value",
+              "unit": "Pa",
+              "value": 930915250.1201595,
+              "relative_tolerance": 1e-6,
+              "source": "Hill: plane-strain pressure vessel and Lame elastic stress range over one pulsating cycle",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "shakedown_pressure"
+            },
+            "measured": 930915250.1201595
+          },
+          {
+            "reference": {
+              "quantity": "outputs/check/value",
+              "unit": "Pa",
+              "value": 263759320.86737853,
+              "relative_tolerance": 0.04,
+              "source": "Lame inner hoop stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 263301000.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong-surface",
+      "set": "known",
+      "case_sha256": "532d64b1f2e210c5f7816b58b2f7af1537679da2f1402ab47bed80384a990717",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:42:22Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A flat end replaces the outer cylinder",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: region inner cannot carry its condition: Choose complete circular walls centred on the z axis. A notch or a taper needs a separate collapse study."
+      }
+    }
+  ]
+}

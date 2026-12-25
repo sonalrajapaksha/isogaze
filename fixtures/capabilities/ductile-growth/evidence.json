@@ -1,0 +1,515 @@
+{
+  "version": 1,
+  "capability": "ductile-growth",
+  "cases": [
+    {
+      "name": "aluminium",
+      "set": "known",
+      "case_sha256": "4bbcf3ccd59af7b7f9f2caedfff3935334cb47bcc9465e50048cc464d3b9a81c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:35:44Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.009266311141334102,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0032482753623189193,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999986,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/void_index/value",
+              "unit": "1",
+              "value": 0.005590389113086661,
+              "relative_tolerance": 0.005,
+              "source": "Rice and Tracey 1969, uniform tension with stress triaxiality 1/3 and bilinear elastic-plastic uniaxial strain",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "void_growth",
+              "place": "point"
+            },
+            "measured": 0.0055901654975221695
+          }
+        ]
+      }
+    },
+    {
+      "name": "compression",
+      "set": "known",
+      "case_sha256": "993fe154cb2303b2230736aee2e1bbb08fb1f48deede4b0ead44cbd7e531e9e7",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:35:47Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Compression closes the void",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: load cannot run: Void growth requires tensile triaxiality between zero and three. Check the loading direction and use a different law for compression or shear."
+      }
+    },
+    {
+      "name": "copper",
+      "set": "known",
+      "case_sha256": "3bb36bdcefec06d6568aa6143565d772758f3ca5574612c8747eb6995b0584d6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:35:50Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.009041073490448576,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0010201282051282392,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999986,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/void_index/value",
+              "unit": "1",
+              "value": 0.01109364919479886,
+              "relative_tolerance": 0.005,
+              "source": "Rice and Tracey 1969, uniform tension with stress triaxiality 1/3 and bilinear elastic-plastic uniaxial strain",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "void_growth",
+              "place": "point"
+            },
+            "measured": 0.011093205448831014
+          }
+        ]
+      }
+    },
+    {
+      "name": "loaded-titanium",
+      "set": "known",
+      "case_sha256": "d6e5d4efef4327642033d57a0e3162f6da61013e913729b0144a864032064dc4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:35:53Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.010778758213742084,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.007762557117750547,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999986,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/void_index/value",
+              "unit": "1",
+              "value": 0.0023814156434758585,
+              "relative_tolerance": 0.005,
+              "source": "Rice and Tracey 1969, uniform tension with stress triaxiality 1/3 and bilinear elastic-plastic uniaxial strain",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "void_growth",
+              "place": "point"
+            },
+            "measured": 0.0023813203868501207
+          }
+        ]
+      }
+    },
+    {
+      "name": "mild-steel",
+      "set": "known",
+      "case_sha256": "74839d700f439b3c5125f31847f19ff6817e36e64e16570037fb693104e874bc",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:35:55Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.01362681067308855,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.285,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0015961285714286165,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999986,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/void_index/value",
+              "unit": "1",
+              "value": 0.008077732395556377,
+              "relative_tolerance": 0.005,
+              "source": "Rice and Tracey 1969, uniform tension with stress triaxiality 1/3 and bilinear elastic-plastic uniaxial strain",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "void_growth",
+              "place": "point"
+            },
+            "measured": 0.008077395823373247
+          }
+        ]
+      }
+    },
+    {
+      "name": "radius-as-percent",
+      "set": "known",
+      "case_sha256": "81167a2988c69b8559a4fb1187c74ef041ddb6f2619eaacd020d07c05345b7d9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:35:57Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A fractional increase was entered as a radius ratio",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: outputs[0].critical_radius_ratio is 0.25, outside the supported range between 1.000001 and 1000000, exclusive"
+      }
+    },
+    {
+      "name": "reversal",
+      "set": "known",
+      "case_sha256": "739a15ea98de648ccab4a2fa8ed0d75b386391dc49784f566db1483177e84ba9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:35:57Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A changing load is evaluated by a proportional loading law",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step unload cannot run: Use one monotonic plastic step and one material under proportional tension for void growth. Use a calibrated history law for a changing triaxiality."
+      }
+    },
+    {
+      "name": "tension-steel",
+      "set": "known",
+      "case_sha256": "037de8badd71dafd42c7e4b6c56f2d6d4851bb7dcc469cff00ff7c944fcd89f2",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:35:57Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "hardening": "isotropic",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.006313243381970949,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0012999500000000172,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999986,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/void_index/value",
+              "unit": "1",
+              "value": 0.01045488692951585,
+              "relative_tolerance": 0.005,
+              "source": "Rice and Tracey 1969, uniform tension with stress triaxiality 1/3 and bilinear elastic-plastic uniaxial strain",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "void_growth",
+              "place": "point"
+            },
+            "measured": 0.010454468734038701
+          }
+        ]
+      }
+    }
+  ]
+}

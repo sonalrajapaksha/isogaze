@@ -170,6 +170,7 @@
   },
   "code-aster-18.2.1": {
     "solver": "code_aster",
+    "minimum_grant": {"cores": 1, "memory_bytes": 1572864000, "disk_bytes": 402653184},
     "version": "18.2.1",
     "recipe": "recipes/code-aster.sh",
     "programs": [

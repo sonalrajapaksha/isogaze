@@ -1,0 +1,98 @@
+{
+  "version": 3,
+  "intent": "Evaluate the logarithmic void growth fraction in a uniform monotonic tensile coupon.",
+  "materials": [
+    {
+      "name": "metal",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "true_stress_pa": 250000000.0,
+            "plastic_strain": 0.0
+          },
+          {
+            "true_stress_pa": 310000000.0,
+            "plastic_strain": 0.03
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "metal"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.1,
+        "smallest": 0.001,
+        "largest": 0.25,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "end_a",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "end_b",
+          "condition": "displacement",
+          "displacement_m": [
+            0.00126,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "void_index",
+      "quantity": "void_growth",
+      "point_m": [
+        0.1,
+        0.01,
+        0.01
+      ],
+      "critical_radius_ratio": 1.25,
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 0.01045488692951585,
+        "relative_tolerance": 0.005,
+        "source": "Rice and Tracey 1969, uniform tension with stress triaxiality 1/3 and bilinear elastic-plastic uniaxial strain"
+      }
+    }
+  ]
+}

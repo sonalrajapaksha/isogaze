@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/opening/value",
+  "against": "reference",
+  "expected_order": 0.5,
+  "order_tolerance": 0.2,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.inp",
+      "size": 0.004
+    },
+    {
+      "mesh": "mesh.inp",
+      "size": 0.002
+    },
+    {
+      "mesh": "mesh-fine.inp",
+      "size": 0.001
+    }
+  ]
+}

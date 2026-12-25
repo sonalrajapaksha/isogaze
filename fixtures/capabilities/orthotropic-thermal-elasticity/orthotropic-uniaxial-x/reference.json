@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_displacement/value",
+    "unit": "m",
+    "value": 2e-05,
+    "relative_tolerance": 0.01,
+    "source": "Exact orthotropic uniaxial elasticity",
+    "set": "known"
+  }
+]
