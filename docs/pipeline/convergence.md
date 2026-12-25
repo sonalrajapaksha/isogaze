@@ -57,6 +57,10 @@ The bent titanium strip `cantilever-elastica-titanium-alpha4` got load steps tha
 
 A press fit of a shaft in a ring did not converge, because the contact stuck too stiffly to its partner. The solver tried the second part of the load more than 60 times and reached the time limit after 300 s. A repair starts only after the solver gives up, so none started. Two things changed. The contact now sticks more softly, and the same press fit takes 10 tries for each part of the load. The message at the time limit now tells such swinging from slow progress.
 
+### A time limit that is too short
+
+The beam `cantilever-opposing-dead-loads` needs about 100 s. With `--wall-time 20` the message said that the solver reached its limit at 24% of the load, while it still made progress, and that a longer limit helps.
+
 ### A better mesh at the place of the stop
 
 A titanium beam, 1 m long and 40 mm square, was pressed along its axis with a very large force. The force is given here as a share of the axial stiffness. Such a load is far beyond a real design, and it makes elements fold.
