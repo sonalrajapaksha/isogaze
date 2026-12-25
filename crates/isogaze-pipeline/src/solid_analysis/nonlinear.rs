@@ -49,6 +49,8 @@ const BACK_BEFORE_RELEASE: f64 = 0.999;
 const EQUILIBRIUM_TOLERANCE: &str = "*CONTROLS,PARAMETERS=FIELD\n1e-4,1e-2,,,1e-4\n";
 const HEXAHEDRON_SIDE_COUNT: usize = 6;
 
+type NonlinearFields = (Vec<Vector>, Vec<[f64; 6]>, Vec<Vector>, Option<Vec<f64>>);
+
 struct StepState {
     evidence: StepEvidence,
     displacement: Vec<Vector>,
@@ -242,6 +244,34 @@ impl Nonlinear {
         } else {
             None
         };
+        self.field_state(
+            step,
+            increments,
+            (displacement, stress, internal, plastic_strain),
+            false,
+        )
+    }
+
+    fn field_state(
+        &self,
+        step: &Step,
+        increments: u32,
+        data: NonlinearFields,
+        reactions: bool,
+    ) -> Result<StepState, SolveError> {
+        let model = &self.model;
+        let (displacement, stress, internal, plastic_strain) = data;
+        if displacement.len() != model.mesh.points.len()
+            || internal.len() != displacement.len()
+            || stress.len() != displacement.len()
+            || plastic_strain
+                .as_ref()
+                .is_some_and(|v| v.len() != displacement.len())
+        {
+            return Err(SolveError::Failed(
+                "The nonlinear result has incomplete nodal fields.".into(),
+            ));
+        }
         let shape = if self.is_large() {
             self.deformed(&displacement)
         } else {
@@ -255,7 +285,7 @@ impl Nonlinear {
                 let load = applied.get(&node).copied().unwrap_or_default();
                 let force = std::array::from_fn(|axis| {
                     if axes[axis] {
-                        internal[node][axis] - load[axis]
+                        internal[node][axis] - if reactions { 0. } else { load[axis] }
                     } else {
                         0.
                     }
@@ -380,76 +410,51 @@ fn increments_of(status: &str) -> BTreeMap<u32, u32> {
     found
 }
 
-impl Connector for Nonlinear {
-    fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
-        let model = &self.model;
-        let mut text = deck::model_with(model, deck::MaterialCards::default(), |material| {
-            material.plastic.as_ref().map(plastic_cards)
-        });
-        let mut supports = BTreeMap::new();
-        for step in model.case.steps() {
-            for support in model.supports(step) {
-                supports.insert(support.name.clone(), support);
-            }
-        }
-        deck::node_sets(
-            &mut text,
-            model,
-            &supports.into_values().collect::<Vec<_>>(),
-        );
-        for (index, (steps_back, step)) in self.solver_steps().into_iter().enumerate() {
-            if steps_back {
-                text.push_str(&format!(
-                    "*STEP{}\n*STATIC{}\n1.,1.\n",
-                    if self.is_large() { ",NLGEOM" } else { "" },
-                    deck::equation_solver(model)
-                ));
-                deck::part_of_displacements(&mut text, model, step, BACK_BEFORE_RELEASE);
-                text.push_str(self.requests());
-                continue;
-            }
-            text.push_str(&self.header(step));
-            if index > 0 {
-                text.push_str("*BOUNDARY,OP=NEW\n*CLOAD,OP=NEW\n*DLOAD,OP=NEW\n");
-            }
-            text.push_str(EQUILIBRIUM_TOLERANCE);
-            deck::fixed(&mut text, &model.supports(step));
-            deck::displacements(&mut text, model, step);
-            deck::loads(&mut text, model, step);
-            text.push_str(self.requests());
-        }
-        deck::save(&text, directory)
-    }
-
-    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
-        self.model.require_storable_result(
-            StoredFields {
-                movements: 1,
-                values_per_point: 6 + u32::from(self.is_plastic()),
-                ..Default::default()
-            },
-            limit,
-        )
-    }
-
-    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
-        results::require_finished(
-            log,
-            "load. It is too large for the structure, or it needs smaller increments",
-        )?;
-        let model = &self.model;
-        let blocks = modes::Blocks::read(work)?;
-        let increments = increments_of(&std::fs::read_to_string(work.join("beam.sta"))?);
-        let states: Vec<StepState> = self
-            .solver_steps()
-            .into_iter()
-            .enumerate()
-            .filter(|(_, (steps_back, _))| !steps_back)
-            .map(|(index, (_, step))| {
-                let count = increments.get(&(index as u32 + 1)).copied().unwrap_or(0);
-                self.state(step, index, &blocks, count)
+impl Nonlinear {
+    fn aster_increments(&self) -> Result<u32, SolveError> {
+        let case = &self.model.case;
+        let step = &case.steps()[0];
+        let Analysis::Static { increments, .. } = step.analysis else {
+            return Err(SolveError::Unsupported(
+                "Select a static step for nonlinear Code_Aster.".into(),
+            ));
+        };
+        if case.steps().len() != 1
+            || self.is_large() == self.is_plastic()
+            || !matches!(
+                case.capability(),
+                Capability::MetalPlasticity | Capability::LargeDisplacement
+            )
+            || !self.model.pressures(step).is_empty()
+            || step.conditions.iter().any(|c| {
+                !matches!(
+                    c.kind,
+                    ConditionKind::Fixed { .. }
+                        | ConditionKind::Free
+                        | ConditionKind::SurfaceForce { .. }
+                )
             })
-            .collect::<Result<_, _>>()?;
+        {
+            return Err(SolveError::Unsupported("Use one monotonic surface force step with fixed supports and either small-strain isotropic plasticity or finite elastic kinematics in Code_Aster.".into()));
+        }
+        let controls = increments.unwrap_or(DEFAULT_INCREMENTS);
+        let count = (1. / controls.first.min(controls.largest)).ceil() as u32;
+        if count == 0 || count > controls.limit || 1. / f64::from(count) < controls.smallest {
+            return Err(SolveError::Unsupported(
+                "Choose a uniform increment count inside the requested bounds for Code_Aster."
+                    .into(),
+            ));
+        }
+        Ok(count)
+    }
+
+    fn finish(
+        &self,
+        generation: u64,
+        states: Vec<StepState>,
+        sources: ResultSources,
+    ) -> Result<ConnectorResult, SolveError> {
+        let model = &self.model;
         let outputs = model.outputs(|output| {
             let step = model.case.step_of(output);
             let state = model
@@ -526,8 +531,102 @@ impl Connector for Nonlinear {
                 outputs,
                 details: AnalysisEvidence::Nonlinear(evidence),
             },
-            sources: ResultSources::calculix(work)?,
+            sources,
         })
+    }
+}
+
+impl Connector for Nonlinear {
+    fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        let model = &self.model;
+        let mut text = deck::model_with(model, deck::MaterialCards::default(), |material| {
+            material.plastic.as_ref().map(plastic_cards)
+        });
+        let mut supports = BTreeMap::new();
+        for step in model.case.steps() {
+            for support in model.supports(step) {
+                supports.insert(support.name.clone(), support);
+            }
+        }
+        deck::node_sets(
+            &mut text,
+            model,
+            &supports.into_values().collect::<Vec<_>>(),
+        );
+        for (index, (steps_back, step)) in self.solver_steps().into_iter().enumerate() {
+            if steps_back {
+                text.push_str(&format!(
+                    "*STEP{}\n*STATIC{}\n1.,1.\n",
+                    if self.is_large() { ",NLGEOM" } else { "" },
+                    deck::equation_solver(model)
+                ));
+                deck::part_of_displacements(&mut text, model, step, BACK_BEFORE_RELEASE);
+                text.push_str(self.requests());
+                continue;
+            }
+            text.push_str(&self.header(step));
+            if index > 0 {
+                text.push_str("*BOUNDARY,OP=NEW\n*CLOAD,OP=NEW\n*DLOAD,OP=NEW\n");
+            }
+            text.push_str(EQUILIBRIUM_TOLERANCE);
+            deck::fixed(&mut text, &model.supports(step));
+            deck::displacements(&mut text, model, step);
+            deck::loads(&mut text, model, step);
+            text.push_str(self.requests());
+        }
+        deck::save(&text, directory)
+    }
+
+    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
+        self.model.require_storable_result(
+            StoredFields {
+                movements: 1,
+                values_per_point: 6 + u32::from(self.is_plastic()),
+                ..Default::default()
+            },
+            limit,
+        )
+    }
+
+    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
+        results::require_finished(
+            log,
+            "load. It is too large for the structure, or it needs smaller increments",
+        )?;
+        let blocks = modes::Blocks::read(work)?;
+        let increments = increments_of(&std::fs::read_to_string(work.join("beam.sta"))?);
+        let states: Vec<StepState> = self
+            .solver_steps()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (steps_back, _))| !steps_back)
+            .map(|(index, (_, step))| {
+                let count = increments.get(&(index as u32 + 1)).copied().unwrap_or(0);
+                self.state(step, index, &blocks, count)
+            })
+            .collect::<Result<_, _>>()?;
+        self.finish(generation, states, ResultSources::calculix(work)?)
+    }
+
+    fn write_aster(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        self.aster_increments()
+            .and_then(|count| super::aster::write_step(&self.model, directory, None, Some(count)))
+    }
+
+    fn read_aster(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        let (data, sources) = super::aster::read::<NonlinearFields>(work, log)?;
+        let state = self.field_state(
+            &self.model.case.steps()[0],
+            self.aster_increments()?,
+            data,
+            true,
+        )?;
+        self.finish(generation, vec![state], sources)
     }
 
     fn checks(
