@@ -71,6 +71,7 @@ fn draft(
             name: name(&format!("body{}", index + 1)),
             regions,
             material: material.name.clone(),
+            section: None,
             initial_temperature_k: None,
             orientation: None,
         })

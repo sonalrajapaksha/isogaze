@@ -2,6 +2,7 @@ mod convert;
 mod materials;
 mod parse;
 mod rules;
+mod section;
 
 use super::RegionName;
 use crate::EquationSolver;
@@ -11,6 +12,7 @@ use serde::Serialize;
 pub use convert::ConvertedCase;
 pub use materials::*;
 pub(in crate::case) use parse::axes;
+pub use section::Section;
 
 pub(crate) const VERSION: u32 = 3;
 
@@ -198,6 +200,8 @@ pub struct Body {
     pub name: RegionName,
     pub regions: Vec<RegionName>,
     pub material: RegionName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_temperature_k: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
