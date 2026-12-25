@@ -2,6 +2,6 @@
   "length_m": 1.0,
   "width_m": 0.1,
   "thickness_m": 0.01,
-  "divisions": 32,
-  "linearly_increasing": true
+  "divisions": 16,
+  "linearly_increasing": false
 }

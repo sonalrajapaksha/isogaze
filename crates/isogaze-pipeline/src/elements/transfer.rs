@@ -243,3 +243,82 @@ mod condensation_tests {
         assert!(CondensedPart::reduce(&matrix, &[0.; 3], &[1, 1]).is_err());
     }
 }
+
+impl CutTransfer {
+    pub fn boundary_records(&self, cut_ids: &[usize]) -> Result<String, SolveError> {
+        use std::fmt::Write;
+        if cut_ids.len() != self.translations_m.len()
+            || cut_ids.is_empty()
+            || cut_ids
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != cut_ids.len()
+            || cut_ids.iter().any(|&i| i >= 99999999)
+        {
+            return Err(SolveError::InvalidMesh(
+                "Match every transferred motion to one distinct cut node.".into(),
+            ));
+        }
+        let mut text = String::from("*BOUNDARY\n");
+        for (&id, motion) in cut_ids.iter().zip(&self.translations_m) {
+            for (axis, &u) in motion.iter().enumerate() {
+                if !u.is_finite() {
+                    return Err(SolveError::InvalidCase(
+                        "Check the global displacement field for missing values.".into(),
+                    ));
+                }
+                writeln!(text, "{},{1},{1},{u:.11e}", id + 1, axis + 1).unwrap()
+            }
+        }
+        Ok(text)
+    }
+}
+
+impl CondensedPart {
+    pub fn assemble(
+        &self,
+        global: &mut [Vec<f64>],
+        rhs: &mut [f64],
+        interface: &[usize],
+    ) -> Result<(), SolveError> {
+        let n = rhs.len();
+        let invalid = || {
+            SolveError::InvalidMesh("Match a finite square receiving system to distinct interface degrees of freedom in the declared order.".into())
+        };
+        if global.len() != n
+            || interface.len() != self.boundary.len()
+            || global.iter().any(|r| r.len() != n)
+            || interface.iter().any(|&i| i >= n)
+            || interface
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != interface.len()
+        {
+            return Err(invalid());
+        }
+        let mut rows = Vec::new();
+        for (i, &a) in interface.iter().enumerate() {
+            let force = rhs[a] + self.force_n[i];
+            let values = interface
+                .iter()
+                .enumerate()
+                .map(|(j, &b)| global[a][b] + self.stiffness_n_per_m[i][j])
+                .collect::<Vec<_>>();
+            if !force.is_finite() || values.iter().any(|v| !v.is_finite()) {
+                return Err(invalid());
+            }
+            rows.push((force, values))
+        }
+        for (&a, (force, row)) in interface.iter().zip(rows) {
+            rhs[a] = force;
+            for (&b, value) in interface.iter().zip(row) {
+                global[a][b] = value
+            }
+        }
+        Ok(())
+    }
+}

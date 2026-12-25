@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:58:52Z",
+      "recorded_at": "2026-12-25T13:01:07Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "collapsed-width",
@@ -29,7 +29,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:58:53Z",
+      "recorded_at": "2026-12-25T13:01:08Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -48,7 +48,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": 990.0000999999997
+            "measured": 1990.0000999999997
           },
           {
             "reference": {
@@ -97,7 +97,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:58:59Z",
+      "recorded_at": "2026-12-25T13:01:28Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -116,7 +116,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": 489.99995
+            "measured": 989.99995
           },
           {
             "reference": {
@@ -144,7 +144,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:01Z",
+      "recorded_at": "2026-12-25T13:01:31Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -163,7 +163,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": -243.74999
+            "measured": -493.74999
           },
           {
             "reference": {
@@ -191,7 +191,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:03Z",
+      "recorded_at": "2026-12-25T13:01:40Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -210,7 +210,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": 3150.0
+            "measured": 6650.0
           },
           {
             "reference": {
@@ -238,7 +238,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:05Z",
+      "recorded_at": "2026-12-25T13:01:45Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -257,7 +257,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": 1212.499953
+            "measured": 2462.499953
           },
           {
             "reference": {
@@ -285,7 +285,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:08Z",
+      "recorded_at": "2026-12-25T13:01:48Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "missing-root",
@@ -303,7 +303,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:59:08Z",
+      "recorded_at": "2026-12-25T13:01:48Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "skew-section",

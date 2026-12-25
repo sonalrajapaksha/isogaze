@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Check membrane strain of a symmetric laminate in its stated x axis.",
+  "intent": "Resolve the varying membrane strain of a unidirectional stack under a graded load.",
   "materials": [
     {
       "name": "steel",
@@ -24,7 +24,7 @@
       },
       "plies": [
         {
-          "thickness_m": 0.0025,
+          "thickness_m": 0.005,
           "angle_deg": 0,
           "e1_pa": 100000000000.0,
           "e2_pa": 10000000000.0,
@@ -38,35 +38,7 @@
           "interaction": -0.5
         },
         {
-          "thickness_m": 0.0025,
-          "angle_deg": 90,
-          "e1_pa": 100000000000.0,
-          "e2_pa": 10000000000.0,
-          "g12_pa": 5000000000.0,
-          "nu12": 0,
-          "xt_pa": 1000000000.0,
-          "xc_pa": 500000000.0,
-          "yt_pa": 50000000.0,
-          "yc_pa": 100000000.0,
-          "shear_pa": 60000000.0,
-          "interaction": -0.5
-        },
-        {
-          "thickness_m": 0.0025,
-          "angle_deg": 90,
-          "e1_pa": 100000000000.0,
-          "e2_pa": 10000000000.0,
-          "g12_pa": 5000000000.0,
-          "nu12": 0,
-          "xt_pa": 1000000000.0,
-          "xc_pa": 500000000.0,
-          "yt_pa": 50000000.0,
-          "yc_pa": 100000000.0,
-          "shear_pa": 60000000.0,
-          "interaction": -0.5
-        },
-        {
-          "thickness_m": 0.0025,
+          "thickness_m": 0.005,
           "angle_deg": 0,
           "e1_pa": 100000000000.0,
           "e2_pa": 10000000000.0,
