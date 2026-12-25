@@ -51,6 +51,8 @@ On case-insensitive macOS filesystems, set `TMPDIR` to a case-sensitive build vo
 
 Use `rebuild <release> --container <image@sha256:digest>` to run a Linux build through a pinned local toolchain with networking disabled. An optional OpenFOAM bootstrap rebuilds the selected executables against the pinned OpenCFD image's prebuilt release libraries. Set `ISOGAZE_OPENFOAM_ABI_BASE=/usr/lib/openfoam/openfoam2412` and use the image from the solver ADR. The bootstrap keeps the release library dependency closure with the rebuilt programs and records the base image. It is a source rebuild of the selected programs, with the base providing the libraries.
 
+Add `--keep-build <folder>` to a container build to keep its build output. After a small change of the recipe, the next build with the same folder compiles only what changed. Start with an empty folder for a package that others will use, because only that is a clean rebuild. The tool prints a line when the folder was used before.
+
 ## Project reroute evidence
 
 On macOS Arm64, `isogaze solve fixtures/phase06/cantilever.json --engine-sha256 92c97ce942e44cf96f985e44c6713c241c57757e9e32a9ea1990da7e946fc11b` passed through the native supervisor. The structured case reported a tip displacement of −0.000740593 m.
