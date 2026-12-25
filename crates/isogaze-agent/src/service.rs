@@ -493,6 +493,15 @@ impl Agent {
                 proposals::status(&project.proposals()?, args, budget)?
             }
             ToolArgs::Capabilities(_) => product::capabilities()?,
+            ToolArgs::ModelImport(args) => {
+                if args.text.len() > 262144 {
+                    return Err(ToolError::new(ErrorCode::InvalidInput, "For decks over 256 KiB use isogaze import"));
+                }
+                let result = isogaze_pipeline::model_import::inspect(args.format, &args.text, args.units)
+                    .map_err(|err| ToolError::new(ErrorCode::InvalidInput, err.to_string()))?;
+                serde_json::to_value(result)
+                    .map_err(|err| ToolError::new(ErrorCode::ToolFailed, err.to_string()))?
+            }
             ToolArgs::HandCalc(args) => {
                 let result = isogaze_verify::hand_calc::evaluate(&args.request)
                     .map_err(|err| ToolError::new(ErrorCode::InvalidInput, err.to_string()))?;

@@ -388,6 +388,7 @@ impl ScopedProject {
                 return Ok(None);
             }
             ToolArgs::Capabilities(_)
+            | ToolArgs::ModelImport(_)
             | ToolArgs::HandCalc(_)
             | ToolArgs::ProductRead(_)
             | ToolArgs::ProposalStatus(_)
