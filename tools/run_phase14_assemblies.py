@@ -251,7 +251,8 @@ def patiently(*words):
 
 
 def solve_in_parts(folder, memory_gb):
-    made = patiently("mesh", folder / "mesh.json", "--wall-time", WALL_S, "--out", folder / "made.json", "--export", folder / "made")
+    made = patiently("mesh", folder / "mesh.json", "--memory-bytes", int(memory_gb * 1024**3), "--wall-time", WALL_S, "--out", folder / "made.json", "--export", folder / "made")
+    require_enough(made.stderr, memory_gb)
     if made.returncode:
         raise Stopped("mesh", made.stderr.strip()[-900:])
     memory = int(memory_gb * 1024**3)

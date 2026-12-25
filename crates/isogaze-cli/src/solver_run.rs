@@ -186,7 +186,7 @@ pub(crate) fn solve(args: &[String]) -> Result<(), CliError> {
     require_verified(&result.verification_report)
 }
 
-fn parse_limit<T: FromStr>(flag: &str, value: &str) -> Result<T, CliError> {
+pub(super) fn parse_limit<T: FromStr>(flag: &str, value: &str) -> Result<T, CliError> {
     value
         .parse()
         .map_err(|_| CliError::invalid(format!("{flag} needs a positive whole number")))
