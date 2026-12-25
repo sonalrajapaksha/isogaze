@@ -495,7 +495,7 @@ class Repair:
         crease = [other for other, labels in meeting.items() if len(labels) > 1]
         if crease:
             ways = [minus(self.points[other], self.points[node]) for other in crease]
-            return [unit(way) for way in ways] if len(crease) == 2 else []
+            return [unit(way) for way in ways]
         normals = [self.normal(self.sides[key][0]) for key in sides]
         upright = unit(tuple(map(sum, zip(*normals))))
         flat = []
