@@ -52,3 +52,31 @@ The stop of the 40 degree arch is a seeded mistake of `large-displacement`. The 
 ### A smaller first step
 
 The bent titanium strip `cantilever-elastica-titanium-alpha4` got load steps that are too coarse: `first` 0.5, `smallest` 0.4 and `largest` 0.5. The solver stopped at 50% of the load. Isogaze made the first step smaller by itself and reached the full load. The tip moved by 0.40142 m and -0.19691 m. The exact values are 0.401979 m and -0.197365 m. The whole run with the repair took 22 s.
+
+### A setting that swings
+
+A press fit of a shaft in a ring did not converge, because the contact stuck too stiffly to its partner. The solver tried the second part of the load more than 60 times and reached the time limit after 300 s. A repair starts only after the solver gives up, so none started. Two things changed. The contact now sticks more softly, and the same press fit takes 10 tries for each part of the load. The message at the time limit now tells such swinging from slow progress.
+
+### A time limit that is too short
+
+The beam `cantilever-opposing-dead-loads` needs about 100 s. With `--wall-time 20` the message said that the solver reached its limit at 24% of the load, while it still made progress, and that a longer limit helps.
+
+### A better mesh at the place of the stop
+
+A titanium beam, 1 m long and 40 mm square, was pressed along its axis with a very large force. The force is given here as a share of the axial stiffness. Such a load is far beyond a real design, and it makes elements fold.
+
+| Largest element | Load | Result |
+| ---: | ---: | --- |
+| 0.1 m | 5% to 10%, 15% | Solved without a repair |
+| 0.1 m | 12% | Stopped at 2.5% of the load. The smaller first step solved it |
+| 0.1 m | 30%, 100% | Stopped at 37% and 15% of the load, also after the better mesh |
+| 0.2 m or more | 8%, 10%, 13% | Solved without a repair |
+| 0.2 m or more | 12%, 15% | Stopped at 99% and 6% of the load, also after the better mesh |
+
+So the better mesh ran by itself on four real stops, in the right order, but it solved none of them. At 15% a mesh with 0.1 m elements everywhere solved, and the finer place alone did not. Bending of the same beam, with only a few elements along its length, never stopped. The program rejects the results that solved here, because the elements are too distorted or too coarse.
+
+### What is not proven
+
+- The better mesh has not yet solved a real stop.
+- The repair "contact settled before the load" has unit tests, but no real solve has reached it. Five stored contact cases ran eight times with large displacement, load steps of up to half the load, and 1 to 300 times their load. All eight runs reached the full load without a repair. The three most extreme ones failed the check for small strain.
+- None of the assemblies that solved in the [set of 50](assembly-set.md) used a repair.

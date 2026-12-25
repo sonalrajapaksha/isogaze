@@ -172,6 +172,8 @@ A mesher or solver run may take 120 s by default. `--wall-time <seconds>` on `is
 
 ## Mesh request
 
+The mesher may use 256 MB of memory. For a large model, give it more with `--memory-bytes <bytes>`.
+
 `isogaze mesh request.json --out mesh.json --export case` runs the pinned gmsh image from the [gmsh ADR](../architecture/decisions/0006-gmsh-version-and-distribution.md). `--out` saves the versioned mesh artifact and `--export` creates a directory of solver files. Neither destination may exist, and neither may be inside the other. If the artifact cannot be saved, the command removes the export that it created. The command prints a JSON summary with regions, measured areas and volumes, and quality metrics.
 
 The version 1 request is a JSON document. Unknown fields are refused. The [pipe](../../fixtures/phase07/mesh/pipe.json) and [cantilever](../../fixtures/phase07/mesh/cantilever.json) requests are complete examples. The [swept pipe](../../fixtures/phase07/mesh/pipe-swept.json) shows a `sweep`.

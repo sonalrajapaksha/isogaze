@@ -116,10 +116,12 @@ def simple_loads(geometry, draft):
 
 def planned(geometry, plan):
     names = {part["id"]: part["name"] for part in geometry["parts"]}
-    bodies = {names[body["part"]]: body["id"] for body in geometry["bodies"]}
-    missing = [part["name"] for part in plan["parts"] if part["name"] not in bodies]
-    if missing:
-        raise Stopped("reading", f"parts without a body: {missing}, known: {sorted(bodies)}")
+    found = [names[body["part"]] for body in geometry["bodies"]]
+    wanted = [part["name"] for part in plan["parts"]]
+    is_same = [name == part or found.count(name) > 1 for name, part in zip(found, wanted)]
+    if len(found) != len(wanted) or not all(is_same):
+        raise Stopped("reading", f"the parts are {found}, not {wanted}")
+    bodies = {part: body["id"] for part, body in zip(wanted, geometry["bodies"])}
     boundaries = []
     for region in plan["regions"]:
         face = chosen_face(geometry, bodies[region["part"]], region)
@@ -251,7 +253,8 @@ def patiently(*words):
 
 
 def solve_in_parts(folder, memory_gb):
-    made = patiently("mesh", folder / "mesh.json", "--wall-time", WALL_S, "--out", folder / "made.json", "--export", folder / "made")
+    made = patiently("mesh", folder / "mesh.json", "--memory-bytes", int(memory_gb * 1024**3), "--wall-time", WALL_S, "--out", folder / "made.json", "--export", folder / "made")
+    require_enough(made.stderr, memory_gb)
     if made.returncode:
         raise Stopped("mesh", made.stderr.strip()[-900:])
     memory = int(memory_gb * 1024**3)
@@ -262,7 +265,9 @@ def solve_in_parts(folder, memory_gb):
     (folder / "solve.log").write_text(done.stdout + done.stderr)
     require_enough(done.stderr, memory_gb)
     if not (folder / "result.json").exists():
-        raise Stopped("case" if "invalid case" in done.stderr else "solver", done.stderr.strip()[-900:])
+        early = [("case", "invalid case"), ("mesh", "fails its quality limits")]
+        stage = next((stage for stage, sign in early if sign in done.stderr), "solver")
+        raise Stopped(stage, done.stderr.strip()[-900:])
     return json.loads((folder / "result.json").read_text())
 
 
@@ -332,6 +337,9 @@ def main():
             entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb, arguments.in_parts)
         except LimitTooSmall as refusal:
             print(f"{name} is not measured: {refusal}", flush=True)
+            if name in known and not known[name]["solved"]:
+                del known[name]
+                report.write_text(json.dumps(list(known.values()), indent=1))
             continue
         except HostFull as refusal:
             print(f"{name} is not measured in turn {turn}, the computer is full: {refusal}", flush=True)
