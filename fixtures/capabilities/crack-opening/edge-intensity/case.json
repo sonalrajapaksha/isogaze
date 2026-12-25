@@ -1,0 +1,108 @@
+{
+  "version": 3,
+  "intent": "Recover the mode I opening of a single edge crack in a guided plate under remote tension.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "flat",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "pin_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "pin_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "load",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            10.0,
+            0.0
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "free"
+        },
+        {
+          "region": "lower",
+          "condition": "free"
+        },
+        {
+          "region": "symmetry",
+          "condition": "free"
+        },
+        {
+          "region": "outside",
+          "condition": "free"
+        },
+        {
+          "region": "base",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            -10.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "opening",
+      "quantity": "mode_i",
+      "upper_face": "upper",
+      "lower_face": "lower",
+      "tip_m": [
+        0.01,
+        0.0,
+        0.00025
+      ],
+      "distance_m": 0.001,
+      "plane_strain": true,
+      "release_rate": false,
+      "relative_accuracy": 0.08,
+      "expected": {
+        "value": 500961.92528530787,
+        "relative_tolerance": 0.08,
+        "source": "Single edge tension finite width correction with a/W=0.5, Tada Paris Irwin handbook"
+      }
+    }
+  ]
+}

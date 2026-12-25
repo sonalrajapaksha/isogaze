@@ -127,7 +127,7 @@ The pinned catalogue declares a Code_Aster capability-run minimum of 1500 MiB RA
 
 The axial cube produced 5.0e−9 m in the isolated Code_Aster smoke solve and approximately 5.0e−9 m in the CalculiX capability run. The full stored comparison on 26 December 2026 stopped at host admission twice. The command requested 1,841,299,456 bytes, and the two available budgets were 612,591,206 and 615,078,297 bytes. These are separate measurements. The comparison has no passing verdict. Standalone frequency and buckling smoke runs exercised the deck and extraction only. The modal and buckling comparisons also require the stored engine grant.
 
-The fixed secondary route has no history transfer for plasticity or large displacement and no complex response reader for harmonic cases. The nonlinear and harmonic connectors refuse these decks. Analyses outside this solid connector have no verified Code_Aster comparison. The source lock includes MFront 5.1 and MGIS 3.1. The receipt contains the shared libraries but lacks a C++ compiler for building a user law in the offline runtime. The connector has no loading path for user-supplied shared objects.
+The fixed nonlinear route rejects history transfer between steps. Modal superposition retains real and imaginary components in the harmonic route. Analyses outside this solid connector have no verified Code_Aster comparison. The source lock includes MFront 5.1 and MGIS 3.1. The receipt contains the shared libraries but lacks a C++ compiler for building a user law in the offline runtime. The connector has no loading path for user-supplied shared objects.
 
 ### Resuming a comparison batch
 
@@ -149,3 +149,16 @@ The following measurements come from isolated Linux amd64 containers with no net
 | Harmonic | 4.51712e-9 m in phase at 100 Hz on the loaded corner | Four retained modes, 2% damping, three response points. This checks complex extraction only |
 
 For harmonic response the fixed script keeps the modal load out of the eigenproblem, contracts the element mass with each eigenvector, then sums complex modal displacements at the requested frequencies. It also solves the full static load for the existing missing-mode check. Supports are homogeneous. The nonlinear connector admits a single fixed-support force ramp, uniform time stations within the requested bounds, and either an isothermal isotropic hardening curve at small strain or a finite elastic step. It rejects follower pressure, a release step, and mixed large-strain plasticity. The plasticity check reads the first internal variable of VMIS_ISOT_TRAC. The response reader shares the existing force and moment checks.
+
+### CalculiX half of the stored comparison cases
+
+These six small version 3 inputs ran through the supervised capability checker. Each passed its own reference and checks. The Code_Aster smoke decks above use a separate single element. Leave the second value and verdict to the stored CLI.
+
+| Case | CalculiX | Reference | Unit |
+| --- | ---: | ---: | --- |
+| axial-sweep-aster | 5.54315396e-05 | 5.60917e-05 | m |
+| finite-extension-aster | 0.002 | 0.002 | m |
+| short-mesh-column-aster | 1.94858544 | 1.943078 | 1 |
+| axial-cube-aster | 5e-09 | 5e-09 | m |
+| guided-yield-aster | 0.0265 | 0.0265 | m |
+| guided-block-aster | 1261.89436 | 1261.88616 | Hz |
