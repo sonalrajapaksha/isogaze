@@ -151,7 +151,7 @@ def sizes(geometry, draft):
     return found
 
 
-def solve(name, shape, plan, folder, memory_gb):
+def solve(name, shape, plan, folder, memory_gb, in_parts):
     folder.mkdir(parents=True)
     (folder / "shape.step").write_bytes(shape.read_bytes())
     program("reading", "geometry", "read", folder / "shape.step", "--out", folder / "read")
@@ -197,6 +197,8 @@ def solve(name, shape, plan, folder, memory_gb):
     }
     (folder / "mesh.json").write_text(json.dumps(mesh, indent=1))
     (folder / "case.json").write_text(json.dumps(case, indent=1))
+    if in_parts:
+        return solve_in_parts(folder, memory_gb)
     template = json.loads((TEMPLATE / "project.json").read_text())
     template["name"] = name
     template["pipeline"] = {
@@ -226,6 +228,32 @@ def solve(name, shape, plan, folder, memory_gb):
     return json.loads((folder / "result.json").read_text())
 
 
+def patiently(*words):
+    for _ in range(MEMORY_TRIES):
+        done = subprocess.run([str(PROGRAM), *map(str, words)], capture_output=True, text=True)
+        if not is_host_full(done.stderr):
+            break
+        time.sleep(MEMORY_PAUSE_S)
+    else:
+        raise SystemExit(f"{words[1]} is not counted: {done.stderr.strip()[-300:]}")
+    return done
+
+
+def solve_in_parts(folder, memory_gb):
+    made = patiently("mesh", folder / "mesh.json", "--wall-time", WALL_S, "--out", folder / "made.json", "--export", folder / "made")
+    if made.returncode:
+        raise Stopped("mesh", made.stderr.strip()[-900:])
+    memory = int(memory_gb * 1024**3)
+    done = patiently(
+        "solve", folder / "case.json", "--mesh", folder / "made" / "mesh.inp", "--cores", 2,
+        "--memory-bytes", memory, "--disk-bytes", 1024**3, "--wall-time", WALL_S, "--out", folder / "result.json",
+    )
+    (folder / "solve.log").write_text(done.stdout + done.stderr)
+    if not (folder / "result.json").exists():
+        raise Stopped("case" if "invalid case" in done.stderr else "solver", done.stderr.strip()[-900:])
+    return json.loads((folder / "result.json").read_text())
+
+
 def is_host_full(message):
     return any(sign in message for sign in ("but the host has", "bytes of decode memory but only", "bytes of staging disk but only"))
 
@@ -242,11 +270,11 @@ def failing(result):
     return failed
 
 
-def measured(name, shape, plan, folder, memory_gb):
+def measured(name, shape, plan, folder, memory_gb, in_parts):
     started = time.monotonic()
     entry = {"name": name, "family": plan["family"] if plan else "public"}
     try:
-        result = solve(name, shape, plan, folder, memory_gb)
+        result = solve(name, shape, plan, folder, memory_gb, in_parts)
         checks = failing(result)
         entry.update(solved=not checks, stage="checks" if checks else "done", reason="; ".join(checks))
         entry["warnings"] = found(result, "warn")
@@ -271,6 +299,7 @@ def main():
     parser.add_argument("--generated", type=Path)
     parser.add_argument("--only")
     parser.add_argument("--memory-gb", type=float, default=4)
+    parser.add_argument("--in-parts", action="store_true")
     arguments = parser.parse_args()
     work = arguments.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -281,7 +310,7 @@ def main():
         if arguments.only and name not in arguments.only.split(","):
             continue
         tries = len(list(work.glob(f"{name}-try-*")))
-        entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb)
+        entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb, arguments.in_parts)
         known[name] = entry
         print(json.dumps(entry), flush=True)
         report.write_text(json.dumps(list(known.values()), indent=1))
