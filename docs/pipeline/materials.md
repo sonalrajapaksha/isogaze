@@ -66,3 +66,17 @@ Version 3 cases store material values inline (scalars and curves) so solver inpu
 - `check_general_case_materials` is wired into `Statics::checks`; future analysis connectors call the same function to emit `material.valid-range`. It compares each strength only with the peak stress of the bodies that use that material. A mesh point that two bodies share holds the mean stress of both, so its value counts for both bodies.
 - Stock `ale10tech/calculix-core` 2.23 includes `gcc` and `gfortran` inside the container, but its `ccx` binary was compiled without `CALCULIX_EXTERNAL_BEHAVIOURS_SUPPORT` (`dlopen`), so arbitrary dynamically loaded UMAT shared libraries require a `dlopen`-enabled CalculiX build or Code_Aster with MFront.
 - The CalculiX connector refuses Prony relaxation because linear Norton creep loses the equilibrium modulus.
+
+## Solver limits and reference cases
+
+See the [structural import guide](structural-import.md) for keyword coverage and material assignments.
+
+The CalculiX 2.23 one-element bar with 200 GPa stiffness, 200 MPa yield stress and 20 GPa hardening reverses yield during unloading. At an axial strain of 0.005 the first plastic strain is 0.004 / 1.1. At zero total strain the reversed yield condition gives −200 / 1.1 MPa. Reloading reaches (200 + 20,000 × 0.005) / 1.1 MPa. A constant cyclic yield radius gives the same result as kinematic hardening. These are first-cycle small-strain limits. The finite-deformation solver tracks the reversal with logarithmic strain, so the fixtures retain the original limits and tolerance. The small-displacement solver gave increment-dependent reverse stress on one brick.
+
+The Norton connector uses MPa for homogeneous elastic creep models to avoid loss of precision in the constitutive iteration. With seconds and metres unchanged, E and tractions divide by 10⁶ and A multiplies by 10^(6n). Reported stresses and forces return to SI. The initial time step resolves the integrable singularity for a negative time exponent. A constant stress gives creep strain A σ^n t^(m+1)/(m+1). A cylinder redistributes stress during creep, so its steady-state estimate alone cannot certify the transient.
+
+CalculiX expects Poisson ratios after the foam shear and power pairs. A single term with weight μ is represented by two terms with weights μ/2, identical powers and identical Poisson ratios. The stored 2.23 executable exited 255 when a single term was used with free lateral contraction. The two-term sum has the same strain energy.
+
+The bonded cube has shape factor 0.25 and 10% compression. Its end stress includes free-edge effects. A thin-layer estimate cannot supply an exact end-face mean or establish the mesh order. The recorded mesh failure stays open.
+
+The stored Code_Aster distribution lacks a compiler for custom MFront laws. The CalculiX image lacks dynamic user material loading. The refusal checks only establish detection of unsupported requests. Prony relaxation needs a history-dependent constitutive update with an equilibrium spring.

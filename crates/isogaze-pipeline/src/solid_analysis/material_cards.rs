@@ -12,6 +12,7 @@ pub(crate) fn write_model_with_materials(
     model: &SolidModel,
     include_density: bool,
     umat_material_name: Option<&str>,
+    stress_unit_pa: f64,
 ) -> String {
     let mut deck = String::new();
     write_mesh(&mut deck, &model.mesh.points, &model.mesh.elements);
@@ -25,7 +26,21 @@ pub(crate) fn write_model_with_materials(
             .map(str::to_owned)
             .unwrap_or_else(|| format!("MATERIAL{index}"));
         writeln!(deck, "*MATERIAL,NAME={mat_name}").unwrap();
-        write_material_cards(&mut deck, &body.material, include_density);
+        let mut material = body.material.clone();
+        if stress_unit_pa != 1. {
+            if let Some(elastic) = &mut material.elastic {
+                elastic.young_modulus_pa /= stress_unit_pa;
+            }
+            if let Some(CreepLaw::Norton {
+                coefficient_a,
+                stress_exponent_n,
+                ..
+            }) = &mut material.creep
+            {
+                *coefficient_a *= stress_unit_pa.powf(*stress_exponent_n);
+            }
+        }
+        write_material_cards(&mut deck, &material, include_density);
         if let Some(ori) = case_body.orientation {
             write_orientation(&mut deck, index, ori);
             writeln!(
@@ -252,13 +267,22 @@ fn write_hyperelastic_cards(deck: &mut String, law: &HyperelasticLaw) {
 }
 
 fn write_hyperfoam_cards(deck: &mut String, law: &HyperfoamLaw) {
-    writeln!(deck, "*HYPERFOAM,N={}", law.terms.len()).unwrap();
-    let mut values = Vec::with_capacity(law.terms.len() * 3);
-    for term in &law.terms {
+    let pair;
+    let terms = if let [term] = law.terms.as_slice() {
+        let mut half = *term;
+        half.mu_pa *= 0.5;
+        pair = [half, half];
+        &pair[..]
+    } else {
+        law.terms.as_slice()
+    };
+    writeln!(deck, "*HYPERFOAM,N={}", terms.len()).unwrap();
+    let mut values = Vec::with_capacity(terms.len() * 3);
+    for term in terms {
         values.push(term.mu_pa);
         values.push(term.alpha);
     }
-    for term in &law.terms {
+    for term in terms {
         values.push(term.beta / (1. + 2. * term.beta));
     }
     write_csv_chunks(deck, &values, 8);
@@ -568,7 +592,7 @@ mod tests {
         });
         s.clear();
         write_material_cards(&mut s, &foam, false);
-        assert!(s.contains("*HYPERFOAM,N=1"));
+        assert!(s.contains("*HYPERFOAM,N=2"));
         assert!(s.contains("1.6666666667e-1"));
 
         let mut visco = empty_material();

@@ -201,6 +201,15 @@ pub(crate) fn inertia_of_moving_base(deck: &mut String, model: &SolidModel, acce
 }
 
 pub(crate) fn loads(deck: &mut String, model: &SolidModel, step: &Step) {
+    scaled_loads(deck, model, step, 1.);
+}
+
+pub(crate) fn scaled_loads(
+    deck: &mut String,
+    model: &SolidModel,
+    step: &Step,
+    stress_unit_pa: f64,
+) {
     let forces = model.nodal_forces(step);
     if !forces.is_empty() {
         deck.push_str("*CLOAD\n");
@@ -208,6 +217,7 @@ pub(crate) fn loads(deck: &mut String, model: &SolidModel, step: &Step) {
     for (node, force) in &forces {
         for (axis, component) in force.iter().enumerate() {
             if *component != 0. {
+                let component = component / stress_unit_pa;
                 writeln!(deck, "{},{},{component:.10e}", node + 1, axis + 1).unwrap();
             }
         }
@@ -223,7 +233,7 @@ pub(crate) fn loads(deck: &mut String, model: &SolidModel, step: &Step) {
                 "{},P{},{:.10e}",
                 element + 1,
                 side + 1,
-                pressed.pressure_pa
+                pressed.pressure_pa / stress_unit_pa
             )
             .unwrap();
         }

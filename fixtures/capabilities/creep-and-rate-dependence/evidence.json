@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:01:01Z",
+      "recorded_at": "2026-12-25T13:56:18Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Norton-Bailey time exponent m > 0 is invalid in CalculiX.",
@@ -29,7 +29,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:01:02Z",
+      "recorded_at": "2026-12-25T13:56:18Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Rate-dependent plasticity requires a plastic hardening curve.",
@@ -47,7 +47,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:01:02Z",
+      "recorded_at": "2026-12-25T13:56:18Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Visco step requested without any time-dependent material law.",
@@ -65,7 +65,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:01:02Z",
+      "recorded_at": "2026-12-25T13:56:18Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -114,7 +114,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.0004999800000004007,
+            "value": 0.000499980000000404,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -155,7 +155,66 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:01:10Z",
+      "recorded_at": "2026-12-25T13:56:21Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "visco with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0015112246689357605,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0004999800000005812,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999998,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -168,11 +227,12 @@
               "source": "Exact uniaxial Norton-Bailey creep",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.0003
           }
-        ],
-        "failures": [
-          "external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.373\nisogaze_container_peak_bytes 17502208"
         ]
       }
     },
@@ -185,7 +245,66 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:01:13Z",
+      "recorded_at": "2026-12-25T13:56:23Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "visco with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0006977194239678296,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0004999800000004262,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999998,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -198,11 +317,12 @@
               "source": "Exact uniaxial Norton-Bailey creep",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.00013884200000000002
           }
-        ],
-        "failures": [
-          "external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.476\nisogaze_container_peak_bytes 18219008"
         ]
       }
     },
@@ -215,7 +335,66 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:01:15Z",
+      "recorded_at": "2026-12-25T13:56:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then visco with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0025210712008985384,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0004999800000006079,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999998,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -228,11 +407,12 @@
               "source": "Exact uniaxial Norton-Bailey creep",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.0005
           }
-        ],
-        "failures": [
-          "external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.603\nisogaze_container_peak_bytes 18505728"
         ]
       }
     },
@@ -245,7 +425,66 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:01:18Z",
+      "recorded_at": "2026-12-25T13:56:27Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "pressure",
+          "shape": "sector of a hollow cylinder",
+          "steps": "visco with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.2000000000000073,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0023332425924770446,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9951847266721966,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0003945111982151908,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -258,13 +497,38 @@
               "source": "Bailey-Norton thick cylinder plane-strain creep",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.0002333207276427876
           }
         ],
-        "failures": [
-          "external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.887\nisogaze_container_peak_bytes 21401600",
-          "mesh study: external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.510\nisogaze_container_peak_bytes 18022400"
-        ]
+        "mesh_study": {
+          "quantity": "outputs/inner_radial_displacement/value",
+          "measure": {
+            "kind": "displacement",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": 0.0002294,
+          "expected_order": 2.0,
+          "order_tolerance": 0.8,
+          "points": [
+            {
+              "size": 0.025,
+              "measured": 0.00023313152899094252
+            },
+            {
+              "size": 0.0125,
+              "measured": 0.00023330913450382974
+            },
+            {
+              "size": 0.00625,
+              "measured": 0.0002333207276427876
+            }
+          ]
+        }
       }
     }
   ]

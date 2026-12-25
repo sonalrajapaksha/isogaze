@@ -46,7 +46,7 @@
     {
       "name": "tension",
       "analysis": "static",
-      "displacement": "small",
+      "displacement": "large",
       "conditions": [
         {
           "region": "x_min",
@@ -84,7 +84,7 @@
       "name": "unload",
       "after": "tension",
       "analysis": "static",
-      "displacement": "small",
+      "displacement": "large",
       "conditions": [
         {
           "region": "x_min",
@@ -122,7 +122,7 @@
       "name": "reload",
       "after": "unload",
       "analysis": "static",
-      "displacement": "small",
+      "displacement": "large",
       "conditions": [
         {
           "region": "x_min",

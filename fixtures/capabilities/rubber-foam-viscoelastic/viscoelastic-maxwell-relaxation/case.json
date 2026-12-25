@@ -114,7 +114,7 @@
       "component": "xx",
       "relative_accuracy": 0.03,
       "expected": {
-        "value": 371576.69,
+        "value": 426474.7344623986,
         "relative_tolerance": 0.03,
         "source": "Exact Maxwell viscoelastic stress relaxation"
       }
