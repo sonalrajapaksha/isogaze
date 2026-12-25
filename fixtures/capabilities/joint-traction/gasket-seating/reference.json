@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/utilization/value",
+  "unit": "1",
+  "value": 0.8275862068965517,
+  "relative_tolerance": 0.002,
+  "source": "Uniform stress in a guided unit area coupon under an axial end force",
+  "set": "known"
+}
