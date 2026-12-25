@@ -178,3 +178,5 @@ Free motions, a phase as an output, and a different damping for each mode are no
 - A `static` step for a linear body holds one load case.
 - Prestress in frequency and buckling steps, contact, shells and beams are not supported.
 - Steps with small and large displacement cannot be mixed.
+
+See [reduced static sections](reduced-sections.md) for the optional body section, its CAD mesh and the expanded integration points.
