@@ -86,7 +86,7 @@ Each seeded mistake for `contact.open-pairs`, `contact.stabilisation`, `bolt.str
 | No contact between two parts | The case is refused, because nothing holds the part. If the part has a support of its own, `contact.missing-pair` fails | Add the contact |
 | The load pulls the parts apart | `contact.open-pairs` and `contact.stabilisation` fail | Turn the load around, or add the bolt |
 | Too few elements along a curve | `contact.pressure-resolution` warns. On a press fit with 8 and 6 elements around a quarter, the movement was right within 1% and the mean pressure 84% too high | Use smaller elements on both surfaces. 24 and 18 elements gave the pressure within 1% |
-| Large elements around a bore with a press fit | `contact.pressure-resolution` warns. Between their nodes the elements miss the circle by a few micrometres. If this takes more pressure to flatten than the fit has, the parts touch only in patches | `draft-contacts` suggests a size for each curved contact surface that gives 24 elements around. Use it in `region_sizes_m` of the mesh request |
+| Large elements around a bore with a press fit | `contact.pressure-resolution` warns. Between their nodes the elements miss the circle by a few micrometres. If this takes more pressure to flatten than the fit has, the parts touch only in patches | `draft-contacts` suggests a size for each curved contact surface that gives 24 elements around. Use it in `region_sizes_m` of the mesh request. The contact pressure itself needs about four times as many |
 | Nothing stops the slide | `contact.stabilisation` fails | Add friction, a stop or a support |
 | The parts overlap in the CAD model | `contact.penetration` fails | Give the interference in `clearance_m`, or move the part |
 | Friction in percent | The case is refused | Write 0.2 and not 20 |
@@ -106,6 +106,15 @@ Each seeded mistake for `contact.open-pairs`, `contact.stabilisation`, `bolt.str
 - Friction has one coefficient. It does not depend on speed, pressure or direction.
 - A case has a level above 1 only if every part is a block, a cylinder about the z axis or an eighth of a sphere. For all other parts no number describes the shape yet.
 
-## Why 24 elements around a seat
+## How many elements a seat needs
 
-An edge of a quadratic element with the length s follows a circle of radius r with an error of about 0.0235 r (s/2r)⁴. The parts press these waves flat, which takes a pressure of about E times the error divided by s. For a steel shaft of 31 mm in an aluminium ring with 9.5 µm of interference, the fit has 19 MPa. With 11 elements around, the waves take about as much, and the parts touched on only a fifth of the seat. With 24 elements they take about a tenth of it. A fit with less interference needs more elements.
+An edge of a quadratic element with the length s follows a circle of radius r with an error of about 0.0235 r (s/2r)⁴. The parts press these waves flat, which takes a pressure of about E times the error divided by s. With few elements this is as much as the pressure of the fit itself, and the parts touch only in patches.
+
+A steel shaft of 31 mm in an aluminium ring with 9.5 µm of interference was solved with tetrahedra. Lamé gives a pressing force of about 31 kN.
+
+| Elements around the seat | Force along the axis | Pressing force from the stress in the parts | Pressing force from the contact pressure |
+| ---: | --- | --- | --- |
+| 11 | Exact | Not measured | 325 kN |
+| 24 | Exact | 27 kN | 64 kN |
+
+So the suggestion of 24 elements is enough for the forces between the parts. It is not enough for the contact pressure, and `contact.pressure-resolution` warns. For the pressure, use 18 to 24 elements for each quarter of the circle, best with a swept mesh of hexahedra. The press fits of the reference cases have that many and match Lamé within 1%.
