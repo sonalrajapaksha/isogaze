@@ -1,5 +1,613 @@
 {
   "version": 1,
   "capability": "transient-response",
-  "cases": []
+  "cases": [
+    {
+      "name": "aluminum-bar-modal-step",
+      "set": "known",
+      "case_sha256": "f119441b71e1cb9ae0551883a4dc0b433cbdca27a8012d1ebdaa4f93d1211d2b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:04:02Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then transient response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 32.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_peak_displacement/value",
+              "unit": "m",
+              "value": 0.00008928571428571429,
+              "relative_tolerance": 0.04,
+              "source": "Exact 1D axial bar step-load response (2 * FL/EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "transient_displacement",
+              "place": "mean"
+            },
+            "measured": 0.00008698944185434045
+          }
+        ]
+      }
+    },
+    {
+      "name": "brass-bar-modal-step",
+      "set": "known",
+      "case_sha256": "ec80e69e198f2f8af875cfbfd5f6b3703d837bed3b1c68f584254239cece304d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:04:05Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then transient response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000004,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 32.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999963,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_peak_displacement/value",
+              "unit": "m",
+              "value": 0.00008,
+              "relative_tolerance": 0.04,
+              "source": "Exact 1D axial bar step-load response (2 * FL/EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "transient_displacement",
+              "place": "mean"
+            },
+            "measured": 0.00007786893462445195
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-coarse-time-step",
+      "set": "known",
+      "case_sha256": "5e73e15d1c083fbba64654b840a2f3981ab9596588e5d39c23604b58479700e6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:04:10Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then transient response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.2399999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Time step has fewer than 10 steps per fundamental period",
+        "flagged_by": "transient.time-step",
+        "found": true,
+        "detail": "transient.time-step: The time step is too coarse for the highest active frequency. Reduce time_step_s so at least 10 steps fit in one period."
+      }
+    },
+    {
+      "name": "mistake-modal-without-frequency",
+      "set": "known",
+      "case_sha256": "6616d82dc98c5561f336dc2f7f3a6357f561b1b91158c76fd42461856d51bbb0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:04:12Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Modal transient without preceding frequency step",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step trans cannot run: a modal transient step needs a frequency step before it, which gives its modes and supports"
+      }
+    },
+    {
+      "name": "mistake-no-damping-source",
+      "set": "known",
+      "case_sha256": "07278a55469511e7c330dd0abe0e2a3489fd19e25e12188a868c9b3004422647",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:04:12Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then transient response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.2399999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "No source given for damping",
+        "flagged_by": "transient.damping-source",
+        "found": true,
+        "detail": "transient.damping-source: The case gives no source for the damping. Dynamic amplitudes depend directly on this value."
+      }
+    },
+    {
+      "name": "steel-bar-direct-step",
+      "set": "known",
+      "case_sha256": "c4856adb7e4286c1442d9ecbb28f0b6ae8af41369cc9e920b694f4ea25636207",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:04:13Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "transient response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.25,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.32,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_peak_displacement/value",
+              "unit": "m",
+              "value": 0.0000625,
+              "relative_tolerance": 0.04,
+              "source": "Exact 1D axial bar step-load response (2 * FL/EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "transient_displacement",
+              "place": "mean"
+            },
+            "measured": 0.00006157139999999998
+          }
+        ]
+      }
+    },
+    {
+      "name": "steel-bar-modal-step",
+      "set": "known",
+      "case_sha256": "22401a9b297335aa39c20344e79fb85954f0e8c0a7fe06d8ce800a584d116927",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:04:44Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then transient response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.125,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 32.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.64,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_peak_displacement/value",
+              "unit": "m",
+              "value": 0.0000625,
+              "relative_tolerance": 0.04,
+              "source": "Exact 1D axial bar step-load response (2 * FL/EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "transient_displacement",
+              "place": "mean"
+            },
+            "measured": 0.0000614558102410608
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/tip_peak_displacement/value",
+          "measure": {
+            "kind": "transient_displacement",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": 0.0000625,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.25,
+              "measured": 0.00012621901263942803
+            },
+            {
+              "size": 0.125,
+              "measured": 0.00006089255116773047
+            },
+            {
+              "size": 0.0625,
+              "measured": 0.0000614558102410608
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "titanium-bar-modal-step",
+      "set": "known",
+      "case_sha256": "61b392b7ecba27931955053cc6de0d19af598bd58876e2bd81f7203804aee98a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:05:00Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "natural frequencies, then transient response",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 7.500000000000006,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 30.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 32.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.26666666666666644,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_peak_displacement/value",
+              "unit": "m",
+              "value": 0.00008181818181818182,
+              "relative_tolerance": 0.04,
+              "source": "Exact 1D axial bar step-load response (2 * FL/EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "transient_displacement",
+              "place": "mean"
+            },
+            "measured": 0.00007993429213009383
+          }
+        ]
+      }
+    }
+  ]
 }

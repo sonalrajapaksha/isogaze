@@ -99,6 +99,7 @@ pub(crate) fn modal_participation_along(participation: &[Vector], direction: Vec
     participation.iter().map(|&p| dot(p, direction)).collect()
 }
 
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn compute_random_fields(
     frequencies_hz: &[f64],
     gamma: &[f64],

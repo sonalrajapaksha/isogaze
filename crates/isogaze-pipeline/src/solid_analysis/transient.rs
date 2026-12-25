@@ -341,20 +341,20 @@ impl Connector for TransientResponse {
                 let n_times = hist.times_s.len();
                 let disp_at_time = |ti: usize, node: usize| -> Vector {
                     let mut u = [0.0; 3];
-                    for m in 0..n_modes {
+                    for (m, mode) in shapes.iter().take(n_modes).enumerate() {
                         let q = hist.coordinates[m][ti];
-                        for a in 0..3 {
-                            u[a] += q * shapes[m].movement[node][a];
+                        for (a, component) in u.iter_mut().enumerate() {
+                            *component += q * mode.movement[node][a];
                         }
                     }
                     u
                 };
                 let stress_at_time = |ti: usize, node: usize| -> [f64; 6] {
                     let mut s = [0.0; 6];
-                    for m in 0..n_modes {
+                    for (m, mode) in stresses.iter().take(n_modes).enumerate() {
                         let q = hist.coordinates[m][ti];
-                        for c in 0..6 {
-                            s[c] += q * stresses[m][node][c];
+                        for (c, component) in s.iter_mut().enumerate() {
+                            *component += q * mode[node][c];
                         }
                     }
                     s

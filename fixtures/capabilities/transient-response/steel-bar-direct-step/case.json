@@ -26,7 +26,7 @@
       "analysis": "transient",
       "method": "direct",
       "duration_s": 0.000792464510246358,
-      "time_step_s": 1.9811612756158948e-05,
+      "time_step_s": 2.4764515945198685e-06,
       "damping_source": "Undamped exact step-load benchmark",
       "conditions": [
         {
@@ -35,10 +35,6 @@
           "axes": [
             "x"
           ]
-        },
-        {
-          "region": "tip",
-          "condition": "free"
         },
         {
           "region": "ymin",

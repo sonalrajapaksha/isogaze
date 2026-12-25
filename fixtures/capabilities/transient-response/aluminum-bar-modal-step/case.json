@@ -24,7 +24,7 @@
     {
       "name": "modes",
       "analysis": "frequency",
-      "modes": 6,
+      "modes": 32,
       "conditions": [
         {
           "region": "root",
@@ -32,10 +32,6 @@
           "axes": [
             "x"
           ]
-        },
-        {
-          "region": "tip",
-          "condition": "free"
         },
         {
           "region": "ymin",
@@ -67,7 +63,7 @@
       "analysis": "transient",
       "method": "modal",
       "duration_s": 0.0007855844048495726,
-      "time_step_s": 1.9639610121239314e-05,
+      "time_step_s": 2.454951265154914e-06,
       "damping_ratio": 0.0,
       "damping_source": "Undamped exact step-load benchmark",
       "conditions": [

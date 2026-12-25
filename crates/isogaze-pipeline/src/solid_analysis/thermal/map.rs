@@ -116,7 +116,7 @@ pub fn map_dataset_temperature_to_points(
     let source_points: Vec<Vector> = thermal_dataset
         .points
         .iter()
-        .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
+        .map(|p| [p[0], p[1], p[2]])
         .collect();
     let source_temps_k: Vec<f64> = (0..source_points.len())
         .map(|i| temp_field.values.value_f64(i).unwrap_or(f64::NAN))

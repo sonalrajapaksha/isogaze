@@ -3,7 +3,7 @@
   "block": {
     "origin_m": [0.0, 0.0, 0.0],
     "size_m": [0.1, 0.0004, 0.002],
-    "divisions": [25, 2],
+    "divisions": [32, 2],
     "layers": [
       {"name": "brass_vol", "divisions": 2},
       {"name": "invar_vol", "divisions": 2}

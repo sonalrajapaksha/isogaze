@@ -79,7 +79,7 @@
           "acceleration_m_s2": 9.81
         },
         {
-          "frequency_hz": 100.0,
+          "frequency_hz": 200.0,
           "acceleration_m_s2": 9.81
         }
       ],

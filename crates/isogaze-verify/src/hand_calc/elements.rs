@@ -308,7 +308,7 @@ pub fn weld(input: &WeldInput) -> Result<HandCalcResult, HandCalcError> {
     let force = require_nonnegative("shear_force_n", input.shear_force_n)?;
     let moment = require_nonnegative("bending_moment_n_m", input.bending_moment_n_m)?;
     let z = require_positive("section_modulus_m3", input.section_modulus_m3)?;
-    let throat = 0.7071067811865476 * leg;
+    let throat = std::f64::consts::FRAC_1_SQRT_2 * leg;
     let area = throat * length;
     let tau_direct = force / area;
     let sigma_bend = moment / z;

@@ -34,10 +34,6 @@
           ]
         },
         {
-          "region": "tip",
-          "condition": "free"
-        },
-        {
           "region": "ymin",
           "condition": "fixed",
           "axes": [

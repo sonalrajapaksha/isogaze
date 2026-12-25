@@ -154,13 +154,13 @@ impl Connector for ResponseSpectrum {
         let mut disp = vec![[0.0; 3]; points];
         let mut stress = vec![[0.0; 6]; points];
         for node in 0..points {
-            for axis in 0..3 {
+            for (axis, component) in disp[node].iter_mut().enumerate() {
                 let weights: Vec<f64> = gamma
                     .iter()
                     .zip(&shapes[..modes])
                     .map(|(&g, s)| g * s.movement[node][axis])
                     .collect();
-                disp[node][axis] = modal_spectrum_response(
+                *component = modal_spectrum_response(
                     &table.frequencies_hz,
                     &weights,
                     self.damping_ratio,

@@ -202,6 +202,7 @@ pub(crate) fn range_check(
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn build_result(
     domain: &str,
     case_name: &str,
