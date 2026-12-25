@@ -19,6 +19,7 @@ pub enum Capability {
     MetalPlasticity,
     FatigueLife,
     FatigueAdvanced,
+    ReducedSections,
     SteadyConduction,
     TransientConduction,
     ThermalStress,
@@ -35,7 +36,7 @@ pub enum Capability {
 }
 
 impl Capability {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::LinearStaticSolid,
         Self::LaminarDuctFlow,
         Self::NaturalFrequencies,
@@ -49,6 +50,7 @@ impl Capability {
         Self::MetalPlasticity,
         Self::FatigueLife,
         Self::FatigueAdvanced,
+        Self::ReducedSections,
         Self::SteadyConduction,
         Self::TransientConduction,
         Self::ThermalStress,
@@ -79,6 +81,7 @@ impl Capability {
             Self::MetalPlasticity => "metal-plasticity",
             Self::FatigueLife => "fatigue-life",
             Self::FatigueAdvanced => "fatigue-advanced",
+            Self::ReducedSections => "reduced-sections",
             Self::SteadyConduction => "steady-conduction",
             Self::TransientConduction => "transient-conduction",
             Self::ThermalStress => "thermal-stress",
@@ -110,6 +113,7 @@ impl Capability {
             Self::MetalPlasticity => "Metal plasticity",
             Self::FatigueLife => "Stress-life and strain-life fatigue",
             Self::FatigueAdvanced => "Multiaxial, weld and vibration fatigue",
+            Self::ReducedSections => "Shells, beams, trusses and membranes",
             Self::SteadyConduction => "Steady heat conduction",
             Self::TransientConduction => "Transient heat conduction",
             Self::ThermalStress => "Thermal stress",

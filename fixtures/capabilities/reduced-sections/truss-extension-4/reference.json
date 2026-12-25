@@ -1,0 +1,8 @@
+{
+  "quantity": "mean_extension_m",
+  "value": 8e-06,
+  "unit": "m",
+  "relative_tolerance": 0.0002,
+  "source": "Uniform uniaxial strain PL/(EA) at zero Poisson ratio",
+  "set": "known"
+}

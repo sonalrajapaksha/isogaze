@@ -1,0 +1,64 @@
+{
+  "version": 3,
+  "intent": "Check axial extension of a rectangular shell with free lateral contraction.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "skin"
+      ],
+      "material": "steel",
+      "section": {
+        "kind": "shell",
+        "thickness_m": 0.004,
+        "offset": 0
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            400,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_motion",
+      "quantity": "displacement",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.02
+    }
+  ]
+}
