@@ -1,8 +1,9 @@
 use crate::design::{Metrics, Palette, emphasis_label};
 use eframe::egui;
 use isogaze_pipeline::materials::{
-    CustomSolidInput, MaterialOperatingConditions, MaterialRank, MaterialRecord, ResolvedMaterial,
-    build_custom_solid_record, builtin_library, resolve_material,
+    CustomSolidInput, FitResult, FitTargetLaw, MaterialOperatingConditions, MaterialRank,
+    MaterialRecord, ResolvedMaterial, TestDataset, TestMode, TestPoint, build_custom_solid_record,
+    builtin_library, fit_test_data, resolve_material,
 };
 
 pub struct MaterialPanelState {
@@ -28,6 +29,12 @@ pub struct MaterialPanelState {
     pub custom_thick_max_mm: String,
     pub status_message: Option<String>,
     pub error_message: Option<String>,
+    pub fit_open: bool,
+    pub fit_mode: TestMode,
+    pub fit_law: FitTargetLaw,
+    pub fit_table_text: String,
+    pub fit_result: Option<FitResult>,
+    pub fit_error: Option<String>,
 }
 
 impl Default for MaterialPanelState {
@@ -55,6 +62,14 @@ impl Default for MaterialPanelState {
             custom_thick_max_mm: "10.0".into(),
             status_message: None,
             error_message: None,
+            fit_open: false,
+            fit_mode: TestMode::Tension,
+            fit_law: FitTargetLaw::MooneyRivlin,
+            fit_table_text:
+                "0.05, 1.48e5\n0.10, 2.94e5\n0.18, 5.45e5\n0.26, 8.20e5\n0.34, 1.12e6\n0.42, 1.45e6"
+                    .into(),
+            fit_result: None,
+            fit_error: None,
         }
     }
 }
@@ -158,6 +173,50 @@ impl MaterialPanelState {
             self.records[self.selected_index].name
         ));
         Ok(())
+    }
+
+    pub fn run_fit_from_table(&mut self) -> Result<(), String> {
+        let mut points = Vec::new();
+        for (idx, line) in self.fit_table_text.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = trimmed
+                .split([',', '\t', ' '])
+                .filter(|s| !s.is_empty())
+                .collect();
+            if parts.len() < 2 {
+                return Err(format!("Line {} needs two numbers: x, y", idx + 1));
+            }
+            let x = parts[0]
+                .parse::<f64>()
+                .map_err(|_| format!("Line {}: invalid x value '{}'", idx + 1, parts[0]))?;
+            let y = parts[1]
+                .parse::<f64>()
+                .map_err(|_| format!("Line {}: invalid y value '{}'", idx + 1, parts[1]))?;
+            points.push(TestPoint { x, y });
+        }
+        let dataset = TestDataset {
+            mode: self.fit_mode,
+            target_law: self.fit_law,
+            convention: None,
+            young_modulus_pa: Some(2.0e11),
+            creep_stress_pa: Some(1.0e8),
+            compressibility_d1_per_pa: Some(2.0e-8),
+            points,
+        };
+        match fit_test_data(&dataset) {
+            Ok(result) => {
+                self.fit_result = Some(result);
+                self.fit_error = None;
+                Ok(())
+            }
+            Err(err) => {
+                self.fit_error = Some(err.to_string());
+                Err(err.to_string())
+            }
+        }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, palette: Palette) {
@@ -366,7 +425,185 @@ impl MaterialPanelState {
                         ui.colored_label(palette.fault, err);
                     }
                 }
+
+                ui.add_space(Metrics::GAP);
+                ui.separator();
+                ui.add_space(Metrics::UNIT);
+                ui.toggle_value(&mut self.fit_open, "Fit law from test data");
+
+                if self.fit_open {
+                    ui.add_space(Metrics::UNIT);
+                    ui.horizontal(|ui| {
+                        let mode_lbl = ui.label("Test mode");
+                        let mode_cb = egui::ComboBox::from_id_salt("fit_test_mode")
+                            .selected_text(test_mode_label(self.fit_mode))
+                            .show_ui(ui, |ui| {
+                                for m in [
+                                    TestMode::Tension,
+                                    TestMode::Biaxial,
+                                    TestMode::Shear,
+                                    TestMode::Creep,
+                                    TestMode::Cyclic,
+                                ] {
+                                    ui.selectable_value(&mut self.fit_mode, m, test_mode_label(m));
+                                }
+                            })
+                            .response
+                            .labelled_by(mode_lbl.id);
+                        ctx.accesskit_node_builder(mode_cb.id, |n| n.set_label("Test mode"));
+
+                        let law_lbl = ui.label("Material law");
+                        let law_cb = egui::ComboBox::from_id_salt("fit_target_law")
+                            .selected_text(fit_law_label(self.fit_law))
+                            .show_ui(ui, |ui| {
+                                for l in [
+                                    FitTargetLaw::NeoHooke,
+                                    FitTargetLaw::MooneyRivlin,
+                                    FitTargetLaw::Yeoh,
+                                    FitTargetLaw::Ogden1,
+                                    FitTargetLaw::ArrudaBoyce,
+                                    FitTargetLaw::NortonCreep,
+                                    FitTargetLaw::PlasticIsotropic,
+                                    FitTargetLaw::PlasticKinematic,
+                                    FitTargetLaw::PlasticCombined,
+                                ] {
+                                    ui.selectable_value(&mut self.fit_law, l, fit_law_label(l));
+                                }
+                            })
+                            .response
+                            .labelled_by(law_lbl.id);
+                        ctx.accesskit_node_builder(law_cb.id, |n| n.set_label("Material law"));
+                    });
+
+                    ui.add_space(Metrics::UNIT);
+                    ui.label(
+                        "Test table (x = strain or time [s], y = stress [Pa] or creep strain):",
+                    );
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.fit_table_text)
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    if ui.button("Fit material law").clicked() {
+                        let _ = self.run_fit_from_table();
+                    }
+                    if let Some(err) = &self.fit_error {
+                        ui.colored_label(palette.fault, err);
+                    }
+                    if let Some(fit) = &self.fit_result {
+                        ui.add_space(Metrics::UNIT);
+                        ui.label(&fit.detection_note);
+                        ui.label(format!(
+                            "Valid range: [{}, {}]   Rel. RMS error: {:.2}%   R^2: {:.4}",
+                            format_number(fit.valid_range[0]),
+                            format_number(fit.valid_range[1]),
+                            fit.relative_rms_error * 100.0,
+                            fit.r_squared
+                        ));
+                        let stab_color = if fit.stability_ok {
+                            palette.pass
+                        } else {
+                            palette.fault
+                        };
+                        ui.colored_label(stab_color, &fit.stability_detail);
+                        egui::Grid::new("material_fit_constants")
+                            .striped(true)
+                            .show(ui, |ui| {
+                                ui.strong("Constant");
+                                ui.strong("Fitted value");
+                                ui.end_row();
+                                for (k, v) in &fit.constants {
+                                    ui.label(k);
+                                    ui.monospace(format_number(*v));
+                                    ui.end_row();
+                                }
+                            });
+                        ui.add_space(Metrics::UNIT);
+                        draw_fit_plot(ui, palette, fit);
+                    }
+                }
             });
+    }
+}
+
+fn test_mode_label(mode: TestMode) -> &'static str {
+    match mode {
+        TestMode::Tension => "Tension",
+        TestMode::Biaxial => "Equibiaxial",
+        TestMode::Shear => "Shear",
+        TestMode::Creep => "Creep",
+        TestMode::Cyclic => "Cyclic",
+    }
+}
+
+fn fit_law_label(law: FitTargetLaw) -> &'static str {
+    match law {
+        FitTargetLaw::NeoHooke => "Neo-Hooke",
+        FitTargetLaw::MooneyRivlin => "Mooney-Rivlin",
+        FitTargetLaw::Yeoh => "Yeoh",
+        FitTargetLaw::Ogden1 => "Ogden (N=1)",
+        FitTargetLaw::ArrudaBoyce => "Arruda-Boyce",
+        FitTargetLaw::NortonCreep => "Norton creep",
+        FitTargetLaw::PlasticIsotropic => "Plastic (isotropic)",
+        FitTargetLaw::PlasticKinematic => "Plastic (kinematic)",
+        FitTargetLaw::PlasticCombined => "Plastic (combined)",
+    }
+}
+
+fn draw_fit_plot(ui: &mut egui::Ui, palette: Palette, fit: &FitResult) {
+    let desired = egui::vec2(ui.available_width().clamp(220.0, 460.0), 160.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 3.0, palette.field);
+    painter.rect_stroke(
+        rect,
+        3.0,
+        egui::Stroke::new(1.0, palette.divider),
+        egui::StrokeKind::Inside,
+    );
+
+    let all_pts = fit.measured_series.iter().chain(&fit.fitted_series);
+    let (mut xmin, mut xmax, mut ymin, mut ymax) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for &[x, y] in all_pts {
+        if x.is_finite() && y.is_finite() {
+            xmin = xmin.min(x);
+            xmax = xmax.max(x);
+            ymin = ymin.min(y);
+            ymax = ymax.max(y);
+        }
+    }
+    if !xmin.is_finite() || xmax <= xmin || ymax <= ymin {
+        return;
+    }
+    let pad = 16.0;
+    let plot = rect.shrink(pad);
+    let to_screen = |x: f64, y: f64| {
+        let tx = ((x - xmin) / (xmax - xmin)) as f32;
+        let ty = ((y - ymin) / (ymax - ymin)) as f32;
+        egui::pos2(
+            plot.left() + tx * plot.width(),
+            plot.bottom() - ty * plot.height(),
+        )
+    };
+    let line_pts: Vec<egui::Pos2> = fit
+        .fitted_series
+        .iter()
+        .map(|&[x, y]| to_screen(x, y))
+        .collect();
+    if line_pts.len() >= 2 {
+        painter.add(egui::Shape::line(
+            line_pts,
+            egui::Stroke::new(2.0, palette.accent),
+        ));
+    }
+    for &[x, y] in &fit.measured_series {
+        painter.circle_filled(to_screen(x, y), 3.5, palette.ink);
     }
 }
 
@@ -407,5 +644,13 @@ mod tests {
             .resolved_selected()
             .expect("custom lower-bound material resolves");
         assert!(custom_resolved.warnings.is_empty());
+
+        panel
+            .run_fit_from_table()
+            .expect("default fit table succeeds");
+        let fit = panel.fit_result.as_ref().expect("fit result populated");
+        assert!(fit.stability_ok);
+        assert!(fit.r_squared > 0.99);
+        assert_eq!(fit.fitted_series.len(), 41);
     }
 }

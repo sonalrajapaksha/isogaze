@@ -88,6 +88,18 @@ impl MaterialLaws {
             model.require_held_bodies(step)?;
         }
         model.require_places()?;
+        for body in &model.bodies {
+            if body.material.user_law.is_some() {
+                return Err(CaseError::UnsupportedAnalysis(
+                    "The CalculiX image lacks external material support. Select an engine with a user material interface.".into(),
+                ).into());
+            }
+            if body.material.rate_dependent.is_some() {
+                return Err(CaseError::UnsupportedAnalysis(
+                    "The CalculiX connector requires a user material for Cowper-Symonds rate dependence.".into(),
+                ).into());
+            }
+        }
         if model.bodies.iter().any(|body| body.material.viscoelastic.is_some()) {
             return Err(CaseError::UnsupportedAnalysis(
                 "Prony relaxation requires a viscoelastic solver. Norton creep cannot reproduce the equilibrium modulus.".into(),

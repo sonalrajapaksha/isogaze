@@ -566,6 +566,51 @@ pub(crate) fn summarize_dataset(
         });
     }
 
+    if let Some(contact_p) = exact_field(
+        dataset,
+        &["contactpressurepa", "contactpressure", "cpress"],
+        &[1],
+    ) && let Some(answer) = maximum_answer(dataset, contact_p, "Peak contact pressure".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(bolt) = exact_field(dataset, &["boltforcen", "boltforce", "boltloadn"], &[1])
+        && let Some(answer) = maximum_answer(dataset, bolt, "Peak bolt force".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(life) = exact_field(
+        dataset,
+        &["fatiguelifecycles", "fatiguelife", "lifecycles"],
+        &[1],
+    ) && let Some(ext) = field_extremes(dataset, life, VectorDisplay::Magnitude)
+    {
+        answers.push(KeyAnswer {
+            label: "Minimum fatigue life".to_owned(),
+            value_text: wording::format_with_unit(ext.min, Some("cycles")),
+            exact_tooltip: format!("{}: {} cycles", life.name, wording::format_number(ext.min)),
+            location: ext.max_pos,
+            field_binding: Some((life.association, life.name.clone())),
+        });
+    }
+
+    if let Some(damage) = exact_field(dataset, &["fatiguedamage", "damage"], &[1])
+        && let Some(answer) = maximum_answer(dataset, damage, "Peak fatigue damage".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(inelastic) = exact_field(
+        dataset,
+        &["inelasticstrain", "plasticstrain", "creepstrain", "peeq"],
+        &[1],
+    ) && let Some(answer) = maximum_answer(dataset, inelastic, "Peak inelastic strain".into())
+    {
+        answers.push(answer);
+    }
+
     if answers.is_empty()
         && let Some((assoc, name)) = active_field
         && wording::mode_of_shape(name).is_none()
