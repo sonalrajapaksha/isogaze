@@ -1,0 +1,1 @@
+End force of 100 N on a rectangular cantilever with zero Poisson ratio. The reference includes rectangular shear factor 5/6. Require tip motion within 4% and order at least 1.3 by successive mesh differences. This is a slender beam reference.

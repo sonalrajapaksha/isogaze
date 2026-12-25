@@ -72,6 +72,8 @@ fn draft(
             regions,
             material: material.name.clone(),
             section: None,
+            solid_order: None,
+            plies: Vec::new(),
             initial_temperature_k: None,
             orientation: None,
         })

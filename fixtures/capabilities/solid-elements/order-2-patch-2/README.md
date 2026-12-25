@@ -1,0 +1,1 @@
+Guided rectangular patch, with three normal constraints permitting lateral contraction. Direct integration of uniform axial stress gives P/A and PL/(EA). Compare extension within 0.01% and stress within 0.1%.

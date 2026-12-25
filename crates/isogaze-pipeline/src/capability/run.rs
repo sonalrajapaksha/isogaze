@@ -228,7 +228,7 @@ pub fn run_capability(
 }
 
 pub(super) struct Runner<'a> {
-    capability: &'a RegisteredCapability,
+    pub(super) capability: &'a RegisteredCapability,
     pub(super) wall_time: WallTime,
     pub(super) engine: CaseEngine<'a>,
     identity: &'a Engine,
@@ -255,7 +255,10 @@ impl Runner<'_> {
                 detail: String::new(),
             },
         };
-        if self.capability.id == "reduced-sections" {
+        if matches!(
+            self.capability.id,
+            "reduced-sections" | "layered-composites"
+        ) {
             return super::sections::run(self, folder, evidence).map_err(described);
         }
         if folder.join(MISTAKE).is_file() {

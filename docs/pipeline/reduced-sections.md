@@ -54,3 +54,11 @@ Integrate the interface forces about the same reference point. For the triangula
 ## Linear tetrahedral patch diagnostic
 
 Use solid_patch_check with the six prescribed engineering strains ordered xx, yy, zz, xy, xz, yz. A unit tetrahedron of volume 1/6 m³ at E = 1 GPa and ν = 0 has 1000/12 J under each normal strain of 0.001 and 1000/24 J under each engineering shear of 0.001. Require strain error below 10⁻¹² and energy error below 10⁻⁹ J. The nearly incompressible example cancels two normal strains and seeds a volumetric error of 0.0001. The volumetric share must exceed 95% for that seed. This diagnoses sensitivity to volume constraints. A locking benchmark also needs the displacement from an actual solve.
+
+## Layered case
+
+A version 3 shell body accepts a bottom-to-top `plies` array. The sum of thickness_m must equal the wall thickness within one part per billion. Each layer supplies angle_deg, e1_pa, e2_pa, g12_pa, nu12, xt_pa, xc_pa, yt_pa, yc_pa, shear_pa and interaction. Use positive strengths and supply the normalized Tsai-Wu interaction. Cross-ply references take zero Poisson ratio and a common shear modulus. The CalculiX deck inserts shared midside nodes on each quadrilateral before applying S8R composite sections. Regions include the midside when both edge ends are selected. The solver reports the original corners. The local x axis at zero degrees follows global x in the xy plane. The out-of-plane model assumes E3 = E2, G13 = G23 = G12, ν13 = ν12 and ν23 = 0. Treat the analytical plate result as a separate cross-check.
+
+## Static condensation
+
+CondensedPart::reduce accepts a symmetric stiffness matrix in N/m and an applied load vector in N. List the retained interface degrees of freedom in the order used by the adjoining part. Interior degrees of freedom must have positive pivots with that interface fixed. Elimination operates on both the stiffness and the right-hand side, so an internal force survives assembly. Use recover with solved interface displacements to recover all translations in the original order. This dense static check is limited to 512 degrees of freedom. Two 2 N/m springs in series with a 4 N midpoint force must return 1 N/m stiffness and a 2 N share of the load at each end.

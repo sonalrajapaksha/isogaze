@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/tip/value",
+  "unit": "m",
+  "value": -1.341333333333333e-05,
+  "relative_tolerance": 0.04,
+  "source": "Timoshenko end motion PL\u00b3/(3EI) + PL/(kGA)",
+  "set": "known"
+}
