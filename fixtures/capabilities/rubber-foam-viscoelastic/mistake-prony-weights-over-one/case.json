@@ -1,0 +1,62 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: Prony shear ratios sum above 1.",
+  "materials": [
+    {
+      "name": "polymer",
+      "elastic": {
+        "young_modulus_pa": 1000000000.0,
+        "poisson_ratio": 0.35
+      },
+      "viscoelastic": {
+        "prony": [
+          {
+            "shear_ratio_g": 0.6,
+            "relaxation_time_s": 1.0
+          },
+          {
+            "shear_ratio_g": 0.5,
+            "relaxation_time_s": 10.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "polymer"
+    }
+  ],
+  "steps": [
+    {
+      "name": "relax",
+      "analysis": "visco",
+      "displacement": "small",
+      "duration_s": 10.0,
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.001,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ]
+}

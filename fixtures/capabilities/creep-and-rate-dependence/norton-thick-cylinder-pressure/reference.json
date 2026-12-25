@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/inner_radial_displacement/value",
+    "unit": "m",
+    "value": 0.0002294,
+    "relative_tolerance": 0.08,
+    "source": "Bailey-Norton thick cylinder plane-strain creep",
+    "set": "known"
+  }
+]
