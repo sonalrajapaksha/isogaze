@@ -331,13 +331,13 @@
     {
       "name": "mistake-preload-in-kilonewtons",
       "set": "known",
-      "case_sha256": "dbc08fa6245a5228a89649637f92305a8380fb88a4ffb0959fb9d24cd8d98f06",
+      "case_sha256": "0fe3d99d1da90c9df526119f147e4c03f43d192574e9e4364fe8aad09307e9ac",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:53:24Z",
+      "recorded_at": "2026-12-25T13:54:30Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -356,7 +356,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.0006550650000000316,
+            "value": 5.6606250000003234e-8,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -391,7 +391,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 2.415745983051258e-9,
+            "value": 5.613620591454529e-8,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -405,6 +405,88 @@
       "outcome": {
         "kind": "mistake",
         "mistake": "The preload is given in kilonewtons",
+        "flagged_by": "bolt.low-preload",
+        "found": true,
+        "detail": "bolt.low-preload: The preload of bolt m10 is only 2.000e1 N, far less than a tightened bolt of this size carries. Write the preload in newtons, not in kilonewtons. A bolt that is tight by hand only is correct as it is."
+      }
+    },
+    {
+      "name": "mistake-too-little-preload",
+      "set": "known",
+      "case_sha256": "64561a57ea9fc4ced8cf7d07dce8fba9d4c7fec91a09b65b8d5bc3436031f4dd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:54:34Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact and simple bolt",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00048194000000004693,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 1.7772971913762384e-9,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The preload is too small for the pull",
         "flagged_by": "contact.open-pairs",
         "found": true,
         "detail": "contact.open-pairs: These contacts never touch: joint. The parts may be in the wrong place or the load may pull them apart. Correct that, or set may_stay_open if the gap is intended."

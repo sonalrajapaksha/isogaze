@@ -558,6 +558,18 @@ def smooth_contact():
         [],
         mistake=("The load pulls the upper block away", "contact.open-pairs"),
     )
+    save(
+        kind,
+        "mistake-load-pulls-a-held-block",
+        ("Pull a block that is held at its side off the block below it", "The load has the wrong sign. The side of the upper block is fixed, so every force balances. Only the open contact shows the mistake."),
+        stack(),
+        [material("steel", 2.1e11, 0.3)],
+        "steel",
+        [contact("seat", *seat, "frictionless")],
+        [static("press", [fixed("foot", "z"), fixed("lower_x", "x"), fixed("lower_y", "y"), fixed("upper_x", "xyz"), fixed("upper_y", "y"), pressure("head", -load)])],
+        [],
+        mistake=("The load pulls the upper block away", "contact.open-pairs"),
+    )
     three = stack() + [block("guard", [a + 0.002, 0, 0], [0.01, a, 0.08], [2, 2, 4], {"x_max": "guard_back", "x_min": "guard_face"})]
     three[1]["mesh"]["block"]["faces"]["x_max"] = "upper_end"
     save(
@@ -572,20 +584,41 @@ def smooth_contact():
         [],
         mistake=("The contact with the guard never closes", "contact.open-pairs"),
     )
+    def pushed(push, stop, press=1e6):
+        return {
+            "parts": [
+                block("lower", [0, 0, 0], [0.06, a, 0.04], [4, 2, 3], {"z_min": "foot", "z_max": "lower_top"}),
+                block("upper", [0.01, 0, 0.04], [a, a, 0.04], [3, 3, 3], {"z_min": "upper_foot", "z_max": "head", "y_min": "upper_y", "x_min": "upper_x", "x_max": "upper_end"}),
+            ],
+            "materials": [material("steel", 2.1e11, 0.3)],
+            "bodies": "steel",
+            "interactions": [contact("seat", *seat, "frictionless")],
+            "steps": [static("press", [fixed("foot", "xyz"), fixed("upper_y", "y"), stop, pressure("head", press), force("upper_x", [push, 0, 0])])],
+        }
+
+    slides = ("Nothing holds the block against the sideways force", "contact.stabilisation")
     save(
         kind,
         "mistake-nothing-stops-the-slide",
         ("Push a block sideways on a table without friction", "Only the soft springs of the solver stop the block."),
-        [
-            block("lower", [0, 0, 0], [0.06, a, 0.04], [4, 2, 3], {"z_min": "foot", "z_max": "lower_top"}),
-            block("upper", [0.01, 0, 0.04], [a, a, 0.04], [3, 3, 3], {"z_min": "upper_foot", "z_max": "head", "y_min": "upper_y", "x_min": "upper_x"}),
-        ],
-        [material("steel", 2.1e11, 0.3)],
-        "steel",
-        [contact("seat", *seat, "frictionless")],
-        [static("press", [fixed("foot", "xyz"), fixed("upper_y", "y"), pressure("head", 1e6), force("upper_x", [1.0, 0, 0])])],
-        [],
-        mistake=("Nothing holds the block against the sideways force", "contact.stabilisation"),
+        **pushed(1.0, {"region": "upper_end", "condition": "free"}),
+        outputs=[],
+        mistake=slides,
+    )
+    save(
+        kind,
+        "mistake-light-push-on-a-loose-block",
+        ("Push a lightly pressed block on a table without friction", "The push of 0.05 N moves the block so little that every force and moment still balances. Only the force in the soft springs shows that nothing holds the block. A pressure of 0.1 MPa presses it down, a tenth of the pressure in mistake-nothing-stops-the-slide. With the full pressure, the check of the moments fails before the check of the springs."),
+        **pushed(0.05, {"region": "upper_end", "condition": "free"}, press=1e5),
+        outputs=[],
+        mistake=slides,
+    )
+    save(
+        kind,
+        "slide-with-a-stop",
+        ("Push a block sideways against a stop", "This is the case mistake-nothing-stops-the-slide with a support at the far end of the block. Without friction, the stop carries the whole push of 1 N, and no check may fail."),
+        **pushed(1.0, fixed("upper_end", "x")),
+        outputs=[output("stop", "reaction_force", -1.0, 0.01, "Balance of forces", region="upper_end", component="x")],
     )
 
 
@@ -594,6 +627,7 @@ def rough_contact():
     a = 0.03
     steel = [material("steel", 2.1e11, 0.0)]
     table = block("table", [0, 0, 0], [0.08, a, 0.02], [6, 2, 2], {"z_min": "foot", "z_max": "table_top"})
+    held = block("slider", [0.01, 0, 0.02], [a, a, 0.01], [4, 3, 2], {"z_min": "slider_foot", "z_max": "slider_top", "x_max": "slider_end"})
     slider = block("slider", [0.01, 0, 0.02], [a, a, 0.01], [4, 3, 2], {"z_min": "slider_foot", "z_max": "slider_top"})
     seat = ("slider", "slider_foot"), ("table", "table_top")
     area = a * a
@@ -718,6 +752,20 @@ def rough_contact():
         [static("push", [fixed("foot", "xyz"), pressed, force("slider_top", [1500.0, 0, 0])])],
         [],
         mistake=("The push is larger than the friction", "contact.stabilisation"),
+    )
+    save(
+        kind,
+        "too-little-friction-with-a-stop",
+        (
+            "Push a block harder than its friction can hold, against a stop",
+            f"This is the case mistake-too-little-friction with a support at the far end of the block. The stop takes what the friction cannot hold. The seat carries the pressure of {1e7 * area:g} N, and no check may fail.",
+        ),
+        [table, held],
+        steel,
+        "steel",
+        [contact("seat", *seat, "friction", friction_coefficient=0.1)],
+        [static("push", [fixed("foot", "xyz"), pressed, fixed("slider_end", "x"), force("slider_top", [1500.0, 0, 0])])],
+        [output("clamp", "contact_force", 1e7 * area, 0.01, "Balance of forces", contact="seat", component="z")],
     )
     save(
         kind,
@@ -1035,14 +1083,26 @@ def bolts():
     save(
         kind,
         "mistake-preload-in-kilonewtons",
-        ("Give the preload in kilonewtons", "The bolt gets 20 N instead of 20 kN. The joint opens at once under the pull of 8 kN."),
+        ("Give the preload in kilonewtons", "The bolt gets 20 N instead of 20 kN. The pull is only 10 N, so the joint stays closed and nothing else looks wrong."),
         plates(),
         free,
         everywhere,
         [seat, simple(20.0)],
+        [static("load", [fixed("nut_seat", "z"), *sides, force("head_seat", [0, 0, 10.0])])],
+        [],
+        mistake=("The preload is given in kilonewtons", "bolt.low-preload"),
+    )
+    save(
+        kind,
+        "mistake-too-little-preload",
+        ("Tighten a bolt with a quarter of the load that it must hold", "The bolt gets 2 kN, and the pull of 8 kN opens the joint. The bolt still holds the parts, so every force balances."),
+        plates(),
+        free,
+        everywhere,
+        [seat, simple(2e3)],
         [static("load", [fixed("nut_seat", "z"), *sides, force("head_seat", [0, 0, 8e3])])],
         [],
-        mistake=("The preload is given in kilonewtons", "contact.open-pairs"),
+        mistake=("The preload is too small for the pull", "contact.open-pairs"),
     )
     save(
         kind,

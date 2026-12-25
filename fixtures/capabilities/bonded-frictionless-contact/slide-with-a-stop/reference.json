@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/stop/value",
+    "unit": "N",
+    "value": -1.0,
+    "relative_tolerance": 0.01,
+    "source": "Balance of forces",
+    "set": "known"
+  }
+]

@@ -73,6 +73,7 @@ pub struct ContactLimits {
     pub pressure_error_relative: f64,
     pub pressure_against_stress_relative: f64,
     pub preload_relative: f64,
+    pub least_preload_to_strength: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -485,6 +486,57 @@ pub fn bolt_strength(steps: &[AssemblyStep]) -> Result<ReportCheck, ReportError>
     )
 }
 
+pub fn low_preload(
+    steps: &[AssemblyStep],
+    limits: &ContactLimits,
+) -> Result<ReportCheck, ReportError> {
+    let bolts: Vec<_> = steps.iter().flat_map(|step| &step.found.bolts).collect();
+    let least = bolts
+        .iter()
+        .filter_map(|bolt| {
+            Some((
+                bolt.preload_n / bolt.section_area_m2 / bolt.strength_pa?,
+                bolt,
+            ))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let outcome = match least {
+        _ if bolts.is_empty() => without_bolts(),
+        None => CheckOutcome {
+            verdict: Verdict::NotApplicable,
+            reason: "The materials of the bolts name no strength, so the preload cannot be judged."
+                .into(),
+            evidence: Vec::new(),
+        },
+        Some((share, bolt)) => {
+            let is_usual = share >= limits.least_preload_to_strength;
+            CheckOutcome {
+                verdict: if is_usual {
+                    Verdict::Pass
+                } else {
+                    Verdict::Warn
+                },
+                reason: if is_usual {
+                    "Every preload uses a usual part of the strength of its bolt.".into()
+                } else {
+                    format!(
+                        "The preload of bolt {} is only {:.3e} N, far less than a tightened bolt of this size carries. Write the preload in newtons, not in kilonewtons. A bolt that is tight by hand only is correct as it is.",
+                        bolt.name, bolt.preload_n
+                    )
+                },
+                evidence: vec![measurement("smallest_preload_to_strength", "1", share)],
+            }
+        }
+    };
+    ReportCheck::new(
+        "bolt.low-preload",
+        1,
+        "Divide the requested preload of each bolt by its section and by the strength of its material. Engineers normally tighten a bolt to more than half of its strength.",
+        limits.least_preload_to_strength,
+        outcome,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,6 +550,7 @@ mod tests {
         pressure_error_relative: 0.1,
         pressure_against_stress_relative: 0.25,
         preload_relative: 1e-3,
+        least_preload_to_strength: 0.05,
     };
 
     fn sound() -> AssemblyEvidence {
@@ -555,6 +608,7 @@ mod tests {
             pressure_resolution(&steps, &LIMITS),
             preload_kept(&steps, &LIMITS),
             bolt_strength(&steps),
+            low_preload(&steps, &LIMITS),
         ]
         .into_iter()
         .map(Result::unwrap)
@@ -567,7 +621,7 @@ mod tests {
     fn each_mistake_is_found_by_its_own_check() {
         type Edit = fn(&mut AssemblyEvidence);
         assert_eq!(failures(|_| {}), [""; 0]);
-        let mistakes: [(&str, Edit); 11] = [
+        let mistakes: [(&str, Edit); 12] = [
             ("contact.pair-forces", |a| a.parts[0].net_force_n = Some(5.)),
             ("contact.pair-forces", |a| {
                 a.parts[0].net_force_n = Some(f64::NAN);
@@ -602,6 +656,10 @@ mod tests {
                 a.bolts[0].force_after_tightening_n = 50.;
             }),
             ("bolt.strength", |a| a.bolts[0].force_n = 0.),
+            ("bolt.low-preload", |a| {
+                a.bolts[0].preload_n = 0.1;
+                a.bolts[0].force_after_tightening_n = 0.1;
+            }),
         ];
         for (check, edit) in mistakes {
             assert_eq!(failures(edit), [check]);

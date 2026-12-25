@@ -54,6 +54,7 @@ const CONTACT_LIMITS: ContactLimits = ContactLimits {
     pressure_error_relative: 0.1,
     pressure_against_stress_relative: 0.25,
     preload_relative: 1e-3,
+    least_preload_to_strength: 0.05,
 };
 const STRONGEST_DAMPING: f64 = -0.3333;
 const ONE_INCREMENT: Increments = Increments {
@@ -549,6 +550,7 @@ impl Nonlinear {
         if self.model.case.capability() == Capability::BoltedJoints {
             checks.push(contact::preload_kept(&steps, &CONTACT_LIMITS)?);
             checks.push(contact::bolt_strength(&steps)?);
+            checks.push(contact::low_preload(&steps, &CONTACT_LIMITS)?);
         }
         if !self.is_plastic() {
             let above = steps

@@ -62,7 +62,8 @@
             "z_min": "upper_foot",
             "z_max": "head",
             "y_min": "upper_y",
-            "x_min": "upper_x"
+            "x_min": "upper_x",
+            "x_max": "upper_end"
           }
         }
       }

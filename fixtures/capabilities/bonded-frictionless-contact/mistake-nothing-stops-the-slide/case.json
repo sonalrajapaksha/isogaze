@@ -64,6 +64,10 @@
           ]
         },
         {
+          "region": "upper_end",
+          "condition": "free"
+        },
+        {
           "region": "head",
           "condition": "pressure",
           "pressure_pa": 1000000.0

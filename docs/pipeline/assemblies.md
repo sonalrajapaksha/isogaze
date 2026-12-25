@@ -73,7 +73,10 @@ Isogaze tightens every bolt before the first step of the case. Then it keeps the
 | `contact.small-sliding` | Slip of more than half an element in a contact that assumes small sliding |
 | `contact.pressure-resolution` | A contact pressure that differs by more than 10% from the contact force when it is added up over the surface. A seat that closes around a part has no such force. There, the pressure may differ by 25% from the normal stress of the material below it. This is a warning, because the force and the movement can still be right |
 | `bolt.preload` | A bolt whose force after the tightening differs from its preload by more than 0.1% |
+| `bolt.low-preload` | A preload below 5% of the strength of the bolt. Engineers normally use more than half. This is a warning, because a bolt can be tight by hand only |
 | `bolt.strength` | A mean bolt stress above the strength of its material, or a bolt that the load makes loose |
+
+Each seeded mistake for `contact.open-pairs`, `contact.stabilisation`, `bolt.strength` and `bolt.low-preload` also exists in a form in which all forces balance, so that only this check can find it. `slide-with-a-stop` and `too-little-friction-with-a-stop` add the missing support to two of the mistakes. In them no check may fail.
 
 ## What usually goes wrong
 
@@ -86,11 +89,13 @@ Isogaze tightens every bolt before the first step of the case. Then it keeps the
 | Nothing stops the slide | `contact.stabilisation` fails | Add friction, a stop or a support |
 | The parts overlap in the CAD model | `contact.penetration` fails | Give the interference in `clearance_m`, or move the part |
 | Friction in percent | The case is refused | Write 0.2 and not 20 |
-| Preload in kilonewtons | `contact.open-pairs` fails, because the joint opens at once | Write the preload in newtons |
+| Preload in kilonewtons | `bolt.low-preload` warns, also when the joint stays closed | Write the preload in newtons |
+| Preload too small for the load | `contact.open-pairs` fails, because the joint opens | Use more preload or a larger bolt |
 | The solver stops | A message with the place and the cause | See [When a nonlinear solve stops](convergence.md) |
 
 ## Known limits
 
+- `contact.stabilisation` does not report a part that hangs free when the force that pushes it is very small beside the other forces on this part. A block that is pressed down with 900 N is reported from a sideways push of 0.12 N, which is 0.013%. The check has this floor because the solver leaves small forces along each axis also in a correct result. Such a part moves very little in the result, but nothing holds it.
 - The contact pressure exists only on the surface with the finer mesh. An output on the other surface is refused, and the message names the right one.
 - A penalty contact lets the surfaces lie inside each other a little. In the reference cases this changes a displacement by less than 0.2%.
 - A simple bolt, a hinge and a slider work with small displacement only. The program refuses them with large displacement. A rigid link and a detailed bolt work with both.

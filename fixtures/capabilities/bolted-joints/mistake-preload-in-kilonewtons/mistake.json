@@ -1,4 +1,4 @@
 {
   "mistake": "The preload is given in kilonewtons",
-  "flagged_by": "contact.open-pairs"
+  "flagged_by": "bolt.low-preload"
 }

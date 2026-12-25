@@ -175,6 +175,7 @@ impl Capability {
                 "contact.pressure-resolution",
                 "bolt.preload",
                 "bolt.strength",
+                "bolt.low-preload",
             ],
             Self::OrthotropicThermalElasticity => &[
                 "statics.force-balance",
