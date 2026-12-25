@@ -76,6 +76,7 @@ impl Statics {
             })
         };
         let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::ModeI { .. } => model.crack_opening(&output.quantity, &displacement),
             Quantity::Displacement { place, component } => model.at(place, |node| {
                 vector_component(*component, displacement[node])
             }),

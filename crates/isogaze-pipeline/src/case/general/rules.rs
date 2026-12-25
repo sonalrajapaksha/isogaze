@@ -887,6 +887,29 @@ impl GeneralCase {
         let is_plastic = self.has_plastic_material();
         let is_static = matches!(analysis, Analysis::Static { .. });
         let fits = match &output.quantity {
+            Quantity::ModeI {
+                upper_face,
+                lower_face,
+                ..
+            } => {
+                if upper_face == lower_face
+                    || self.bodies.len() != 1
+                    || is_plastic
+                    || !matches!(
+                        analysis,
+                        Analysis::Static {
+                            displacement: DisplacementTheory::Small,
+                            ..
+                        }
+                    )
+                {
+                    return Err(refused(
+                        step,
+                        "For mode I, select two separate crack faces and one linear elastic body under small displacement. Use a nonlinear fracture analysis if the tip yields.",
+                    ));
+                }
+                true
+            }
             Quantity::NaturalFrequency { mode } => {
                 matches!(analysis, Analysis::Frequency { modes, .. } if mode <= modes)
             }
@@ -986,7 +1009,7 @@ impl GeneralCase {
         let foreign = match self.solver() {
             Solver::Calculix => self.engine.open_foam.map(|_| "open_foam"),
             Solver::OpenFoam => self.engine.calculix.map(|_| "calculix"),
-            Solver::Elmer => {
+            Solver::Elmer | Solver::CodeAster => {
                 unreachable!("engine settings describe the case before route selection")
             }
         };
