@@ -43,10 +43,16 @@ macro_rules! capabilities {
 capabilities! {
     LinearStaticSolid, "linear-static-solid", Calculix;
     NaturalFrequencies, "natural-frequencies", Calculix;
+    PrestressedModes, "prestressed-modes", Calculix;
     LinearBuckling, "linear-buckling", Calculix;
     HarmonicResponse, "harmonic-response", Calculix;
+    TransientResponse, "transient-response", Calculix;
+    RandomVibration, "random-vibration", Calculix;
+    ResponseSpectrum, "response-spectrum", Calculix;
     LargeDisplacement, "large-displacement", Calculix;
     MetalPlasticity, "metal-plasticity", Calculix;
+    FatigueLife, "fatigue-life", Calculix;
+    FatigueAdvanced, "fatigue-advanced", Calculix;
     SteadyConduction, "steady-conduction", Calculix;
     TransientConduction, "transient-conduction", Calculix;
     ThermalStress, "thermal-stress", Calculix;
@@ -57,6 +63,10 @@ capabilities! {
     LaminarDuctFlow, "laminar-duct-flow", OpenFoam;
     LaminarFlowGeneral, "laminar-flow-general", OpenFoam;
     NaturalConvection, "natural-convection", OpenFoam;
+    OrthotropicThermalElasticity, "orthotropic-thermal-elasticity", Calculix;
+    CreepAndRateDependence, "creep-and-rate-dependence", Calculix;
+    RubberFoamViscoelastic, "rubber-foam-viscoelastic", Calculix;
+    UserMaterialLaws, "user-material-laws", Calculix;
 }
 
 impl RegisteredCapability {

@@ -30,9 +30,14 @@ impl Analysis {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Static { .. } => "static",
+            Self::Visco { .. } => "visco",
             Self::Frequency { .. } => "frequency",
             Self::Buckling { .. } => "buckling",
             Self::Harmonic { .. } => "harmonic",
+            Self::Transient { .. } => "transient",
+            Self::RandomVibration { .. } => "random vibration",
+            Self::ResponseSpectrum { .. } => "response spectrum",
+            Self::Fatigue { .. } => "fatigue",
             Self::SteadyHeat => "steady heat",
             Self::TransientHeat { .. } => "transient heat",
             Self::SteadyFlow => "steady flow",
@@ -51,13 +56,14 @@ impl Analysis {
     fn accepts(&self, condition: &ConditionKind) -> bool {
         use ConditionKind::*;
         match self {
-            Self::Static { .. } => matches!(
+            Self::Static { .. } | Self::Visco { .. } => matches!(
                 condition,
                 Fixed { .. }
                     | Displacement { .. }
                     | SurfaceForce { .. }
                     | Moment { .. }
                     | Pressure { .. }
+                    | Centrifugal { .. }
                     | Free
                     | UniformTemperature { .. }
             ),
@@ -77,6 +83,28 @@ impl Analysis {
                     condition,
                     SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
                 )
+            }
+            Self::Transient {
+                method: TransientMethod::Direct,
+                ..
+            } => matches!(
+                condition,
+                Fixed { .. }
+                    | Displacement { .. }
+                    | SurfaceForce { .. }
+                    | Moment { .. }
+                    | Pressure { .. }
+                    | Free
+            ),
+            Self::Transient {
+                method: TransientMethod::Modal,
+                ..
+            } => matches!(
+                condition,
+                SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
+            ),
+            Self::RandomVibration { .. } | Self::ResponseSpectrum { .. } | Self::Fatigue { .. } => {
+                matches!(condition, Free)
             }
             Self::SteadyHeat | Self::TransientHeat { .. } => matches!(
                 condition,
@@ -112,6 +140,7 @@ impl ConditionKind {
             Self::SurfaceForce { .. } => "surface_force",
             Self::Moment { .. } => "moment",
             Self::Pressure { .. } => "pressure",
+            Self::Centrifugal { .. } => "centrifugal",
             Self::Free => "free",
             Self::UniformTemperature { .. } => "uniform_temperature",
             Self::Temperature { .. } => "temperature",
@@ -142,7 +171,10 @@ impl ConditionKind {
     const fn is_mechanical_load(&self) -> bool {
         matches!(
             self,
-            Self::SurfaceForce { .. } | Self::Moment { .. } | Self::Pressure { .. }
+            Self::SurfaceForce { .. }
+                | Self::Moment { .. }
+                | Self::Pressure { .. }
+                | Self::Centrifugal { .. }
         )
     }
 
@@ -284,6 +316,16 @@ impl GeneralCase {
         }
         let analyses: Vec<&Analysis> = self.steps.iter().map(|step| &step.analysis).collect();
         let is_plastic = self.has_plastic_material();
+        let has_user_law = self.materials_in_use().any(|m| m.user_law.is_some());
+        let has_rubber_foam_visco = self
+            .materials_in_use()
+            .any(|m| m.hyperelastic.is_some() || m.hyperfoam.is_some() || m.viscoelastic.is_some());
+        let has_creep_or_rate = self
+            .materials_in_use()
+            .any(|m| m.creep.is_some() || m.rate_dependent.is_some());
+        let has_ortho_aniso_temp = self.materials_in_use().any(|m| {
+            m.orthotropic.is_some() || m.anisotropic.is_some() || m.elastic_temperature.is_some()
+        });
         let has_temperature = self.steps.iter().any(|step| {
             step.conditions
                 .iter()
@@ -295,18 +337,42 @@ impl GeneralCase {
                 Analysis::Static {
                     displacement: DisplacementTheory::Small,
                     ..
+                } | Analysis::Visco {
+                    displacement: DisplacementTheory::Small,
+                    ..
                 }
             )
         };
+        let is_solid_step = |analysis: &Analysis| {
+            matches!(analysis, Analysis::Static { .. } | Analysis::Visco { .. })
+        };
+        let has_visco = analyses.iter().any(|a| matches!(a, Analysis::Visco { .. }));
         let capability = match analyses.as_slice() {
-            all if all.iter().all(|a| matches!(a, Analysis::Static { .. })) => {
+            all if all.iter().all(|a| is_solid_step(a)) => {
                 let small = all.iter().filter(|analysis| is_small(analysis)).count();
                 if small != 0 && small != all.len() {
                     return Err(unsupported(
                         "a mix of small and large displacement steps in one case",
                     ));
                 }
-                if has_temperature {
+                if has_user_law {
+                    Capability::UserMaterialLaws
+                } else if has_rubber_foam_visco {
+                    Capability::RubberFoamViscoelastic
+                } else if has_creep_or_rate {
+                    Capability::CreepAndRateDependence
+                } else if has_visco {
+                    return Err(unsupported(
+                        "a visco step without a creep, viscoelastic, rate_dependent or user_law material",
+                    ));
+                } else if has_ortho_aniso_temp {
+                    if all.len() != 1 || small != 1 {
+                        return Err(unsupported(
+                            "orthotropic, anisotropic or temperature-dependent elasticity with large displacement or multiple steps",
+                        ));
+                    }
+                    Capability::OrthotropicThermalElasticity
+                } else if has_temperature {
                     if small != 1 || all.len() != 1 || is_plastic {
                         return Err(unsupported(
                             "a uniform temperature together with large displacement, plasticity or several steps",
@@ -325,13 +391,103 @@ impl GeneralCase {
                     ));
                 }
             }
+            [
+                Analysis::Frequency {
+                    cyclic_symmetry: Some(_),
+                    ..
+                },
+            ] => Capability::PrestressedModes,
             [Analysis::Frequency { .. }] => Capability::NaturalFrequencies,
+            [
+                Analysis::Static {
+                    displacement: DisplacementTheory::Small,
+                    ..
+                },
+                Analysis::Frequency { .. },
+            ] => Capability::PrestressedModes,
             [Analysis::Buckling { .. }] => Capability::LinearBuckling,
             [Analysis::Frequency { .. }, Analysis::Harmonic { .. }] => Capability::HarmonicResponse,
             [Analysis::Harmonic { .. }] => {
                 return Err(refused(
                     &self.steps[0],
                     "a harmonic step needs a frequency step before it, which gives its modes and supports",
+                ));
+            }
+            [
+                Analysis::Frequency { .. },
+                Analysis::Transient {
+                    method: TransientMethod::Modal,
+                    ..
+                },
+            ] => Capability::TransientResponse,
+            [
+                Analysis::Transient {
+                    method: TransientMethod::Direct,
+                    ..
+                },
+            ] => Capability::TransientResponse,
+            [
+                Analysis::Transient {
+                    method: TransientMethod::Modal,
+                    ..
+                },
+            ] => {
+                return Err(refused(
+                    &self.steps[0],
+                    "a modal transient step needs a frequency step before it, which gives its modes and supports",
+                ));
+            }
+            [Analysis::Frequency { .. }, Analysis::RandomVibration { .. }] => {
+                Capability::RandomVibration
+            }
+            [Analysis::RandomVibration { .. }] => {
+                return Err(refused(
+                    &self.steps[0],
+                    "a random vibration step needs a frequency step before it, which gives its modes and supports",
+                ));
+            }
+            [
+                Analysis::Frequency { .. },
+                Analysis::ResponseSpectrum { .. },
+            ] => Capability::ResponseSpectrum,
+            [Analysis::ResponseSpectrum { .. }] => {
+                return Err(refused(
+                    &self.steps[0],
+                    "a response spectrum step needs a frequency step before it, which gives its modes and supports",
+                ));
+            }
+            [
+                Analysis::Static {
+                    displacement: DisplacementTheory::Small,
+                    ..
+                },
+                Analysis::Fatigue {
+                    method: FatigueMethod::StressLife | FatigueMethod::StrainLife,
+                    ..
+                },
+            ] => Capability::FatigueLife,
+            [
+                Analysis::Static {
+                    displacement: DisplacementTheory::Small,
+                    ..
+                },
+                Analysis::Fatigue {
+                    method: FatigueMethod::MultiaxialCriticalPlane | FatigueMethod::WeldHotSpot,
+                    ..
+                },
+            ] => Capability::FatigueAdvanced,
+            [
+                Analysis::Frequency { .. },
+                Analysis::RandomVibration { .. },
+                Analysis::Fatigue {
+                    method: FatigueMethod::VibrationDirlik | FatigueMethod::VibrationNarrowBand,
+                    ..
+                },
+            ] => Capability::FatigueAdvanced,
+            [Analysis::Fatigue { .. }] => {
+                return Err(refused(
+                    &self.steps[0],
+                    "a fatigue step needs a preceding static or random vibration step",
                 ));
             }
             [Analysis::SteadyHeat] => Capability::SteadyConduction,
@@ -347,7 +503,12 @@ impl GeneralCase {
                 )));
             }
         };
-        if is_plastic && capability != Capability::MetalPlasticity {
+        if is_plastic
+            && !matches!(
+                capability,
+                Capability::MetalPlasticity | Capability::CreepAndRateDependence
+            )
+        {
             return Err(unsupported(format!(
                 "a plastic material in the analysis {}, which would ignore yielding. That combination",
                 capability.id()
@@ -397,11 +558,16 @@ impl GeneralCase {
                 )?;
             }
             if !condition.history.is_empty()
-                && !matches!(step.analysis, Analysis::TransientHeat { .. })
+                && !matches!(
+                    step.analysis,
+                    Analysis::TransientHeat { .. }
+                        | Analysis::Transient { .. }
+                        | Analysis::Visco { .. }
+                )
             {
                 return Err(refused(
                     step,
-                    "only a transient heat step accepts a load history",
+                    "only a transient heat, transient dynamics or visco step accepts a load history",
                 ));
             }
             if let Some(other) = step.conditions[..index]
@@ -435,7 +601,7 @@ impl GeneralCase {
             }
         };
         match &step.analysis {
-            Analysis::Static { .. } => {
+            Analysis::Static { .. } | Analysis::Visco { .. } => {
                 let mut held = [false; 3];
                 for condition in &step.conditions {
                     let axes = condition.kind.held_axes();
@@ -471,6 +637,34 @@ impl GeneralCase {
                 base_acceleration.is_some() || has(ConditionKind::is_mechanical_load),
                 "it needs a surface force, a moment, a pressure or a base_acceleration",
             ),
+            Analysis::Transient {
+                method,
+                base_acceleration,
+                ..
+            } => {
+                if *method == TransientMethod::Direct {
+                    let mut held = [false; 3];
+                    for condition in &step.conditions {
+                        let axes = condition.kind.held_axes();
+                        held = std::array::from_fn(|axis| held[axis] || axes[axis]);
+                    }
+                    if let Some((axis, _)) = AXES.iter().find(|(_, axis)| !held[*axis]) {
+                        return Err(CaseError::UnderConstrained {
+                            detail: format!(
+                                "no region holds the {axis} axis in step {}",
+                                step.name
+                            ),
+                        });
+                    }
+                }
+                require(
+                    base_acceleration.is_some() || has(ConditionKind::is_mechanical_load),
+                    "it needs a surface force, a moment, a pressure or a base_acceleration",
+                )
+            }
+            Analysis::RandomVibration { .. }
+            | Analysis::ResponseSpectrum { .. }
+            | Analysis::Fatigue { .. } => Ok(()),
             Analysis::Frequency { .. } | Analysis::TransientHeat { .. } => Ok(()),
             Analysis::SteadyHeat => require(
                 has(|kind| {
@@ -520,7 +714,13 @@ impl GeneralCase {
         let runs = |test: fn(&Analysis) -> bool| self.steps.iter().any(|s| test(&s.analysis));
         let is_mechanical = |analysis: &Analysis| !analysis.is_heat() && !analysis.is_flow();
         let has_transient = runs(|a| matches!(a, Analysis::TransientHeat { .. }));
-        let has_modes = runs(|a| matches!(a, Analysis::Frequency { .. }));
+        let has_modes =
+            runs(|a| matches!(a, Analysis::Frequency { .. } | Analysis::Transient { .. }));
+        let has_centrifugal = self.steps.iter().any(|step| {
+            step.conditions
+                .iter()
+                .any(|c| matches!(c.kind, ConditionKind::Centrifugal { .. }))
+        });
         let has_convection = runs(|a| matches!(a, Analysis::NaturalConvection { .. }));
         for material in self.materials_in_use() {
             if material.fluid.is_some() != self.capability.is_flow() {
@@ -530,15 +730,84 @@ impl GeneralCase {
                     format!("the fluid material {} in a step for solids", material.name)
                 }));
             }
+            let base_laws = [
+                material.elastic.is_some(),
+                material.elastic_temperature.is_some(),
+                material.orthotropic.is_some(),
+                material.anisotropic.is_some(),
+                material.hyperelastic.is_some(),
+                material.hyperfoam.is_some(),
+                material.user_law.is_some(),
+            ]
+            .into_iter()
+            .filter(|&present| present)
+            .count();
+            if base_laws > 1 {
+                return Err(unsupported(format!(
+                    "material {} defines more than one primary stiffness law",
+                    material.name
+                )));
+            }
+            if material.rate_dependent.is_some() && material.plastic.is_none() {
+                return Err(CaseError::MissingProperty {
+                    material: material.name.to_string(),
+                    property: "plastic",
+                    analysis: self.capability.id(),
+                });
+            }
+            if material.viscoelastic.is_some()
+                && material.elastic.is_none()
+                && material.hyperelastic.is_none()
+            {
+                return Err(CaseError::MissingProperty {
+                    material: material.name.to_string(),
+                    property: "elastic",
+                    analysis: self.capability.id(),
+                });
+            }
+            if let Some(plastic) = &material.plastic {
+                if plastic.hardening == Hardening::Combined && plastic.cyclic_hardening.is_none() {
+                    return Err(CaseError::MissingProperty {
+                        material: material.name.to_string(),
+                        property: "plastic.cyclic_hardening",
+                        analysis: self.capability.id(),
+                    });
+                }
+                if plastic.hardening != Hardening::Combined && plastic.cyclic_hardening.is_some() {
+                    return Err(unsupported(format!(
+                        "material {} gives cyclic_hardening without combined hardening",
+                        material.name
+                    )));
+                }
+            }
+            if (material.hyperelastic.is_some() || material.hyperfoam.is_some())
+                && self.steps.iter().any(|s| {
+                    matches!(
+                        s.analysis,
+                        Analysis::Static {
+                            displacement: DisplacementTheory::Small,
+                            ..
+                        } | Analysis::Visco {
+                            displacement: DisplacementTheory::Small,
+                            ..
+                        }
+                    )
+                })
+            {
+                return Err(unsupported(
+                    "hyperelastic or hyperfoam material with small displacement theory; set displacement to large",
+                ));
+            }
+            let has_stiffness = base_laws == 1;
             let needs = [
                 (
                     "elastic",
                     self.steps.iter().any(|s| is_mechanical(&s.analysis)),
-                    material.elastic.is_some(),
+                    has_stiffness,
                 ),
                 (
                     "density_kg_m3",
-                    has_modes || has_transient || self.capability.is_flow(),
+                    has_modes || has_transient || has_centrifugal || self.capability.is_flow(),
                     material.density_kg_m3.is_some(),
                 ),
                 (
@@ -626,8 +895,19 @@ impl GeneralCase {
             }
             Quantity::Displacement { .. }
             | Quantity::Stress { .. }
-            | Quantity::ReactionForce { .. } => matches!(analysis, Analysis::Static { .. }),
-            Quantity::PlasticStrain { .. } => is_plastic,
+            | Quantity::Strain { .. }
+            | Quantity::ReactionForce { .. } => {
+                matches!(analysis, Analysis::Static { .. } | Analysis::Visco { .. })
+            }
+            Quantity::PlasticStrain { .. } => {
+                is_plastic
+                    || self.capability == Capability::CreepAndRateDependence
+                    || self.capability == Capability::UserMaterialLaws
+            }
+            Quantity::CreepStrain { .. } => {
+                self.capability == Capability::CreepAndRateDependence
+                    && matches!(analysis, Analysis::Static { .. } | Analysis::Visco { .. })
+            }
             Quantity::ContactForce { contact, .. } => {
                 self.require_name(
                     format!("the contact of output {}", output.name),
@@ -650,6 +930,23 @@ impl GeneralCase {
                     if frequency_hz.is_none_or(|hz| (*from_hz..=*to_hz).contains(&hz)))
             }
             Quantity::ResonanceFrequency { .. } => matches!(analysis, Analysis::Harmonic { .. }),
+            Quantity::TransientDisplacement { time_s, .. }
+            | Quantity::TransientStress { time_s, .. } => matches!(
+                analysis,
+                Analysis::Transient { duration_s, .. } if time_s.is_none_or(|t| t <= *duration_s)
+            ),
+            Quantity::RmsDisplacement { .. } | Quantity::RmsStress { .. } => {
+                matches!(analysis, Analysis::RandomVibration { .. })
+            }
+            Quantity::SpectrumDisplacement { .. } | Quantity::SpectrumStress { .. } => {
+                matches!(analysis, Analysis::ResponseSpectrum { .. })
+            }
+            Quantity::CriticalSpeed { mode } => {
+                matches!(analysis, Analysis::Frequency { modes, .. } if mode <= modes)
+            }
+            Quantity::FatigueLifeCycles { .. }
+            | Quantity::FatigueDamage { .. }
+            | Quantity::FatigueSafetyFactor { .. } => matches!(analysis, Analysis::Fatigue { .. }),
             Quantity::Temperature { time_s, .. } => match analysis {
                 Analysis::TransientHeat { duration_s, .. } => {
                     time_s.is_none_or(|time| time <= *duration_s)
@@ -788,10 +1085,21 @@ impl Quantity {
             Self::Displacement { place, .. }
             | Self::Stress { place, .. }
             | Self::PlasticStrain { place }
+            | Self::Strain { place, .. }
+            | Self::CreepStrain { place }
             | Self::ContactPressure { place }
             | Self::ResponseAmplitude { place, .. }
             | Self::ResonanceFrequency { place, .. }
+            | Self::TransientDisplacement { place, .. }
+            | Self::TransientStress { place, .. }
+            | Self::RmsDisplacement { place, .. }
+            | Self::RmsStress { place, .. }
+            | Self::SpectrumDisplacement { place, .. }
+            | Self::SpectrumStress { place, .. }
             | Self::Temperature { place, .. } => Some(place),
+            Self::FatigueLifeCycles { place }
+            | Self::FatigueDamage { place }
+            | Self::FatigueSafetyFactor { place } => place.as_ref(),
             _ => None,
         }
     }
