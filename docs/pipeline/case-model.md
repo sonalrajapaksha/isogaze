@@ -190,3 +190,27 @@ See [reduced static sections](reduced-sections.md) for the optional body section
 A version 3 small-displacement static case can request `"quantity": "mode_i"`. Use one homogeneous isotropic body with a straight crack front parallel to z and a crack growing in positive x. Name the two separate free surfaces `upper_face` and `lower_face`. Set `tip_m` to a shared front node and `distance_m` to the distance r behind it. Each face must have its own node at x = tip_x − r and x = tip_x − 2r, at the tip's y and z. Select the middle of the thickness, away from a free edge. Check that the face normals and the load open the crack along y.
 
 The output returns stress intensity in Pa sqrt(m) with `release_rate` set to false. With true it returns energy per new crack area in J/m². Set `plane_strain` to true for constrained thickness or false for plane stress. The displacement correlation follows the Irwin solution. For each opening δ, compute K(r) = E′ δ sqrt(2π/r) / 8. E′ = E/(1 − ν²) in plane strain and E′ = E in plane stress. Extrapolate 2K(r) − K(2r) and use G = K²/E′. The two estimates must agree within ten percent of the closer estimate. The route refuses closed faces, tangential jumps above five percent of opening and shared nodes behind the tip. Refine and compare several sampling distances before using a value. This method assumes a small yielding zone and straight, aligned faces. It does not model crack advance or contact.
+
+### Cylinder pressure limits
+
+For a quarter cylinder centred on z, request `"quantity": "cylinder_strength"`, name its curved `bore` and `outside` regions, and set `shakedown` to a Boolean. Use a single isotropic material with one yield point at zero plastic strain. Constrain the end planes axially and hold only the two symmetry planes radially. Apply a positive internal pressure from zero. Use the actual service pressure so the stress field and reactions check the case separately from the capacity calculation.
+
+With a and b the inner and outer radii, ideal plastic radial equilibrium gives the monotone limit 2Y ln(b/a)/sqrt(3) in Pa. The cyclic estimate uses the smaller of that limit and twice the Lamé first-yield pressure Y(b²−a²)/sqrt(3b⁴+(1−2ν)²a⁴). Y is the uniaxial yield stress. This compares a single repeated pressure range with a constant residual stress model. It cannot establish shakedown under several independent loads. The connector refuses hardening curves, reversed surfaces, pressure above the requested limit, external loading or restrained radial expansion. Use an incremental model for a real cyclic history. The case uses the exact geometry of a concentric homogeneous cylinder. Engineers must check for local wall loss and openings separately.
+
+### Ductile void growth
+
+Use `"quantity": "void_growth"` with a point or region, and set `critical_radius_ratio` to the measured final void radius divided by its initial radius. A ratio of 1.2 means a 20 percent increase. Specify one homogeneous plastic metal in one small-displacement step. Keep the load proportional and monotonic. Recovering changing stress triaxiality requires intermediate plastic increments.
+
+The postprocessor evaluates the Rice–Tracey approximation for a dilute spherical void. Using the final true stress and equivalent plastic strain at each node, it computes 0.283 exp(1.5 T) times equivalent plastic strain divided by the natural log of the limiting radius ratio. T is mean tensile stress divided by von Mises stress. A result of one reaches the input growth threshold. Results are dimensionless and do not reduce stiffness. This diagnostic covers proportional tensile paths only. Use a calibrated failure model for shear, unloading, localization or loss of stiffness. Nodes that yield in compression or with T above three trigger refusal. The uniform tension coupons check the formula and its field extraction. Their critical ratios are examples, without physical calibration.
+
+### Section-average joint checks
+
+In a small-displacement elastic case, request `joint_utilization` and give the planar surface name in `face`. Model the actual load path and effective area of the section. A weld needs the throat area, an adhesive needs the bonded overlap and a gasket needs its compressed seating area. Isogaze integrates nodal stress on the face and resolves the average traction into signed opening N and shear magnitude S. Supply a `law` with one of the following combinations.
+
+| joint | case fields in pascals | ratio |
+| --- | --- | --- |
+| `weld` | `allowable_pa` | sqrt(N² + 3 S²) / allowable |
+| `adhesive` | `peel_strength_pa`, `shear_strength_pa` | sqrt((max(N,0)/peel)² + (S/shear)²) |
+| `gasket` | `minimum_pa`, `maximum_pa` | larger of minimum/pressure and pressure/maximum |
+
+The quantity is dimensionless. A value above one exceeds a supplied limit. Evaluate gasket seating only in compression, with shear below one percent of the pressure. Check preload and opening separately. These checks average over a single plane. They cannot locate a weld toe concentration, a growing debond or a local leak. Use a qualified physical test or design procedure to set each strength. The coupon references cover homogeneous stress.

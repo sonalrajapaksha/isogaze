@@ -6,6 +6,7 @@ mod element_weights;
 mod fracture;
 mod frequency;
 mod harmonic;
+mod limit_pressure;
 mod model;
 mod modes;
 mod nonlinear;

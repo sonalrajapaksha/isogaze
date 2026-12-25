@@ -937,6 +937,9 @@ fn components(value: Value) -> Result<[Option<f64>; 3], CaseError> {
 
 #[derive(Clone, Copy)]
 enum QuantityName {
+    JointUtilization,
+    VoidGrowth,
+    CylinderStrength,
     ModeI,
     NaturalFrequency,
     BucklingFactor,
@@ -1009,6 +1012,9 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("displacement", QuantityName::Displacement),
             ("stress", QuantityName::Stress),
             ("mode_i", QuantityName::ModeI),
+            ("cylinder_strength", QuantityName::CylinderStrength),
+            ("void_growth", QuantityName::VoidGrowth),
+            ("joint_utilization", QuantityName::JointUtilization),
             ("plastic_strain", QuantityName::PlasticStrain),
             ("strain", QuantityName::Strain),
             ("creep_strain", QuantityName::CreepStrain),
@@ -1046,6 +1052,41 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             QuantityName::Displacement => Quantity::Displacement {
                 place: place(fields)?,
                 component: vector_component(fields)?,
+            },
+            QuantityName::JointUtilization => Quantity::JointUtilization {
+                face: region(fields.required("face")?)?,
+                law: object(fields.required("law")?, |law| {
+                    let joint = law.required("joint")?.choice(&[
+                        ("weld", 0),
+                        ("adhesive", 1),
+                        ("gasket", 2),
+                    ])?;
+                    let mut pressure = |key: &'static str| law.required(key)?.between(1., 1e13);
+                    Ok(match joint {
+                        0 => JointCriterion::Weld {
+                            allowable_pa: pressure("allowable_pa")?,
+                        },
+                        1 => JointCriterion::Adhesive {
+                            peel_strength_pa: pressure("peel_strength_pa")?,
+                            shear_strength_pa: pressure("shear_strength_pa")?,
+                        },
+                        _ => JointCriterion::Gasket {
+                            minimum_pa: pressure("minimum_pa")?,
+                            maximum_pa: pressure("maximum_pa")?,
+                        },
+                    })
+                })?,
+            },
+            QuantityName::VoidGrowth => Quantity::VoidGrowth {
+                place: place(fields)?,
+                critical_radius_ratio: fields
+                    .required("critical_radius_ratio")?
+                    .between(1.000001, 1e6)?,
+            },
+            QuantityName::CylinderStrength => Quantity::CylinderStrength {
+                bore: region(fields.required("bore")?)?,
+                outside: region(fields.required("outside")?)?,
+                shakedown: fields.required("shakedown")?.flag()?,
             },
             QuantityName::ModeI => Quantity::ModeI {
                 upper_face: region(fields.required("upper_face")?)?,
