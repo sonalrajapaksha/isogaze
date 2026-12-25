@@ -1,4 +1,6 @@
 pub mod buckling;
+pub mod dynamics;
+pub mod fatigue;
 pub mod flow;
 pub mod frequency;
 pub mod harmonic;

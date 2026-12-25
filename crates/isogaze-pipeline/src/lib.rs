@@ -70,6 +70,9 @@ pub mod sketch;
 pub mod sketch_solver;
 mod solid;
 mod solid_analysis;
+pub use solid_analysis::{
+    MappedTemperature, map_dataset_temperature_to_points, map_temperature_conservative,
+};
 mod solid_cylinder;
 mod solid_mesh;
 mod solution;

@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_peak_displacement/value",
+    "unit": "m",
+    "value": 8.181818181818182e-05,
+    "relative_tolerance": 0.04,
+    "source": "Exact 1D axial bar step-load response (2 * FL/EA)",
+    "set": "known"
+  }
+]
