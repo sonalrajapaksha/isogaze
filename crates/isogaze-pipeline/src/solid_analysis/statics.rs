@@ -307,7 +307,16 @@ impl Connector for Statics {
         if let Some(residual) = found.node_residual_n {
             checks.push(node_equilibrium(residual, found.force_scale_n, &LIMITS)?);
         }
-        if let Some(hand_check) = super::hand_estimate::cantilever_static_check(
+        let step = &self.model.case.steps()[0];
+        if let Some(hand_check) = super::hand_estimate::axial_bar_check(
+            &self.model,
+            step,
+            step,
+            found.maximum_displacement_m,
+            None,
+        )? {
+            checks.push(hand_check);
+        } else if let Some(hand_check) = super::hand_estimate::cantilever_static_check(
             &self.model,
             &self.model.case.steps()[0],
             found.maximum_displacement_m,

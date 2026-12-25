@@ -1,7 +1,7 @@
 use super::{RegisteredCapability, engine};
 use crate::{
-    CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError,
-    Solver, WallTime, case,
+    CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError, Solver,
+    WallTime, case,
     engine_store::StoredEngine,
     engineer_override::utc_time,
     general::{Analysis, ConditionKind, Place, Quantity, Target},

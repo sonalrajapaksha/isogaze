@@ -88,7 +88,11 @@ impl MaterialLaws {
             model.require_held_bodies(step)?;
         }
         model.require_places()?;
-        if model.bodies.iter().any(|body| body.material.viscoelastic.is_some()) {
+        if model
+            .bodies
+            .iter()
+            .any(|body| body.material.viscoelastic.is_some())
+        {
             return Err(CaseError::UnsupportedAnalysis(
                 "Prony relaxation requires a viscoelastic solver. Norton creep cannot reproduce the equilibrium modulus.".into(),
             ).into());

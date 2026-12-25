@@ -257,11 +257,6 @@ pub fn integrate_modal_transient(
     let mut times_s = Vec::with_capacity(steps + 1);
     let mut coordinates = vec![Vec::with_capacity(steps + 1); n_modes];
     let mut velocities = vec![Vec::with_capacity(steps + 1); n_modes];
-    let mut external_work = 0.0;
-    let mut damping_work = 0.0;
-    let mut final_mechanical_energy = 0.0;
-    let mut max_energy_scale = 0.0_f64;
-
     for i in 0..=steps {
         times_s.push(i as f64 * dt);
     }
@@ -276,8 +271,8 @@ pub fn integrate_modal_transient(
 
         let mut q = 0.0;
         let mut v = 0.0;
-        let mut f_prev = modal_force(m, 0.0);
-        let mut a = f_prev - c * v - k * q;
+        let initial_force = modal_force(m, 0.0);
+        let mut a = initial_force - c * v - k * q;
         coordinates[m].push(q);
         velocities[m].push(v);
 
@@ -289,38 +284,57 @@ pub fn integrate_modal_transient(
             let a_next = a0 * (q_next - q) - 4.0 / dt * v - a;
             let v_next = v + 0.5 * dt * (a + a_next);
 
-            let dq = q_next - q;
-            external_work += 0.5 * (f_prev + f_curr) * dq;
-            damping_work += 0.5 * c * (v * v + v_next * v_next) * dt;
-            let mech = 0.5 * v_next * v_next + 0.5 * k * q_next * q_next;
-            max_energy_scale = max_energy_scale.max(mech + damping_work);
-
             q = q_next;
             v = v_next;
             a = a_next;
-            f_prev = f_curr;
             coordinates[m].push(q);
             velocities[m].push(v);
         }
-        final_mechanical_energy += 0.5 * v * v + 0.5 * k * q * q;
     }
-
-    let residual = (final_mechanical_energy + damping_work - external_work).abs();
-    let scale = max_energy_scale
-        .max(external_work.abs())
-        .max(final_mechanical_energy + damping_work)
-        .max(1e-30);
-    let energy_balance_relative_error = if scale <= 1e-29 {
-        0.0
-    } else {
-        residual / scale
-    };
-
-    ModalTransientHistory {
+    let mut history = ModalTransientHistory {
         times_s,
         coordinates,
         velocities,
-        energy_balance_relative_error,
+        energy_balance_relative_error: 0.0,
+    };
+    history.energy_balance_relative_error =
+        history.work_error(mode_frequencies_hz, damping_ratio, modal_force);
+    history
+}
+
+impl ModalTransientHistory {
+    fn work_error(
+        &self,
+        frequencies: &[f64],
+        damping: f64,
+        force: impl Fn(usize, f64) -> f64,
+    ) -> f64 {
+        let mut worst = 0.0_f64;
+        for (mode, &frequency) in frequencies.iter().enumerate() {
+            let omega = TAU * frequency;
+            let q = &self.coordinates[mode];
+            let v = &self.velocities[mode];
+            let mut work = 0.0;
+            let mut loss = 0.0;
+            let mut residual = 0.0_f64;
+            let mut scale = 0.0_f64;
+            let mut previous = force(mode, self.times_s[0]);
+            for (i, times) in self.times_s.windows(2).enumerate() {
+                let dt = times[1] - times[0];
+                let next = force(mode, times[1]);
+                let average_velocity = 0.5 * (v[i] + v[i + 1]);
+                work += 0.5 * (previous + next) * (q[i + 1] - q[i]);
+                loss += 2.0 * damping * omega * average_velocity.powi(2) * dt;
+                let stored = 0.5 * (v[i + 1].powi(2) + (omega * q[i + 1]).powi(2));
+                residual = residual.max((stored + loss - work).abs());
+                scale = scale.max(work.abs()).max(stored + loss);
+                previous = next;
+            }
+            if scale > 0.0 {
+                worst = worst.max(residual / scale);
+            }
+        }
+        worst
     }
 }
 
@@ -623,6 +637,30 @@ mod tests {
         for use_cqc in [false, true] {
             let response = modal_spectrum_response(&[4.0], &[-2.0], 0.05, &spectrum, use_cqc);
             assert!((response - 24.0 / (4.0 * TAU).powi(2)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn field_work_detects_wrong_damping_and_wrong_clock() {
+        let force = |_: usize, _: f64| 100.0;
+        let mut history = integrate_modal_transient(&[10.0], 0.05, 0.3, 0.0005, force);
+        assert!(history.energy_balance_relative_error < 1e-8);
+        assert!(history.work_error(&[10.0], 0.0, force) > 0.1);
+        for time in &mut history.times_s {
+            *time *= 2.0;
+        }
+        assert!(history.work_error(&[10.0], 0.05, force) > 0.1);
+    }
+
+    #[test]
+    fn equal_damping_cqc_preserves_response_signs() {
+        let rho = 0.16563466499998458;
+        for (responses, expected) in [
+            ([3.0, 4.0], 25.0 + 24.0 * rho),
+            ([3.0, -4.0], 25.0 - 24.0 * rho),
+        ] {
+            let combined = combine_cqc(&responses, &[10.0, 8.0], 0.05);
+            assert!((combined.powi(2) - expected).abs() < 1e-12);
         }
     }
 }
