@@ -185,6 +185,11 @@ record!(FluidArgs {
 record!(ProposalStatusArgs {
     proposal_id: Option<isogaze_pipeline::ProposalId>
 });
+record!(ModelImportArgs {
+    format: isogaze_pipeline::model_import::ImportFormat,
+    text: String,
+    units: Option<isogaze_pipeline::model_import::UnitSystem>
+});
 record!(HandCalcArgs {
     request: isogaze_verify::hand_calc::HandCalcRequest
 });
@@ -370,6 +375,7 @@ tools! {
     ProposalSubmit: ProposalSubmitArgs, "proposal_submit", Bounded, ChangesDesign, isogaze_pipeline::Proposal;
     ProposalStatus: ProposalStatusArgs, "proposal_status", Bounded, None, ProposalStatusResult;
     Capabilities: ProjectArgs, "capability_list", Instant, None, CapabilityListResult;
+    ModelImport: ModelImportArgs, "model_import", Instant, None, serde_json::Value;
     HandCalc: HandCalcArgs, "hand_calculate", Instant, None, isogaze_verify::hand_calc::HandCalcResult;
     ProductRead: ProjectArgs, "product_read", Bounded, None, ProductResult;
     PartStart: PartStartArgs, "part_start", Bounded, WritesOutputs, PartResult;

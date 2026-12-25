@@ -2,7 +2,7 @@ use crate::{CliError, EXIT_INVALID_INPUT, EXIT_RUNTIME_IO};
 use isogaze_pipeline::materials::{
     CustomSolidInput, MaterialError, MaterialOperatingConditions, MaterialRank, MaterialRecord,
     TestDataset, build_custom_solid_record, builtin_library, find_builtin, fit_test_data,
-    import_structure_file, resolve_material,
+    resolve_material,
 };
 use serde::Serialize;
 use std::{fs, path::Path};
@@ -16,7 +16,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         ["show", target] => show(target),
         ["resolve", target, rest @ ..] => resolve(target, rest),
         ["fit", target] => fit(target),
-        ["import", target] => import_model(target),
+        ["import", ..] => crate::import::run(&args[1..]),
         ["custom", rest @ ..] => custom(rest),
         _ => Err(CliError::invalid(MATERIAL_USAGE)),
     }
@@ -31,11 +31,6 @@ fn fit(target: &str) -> Result<(), CliError> {
         .map_err(|error| CliError::invalid(format!("invalid test dataset: {error}")))?;
     let result = fit_test_data(&dataset).map_err(map_error)?;
     print_json(&result)
-}
-
-fn import_model(target: &str) -> Result<(), CliError> {
-    let imported = import_structure_file(Path::new(target)).map_err(map_error)?;
-    print_json(&imported)
 }
 
 fn map_error(error: MaterialError) -> CliError {

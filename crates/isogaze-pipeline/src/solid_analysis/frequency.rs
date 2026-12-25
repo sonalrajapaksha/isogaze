@@ -32,6 +32,7 @@ const LIMITS: FrequencyLimits = FrequencyLimits {
 pub(crate) struct Frequency {
     model: SolidModel,
     modes: u32,
+    mass_scaling_time_s: Option<f64>,
     covers_up_to_hz: Option<f64>,
     rigid_body_modes: u32,
 }
@@ -42,6 +43,7 @@ impl Frequency {
         let step = &case.steps()[0];
         let Analysis::Frequency {
             modes,
+            mass_scaling_time_s,
             covers_up_to_hz,
             rigid_body_modes,
             ..
@@ -49,6 +51,11 @@ impl Frequency {
         else {
             unreachable!("a case of natural frequencies starts with a frequency step");
         };
+        if mass_scaling_time_s.is_some() && case.steps().len() != 1 {
+            return Err(SolveError::InvalidCase(
+                "Selective mass scaling applies only to a standalone modal step".into(),
+            ));
+        }
         require_quadratic(&model.mesh.elements)?;
         if rigid_body_modes == 0 {
             model.require_held_bodies(step)?;
@@ -56,6 +63,7 @@ impl Frequency {
         Ok(Self {
             model,
             modes,
+            mass_scaling_time_s,
             covers_up_to_hz,
             rigid_body_modes,
         })
@@ -168,9 +176,13 @@ impl Connector for Frequency {
         let mut text = deck::model(&self.model, deck::MaterialCards { density: true });
         deck::node_sets(&mut text, &self.model, &supports);
         deck::fixed(&mut text, &supports);
+        let control = self
+            .mass_scaling_time_s
+            .map(|t| format!(",,,{t:.12e}"))
+            .unwrap_or_default();
         writeln!(
             text,
-            "*STEP\n*FREQUENCY{}\n{}\n*NODE FILE\nU\n*END STEP",
+            "*STEP\n*FREQUENCY{}\n{}{control}\n*NODE FILE\nU\n*END STEP",
             deck::equation_solver(&self.model),
             self.modes
         )
