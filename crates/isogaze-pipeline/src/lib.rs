@@ -13,7 +13,11 @@ mod checkpoint;
 mod checkpoint_calculix;
 mod connector;
 mod elements;
-pub use elements::SectionSolution;
+pub use elements::{
+    Collapse, CutTransfer, CutTriangle, LaminateResponse, PathPoint, Ply, PlyPoint,
+    SectionSolution, SolidPatch, SolidPatchCheck, collapse_peak, imperfect_nodes,
+    laminate_response, solid_patch_check, transfer_cut,
+};
 mod docker;
 pub mod draft;
 pub mod durability;
