@@ -49,6 +49,32 @@ Every other end counts as not solved, also when the program refuses with a good 
 
 An assembly never leaves the set because it fails. A change of a rule needs a reason on this page.
 
+## Results of the visible part so far
+
+State on 2026-12-26, on a Mac with 8 GB that other work shared. Most runs had 0.4 GB of memory. 19 of the 33 visible assemblies are measured.
+
+| Group | Solved | Measured | Not measured |
+| --- | ---: | ---: | --- |
+| Generated, without bolts and pins | 10 | 10 | None |
+| Generated, with bolts or a pin | 0 | 1 | 11. The solver needs more memory, or the run is still to come |
+| Public | 0 | 8 | 3. The mesher needs more memory |
+| All | 10 | 19 | 14 |
+
+For contact alone, all 10 assemblies that reached the solver solved. Nine of them carry a warning that the contact pressure is not resolved. The forces between the parts can still be used, the pressure cannot.
+
+The share of all assemblies is far below the target of 95%. No failure so far comes from the solver:
+
+| Assembly | Why it is not solved |
+| --- | --- |
+| `assembly-01` flange | The mesher ran into the time limit. The mesher is faster now, and the assembly must run again |
+| `vis-assembly-004` | The mesher stops, because its surface meshes cut each other |
+| `vis-assembly-021` | The mesher cannot mesh the cone at the bottom of a drill hole |
+| `vis-assembly-018`, `vis-assembly-020`, `vis-assembly-extra-005`, `vis-assembly-extra-008` | Parts are drawn into each other, by up to half of the volume of the smaller part. No two faces meet there. Isogaze refuses this and says what to change in the CAD |
+| `vis-assembly-034` | Three of its six bodies are open surfaces. Isogaze refuses to leave them out silently |
+| `vis-assembly-extra-009` | The rule for loads of this page finds no free flat face, because the legs cover a part of the only one |
+
+The last six cannot solve without a decision by a person, so the public part cannot reach 95% as it is. They still count.
+
 ## Changes of the rules
 
 - 2026-12-26, after the first press fit: the runner uses the element size that `draft-contacts` suggests for a curved contact surface. The program did not suggest one before. With 11 elements around the seat, the solver found contact on a fifth of the surface and a pressure ten times too high, and every check passed. The program now warns about such a pressure too.

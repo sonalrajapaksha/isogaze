@@ -57,6 +57,22 @@ The bent titanium strip `cantilever-elastica-titanium-alpha4` got load steps tha
 
 A press fit of a shaft in a ring did not converge, because the contact stuck too stiffly to its partner. The solver tried the second part of the load more than 60 times and reached the time limit after 300 s. A repair starts only after the solver gives up, so none started. Two things changed. The contact now sticks more softly, and the same press fit takes 10 tries for each part of the load. The message at the time limit now tells such swinging from slow progress.
 
-### Repairs without a real stop yet
+### A better mesh at the place of the stop
 
-The repairs "contact settled before the load" and "a better mesh at that place" have unit tests, but no real solve has needed them so far. None of the assemblies that solved in the [set of 50](assembly-set.md) used a repair.
+A titanium beam, 1 m long and 40 mm square, was pressed along its axis with a very large force. The force is given here as a share of the axial stiffness. Such a load is far beyond a real design, and it makes elements fold.
+
+| Largest element | Load | Result |
+| ---: | ---: | --- |
+| 0.1 m | 5% to 10%, 15% | Solved without a repair |
+| 0.1 m | 12% | Stopped at 2.5% of the load. The smaller first step solved it |
+| 0.1 m | 30%, 100% | Stopped at 37% and 15% of the load, also after the better mesh |
+| 0.2 m or more | 8%, 10%, 13% | Solved without a repair |
+| 0.2 m or more | 12%, 15% | Stopped at 99% and 6% of the load, also after the better mesh |
+
+So the better mesh ran by itself on four real stops, in the right order, but it solved none of them. At 15% a mesh with 0.1 m elements everywhere solved, and the finer place alone did not. Bending of the same beam, with only a few elements along its length, never stopped. The program rejects the results that solved here, because the elements are too distorted or too coarse.
+
+### What is not proven
+
+- The better mesh has not yet solved a real stop.
+- The repair "contact settled before the load" has unit tests, but no real solve has reached it.
+- None of the assemblies that solved in the [set of 50](assembly-set.md) used a repair.

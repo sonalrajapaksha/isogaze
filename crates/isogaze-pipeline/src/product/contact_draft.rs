@@ -131,8 +131,8 @@ pub fn draft_contacts(
         let [first, second] = contact.faces();
         if first.is_empty() || second.is_empty() {
             return Err(ProductError::Invalid(format!(
-                "{} names no pair of faces, so no surface can carry it",
-                contact.name
+                "{} has no two faces of {} and {} that meet, so no surface can carry it. Often one body is drawn into the other. Cut the overlap out of one body in the CAD, then search again",
+                contact.name, contact.first_body, contact.second_body
             )));
         }
         seats.add(&contact.first_body, first);
