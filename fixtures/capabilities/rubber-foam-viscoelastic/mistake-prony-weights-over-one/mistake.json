@@ -1,0 +1,4 @@
+{
+  "mistake": "Prony relaxation weights sum to 1.1 >= 1, giving negative long-term modulus.",
+  "flagged_by": "refusal"
+}

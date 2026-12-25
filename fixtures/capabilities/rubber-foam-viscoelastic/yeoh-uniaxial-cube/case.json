@@ -1,0 +1,79 @@
+{
+  "version": 3,
+  "intent": "Verify hyperelastic/foam response (yeoh-uniaxial-cube).",
+  "materials": [
+    {
+      "name": "rubber",
+      "hyperelastic": {
+        "model": "yeoh",
+        "c10_pa": 400000.0,
+        "c20_pa": -20000.0,
+        "c30_pa": 5000.0,
+        "d1_per_pa": 2e-08
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "rubber"
+    }
+  ],
+  "steps": [
+    {
+      "name": "stretch",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.03,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "axial_stress",
+      "quantity": "stress",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "xx",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 721228.33,
+        "relative_tolerance": 0.03,
+        "source": "Exact analytical hyperelastic Cauchy stress"
+      }
+    }
+  ]
+}

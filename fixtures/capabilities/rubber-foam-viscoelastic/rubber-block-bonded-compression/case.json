@@ -1,0 +1,60 @@
+{
+  "version": 3,
+  "intent": "Verify mesh convergence of a bonded Neo-Hookean rubber block under compression.",
+  "materials": [
+    {
+      "name": "rubber",
+      "hyperelastic": {
+        "model": "neo_hooke",
+        "c10_pa": 500000.0,
+        "d1_per_pa": 1e-07
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "pad",
+      "regions": [
+        "part"
+      ],
+      "material": "rubber"
+    }
+  ],
+  "steps": [
+    {
+      "name": "compress",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.005,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "axial_stress",
+      "quantity": "stress",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "xx",
+      "relative_accuracy": 0.05
+    }
+  ]
+}

@@ -1,5 +1,271 @@
 {
   "version": 1,
   "capability": "creep-and-rate-dependence",
-  "cases": []
+  "cases": [
+    {
+      "name": "mistake-positive-time-exponent",
+      "set": "known",
+      "case_sha256": "5915db77473fbdd024c2c7f39d844fb3a648832732d8896ccc8866a7017d49bb",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:01:01Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Norton-Bailey time exponent m > 0 is invalid in CalculiX.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].creep.time_exponent_m is 0.5, outside the supported range between -1 and 0.000000000001, exclusive"
+      }
+    },
+    {
+      "name": "mistake-rate-dependent-without-plastic",
+      "set": "known",
+      "case_sha256": "21b2cb841caf1fcb0dac5b226b672206283bbdece1d004d526d29e855d8b1591",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:01:02Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Rate-dependent plasticity requires a plastic hardening curve.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: material alloy needs plastic for the analysis creep-and-rate-dependence"
+      }
+    },
+    {
+      "name": "mistake-visco-without-creep",
+      "set": "known",
+      "case_sha256": "85ecd554e721156c9e36abb0e481a44feb7b6bf5854d12a4e322303a08202231",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:01:02Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Visco step requested without any time-dependent material law.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: a visco step without a creep, viscoelastic, rate_dependent or user_law material is not supported"
+      }
+    },
+    {
+      "name": "norton-bar-linear-viscous-n1",
+      "set": "known",
+      "case_sha256": "d25a88a49d22c67b6380aa8ff5bc8d42347a8203808d0a02511955b9354b10a4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:01:02Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "visco with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0015112246689357605,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0004999800000004007,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999998,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.0003,
+              "relative_tolerance": 0.02,
+              "source": "Exact uniaxial Norton-Bailey creep",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.0003
+          }
+        ]
+      }
+    },
+    {
+      "name": "norton-bar-steady-n3",
+      "set": "known",
+      "case_sha256": "f23448b6e64c4082a7ef81c091d8bdae5bb563a7202f293acf0694f01efbab5d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:01:10Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.0003,
+              "relative_tolerance": 0.02,
+              "source": "Exact uniaxial Norton-Bailey creep",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.373\nisogaze_container_peak_bytes 17502208"
+        ]
+      }
+    },
+    {
+      "name": "norton-bar-time-hardening",
+      "set": "known",
+      "case_sha256": "21e17663093830e6f0e5cb9d6d2fa06397a83e7415ca719f5cb35008abb8d055",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:01:13Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.00014,
+              "relative_tolerance": 0.03,
+              "source": "Exact uniaxial Norton-Bailey creep",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.476\nisogaze_container_peak_bytes 18219008"
+        ]
+      }
+    },
+    {
+      "name": "norton-bar-two-step-load",
+      "set": "known",
+      "case_sha256": "8007449a9474a168c17eabecc1da4da41547ff34d75e81e9bef9c1e027ace516",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:01:15Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.0005,
+              "relative_tolerance": 0.02,
+              "source": "Exact uniaxial Norton-Bailey creep",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.603\nisogaze_container_peak_bytes 18505728"
+        ]
+      }
+    },
+    {
+      "name": "norton-thick-cylinder-pressure",
+      "set": "known",
+      "case_sha256": "5ace3f6cf944f1397d3dd8ee2f65825fa02abcd6bf136d5db5935e0ac13448a0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:01:18Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/inner_radial_displacement/value",
+              "unit": "m",
+              "value": 0.0002294,
+              "relative_tolerance": 0.08,
+              "source": "Bailey-Norton thick cylinder plane-strain creep",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.887\nisogaze_container_peak_bytes 21401600",
+          "mesh study: external tool failed:  *ERROR: too many cutbacks\n best solution and residuals are in the frd file\n\nisogaze_compute_seconds 0.510\nisogaze_container_peak_bytes 18022400"
+        ]
+      }
+    }
+  ]
 }

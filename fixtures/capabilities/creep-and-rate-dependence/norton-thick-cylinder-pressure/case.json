@@ -1,0 +1,90 @@
+{
+  "version": 3,
+  "intent": "Verify Norton creep of a pressurized thick-walled cylinder and mesh convergence.",
+  "materials": [
+    {
+      "name": "alloy",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "creep": {
+        "law": "norton",
+        "coefficient_a": 1e-29,
+        "stress_exponent_n": 3.0,
+        "time_exponent_m": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cylinder",
+      "regions": [
+        "part"
+      ],
+      "material": "alloy"
+    }
+  ],
+  "steps": [
+    {
+      "name": "creep",
+      "analysis": "visco",
+      "displacement": "small",
+      "duration_s": 1000.0,
+      "conditions": [
+        {
+          "region": "start_angle",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "end_angle",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bottom",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "inner",
+          "condition": "pressure",
+          "pressure_pa": 50000000.0
+        },
+        {
+          "region": "outer",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "inner_radial_displacement",
+      "quantity": "displacement",
+      "region": "inner",
+      "statistic": "mean",
+      "component": "magnitude",
+      "relative_accuracy": 0.05,
+      "expected": {
+        "value": 0.0002294,
+        "relative_tolerance": 0.08,
+        "source": "Bailey-Norton thick cylinder plane-strain creep"
+      }
+    }
+  ]
+}
