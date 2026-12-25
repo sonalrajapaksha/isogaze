@@ -221,7 +221,9 @@ fn is_bonded(case: &CaseDocument, contact: &AssemblyContact) -> bool {
     };
     let fits = |body: &str, name: &str, id: &BodyId| body == name || body == id.0;
     case.interactions().iter().any(|interaction| {
-        let crate::general::Interaction::Bonded { bodies } = interaction;
+        let crate::general::Interaction::Bonded { bodies } = interaction else {
+            return false;
+        };
         let has =
             |name: &str, id: &BodyId| bodies.iter().any(|body| fits(&body.to_string(), name, id));
         has(&contact.first_name, &contact.first_body)

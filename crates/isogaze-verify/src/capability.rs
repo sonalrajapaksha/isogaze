@@ -24,10 +24,14 @@ pub enum Capability {
     ThermalStress,
     LaminarFlowGeneral,
     NaturalConvection,
+    LinearStaticAssembly,
+    BondedFrictionlessContact,
+    FrictionContact,
+    BoltedJoints,
 }
 
 impl Capability {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 22] = [
         Self::LinearStaticSolid,
         Self::LaminarDuctFlow,
         Self::NaturalFrequencies,
@@ -46,6 +50,10 @@ impl Capability {
         Self::ThermalStress,
         Self::LaminarFlowGeneral,
         Self::NaturalConvection,
+        Self::LinearStaticAssembly,
+        Self::BondedFrictionlessContact,
+        Self::FrictionContact,
+        Self::BoltedJoints,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -68,6 +76,10 @@ impl Capability {
             Self::ThermalStress => "thermal-stress",
             Self::LaminarFlowGeneral => "laminar-flow-general",
             Self::NaturalConvection => "natural-convection",
+            Self::LinearStaticAssembly => "linear-static-assembly",
+            Self::BondedFrictionlessContact => "bonded-frictionless-contact",
+            Self::FrictionContact => "friction-contact",
+            Self::BoltedJoints => "bolted-joints",
         }
     }
 
@@ -91,6 +103,10 @@ impl Capability {
             Self::ThermalStress => "Thermal stress",
             Self::LaminarFlowGeneral => "Laminar flow",
             Self::NaturalConvection => "Natural convection",
+            Self::LinearStaticAssembly => "Linear static assembly",
+            Self::BondedFrictionlessContact => "Bonded and frictionless contact",
+            Self::FrictionContact => "Friction, large sliding and self contact",
+            Self::BoltedJoints => "Bolt preload, joints and connectors",
         }
     }
 

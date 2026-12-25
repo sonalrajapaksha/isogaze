@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    interactions::{INTERACTIONS, InteractionName},
+    *,
+};
 use crate::{
     CaseError,
     case::{
@@ -320,6 +323,7 @@ fn body(value: Value) -> Result<Body, CaseError> {
             name: region(fields.required("name")?)?,
             regions: some(fields.required("regions")?, NAMES, region)?,
             material: region(fields.required("material")?)?,
+            section: optional(fields, "section", section)?,
             initial_temperature_k: optional(fields, "initial_temperature_k", temperature)?,
         })
     })
@@ -327,18 +331,24 @@ fn body(value: Value) -> Result<Body, CaseError> {
 
 fn interaction(value: Value) -> Result<Interaction, CaseError> {
     object(value, |fields| {
-        fields.required("kind")?.choice(&[("bonded", ())])?;
-        let value = fields.required("bodies")?;
-        let field = value.path().to_owned();
-        let bodies = some(value, NAMES, region)?;
-        distinct(bodies.iter())?;
-        if bodies.len() < 2 {
-            return Err(CaseError::WrongType {
-                field,
-                expected: "a list of at least two bodies",
-            });
+        match fields.required("kind")?.choice(&INTERACTIONS)? {
+            InteractionName::Bonded => {
+                let value = fields.required("bodies")?;
+                let field = value.path().to_owned();
+                let bodies = some(value, NAMES, region)?;
+                distinct(bodies.iter())?;
+                if bodies.len() < 2 {
+                    return Err(CaseError::WrongType {
+                        field,
+                        expected: "a list of at least two bodies",
+                    });
+                }
+                Ok(Interaction::Bonded { bodies })
+            }
+            InteractionName::Contact => interactions::contact(fields),
+            InteractionName::Bolt => interactions::bolt(fields),
+            InteractionName::Joint => interactions::joint(fields, vector, nonzero_vector),
         }
-        Ok(Interaction::Bonded { bodies })
     })
 }
 
@@ -899,6 +909,9 @@ enum QuantityName {
     Stress,
     PlasticStrain,
     ReactionForce,
+    ContactForce,
+    ContactPressure,
+    BoltForce,
     ResponseAmplitude,
     ResonanceFrequency,
     TransientDisplacement,
@@ -960,6 +973,9 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("stress", QuantityName::Stress),
             ("plastic_strain", QuantityName::PlasticStrain),
             ("reaction_force", QuantityName::ReactionForce),
+            ("contact_force", QuantityName::ContactForce),
+            ("contact_pressure", QuantityName::ContactPressure),
+            ("bolt_force", QuantityName::BoltForce),
             ("response_amplitude", QuantityName::ResponseAmplitude),
             ("resonance_frequency", QuantityName::ResonanceFrequency),
             ("transient_displacement", QuantityName::TransientDisplacement),
@@ -1006,6 +1022,16 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             QuantityName::ReactionForce => Quantity::ReactionForce {
                 region: named(fields, "region")?,
                 component: vector_component(fields)?,
+            },
+            QuantityName::ContactForce => Quantity::ContactForce {
+                contact: named(fields, "contact")?,
+                component: vector_component(fields)?,
+            },
+            QuantityName::ContactPressure => Quantity::ContactPressure {
+                place: place(fields)?,
+            },
+            QuantityName::BoltForce => Quantity::BoltForce {
+                bolt: named(fields, "bolt")?,
             },
             QuantityName::ResponseAmplitude => Quantity::ResponseAmplitude {
                 place: place(fields)?,
@@ -1178,6 +1204,40 @@ fn engine(value: Value) -> Result<EngineSettings, CaseError> {
                     })
                 })
             })?,
+        })
+    })
+}
+
+fn section(value: Value) -> Result<Section, CaseError> {
+    object(value, |fields| {
+        let dimension = |item: Value| item.within(1e-12, 1e6);
+        let kind = fields.required("kind")?;
+        let field = kind.path().to_owned();
+        Ok(match kind.text()?.as_str() {
+            "shell" => Section::Shell {
+                thickness_m: dimension(fields.required("thickness_m")?)?,
+                offset: optional(fields, "offset", |v| v.within(-0.5, 0.5))?.unwrap_or_default(),
+            },
+            "membrane" => Section::Membrane {
+                thickness_m: dimension(fields.required("thickness_m")?)?,
+            },
+            "beam" => Section::Beam {
+                size_m: numbers(
+                    fields.required("size_m")?,
+                    "two positive section dimensions in metres",
+                    dimension,
+                )?,
+                direction: nonzero_vector(fields.required("direction")?, 1e6)?,
+            },
+            "truss" => Section::Truss {
+                area_m2: fields.required("area_m2")?.within(1e-24, 1e12)?,
+            },
+            _ => {
+                return Err(CaseError::WrongType {
+                    field,
+                    expected: "shell, membrane, beam or truss",
+                });
+            }
         })
     })
 }

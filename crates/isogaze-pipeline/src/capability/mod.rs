@@ -56,6 +56,10 @@ capabilities! {
     SteadyConduction, "steady-conduction", Calculix;
     TransientConduction, "transient-conduction", Calculix;
     ThermalStress, "thermal-stress", Calculix;
+    LinearStaticAssembly, "linear-static-assembly", Calculix;
+    BondedFrictionlessContact, "bonded-frictionless-contact", Calculix;
+    FrictionContact, "friction-contact", Calculix;
+    BoltedJoints, "bolted-joints", Calculix;
     LaminarDuctFlow, "laminar-duct-flow", OpenFoam;
     LaminarFlowGeneral, "laminar-flow-general", OpenFoam;
     NaturalConvection, "natural-convection", OpenFoam;
