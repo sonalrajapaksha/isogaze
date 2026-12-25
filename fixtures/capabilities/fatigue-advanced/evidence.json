@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:06:38Z",
+      "recorded_at": "2026-12-25T13:52:48Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -78,7 +78,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:06:42Z",
+      "recorded_at": "2026-12-25T13:52:53Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Peak stress sits at a singular clamped support corner",
@@ -96,7 +96,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:06:46Z",
+      "recorded_at": "2026-12-25T13:52:58Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Vibration Dirlik fatigue after a static step instead of random vibration",
@@ -108,13 +108,13 @@
     {
       "name": "weld-fat100-pulsating",
       "set": "known",
-      "case_sha256": "adb293e23b39e9d6c4d44434f98f4a2c8767c423c46193142285f013b11c6934",
+      "case_sha256": "d562f2e5597e4c9f4e322161b0077ce1b3ce8aefb987e6ef05a6fae9a133ce59",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:06:46Z",
+      "recorded_at": "2026-12-25T13:52:58Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -173,7 +173,7 @@
               "unit": "cycles",
               "value": 701155.9061443955,
               "relative_tolerance": 0.05,
-              "source": "Exact FAT 100 S-N relation",
+              "source": "Synthetic median S-N curve with log-life scatter",
               "set": "known"
             },
             "measure": {
@@ -194,7 +194,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:06:50Z",
+      "recorded_at": "2026-12-25T13:53:04Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -274,7 +274,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:06:54Z",
+      "recorded_at": "2026-12-25T13:53:09Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -354,7 +354,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:06:56Z",
+      "recorded_at": "2026-12-25T13:53:15Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -459,7 +459,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:07:05Z",
+      "recorded_at": "2026-12-25T13:53:32Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

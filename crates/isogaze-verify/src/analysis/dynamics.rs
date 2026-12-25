@@ -653,6 +653,19 @@ mod tests {
     }
 
     #[test]
+    fn close_opposed_modes_cancel_only_with_cqc() {
+        let spectrum = [10.0, 10.1].map(|frequency_hz| SpectrumSample {
+            frequency_hz,
+            acceleration_m_s2: 1.0,
+        });
+        let weights = [1.0, -1.0201];
+        let response = |cqc| modal_spectrum_response(&[10.0, 10.1], &weights, 0.05, &spectrum, cqc);
+        let first = 1.0 / (TAU * 10.0).powi(2);
+        assert!((response(true) / first - 0.14011549695225287).abs() < 1e-12);
+        assert!((response(false) / first - 2.0_f64.sqrt()).abs() < 1e-12);
+    }
+
+    #[test]
     fn equal_damping_cqc_preserves_response_signs() {
         let rho = 0.16563466499998458;
         for (responses, expected) in [
