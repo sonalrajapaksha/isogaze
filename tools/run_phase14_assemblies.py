@@ -258,14 +258,16 @@ def main():
     work = arguments.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     jobs = (public(arguments.corpus) if arguments.corpus else []) + (generated(arguments.generated) if arguments.generated else [])
-    entries = []
+    report = work / "report.json"
+    known = {entry["name"]: entry for entry in json.loads(report.read_text())} if report.exists() else {}
     for name, shape, plan in jobs:
         if arguments.only and name not in arguments.only.split(","):
             continue
         entry = measured(name, shape, plan, work / name, arguments.memory_gb)
-        entries.append(entry)
+        known[name] = entry
         print(json.dumps(entry), flush=True)
-        (work / "report.json").write_text(json.dumps(entries, indent=1))
+        report.write_text(json.dumps(list(known.values()), indent=1))
+    entries = list(known.values())
     contact = [entry for entry in entries if entry["has_contact"] and entry["stage"] in ("solver", "checks", "done")]
     print("solved without help:", share(entries))
     print("contact alone:", share(contact))
