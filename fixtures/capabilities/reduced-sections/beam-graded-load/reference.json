@@ -1,0 +1,8 @@
+{
+  "quantity": "mean_extension_m",
+  "value": 3.174603174603174e-06,
+  "unit": "m",
+  "relative_tolerance": 0.002,
+  "source": "For q(x)=2Px/L\u00b2, integrate xq(x)/(EA) to get 2PL/(3EA)",
+  "set": "known"
+}

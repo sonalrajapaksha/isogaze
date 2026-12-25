@@ -1,0 +1,11 @@
+{
+  "quantity": "mean_extension_m",
+  "against": "reference",
+  "expected_order": 2.0,
+  "order_tolerance": 0.5,
+  "divisions": [
+    2,
+    4,
+    8
+  ]
+}

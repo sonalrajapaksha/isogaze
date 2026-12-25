@@ -8,6 +8,7 @@ mod capability_evidence;
 mod conservation;
 
 mod convergence;
+pub mod hand_calc;
 
 mod inputs;
 mod mesh;

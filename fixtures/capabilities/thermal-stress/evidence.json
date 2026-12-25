@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:53:36Z",
+      "recorded_at": "2026-12-25T11:08:23Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -121,7 +121,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:09Z",
+      "recorded_at": "2026-12-25T11:08:37Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -216,7 +216,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:11Z",
+      "recorded_at": "2026-12-25T11:08:40Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -311,7 +311,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:13Z",
+      "recorded_at": "2026-12-25T11:08:43Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -421,13 +421,95 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:15Z",
+      "recorded_at": "2026-12-25T11:08:47Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Missing expansion property on thermal-stress material must be refused.",
         "flagged_by": "refusal",
         "found": true,
         "detail": "invalid case: material steel needs expansion for the analysis thermal-stress"
+      }
+    },
+    {
+      "name": "mistake-celsius-reference-temperature",
+      "set": "known",
+      "case_sha256": "f2edce38ee20c04f8b91a91fdccc92589041df1a1c7d480d4c76c37bea433e1a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:08:47Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "uniform temperature",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.0036,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999986,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Stress-free reference temperature entered as 20 K (degrees Celsius instead of Kelvin)",
+        "flagged_by": "thermal.reference-temperature",
+        "found": true,
+        "detail": "thermal.reference-temperature: A stress-free reference temperature below 100 K was given. Check whether degrees Celsius were entered instead of Kelvin."
       }
     },
     {
@@ -439,7 +521,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:15Z",
+      "recorded_at": "2026-12-25T11:08:49Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Every support was removed and the body has unconstrained rigid motion.",
@@ -457,7 +539,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:15Z",
+      "recorded_at": "2026-12-25T11:08:49Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Thermal expansion coefficient entered in ppm/K (23.6 K^-1) instead of K^-1, outside valid physical range and refused.",
@@ -475,7 +557,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:15Z",
+      "recorded_at": "2026-12-25T11:08:49Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "A point probe was placed on the constrained face instead of at an interior stress location.",
@@ -493,7 +575,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:15Z",
+      "recorded_at": "2026-12-25T11:08:49Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -575,7 +657,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:18Z",
+      "recorded_at": "2026-12-25T11:08:53Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Stress-free reference temperature set to -5 K (below absolute zero), refused before solving.",
@@ -593,7 +675,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:18Z",
+      "recorded_at": "2026-12-25T11:08:53Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -713,7 +795,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:30Z",
+      "recorded_at": "2026-12-25T11:09:10Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -800,6 +882,111 @@
       }
     },
     {
+      "name": "transient-bimetal-strip",
+      "set": "known",
+      "case_sha256": "bfaf6db681233108a7f448c442d85d6abff16bfff5a931b6123148443b27225f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:09:14Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded",
+          "loads": "surface temperature",
+          "shape": "block",
+          "steps": "transient heat, then static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 15.625000000000012,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "biot_number": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "conductivity_contrast": {
+            "value": 10.380952380952381,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "fourier_number": {
+            "value": 4218.266253869969,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 250.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.2818181818181817,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thermal_strain": {
+            "value": 0.0009500000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.1279999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "time_step_fourier_number": {
+            "value": 1054.5665634674922,
+            "unit": "1",
+            "covered": "at_most_largest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_deflection/value",
+              "unit": "m",
+              "value": 0.003324625,
+              "relative_tolerance": 0.03,
+              "source": "Exact Timoshenko (1925) bimetallic strip at thermal equilibrium",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.0033316166666666645
+          }
+        ]
+      }
+    },
+    {
       "name": "uni-axially-held-cooling",
       "set": "known",
       "case_sha256": "5724a8ea96709893b47157e63107e34ef7dc3331a390b2c033c1ec005ce6f7c2",
@@ -808,7 +995,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:32Z",
+      "recorded_at": "2026-12-25T11:09:21Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

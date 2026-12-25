@@ -1,9 +1,19 @@
+mod solid_patch;
+pub use solid_patch::{SolidPatchCheck, solid_patch_check};
+mod connection;
+pub use connection::SolidPatch;
+mod collapse;
+pub use collapse::{Collapse, PathPoint, collapse_peak, imperfect_nodes};
+mod transfer;
+pub use transfer::{CutTransfer, CutTriangle, transfer_cut};
+mod laminate;
 use crate::{
     GeneralCase, ReducedMesh, SolveError,
     calculix::write_set,
     general::{Analysis, ConditionKind, DisplacementTheory, Section, Target},
     geometry::*,
 };
+pub use laminate::{LaminateResponse, Ply, PlyPoint, laminate_response};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -13,7 +23,7 @@ type Point = [f64; 3];
 type Regions = BTreeMap<String, Vec<usize>>;
 
 impl ReducedMesh {
-    fn nodes(&self) -> &[Point] {
+    pub(crate) fn nodes(&self) -> &[Point] {
         match self {
             Self::Sheet { points_m, .. }
             | Self::Shell { points_m, .. }
@@ -102,6 +112,15 @@ impl ReducedMesh {
     }
 
     pub fn static_deck(&self, case: &GeneralCase, regions: &Regions) -> Result<String, SolveError> {
+        self.weighted_deck(case, regions, None)
+    }
+
+    pub(crate) fn weighted_deck(
+        &self,
+        case: &GeneralCase,
+        regions: &Regions,
+        distribution: Option<&[f64]>,
+    ) -> Result<String, SolveError> {
         self.require_solver()?;
         let ([body], [step]) = (case.bodies(), case.steps()) else {
             return Err(SolveError::Unsupported(
@@ -203,7 +222,7 @@ impl ReducedMesh {
                     ..
                 },
                 Some(Section::Shell { thickness_m: t, .. } | Section::Membrane { thickness_m: t }),
-            ) if t == *thickness_m => elements(
+            ) if (t - *thickness_m).abs() <= 1e-9 * t => elements(
                 if rotational { "S3" } else { "M3D3" },
                 &triangles.iter().map(|x| x.as_slice()).collect::<Vec<_>>(),
             ),
@@ -212,7 +231,7 @@ impl ReducedMesh {
                     quads, thickness_m, ..
                 },
                 Some(Section::Shell { thickness_m: t, .. } | Section::Membrane { thickness_m: t }),
-            ) if t == *thickness_m => elements(
+            ) if (t - *thickness_m).abs() <= 1e-9 * t => elements(
                 if rotational { "S4" } else { "M3D4" },
                 &quads.iter().map(|x| x.as_slice()).collect::<Vec<_>>(),
             ),
@@ -255,11 +274,46 @@ impl ReducedMesh {
                         writeln!(boundary, "R{i},4,6").unwrap()
                     }
                 }
+                ConditionKind::Moment { vector_n_m } if rotational => {
+                    for (axis, moment) in vector_n_m.into_iter().enumerate() {
+                        if moment != 0. {
+                            writeln!(
+                                loads,
+                                "R{i},{},{:.10e}",
+                                axis + 4,
+                                moment / ids.len() as f64
+                            )
+                            .unwrap()
+                        }
+                    }
+                }
+                ConditionKind::Displacement { displacement_m } => {
+                    for (axis, value) in displacement_m.into_iter().enumerate() {
+                        if let Some(value) = value {
+                            writeln!(boundary, "R{i},{0},{0},{value:.10e}", axis + 1).unwrap()
+                        }
+                    }
+                }
                 ConditionKind::SurfaceForce { force_n } => {
                     for (axis, f) in force_n.into_iter().enumerate() {
                         if f != 0. {
-                            writeln!(loads, "R{i},{},{:.10e}", axis + 1, f / ids.len() as f64)
-                                .unwrap()
+                            if let Some(weights) = distribution {
+                                if ids.len() != weights.len()
+                                    || weights.iter().any(|&v| !v.is_finite() || v < 0.)
+                                    || (weights.iter().sum::<f64>() - 1.).abs() > 1e-9
+                                {
+                                    return Err(SolveError::InvalidCase(
+                                        "Use a normalized nonnegative load distribution.".into(),
+                                    ));
+                                }
+                                for (&id, &weight) in ids.iter().zip(weights) {
+                                    writeln!(loads, "{},{},{:.10e}", id + 1, axis + 1, f * weight)
+                                        .unwrap()
+                                }
+                            } else {
+                                writeln!(loads, "R{i},{},{:.10e}", axis + 1, f / ids.len() as f64)
+                                    .unwrap()
+                            }
                         }
                     }
                 }
@@ -452,6 +506,18 @@ impl crate::Docker {
         limits: crate::SolveLimits,
         token: &isogaze_core::graph::CancellationToken,
     ) -> Result<SectionSolution, SolveError> {
+        let deck = mesh.static_deck(case, regions)?;
+        self.solve_section_input(mesh, deck, root, limits, token)
+    }
+
+    pub(crate) fn solve_section_input(
+        &self,
+        mesh: &ReducedMesh,
+        deck: String,
+        root: &std::path::Path,
+        limits: crate::SolveLimits,
+        token: &isogaze_core::graph::CancellationToken,
+    ) -> Result<SectionSolution, SolveError> {
         use crate::{
             Solver, calculix,
             docker::{ContainerJob, Staging, platform},
@@ -459,7 +525,7 @@ impl crate::Docker {
         };
         let started = std::time::Instant::now();
         limits.validate_host(root)?;
-        let deck = mesh.static_deck(case, regions)?;
+
         let solver = Solver::Calculix;
         self.discover(solver, token)?;
         let staging = Staging::new(root, "isogaze-solve-")?;

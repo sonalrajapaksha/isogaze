@@ -94,3 +94,23 @@ nice -n 10 python3 tools/engine_store.py rebuild openfoam-2412 --container openc
 ```
 
 The build container denies networking, limits the job to two cores and runs the recipe at niceness 10. The host preflight at 21:49 NZDT on 24 December showed 14.96 GiB available after cleaning this worktree’s debug output. The build needs at least 23 GiB free to allow 8 GiB for scratch space and retain 15 GiB. The 23:00 guard checks free space again. A full Linux library receipt is pending. The macOS bundle and Windows execution remain untested.
+
+## Code_Aster on Apple silicon
+
+The source lock for Code_Aster 18.2.1 names every conda-forge package in installation order. The download includes 70 packages and micromamba 2.10.0. The solver package reports GPL-3.0-only AND CECILL-C AND Apache-2.0 AND LGPL-3.0-only. The recipe uses the pinned CalculiX image as a Linux x86-64 host under emulation. The upstream Linux installation guide describes a 6 GB Singularity image. The conda-forge package and its MFront, MGIS and MEDCoupling dependencies lack Linux arm64 builds. The catalogue records compressed download bytes and SHA-256 digests. The unpacked runtime needs about 1.2 GB and each solve takes a private copy.
+
+```sh
+python3 tools/engine_store.py fetch code-aster-18.2.1
+python3 tools/engine_store.py rebuild code-aster-18.2.1
+python3 tools/engine_store.py verify <digest>
+```
+
+The offline smoke test on this Mac finished with receipt `04149a69569b82a91d04b07b0ab28ee132e7c6b1444df504056312c193f5af79`. The local run under emulation took 26.7 seconds for one linear static element, including extraction of nodal fields. MFront and MGIS are dependencies. Compiling new laws needs a separate compiler toolchain.
+
+### Comparing a version 3 solid case
+
+Run `isogaze capability compare linear-static-solid axial-cube-aster <digest>` with the digest from the local store. The comparison checks that both routes see the same case hash and the same quantities. Each output includes both values, units, the absolute difference and the allowed difference from the reference tolerance. Both sets of solver checks must pass as well. Comparison leaves the evidence files alone.
+
+The fixed Code_Aster command file reads the generated solid mesh and numeric data. The static route supports isotropic linear elasticity. It uses the same nodal distribution as the CalculiX route, including pressure loads. The returned reactions plus applied forces give the internal nodal forces used in the shared force and moment checks. Stress recovery can differ at boundaries. The prescribed cube uses symmetry planes, a 1000 N load and a 200 GPa material. Its exact extension is 5 nm. This case checks uniform axial tension only.
+
+Static, frequency and buckling decks identify nodes and material groups by position. The requested number of modes must be present and each displacement field must have one entry for every node. Mode shapes are scaled to unit peak displacement. The frequency route uses the assembled mass matrix and the free directions to obtain the moving mass for each axis. Buckling with a rigid end coupling requires the CalculiX route.

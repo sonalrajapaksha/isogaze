@@ -39,6 +39,23 @@ pub(crate) trait Connector: Debug + Send + Sync {
         Ok(())
     }
 
+    fn write_aster(&self, _directory: &Path) -> Result<&'static str, SolveError> {
+        Err(SolveError::Unsupported(
+            "Choose a linear static solid case for Code_Aster.".into(),
+        ))
+    }
+
+    fn read_aster(
+        &self,
+        _work: &Path,
+        _log: &str,
+        _generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        Err(SolveError::Unsupported(
+            "Code_Aster has no result reader for this analysis.".into(),
+        ))
+    }
+
     fn write_elmer(&self, _directory: &Path) -> Result<&'static str, SolveError> {
         Err(SolveError::Unsupported(
             "Elmer is unavailable for this analysis".into(),
@@ -90,7 +107,9 @@ pub(crate) fn connect(
         ));
     }
     match case.solver() {
-        Solver::Elmer => unreachable!("the digest selects Elmer after preparing the case"),
+        Solver::Elmer | Solver::CodeAster => {
+            unreachable!("the digest selects Elmer after preparing the case")
+        }
         Solver::Calculix => {
             let mesh = SolidMesh::read(mesh, token)?;
             case.check_regions(&mesh.regions())?;
@@ -105,6 +124,21 @@ pub(crate) fn connect(
                 }
                 Capability::HarmonicResponse => {
                     Arc::new(solid_analysis::Harmonic::new(case, mesh)?)
+                }
+                Capability::PrestressedModes => {
+                    Arc::new(solid_analysis::PrestressedModes::new(case, mesh)?)
+                }
+                Capability::TransientResponse => {
+                    Arc::new(solid_analysis::TransientResponse::new(case, mesh)?)
+                }
+                Capability::RandomVibration => {
+                    Arc::new(solid_analysis::RandomVibration::new(case, mesh)?)
+                }
+                Capability::ResponseSpectrum => {
+                    Arc::new(solid_analysis::ResponseSpectrum::new(case, mesh)?)
+                }
+                Capability::FatigueLife | Capability::FatigueAdvanced => {
+                    Arc::new(solid_analysis::FatigueAnalysis::new(case, mesh)?)
                 }
                 Capability::LinearBuckling => Arc::new(solid_analysis::Buckling::new(case, mesh)?),
                 Capability::NaturalFrequencies => {

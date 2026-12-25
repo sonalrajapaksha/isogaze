@@ -1,5 +1,6 @@
 mod conditions;
 mod run;
+mod sections;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -53,6 +54,7 @@ capabilities! {
     MetalPlasticity, "metal-plasticity", Calculix;
     FatigueLife, "fatigue-life", Calculix;
     FatigueAdvanced, "fatigue-advanced", Calculix;
+    ReducedSections, "reduced-sections", Calculix;
     SteadyConduction, "steady-conduction", Calculix;
     TransientConduction, "transient-conduction", Calculix;
     ThermalStress, "thermal-stress", Calculix;
@@ -150,6 +152,7 @@ pub(crate) fn engine(solver: Solver, version: &str, build: &str) -> Engine {
             Solver::OpenFoam => "OpenFOAM",
             Solver::Calculix => "CalculiX",
             Solver::Elmer => "Elmer",
+            Solver::CodeAster => "Code_Aster",
         }
         .into(),
         version: version.into(),

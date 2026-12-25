@@ -1,6 +1,6 @@
 # General case model (version 3)
 
-[Connectors](connectors.md) · [Add an analysis](add-an-analysis.md) · [Capability registry](capabilities.md) · [Architecture](../product/full-platform/architecture.md#2-case-model-free-of-any-engine)
+[Connectors](connectors.md) · [Add an analysis](add-an-analysis.md) · [Capability registry](capabilities.md) · [Dynamics, fatigue and hand calculations](dynamics-fatigue-handcalc.md) · [Architecture](../product/full-platform/architecture.md#2-case-model-free-of-any-engine)
 
 A version 3 case describes physics in the words of an engineer. It names no engine, except in the optional `engine` settings. The types are in `crates/isogaze-pipeline/src/case/general/`.
 
@@ -184,3 +184,9 @@ Free motions, a phase as an output, and a different damping for each mode are no
 - Steps with small and large displacement cannot be mixed.
 
 See [reduced static sections](reduced-sections.md) for the optional body section, its CAD mesh and the expanded integration points.
+
+### Mode I crack opening
+
+A version 3 small-displacement static case can request `"quantity": "mode_i"`. Use one homogeneous isotropic body with a straight crack front parallel to z and a crack growing in positive x. Name the two separate free surfaces `upper_face` and `lower_face`. Set `tip_m` to a shared front node and `distance_m` to the distance r behind it. Each face must have its own node at x = tip_x − r and x = tip_x − 2r, at the tip's y and z. Select the middle of the thickness, away from a free edge. Check that the face normals and the load open the crack along y.
+
+The output returns stress intensity in Pa sqrt(m) with `release_rate` set to false. With true it returns energy per new crack area in J/m². Set `plane_strain` to true for constrained thickness or false for plane stress. The displacement correlation follows the Irwin solution. For each opening δ, compute K(r) = E′ δ sqrt(2π/r) / 8. E′ = E/(1 − ν²) in plane strain and E′ = E in plane stress. Extrapolate 2K(r) − K(2r) and use G = K²/E′. The two estimates must agree within ten percent of the closer estimate. The route refuses closed faces, tangential jumps above five percent of opening and shared nodes behind the tip. Refine and compare several sampling distances before using a value. This method assumes a small yielding zone and straight, aligned faces. It does not model crack advance or contact.

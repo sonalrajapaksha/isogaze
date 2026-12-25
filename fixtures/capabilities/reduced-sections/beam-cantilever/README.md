@@ -1,0 +1,1 @@
+A 1 N transverse end load acts on the free end. At length over depth 100 accept 2% relative error against the slender beam. Require at least order 1.5 by successive differences before rounding dominates.

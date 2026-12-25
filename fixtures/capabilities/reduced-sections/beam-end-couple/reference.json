@@ -1,0 +1,8 @@
+{
+  "quantity": "mean_tip_z_m",
+  "value": -0.0002857142857142857,
+  "unit": "m",
+  "relative_tolerance": 0.02,
+  "source": "Constant curvature under pure moment with no shear, -ML^2/(2EI)",
+  "set": "known"
+}

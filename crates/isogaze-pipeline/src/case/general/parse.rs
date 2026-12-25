@@ -937,6 +937,7 @@ fn components(value: Value) -> Result<[Option<f64>; 3], CaseError> {
 
 #[derive(Clone, Copy)]
 enum QuantityName {
+    ModeI,
     NaturalFrequency,
     BucklingFactor,
     Displacement,
@@ -1007,6 +1008,7 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("buckling_factor", QuantityName::BucklingFactor),
             ("displacement", QuantityName::Displacement),
             ("stress", QuantityName::Stress),
+            ("mode_i", QuantityName::ModeI),
             ("plastic_strain", QuantityName::PlasticStrain),
             ("strain", QuantityName::Strain),
             ("creep_strain", QuantityName::CreepStrain),
@@ -1044,6 +1046,14 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             QuantityName::Displacement => Quantity::Displacement {
                 place: place(fields)?,
                 component: vector_component(fields)?,
+            },
+            QuantityName::ModeI => Quantity::ModeI {
+                upper_face: region(fields.required("upper_face")?)?,
+                lower_face: region(fields.required("lower_face")?)?,
+                tip_m: vector(fields.required("tip_m")?, 1e6)?,
+                distance_m: fields.required("distance_m")?.between(1e-12, 1e6)?,
+                plane_strain: fields.required("plane_strain")?.flag()?,
+                release_rate: fields.required("release_rate")?.flag()?,
             },
             QuantityName::Stress => Quantity::Stress {
                 place: place(fields)?,

@@ -51,44 +51,17 @@ impl Statics {
     }
 }
 
-impl Connector for Statics {
-    fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
-        let step = &self.model.case.steps()[0];
-        let supports = self.model.supports(step);
-        let mut text = deck::model(&self.model, deck::MaterialCards::default());
-        deck::node_sets(&mut text, &self.model, &supports);
-        deck::fixed(&mut text, &supports);
-        text.push_str(&format!(
-            "*STEP\n*STATIC{}\n",
-            deck::equation_solver(&self.model)
-        ));
-        deck::displacements(&mut text, &self.model, step);
-        deck::loads(&mut text, &self.model, step);
-        text.push_str("*NODE PRINT,NSET=_NODES\nRF\n");
-        text.push_str("*NODE FILE\nU,RF\n*EL FILE\nS\n*END STEP\n");
-        deck::save(&text, directory)
-    }
-
-    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
-        self.model.require_storable_result(
-            StoredFields {
-                movements: 1,
-                values_per_point: 9,
-                ..Default::default()
-            },
-            limit,
-        )
-    }
-
-    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
-        results::require_finished(log, "static step")?;
+impl Statics {
+    fn fields(
+        &self,
+        generation: u64,
+        displacement: Vec<Vector>,
+        stress: Vec<[f64; 6]>,
+        internal: Vec<Vector>,
+        sources: ResultSources,
+    ) -> Result<ConnectorResult, SolveError> {
         let model = &self.model;
         let step = &model.case.steps()[0];
-        let points = model.mesh.points.len();
-        let frd = results::frd(work)?;
-        let displacement = results::vectors(&frd, "DISP", points)?;
-        let stress = results::tensors(&frd, points)?;
-        let internal = results::vectors(&frd, "FORC", points)?;
         let applied = model.applied_loads(step);
         let held = model.held_axes(step);
         let reaction = |node: usize| -> Vector {
@@ -103,6 +76,7 @@ impl Connector for Statics {
             })
         };
         let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::ModeI { .. } => model.crack_opening(&output.quantity, &displacement),
             Quantity::Displacement { place, component } => model.at(place, |node| {
                 vector_component(*component, displacement[node])
             }),
@@ -160,8 +134,80 @@ impl Connector for Statics {
                 outputs,
                 details: AnalysisEvidence::Static(evidence),
             },
-            sources: ResultSources::calculix(work)?,
+            sources,
         })
+    }
+}
+
+impl Connector for Statics {
+    fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        let step = &self.model.case.steps()[0];
+        let supports = self.model.supports(step);
+        let mut text = deck::model(&self.model, deck::MaterialCards::default());
+        deck::node_sets(&mut text, &self.model, &supports);
+        deck::fixed(&mut text, &supports);
+        text.push_str(&format!(
+            "*STEP\n*STATIC{}\n",
+            deck::equation_solver(&self.model)
+        ));
+        deck::displacements(&mut text, &self.model, step);
+        deck::loads(&mut text, &self.model, step);
+        text.push_str("*NODE PRINT,NSET=_NODES\nRF\n");
+        text.push_str("*NODE FILE\nU,RF\n*EL FILE\nS\n*END STEP\n");
+        deck::save(&text, directory)
+    }
+
+    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
+        self.model.require_storable_result(
+            StoredFields {
+                movements: 1,
+                values_per_point: 9,
+                ..Default::default()
+            },
+            limit,
+        )
+    }
+
+    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
+        results::require_finished(log, "static step")?;
+        let model = &self.model;
+        let points = model.mesh.points.len();
+        let frd = results::frd(work)?;
+        let displacement = results::vectors(&frd, "DISP", points)?;
+        let stress = results::tensors(&frd, points)?;
+        let internal = results::vectors(&frd, "FORC", points)?;
+        self.fields(
+            generation,
+            displacement,
+            stress,
+            internal,
+            ResultSources::calculix(work)?,
+        )
+    }
+
+    fn write_aster(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        super::aster::write(&self.model, directory)
+    }
+
+    fn read_aster(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        let (fields, sources) =
+            super::aster::read::<(Vec<Vector>, Vec<[f64; 6]>, Vec<Vector>)>(work, log)?;
+        let (displacement, stress, mut internal) = fields;
+        let nodes = self.model.mesh.points.len();
+        if [displacement.len(), stress.len(), internal.len()] != [nodes; 3] {
+            return Err(SolveError::Failed(
+                "Code_Aster did not report every mesh node.".into(),
+            ));
+        }
+        for (node, load) in self.model.applied_loads(&self.model.case.steps()[0]) {
+            internal[node] = add(internal[node], load);
+        }
+        self.fields(generation, displacement, stress, internal, sources)
     }
 
     fn checks(
@@ -172,10 +218,14 @@ impl Connector for Statics {
         let AnalysisEvidence::Static(found) = &evidence.details else {
             return Err(results::foreign_evidence());
         };
-        Ok(vec![
+        let mut checks = vec![
             solver_finished(
-                results::finished(&solution.log),
-                "CalculiX did not finish the static step.",
+                if solution.provenance.solver == Solver::CodeAster {
+                    solution.log.contains("ARRET NORMAL")
+                } else {
+                    results::finished(&solution.log)
+                },
+                "The solver did not finish the static step.",
             )?,
             finite_element_mesh(self.model.quality(), &self.model.mesh_limits())?,
             force_balance(
@@ -194,7 +244,15 @@ impl Connector for Statics {
                 None,
                 &self.stress_in_bodies(solution)?,
             ),
-        ])
+        ];
+        if let Some(hand_check) = super::hand_estimate::cantilever_static_check(
+            &self.model,
+            &self.model.case.steps()[0],
+            found.maximum_displacement_m,
+        )? {
+            checks.push(hand_check);
+        }
+        Ok(checks)
     }
 
     fn conditions(&self) -> Conditions {

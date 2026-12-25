@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/life_cycles/value",
+    "unit": "cycles",
+    "value": 171180.64114853402,
+    "relative_tolerance": 0.05,
+    "source": "Exact FAT 80 S-N relation",
+    "set": "known"
+  }
+]
