@@ -9,7 +9,7 @@ bin/micromamba create --offline --no-pyc -y -p "$PWD/runtime" -f "$sources/expli
 mkdir -p "$output/bin" "$output/licenses"
 cp -L runtime/bin/python3.12 "$output/bin/aster"
 mkdir -p "$output/lib" "$output/share"
-tar -C runtime/lib --exclude=__pycache__ -chf - python3.12 | tar -C "$output/lib" -xf -
+tar -C runtime/lib --exclude=__pycache__ --hard-dereference -chf - python3.12 | tar -C "$output/lib" -xf -
 cp -L runtime/lib/*.so* "$output/lib/"
 cp runtime/lib/elem.1 "$output/lib/"
 cp -RL runtime/share/aster "$output/share/"

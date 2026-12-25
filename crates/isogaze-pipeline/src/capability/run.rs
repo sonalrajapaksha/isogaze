@@ -531,7 +531,7 @@ impl Runner<'_> {
                     .export(&export, &[])?;
                 Some(export.join(match document.solver() {
                     Solver::OpenFoam => "constant/polyMesh",
-                    Solver::Calculix | Solver::Elmer => "mesh.inp",
+                    Solver::Calculix | Solver::Elmer | Solver::CodeAster => "mesh.inp",
                 }))
             }
             mesh => mesh.map(Path::to_path_buf),

@@ -295,9 +295,7 @@ fn fatigue_law(value: Value) -> Result<FatigueLaw, CaseError> {
             ductility_coefficient: optional(fields, "ductility_coefficient", |v| {
                 v.within(1e-4, 100.)
             })?,
-            ductility_exponent: optional(fields, "ductility_exponent", |v| {
-                v.within(-2.0, -1e-3)
-            })?,
+            ductility_exponent: optional(fields, "ductility_exponent", |v| v.within(-2.0, -1e-3))?,
             cyclic_strength_coefficient_pa: optional(
                 fields,
                 "cyclic_strength_coefficient_pa",
@@ -545,9 +543,7 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     object(value, |fields| {
                         Ok(PsdPoint {
                             frequency_hz: fields.required("frequency_hz")?.within(1e-6, 1e9)?,
-                            value_m2_s4_hz: fields
-                                .required("value_m2_s4_hz")?
-                                .within(0., 1e12)?,
+                            value_m2_s4_hz: fields.required("value_m2_s4_hz")?.within(0., 1e12)?,
                         })
                     })
                 })?;
@@ -626,9 +622,8 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     ])
                 })?;
                 let load_ratio = optional(fields, "load_ratio", |v| v.within(-10., 0.99))?;
-                let load_history = any(fields, "load_history", TABLE_ROWS, |v| {
-                    v.within(-1e6, 1e6)
-                })?;
+                let load_history =
+                    any(fields, "load_history", TABLE_ROWS, |v| v.within(-1e6, 1e6))?;
                 Analysis::Fatigue {
                     method,
                     mean_stress,
@@ -649,9 +644,7 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     survival_probability: optional(fields, "survival_probability", |v| {
                         v.between(0.01, 0.9999)
                     })?,
-                    exposure_time_s: optional(fields, "exposure_time_s", |v| {
-                        v.within(1e-3, 1e12)
-                    })?,
+                    exposure_time_s: optional(fields, "exposure_time_s", |v| v.within(1e-3, 1e12))?,
                 }
             }
             AnalysisName::SteadyHeat => Analysis::SteadyHeat,
@@ -944,6 +937,7 @@ fn components(value: Value) -> Result<[Option<f64>; 3], CaseError> {
 
 #[derive(Clone, Copy)]
 enum QuantityName {
+    ModeI,
     NaturalFrequency,
     BucklingFactor,
     Displacement,
@@ -1014,6 +1008,7 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("buckling_factor", QuantityName::BucklingFactor),
             ("displacement", QuantityName::Displacement),
             ("stress", QuantityName::Stress),
+            ("mode_i", QuantityName::ModeI),
             ("plastic_strain", QuantityName::PlasticStrain),
             ("strain", QuantityName::Strain),
             ("creep_strain", QuantityName::CreepStrain),
@@ -1023,7 +1018,10 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("bolt_force", QuantityName::BoltForce),
             ("response_amplitude", QuantityName::ResponseAmplitude),
             ("resonance_frequency", QuantityName::ResonanceFrequency),
-            ("transient_displacement", QuantityName::TransientDisplacement),
+            (
+                "transient_displacement",
+                QuantityName::TransientDisplacement,
+            ),
             ("transient_stress", QuantityName::TransientStress),
             ("rms_displacement", QuantityName::RmsDisplacement),
             ("rms_stress", QuantityName::RmsStress),
@@ -1048,6 +1046,14 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             QuantityName::Displacement => Quantity::Displacement {
                 place: place(fields)?,
                 component: vector_component(fields)?,
+            },
+            QuantityName::ModeI => Quantity::ModeI {
+                upper_face: region(fields.required("upper_face")?)?,
+                lower_face: region(fields.required("lower_face")?)?,
+                tip_m: vector(fields.required("tip_m")?, 1e6)?,
+                distance_m: fields.required("distance_m")?.between(1e-12, 1e6)?,
+                plane_strain: fields.required("plane_strain")?.flag()?,
+                release_rate: fields.required("release_rate")?.flag()?,
             },
             QuantityName::Stress => Quantity::Stress {
                 place: place(fields)?,

@@ -82,13 +82,14 @@ impl StoredEngine {
             "calculix" => Solver::Calculix,
             "open_foam" => Solver::OpenFoam,
             "elmer" => Solver::Elmer,
+            "code_aster" => Solver::CodeAster,
             _ => {
                 return Err(SolveError::Unsupported(
                     "unknown engine family in the receipt".into(),
                 ));
             }
         };
-        let containerized = installed == Solver::Elmer
+        let containerized = matches!(installed, Solver::Elmer | Solver::CodeAster)
             || (installed == Solver::OpenFoam && receipt.build_container.is_some());
         let platform = if containerized {
             if receipt.build_container.as_deref() != Some(installed.image()) {
@@ -96,12 +97,18 @@ impl StoredEngine {
                     "the stored engine needs the pinned runtime image".into(),
                 ));
             }
-            format!("linux-{}", env::consts::ARCH)
+            if installed == Solver::CodeAster {
+                "linux-x86_64".to_owned()
+            } else {
+                format!("linux-{}", env::consts::ARCH)
+            }
         } else {
             format!("{}-{}", env::consts::OS, env::consts::ARCH)
         };
         if receipt.format != 1
-            || (installed != solver && installed != Solver::Elmer)
+            || (installed != solver
+                && installed != Solver::Elmer
+                && !(installed == Solver::CodeAster && solver == Solver::Calculix))
             || receipt.version != installed.version()
             || receipt.platform != platform
         {
