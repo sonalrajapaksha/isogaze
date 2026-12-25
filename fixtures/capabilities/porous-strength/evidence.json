@@ -1,5 +1,558 @@
 {
   "version": 1,
   "capability": "porous-strength",
-  "cases": []
+  "cases": [
+    {
+      "name": "bad-law",
+      "set": "known",
+      "case_sha256": "3913f12a1ddecddb3686542359bb31c08eee53efdafea6b5a8f558c5a8505d91",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:45:47Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "bad-law",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: outputs[0].law.criterion has unsupported value \"unvalidated\", expected one of concrete, soil, porous"
+      }
+    },
+    {
+      "name": "bad-location",
+      "set": "known",
+      "case_sha256": "47da6d43036ac7da118782992a68ea1fa180f2eae5d7d532a461e4d9003a7684",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:45:47Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "bad-location",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the mesh has no point at [10.0, 10.0, 10.0] m, the nearest one is at [1.0, 1.0, 1.0] m. Place a mesh point there or ask for a value on a region"
+      }
+    },
+    {
+      "name": "biaxial",
+      "set": "known",
+      "case_sha256": "ae5fcbaf5ce89d80e5467c1492bc9ce8eb3b9200b494106aa030e957f9718b10",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:45:49Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.8848906994025013,
+              "relative_tolerance": 0.002,
+              "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.8848833304520446
+          }
+        ]
+      }
+    },
+    {
+      "name": "bore",
+      "set": "known",
+      "case_sha256": "58db0d981edd7c014b1f25da8402665ebedf6bdc2ecae6d6add47417537591e7",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:45:51Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "pressure",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.8000000000000065,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 3.333333333333334,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.990842306668085,
+              "relative_tolerance": 0.025,
+              "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive. The Lamé bore principal compressions are the internal pressure, the negative hoop stress and Poisson ratio times their sum.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.9907255483330307
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/index/value",
+          "measure": {
+            "kind": "continuum_index"
+          },
+          "against": "reference",
+          "reference": 0.990842306668085,
+          "expected_order": 1.0,
+          "order_tolerance": 0.25,
+          "points": [
+            {
+              "size": 0.0033333333333333335,
+              "measured": 0.9906286109486879
+            },
+            {
+              "size": 0.0016666666666666668,
+              "measured": 0.9907255483330307
+            },
+            {
+              "size": 0.0008333333333333334,
+              "measured": 0.9907975470888094
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "confined",
+      "set": "known",
+      "case_sha256": "3d40993be8931cf15ebeb6b77f58d89e15a186de96e3f4bbd31db107cc1112d5",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:03Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.5440812532396275,
+              "relative_tolerance": 0.002,
+              "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.5440764541794658
+          }
+        ]
+      }
+    },
+    {
+      "name": "high",
+      "set": "known",
+      "case_sha256": "8881f7d8c3b4808bd274c058f1ab8c7ee36473b53b2483fa85bdebb64ee640ab",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:05Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 1.0434281253895368,
+              "relative_tolerance": 0.002,
+              "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 1.043419015981786
+          }
+        ]
+      }
+    },
+    {
+      "name": "low",
+      "set": "known",
+      "case_sha256": "2ab41d7907021a47512482144fb7a66008da5dbea05451d99ae7f2838bfbce35",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:07Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.8050894501337298,
+              "relative_tolerance": 0.002,
+              "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.8050779370336293
+          }
+        ]
+      }
+    },
+    {
+      "name": "medium",
+      "set": "known",
+      "case_sha256": "ef2b89c33e06cb021f1666a9ca506454f0d8e2ad96a7292dfa3cc91e9a1ad0f9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:09Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.9613730568223492,
+              "relative_tolerance": 0.002,
+              "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.9613610989570754
+          }
+        ]
+      }
+    },
+    {
+      "name": "negative-strength",
+      "set": "known",
+      "case_sha256": "ef3ac305667dfecc6353d2fa915fef80c6b4b94ed7a593b3ad708cd531705fe0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:11Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "negative-strength",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: outputs[0].law.cohesion_pa is -1, outside the supported range between 1 and 10000000000000, exclusive"
+      }
+    }
+  ]
 }
