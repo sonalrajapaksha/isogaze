@@ -576,9 +576,15 @@ def write_repaired(volume_regions, job, boundary_regions, work):
 
 def mesh_one_solid(volume_regions, job, boundary_regions, work):
     volumes = [tag for tags in volume_regions.values() for tag in tags]
+    trouble = None
     for method, factor in ((FRONTAL_DELAUNAY, 1), (MESH_ADAPT, FINER_ATTEMPT)):
         gmsh.model.mesh.clear()
-        generate_cells(method, volumes, {**job, "size_factor": factor})
+        try:
+            generate_cells(method, volumes, {**job, "size_factor": factor})
+        except Exception as error:
+            print(f"isogaze_attempt_failed {error}", flush=True)
+            trouble = error
+            continue
         open(f"{work}/{FIRST_MESH}", "w").close()
         if write_repaired(volume_regions, job, boundary_regions, work):
             return
@@ -588,6 +594,8 @@ def mesh_one_solid(volume_regions, job, boundary_regions, work):
         record_mesh_stage("netgen", started)
         if write_repaired(volume_regions, job, boundary_regions, work):
             return
+    if trouble:
+        raise trouble
     stop(DISTORTED, "the repair left cells outside the quality limits")
 
 
