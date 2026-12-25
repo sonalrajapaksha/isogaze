@@ -665,7 +665,7 @@ def rough_contact():
         )
 
     sliding("sliding-block", "Slide a pressed block on a table", 0.2, 9e3, [2e-5, 0.0], False)
-    sliding("block-sliding-askew", "Slide a pressed block in two directions at once", 0.35, 1.8e4, [2e-5, 1.5e-5], False)
+    sliding("block-sliding-askew", "Slide a pressed block in two directions at once", 0.35, 1.8e4, [6e-5, 4.5e-5], False)
     sliding("block-sliding-far", "Slide a pressed block across several elements", 0.15, 9e3, [0.02, 0.0], True)
     mu, normal, side = 0.3, 9e3, 1500.0
     save(

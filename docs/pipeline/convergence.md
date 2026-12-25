@@ -11,6 +11,7 @@ A nonlinear step needs a balance of forces at each part of the load. Sometimes t
 - The contact that opens and closes there, with the smallest and the largest number of contact points in the last 12 tries.
 - The element that is about to fold, if the shape of one fell below a tenth of its first quality.
 - That a part moves away without limit, if the last tries moved it by more than ten times the size of the model. No repair helps then. Something must hold the part.
+- When the time limit ends the run: whether the solver still made progress, so that more time helps, or whether it tried the same part of the load 24 times or more, so that more time does not help. Isogaze does not start a repair then, because no time is left.
 
 The solver does not say which contact changes. Isogaze takes the one whose surfaces are closest to the largest forces of the last tries. With several contacts close together, this can name a neighbour.
 

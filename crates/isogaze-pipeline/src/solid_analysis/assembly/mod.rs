@@ -19,7 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const BONDED_PENALTY_PER_ELEMENT: f64 = 100.;
 const CONTACT_PENALTY_PER_ELEMENT: f64 = 30.;
-const STICK_TO_NORMAL: f64 = 0.5;
+const BONDED_SHEAR_TO_NORMAL: f64 = 0.5;
+const STICK_TO_NORMAL: f64 = 0.05;
 const BONDED_REACH: f64 = 0.25;
 const LARGEST_SHIFT: f64 = 0.5;
 const GROUND_STIFFNESS: f64 = 1e-7;

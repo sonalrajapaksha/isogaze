@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:01Z",
+      "recorded_at": "2026-12-25T14:07:12Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -30,7 +30,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.0023764644782648878,
+            "value": 0.0023764627710169415,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -70,7 +70,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.001138052602566266,
+            "value": 0.001138681933546392,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -96,7 +96,7 @@
             "measure": {
               "kind": "reaction_force"
             },
-            "measured": -73.85082000000001
+            "measured": -73.8203
           }
         ]
       }
@@ -104,13 +104,13 @@
     {
       "name": "block-sliding-askew",
       "set": "known",
-      "case_sha256": "adf481549939a45bf04b587fc0368334356000988fcfdfdeadf138d4fa1b37b2",
+      "case_sha256": "68bb5cf4bfd5644df1cda7028a5ae1a5ec13894713dd8f1fc32841143d97a4d2",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:37:44Z",
+      "recorded_at": "2026-12-25T14:13:03Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -129,7 +129,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.0003190503399814048,
+            "value": 0.0009397791925155294,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -169,7 +169,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.0003758059272904227,
+            "value": 0.0003666143883932749,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -195,7 +195,7 @@
             "measure": {
               "kind": "contact_force"
             },
-            "measured": -5065.824
+            "measured": -5041.408
           },
           {
             "reference": {
@@ -209,7 +209,7 @@
             "measure": {
               "kind": "contact_force"
             },
-            "measured": -3742.974
+            "measured": -3775.784
           }
         ]
       }
@@ -223,7 +223,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:40:16Z",
+      "recorded_at": "2026-12-25T14:06:57Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -282,7 +282,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.00009644633337707447,
+            "value": 0.00009644633337680167,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -322,7 +322,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:38:21Z",
+      "recorded_at": "2026-12-25T14:06:38Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -341,7 +341,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.00002029824443045782,
+            "value": 0.00002067519732383542,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -381,7 +381,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.00011131166101832739,
+            "value": 0.00010863391898162676,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -421,7 +421,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:38:40Z",
+      "recorded_at": "2026-12-25T14:07:48Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -440,7 +440,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.12500000148859,
+            "value": 0.12500000152529303,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -480,7 +480,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.00011514139219435684,
+            "value": 0.00011319470873359247,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -526,7 +526,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:39:03Z",
+      "recorded_at": "2026-12-25T14:08:24Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -613,7 +613,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:56:14Z",
+      "recorded_at": "2026-12-25T14:07:28Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -712,7 +712,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:39:25Z",
+      "recorded_at": "2026-12-25T14:06:28Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -731,7 +731,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.00025076071798756805,
+            "value": 0.0002507793546509374,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -771,7 +771,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.00010872385933747079,
+            "value": 0.00010815028079779697,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -797,7 +797,7 @@
             "measure": {
               "kind": "contact_force"
             },
-            "measured": -1799.93
+            "measured": -1799.934
           }
         ]
       }
@@ -943,7 +943,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:04:08Z",
+      "recorded_at": "2026-12-25T14:07:44Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1002,7 +1002,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.0009984619047619056,
+            "value": 0.000998461904761906,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -1056,7 +1056,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:54:42Z",
+      "recorded_at": "2026-12-25T14:08:28Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1075,7 +1075,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.00001742766210192817,
+            "value": 0.000017446535804016825,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -1115,7 +1115,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.0000815968340881527,
+            "value": 0.00008133815803576969,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -1141,7 +1141,7 @@
             "measure": {
               "kind": "contact_force"
             },
-            "measured": 8999.998
+            "measured": 8999.994
           }
         ]
       }

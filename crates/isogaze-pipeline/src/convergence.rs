@@ -40,8 +40,17 @@ impl std::fmt::Display for StoppedSolve {
 
 impl StoppedSolve {
     fn next_step(&self) -> String {
-        if self.diagnosis.cause == StopCause::RunsAway {
-            return "Next: add the support, contact or friction that holds this part.".into();
+        match self.diagnosis.cause {
+            StopCause::RunsAway => {
+                return "Next: add the support, contact or friction that holds this part.".into();
+            }
+            StopCause::OutOfTime => {
+                return "Next: raise the wall time limit, or use larger elements away from the places that matter.".into();
+            }
+            StopCause::SwingsUntilOutOfTime => {
+                return "More time alone will not help. Next: set a smaller first increment in the step, and check the contact and the load at that place.".into();
+            }
+            StopCause::NoEquilibrium | StopCause::TooManyIncrements => {}
         }
         let other = "a start with inertia can carry the model over an unstable place. That changes the physics of the step, so it needs the approval of an engineer.";
         let is_refined = self
@@ -87,6 +96,32 @@ impl StoppedSolve {
     }
 }
 
+pub(crate) fn explain_time_limit(
+    error: SolveError,
+    log: &str,
+    staging: &Staging,
+    contact_name: impl Fn(usize) -> Option<String>,
+) -> SolveError {
+    if !matches!(error, SolveError::WallTimeExceeded { .. }) {
+        return error;
+    }
+    let read = |name: &str| fs::read_to_string(staging.work().join(name)).unwrap_or_default();
+    let files = StoppedFiles {
+        deck: &fs::read_to_string(staging.input().join(DECK)).unwrap_or_default(),
+        log,
+        status: &read(STATUS),
+        fields: &read(FIELDS),
+        is_out_of_time: true,
+    };
+    match diagnose(&files, contact_name) {
+        Some(diagnosis) => SolveError::Stopped(Box::new(StoppedSolve {
+            diagnosis,
+            tried: Vec::new(),
+        })),
+        None => error,
+    }
+}
+
 pub(crate) fn repair(
     mut run: ContainerRun,
     staging: &Staging,
@@ -108,6 +143,7 @@ pub(crate) fn repair(
             log: &run.log,
             status: &read(STATUS),
             fields: &read(FIELDS),
+            is_out_of_time: false,
         };
         let Some(diagnosis) = diagnose(&files, &contact_name) else {
             return Err(run.failure(limits));

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const LAST_TRIES: usize = 12;
+const SWINGING_TRIES: f64 = 24.;
 const FOLDING: f64 = 0.1;
 const FAR_AWAY: f64 = 10.;
 const NODES_ON_ELEMENT_LINES: usize = 20;
@@ -23,6 +24,8 @@ pub enum StopCause {
     NoEquilibrium,
     TooManyIncrements,
     RunsAway,
+    OutOfTime,
+    SwingsUntilOutOfTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -69,6 +72,7 @@ pub(crate) struct StoppedFiles<'a> {
     pub(crate) log: &'a str,
     pub(crate) status: &'a str,
     pub(crate) fields: &'a str,
+    pub(crate) is_out_of_time: bool,
 }
 
 #[derive(Default)]
@@ -346,11 +350,13 @@ pub(crate) fn diagnose(
     let is_out_of_increments = files.log.contains("max. # of increments reached");
     let is_stuck = files.log.contains("increment size smaller than minimum")
         || files.log.contains("solution seems to diverge");
-    if !is_out_of_increments && !is_stuck {
+    let tries = tries(files.log);
+    let has_tried = files.is_out_of_time && !tries.is_empty();
+    if !is_out_of_increments && !is_stuck && !has_tried {
         return None;
     }
     let model = DeckModel::read(files.deck);
-    let tries = tries(files.log);
+    let tries_in_increment = numbers_after(files.log, "iteration").pop();
     let last = &tries[tries.len().saturating_sub(LAST_TRIES)..];
     let movement = numbers_after(files.log, "largest increment of disp=");
     let runs_away = movement
@@ -388,6 +394,12 @@ pub(crate) fn diagnose(
     Some(Diagnosis {
         cause: if runs_away {
             StopCause::RunsAway
+        } else if has_tried {
+            if tries_in_increment.is_some_and(|count| count >= SWINGING_TRIES) {
+                StopCause::SwingsUntilOutOfTime
+            } else {
+                StopCause::OutOfTime
+            }
         } else if is_out_of_increments {
             StopCause::TooManyIncrements
         } else {
@@ -403,7 +415,10 @@ pub(crate) fn diagnose(
 
 impl Diagnosis {
     pub(crate) fn finer_place(&self) -> Option<RefinedPlace> {
-        if self.cause == StopCause::RunsAway {
+        if matches!(
+            self.cause,
+            StopCause::RunsAway | StopCause::OutOfTime | StopCause::SwingsUntilOutOfTime
+        ) {
             return None;
         }
         let (at_m, size) = match (&self.folding_element, &self.remaining_force) {
@@ -440,6 +455,16 @@ impl std::fmt::Display for Diagnosis {
             StopCause::RunsAway => write!(
                 text,
                 "A part moves away without limit after {share:.0}% of solver step {}. Nothing holds it against the load.",
+                self.solver_step
+            ),
+            StopCause::OutOfTime => write!(
+                text,
+                "The solver reached its time limit at {share:.0}% of solver step {}, while it still made progress.",
+                self.solver_step
+            ),
+            StopCause::SwingsUntilOutOfTime => write!(
+                text,
+                "The solver reached its time limit at {share:.0}% of solver step {}. It tried the next part of the load many times without coming closer to equilibrium.",
                 self.solver_step
             ),
         }?;
@@ -485,7 +510,31 @@ mod tests {
             log,
             status: STATUS,
             fields,
+            is_out_of_time: false,
         }
+    }
+
+    #[test]
+    fn the_time_limit_tells_progress_from_swinging() {
+        let after = |tries: usize| {
+            let log = format!("iteration {tries}\n{}", LOG.replace("*ERROR", ""));
+            let log = log.replace("increment size smaller than minimum", "");
+            let stopped = StoppedFiles {
+                is_out_of_time: true,
+                ..files(&log, "")
+            };
+            diagnose(&stopped, |_| None)
+        };
+        assert_eq!(after(9).unwrap().cause, StopCause::OutOfTime);
+        let swings = after(48).unwrap();
+        assert_eq!(swings.cause, StopCause::SwingsUntilOutOfTime);
+        assert!(swings.remaining_force.is_some());
+        assert!(swings.finer_place().is_none());
+        let silent = StoppedFiles {
+            is_out_of_time: true,
+            ..files("", "")
+        };
+        assert!(diagnose(&silent, |_| None).is_none());
     }
 
     #[test]

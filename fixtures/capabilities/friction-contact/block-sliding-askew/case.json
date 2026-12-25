@@ -97,8 +97,8 @@
           "region": "slider_top",
           "condition": "displacement",
           "displacement_m": [
-            2e-05,
-            1.5e-05,
+            6e-05,
+            4.5e-05,
             null
           ]
         }

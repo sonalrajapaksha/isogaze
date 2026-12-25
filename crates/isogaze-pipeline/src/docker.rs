@@ -25,6 +25,7 @@ use std::{
 const STAGING_LOCK_FILE: &str = ".isogaze-staging.lock";
 const STAGING_OWNER_FILE: &str = ".isogaze-staging-owner";
 const STAGING_OWNER_MARKER: &str = "isogaze-staging-v1";
+const SEEN_LOG_BYTES: usize = 1 << 20;
 const SOLVE_STAGING_PREFIX: &str = "isogaze-solve-";
 pub(crate) const MESH_STAGING_PREFIX: &str = "isogaze-mesh-";
 
@@ -366,6 +367,7 @@ impl Docker {
             None,
             engine.map(|engine| &engine.digest),
         ));
+        let seen = std::sync::Mutex::new(String::new());
         let mut attempt = || match docker {
             None => engine.expect("a direct solve has a stored engine").run(
                 solver,
@@ -390,7 +392,15 @@ impl Docker {
                         limits,
                     },
                     cancellation,
-                    |line| live.line(line),
+                    |line| {
+                        let mut seen = seen.lock().expect("no holder of the log can panic");
+                        if seen.len() > SEEN_LOG_BYTES {
+                            seen.clear();
+                        }
+                        seen.push_str(line);
+                        seen.push('\n');
+                        live.line(line)
+                    },
                     &mut report,
                 )
             }
@@ -409,6 +419,15 @@ impl Docker {
                     limits.disk_bytes.get(),
                 )
             }
+            None if solver == Solver::Calculix => match &case.setup {
+                Setup::General(connector) => convergence::explain_time_limit(
+                    error,
+                    &seen.lock().expect("no holder of the log can panic"),
+                    &staging,
+                    |index| connector.contact_name(index),
+                ),
+                _ => error,
+            },
             _ => error,
         })?;
         let mut repairs = Vec::new();

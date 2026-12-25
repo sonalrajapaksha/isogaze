@@ -107,6 +107,7 @@ impl Pipeline {
                                 | SolveError::MeshQuality { .. }
                                 | SolveError::Budget(_)
                                 | SolveError::WallTimeExceeded { .. }
+                                | SolveError::Stopped(_)
                                 | SolveError::Failed(_)
                         ) =>
                 {

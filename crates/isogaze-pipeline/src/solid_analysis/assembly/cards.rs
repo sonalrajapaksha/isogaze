@@ -109,13 +109,15 @@ impl Assembly {
         for (index, pair) in self.pairs.iter().enumerate() {
             surface(&mut deck, &format!("_C{index}S"), &pair.slave);
             surface(&mut deck, &format!("_C{index}M"), &pair.master);
-            let sticking = super::STICK_TO_NORMAL * pair.stiffness;
             let (law, friction) = match pair.contact.behaviour {
-                ContactBehaviour::Bonded => ("TIED", Some(1.)),
+                ContactBehaviour::Bonded => ("TIED", Some((1., super::BONDED_SHEAR_TO_NORMAL))),
                 ContactBehaviour::Frictionless => ("LINEAR", None),
                 ContactBehaviour::Friction {
                     friction_coefficient,
-                } => ("LINEAR", Some(friction_coefficient)),
+                } => (
+                    "LINEAR",
+                    Some((friction_coefficient, super::STICK_TO_NORMAL)),
+                ),
             };
             writeln!(
                 deck,
@@ -123,7 +125,8 @@ impl Assembly {
                 pair.stiffness
             )
             .unwrap();
-            if let Some(friction) = friction {
+            if let Some((friction, ratio)) = friction {
+                let sticking = ratio * pair.stiffness;
                 writeln!(deck, "*FRICTION\n{friction:.10e},{sticking:.10e}").unwrap();
             }
             writeln!(
