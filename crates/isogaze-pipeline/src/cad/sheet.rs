@@ -27,6 +27,7 @@ impl GeometryDocument {
         let mut patches = Vec::new();
         let mut sides = BTreeMap::new();
         let mut body_id = None;
+        let mut borders = BTreeMap::new();
         for [outer, inner] in pairs {
             let a = self.face(outer).ok_or_else(unsupported)?;
             let b = self.face(inner).ok_or_else(unsupported)?;
@@ -96,23 +97,25 @@ impl GeometryDocument {
             {
                 return Err(unsupported());
             }
+            let middle_of = |p: [f64; 3]| {
+                let normal = match curve {
+                    Some((axis, centre)) => {
+                        let offset = subtract(p, centre);
+                        unit(subtract(offset, scale(axis, dot(offset, axis))))?
+                    }
+                    None => a.normal,
+                };
+                let middle = add(p, scale(normal, -width / 2.));
+                let grid = middle.map(|v| (v / tol).round());
+                (!grid.iter().any(|x| !x.is_finite() || x.abs() > 4.5e15))
+                    .then(|| (middle, grid.map(|v| v as i64)))
+            };
             for cell in &patch.triangles {
                 let mut ids = [0; 3];
                 for (local, &id) in cell.iter().enumerate() {
                     let p = *patch.points_m.get(id as usize).ok_or_else(unsupported)?;
-                    let normal = if let Some((axis, centre)) = curve {
-                        let offset = subtract(p, centre);
-                        unit(subtract(offset, scale(axis, dot(offset, axis))))
-                            .ok_or_else(unsupported)?
-                    } else {
-                        a.normal
-                    };
-                    let middle = add(p, scale(normal, -width / 2.));
-                    let grid = middle.map(|v| (v / tol).round());
-                    if grid.iter().any(|x| !x.is_finite() || x.abs() > 4.5e15) {
-                        return Err(unsupported());
-                    }
-                    ids[local] = *indices.entry(grid.map(|v| v as i64)).or_insert_with(|| {
+                    let (middle, grid) = middle_of(p).ok_or_else(unsupported)?;
+                    ids[local] = *indices.entry(grid).or_insert_with(|| {
                         points.push(middle);
                         points.len() - 1
                     });
@@ -134,6 +137,20 @@ impl GeometryDocument {
                 triangles.push(ids);
                 patches.push([outer.clone(), inner.clone()]);
             }
+            for border in &view.edges {
+                let beside = self
+                    .edges
+                    .iter()
+                    .any(|edge| edge.id == border.edge && edge.faces.contains(outer));
+                let nodes = border
+                    .points_m
+                    .iter()
+                    .map(|&point| indices.get(&middle_of(point)?.1).copied())
+                    .collect::<Option<Vec<_>>>();
+                if beside && let Some(nodes) = nodes.filter(|nodes| nodes.len() > 1) {
+                    borders.insert(border.edge.0.clone(), nodes);
+                }
+            }
         }
         let mut links = vec![vec![]; points.len()];
         for (i, j) in sides.into_keys() {
@@ -154,6 +171,7 @@ impl GeometryDocument {
             points_m: points,
             triangles,
             skins: patches,
+            borders,
             thickness_m: thickness.ok_or_else(unsupported)?,
         })
     }

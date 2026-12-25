@@ -1,5 +1,6 @@
 import re
 
+import numpy
 from OCP.BRep import BRep_Builder
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
@@ -27,8 +28,10 @@ from OCP.XCAFDoc import (
     XCAFDoc_Volume,
 )
 
+import measure
 from model import METRES, Model, explore, faces_of
 from outcome import refuse
+from units import likely
 
 MAXIMUM_DEPTH = 64
 UNITS = {
@@ -96,7 +99,7 @@ def placement(location):
     }
 
 
-def length_unit(reader):
+def length_unit(reader, text):
     lengths, angles, solid_angles = (TColStd_SequenceOfAsciiString() for _ in range(3))
     reader.ChangeReader().FileUnits(lengths, angles, solid_angles)
     names = {
@@ -104,7 +107,15 @@ def length_unit(reader):
     }
     if len(names) != 1:
         refuse(
-            "the file does not name a length unit. State the unit, or save the file again with one"
+            ". ".join(
+                filter(
+                    None,
+                    (
+                        "the file does not name a length unit. State the unit, or save the file again with one",
+                        likely(text),
+                    ),
+                )
+            )
             if not names
             else f"the file mixes the length units {', '.join(sorted(names))}"
         )
@@ -126,7 +137,7 @@ def read(path, name, digest, form="step", stated=False):
         getattr(reader, f"Set{mode}Mode")(True)
     if reader.ReadFile(str(path)) != IFSelect_RetDone:
         refuse("OpenCASCADE cannot read this STEP file. It may be cut off or damaged")
-    unit, metres = length_unit(reader)
+    unit, metres = length_unit(reader, text)
     if not reader.Transfer(document):
         refuse("the STEP file has no shape that can be read")
     schema = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']{1,128})", text)
@@ -348,6 +359,7 @@ def write_solids(model, folder):
             ):
                 refuse(f"OpenCASCADE could not write {body.id}")
             without_time(path)
+            numpy.savez(folder / f"{len(files)}.npz", **measure.skin(own))
             files.append([])
         names = {hash(face): name for name, face in body.faces.items()}
         files[known[hash(own)]].append(
