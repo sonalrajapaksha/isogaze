@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/index/value",
+  "unit": "1",
+  "value": 0.5440812532396275,
+  "relative_tolerance": 0.002,
+  "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive.",
+  "set": "known"
+}

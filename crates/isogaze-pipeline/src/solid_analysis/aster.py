@@ -12,6 +12,9 @@ from code_aster.Commands import (
     DEBUT,
     DEFI_MATERIAU,
     FIN,
+    STAT_NON_LINE,
+    DEFI_FONCTION,
+    DEFI_LIST_REEL,
     LIRE_MAILLAGE,
     MECA_STATIQUE,
 )
@@ -28,7 +31,11 @@ for index, (young, poisson, density) in enumerate(data["materials"]):
     properties = {"E": young, "NU": poisson}
     if density is not None:
         properties["RHO"] = density
-    material = DEFI_MATERIAU(ELAS=_F(**properties))
+    if data.get("plastic"):
+        curve = DEFI_FONCTION(NOM_PARA="EPSI", VALE=data["plastic"])
+        material = DEFI_MATERIAU(ELAS=_F(**properties), TRACTION=_F(SIGM=curve))
+    else:
+        material = DEFI_MATERIAU(ELAS=_F(**properties))
     assignments.append(_F(GROUP_MA="B" + str(index), MATER=material))
 field = AFFE_MATERIAU(MAILLAGE=mesh, AFFE=assignments)
 constraints = []
@@ -42,7 +49,7 @@ for node, vector in data["loads"].items():
 options = {}
 if constraints:
     options["DDL_IMPO"] = constraints
-if forces:
+if forces and not data.get("sweep"):
     options["FORCE_NODALE"] = forces
 load = AFFE_CHAR_MECA(MODELE=model, **options) if options else None
 
@@ -54,7 +61,26 @@ def extract(result, name, components, order=1):
     return rows
 
 vector = ["DX", "DY", "DZ"]
-if data["modes"]:
+if data.get("increments"):
+    times = DEFI_LIST_REEL(DEBUT=0., INTERVALLE=_F(JUSQU_A=1., NOMBRE=data["increments"]))
+    ramp = DEFI_FONCTION(NOM_PARA="INST", VALE=(0., 0., 1., 1.))
+    plastic = bool(data.get("plastic"))
+    result = STAT_NON_LINE(
+        MODELE=model, CHAM_MATER=field, EXCIT=_F(CHARGE=load, FONC_MULT=ramp),
+        COMPORTEMENT=_F(TOUT="OUI", RELATION="VMIS_ISOT_TRAC" if plastic else "ELAS",
+                        DEFORMATION="PETIT" if plastic else "GREEN_LAGRANGE"),
+        INCREMENT=_F(LIST_INST=times), CONVERGENCE=_F(RESI_GLOB_RELA=1.e-8),
+        ARCHIVAGE=_F(INST=1.),
+    )
+    result = CALC_CHAMP(reuse=result, RESULTAT=result, FORCE=("REAC_NODA",), CONTRAINTE=("SIGM_NOEU",))
+    if plastic:
+        result = CALC_CHAMP(reuse=result, RESULTAT=result, VARI_INTERNE=("VARI_NOEU",))
+    order = result.getIndexes()[-1]
+    fields = [extract(result, "DEPL", vector, order),
+              extract(result, "SIGM_NOEU", ["SIXX", "SIYY", "SIZZ", "SIXY", "SIYZ", "SIXZ"], order),
+              extract(result, "REAC_NODA", vector, order),
+              [row[0] for row in extract(result, "VARI_NOEU", ["V1"], order)] if plastic else None]
+elif data["modes"]:
     matrices = [_F(MATRICE=CO("stiffness"), OPTION="RIGI_MECA")]
     if not data["buckling"]:
         matrices.append(_F(MATRICE=CO("mass"), OPTION="MASS_MECA"))
@@ -63,7 +89,9 @@ if data["modes"]:
         NUME_DDL=CO("numbering"), MATR_ASSE=matrices,
     )
 
-if data["modes"] and not data["buckling"]:
+if data.get("increments"):
+    pass
+elif data["modes"] and not data["buckling"]:
     import numpy as np
     modes = CALC_MODES(
         MATR_RIGI=stiffness, MATR_MASS=mass, OPTION="PLUS_PETITE",
@@ -80,6 +108,29 @@ if data["modes"] and not data["buckling"]:
     effective = [parameters["MASS_EFFE_" + axis] for axis in vector]
     shapes = [extract(modes, "DEPL", vector, order) for order in modes.getIndexes()]
     fields = [parameters["FREQ"], list(zip(*effective, strict=True)), total.tolist(), shapes]
+    if data.get("sweep"):
+        start, end, count, damping, *extra = data["sweep"]
+        frequencies = [*np.linspace(start, end, count), *extra]
+        loads = np.zeros((mesh.getNumberOfNodes(), 3))
+        for node, force in data["loads"].items():
+            loads[int(node)] = force
+        amplitudes = np.zeros((len(frequencies), *loads.shape), dtype=complex)
+        omega = 2 * np.pi * np.array(frequencies)
+        for shape, hz in zip(shapes, parameters["FREQ"], strict=True):
+            motion = np.array(shape)
+            coords = np.zeros(size)
+            for dof in range(size):
+                node, axis = numbering.getNodeAndComponentFromDOF(dof)
+                if axis in vector:
+                    coords[dof] = motion[node, vector.index(axis)]
+            inertia = (values * coords[rows] * coords[columns]).sum()
+            natural = 2 * np.pi * hz
+            impedance = inertia * (natural**2 - omega**2 + 2j * damping * natural * omega)
+            amplitudes += ((loads * motion).sum() / impedance)[:, None, None] * motion
+        excitation = AFFE_CHAR_MECA(MODELE=model, FORCE_NODALE=forces)
+        static = MECA_STATIQUE(MODELE=model, CHAM_MATER=field, EXCIT=(_F(CHARGE=load), _F(CHARGE=excitation)))
+        fields = [fields, extract(static, "DEPL", vector),
+                  list(zip(frequencies, amplitudes.real.tolist(), amplitudes.imag.tolist(), strict=True))]
 else:
     result = MECA_STATIQUE(MODELE=model, CHAM_MATER=field, EXCIT=_F(CHARGE=load))
     result = CALC_CHAMP(reuse=result, RESULTAT=result, FORCE=("REAC_NODA",), CONTRAINTE=("SIGM_NOEU",))

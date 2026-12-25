@@ -432,6 +432,15 @@ impl GeneralCase {
                         .any(|out| matches!(out.quantity, Quantity::JointUtilization { .. }))
                 {
                     Capability::JointTraction
+                } else if let Some(law) = self.outputs.iter().find_map(|out| match out.quantity {
+                    Quantity::ContinuumIndex { law, .. } => Some(law),
+                    _ => None,
+                }) {
+                    match law {
+                        ContinuumLaw::Concrete { .. } => Capability::ConcreteStrength,
+                        ContinuumLaw::Soil { .. } => Capability::SoilStrength,
+                        ContinuumLaw::Porous { .. } => Capability::PorousStrength,
+                    }
                 } else if all.len() == 1 {
                     if self.bodies().iter().any(|body| body.solid_order.is_some()) {
                         Capability::SolidElements
@@ -959,6 +968,31 @@ impl GeneralCase {
                     return Err(refused(
                         step,
                         "Use one monotonic plastic step and one material under proportional tension for void growth. Use a calibrated history law for a changing triaxiality.",
+                    ));
+                }
+                true
+            }
+            Quantity::ContinuumIndex { law, .. } => {
+                if !matches!(
+                    (self.capability, law),
+                    (Capability::ConcreteStrength, ContinuumLaw::Concrete { .. })
+                        | (Capability::SoilStrength, ContinuumLaw::Soil { .. })
+                        | (Capability::PorousStrength, ContinuumLaw::Porous { .. })
+                ) {
+                    return Err(refused(
+                        step,
+                        "Choose one linear elastic small-strain assessment with one strength criterion.",
+                    ));
+                }
+                if let ContinuumLaw::Concrete {
+                    compression_pa,
+                    tension_pa,
+                } = law
+                    && compression_pa <= tension_pa
+                {
+                    return Err(refused(
+                        step,
+                        "Concrete compressive strength must exceed tensile strength. Check the signs and units.",
                     ));
                 }
                 true

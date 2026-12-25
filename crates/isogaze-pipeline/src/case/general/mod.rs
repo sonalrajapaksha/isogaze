@@ -568,6 +568,10 @@ pub struct Expected {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "quantity", rename_all = "snake_case")]
 pub enum Quantity {
+    ContinuumIndex {
+        place: Place,
+        law: ContinuumLaw,
+    },
     JointUtilization {
         face: RegionName,
         law: JointCriterion,
@@ -757,9 +761,29 @@ pub enum JointCriterion {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "criterion", rename_all = "snake_case")]
+pub enum ContinuumLaw {
+    Concrete {
+        tension_pa: f64,
+        compression_pa: f64,
+    },
+    Soil {
+        cohesion_pa: f64,
+        friction_deg: f64,
+    },
+    Porous {
+        cohesion_pa: f64,
+        friction_deg: f64,
+        biot: f64,
+        pore_pressure_pa: f64,
+    },
+}
+
 impl Quantity {
     pub fn measure(&self) -> Measure {
         let (kind, place) = match self {
+            Self::ContinuumIndex { .. } => ("continuum_index", None),
             Self::JointUtilization { .. } => ("joint_utilization", None),
             Self::VoidGrowth { place, .. } => ("void_growth", Some(place)),
             Self::CylinderStrength {
@@ -836,7 +860,8 @@ impl Quantity {
             Self::NaturalFrequency { .. }
             | Self::ResonanceFrequency { .. }
             | Self::CriticalSpeed { .. } => "Hz",
-            Self::JointUtilization { .. }
+            Self::ContinuumIndex { .. }
+            | Self::JointUtilization { .. }
             | Self::VoidGrowth { .. }
             | Self::BucklingFactor { .. }
             | Self::PlasticStrain { .. }

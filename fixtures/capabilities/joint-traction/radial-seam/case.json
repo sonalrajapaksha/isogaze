@@ -1,0 +1,85 @@
+{
+  "version": 3,
+  "intent": "Recover the mean tensile traction on the radial cut of a quarter ring.",
+  "materials": [
+    {
+      "name": "metal",
+      "elastic": {
+        "young_modulus_pa": 205000000000.0,
+        "poisson_ratio": 0.29
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "pipe",
+      "regions": [
+        "body"
+      ],
+      "material": "metal"
+    }
+  ],
+  "steps": [
+    {
+      "name": "pressurize",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "inner",
+          "condition": "pressure",
+          "pressure_pa": 1000000.0
+        },
+        {
+          "region": "outer",
+          "condition": "free"
+        },
+        {
+          "region": "sym1",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "sym2",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bot",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "throat",
+      "quantity": "joint_utilization",
+      "face": "sym1",
+      "law": {
+        "joint": "weld",
+        "allowable_pa": 4000000.0
+      },
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 0.5,
+        "relative_tolerance": 0.02,
+        "source": "Equilibrium of a half cylinder gives mean seam tension p times inner radius divided by wall width, with zero shear on the symmetry plane"
+      }
+    }
+  ]
+}

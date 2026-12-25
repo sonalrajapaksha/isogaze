@@ -92,6 +92,11 @@ impl Statics {
             })
         };
         let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::ContinuumIndex{place,law}=>{
+                let weights=model.weights(place)?;
+                let values=weights.keys().map(|&node|super::continuum::index(stress[node],*law).map(|index|(node,index))).collect::<Result<BTreeMap<_,_>,_>>()?;
+                model.at(place,|node|values[&node])
+            },
             Quantity::JointUtilization{face,law}=>{
                 let area=&model.mesh.surface(face)?.measure;
                 let refuse=|reason:&str| CaseError::UnsuitableRegion{region:face.to_string(),detail:reason.into()};
