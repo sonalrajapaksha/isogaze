@@ -265,7 +265,9 @@ def solve_in_parts(folder, memory_gb):
     (folder / "solve.log").write_text(done.stdout + done.stderr)
     require_enough(done.stderr, memory_gb)
     if not (folder / "result.json").exists():
-        raise Stopped("case" if "invalid case" in done.stderr else "solver", done.stderr.strip()[-900:])
+        early = [("case", "invalid case"), ("mesh", "fails its quality limits")]
+        stage = next((stage for stage, sign in early if sign in done.stderr), "solver")
+        raise Stopped(stage, done.stderr.strip()[-900:])
     return json.loads((folder / "result.json").read_text())
 
 
