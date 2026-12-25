@@ -8,6 +8,8 @@ LONGEST_RING = 7
 LEAST_GAIN = 1e-3
 ENOUGH = 1.05
 RETRIES = 3
+MOST_FORCED = 60
+WORSE_FOR_NOW = 0.4
 NORMAL_AGREEMENT = 0.2
 SAME_VOLUME = 1e-6
 SPACE_DIRECTIONS = [tuple(way) for way in directions_in_space().tolist()]
@@ -474,7 +476,7 @@ class Repair:
             return None
         return self.departure((here,), sides, faces)
 
-    def split(self, a, b, settled=False):
+    def split(self, a, b, settled=False, forced=False):
         shared = self.around(a, b)
         sides = [key for key in self.beside.get(a, ()) if b in key]
         if any(self.locked.issuperset(key) for key in sides):
@@ -497,7 +499,7 @@ class Repair:
             ways = [tangent, tuple(-x for x in tangent)] if sides else SPACE_DIRECTIONS
             place, least = self.settle(middle, new, ways, length / 2, least)
         self.points.pop()
-        if least <= needed:
+        if least <= (WORSE_FOR_NOW * needed if forced else needed):
             return None
         new_sides = [
             (tuple(middle if node == end else node for node in self.sides[key][0]), self.sides[key][1])
@@ -554,11 +556,22 @@ class Repair:
             for j in range(i + 1, 4):
                 yield self.split(nodes[i], nodes[j], settled=True)
 
+    def split_longest(self, cell):
+        nodes = self.cells[cell]
+        edges = [(nodes[i], nodes[j]) for i in range(4) for j in range(i + 1, 4)]
+
+        def length(edge):
+            way = minus(self.points[edge[0]], self.points[edge[1]])
+            return dot(way, way)
+
+        return self.split(*max(edges, key=length), forced=True)
+
     def run(self, poor, visits):
         waiting = [(self.value(cell), cell) for cell in poor if self.value(cell) < ENOUGH]
         heapq.heapify(waiting)
         queued = {cell for _, cell in waiting}
         tries = {}
+        forced = MOST_FORCED
         while waiting and visits:
             visits -= 1
             _, cell = heapq.heappop(waiting)
@@ -580,7 +593,12 @@ class Repair:
                             heapq.heappush(waiting, (self.value(near), near))
                     queued.add(cell)
                     heapq.heappush(waiting, (self.goal, cell))
-                continue
+                    continue
+                split = self.split_longest(cell) if self.value(cell) < 1 and forced else None
+                if split is None:
+                    continue
+                forced -= 1
+                found = [split]
             _, moved, old, new, old_sides, new_sides, place, fresh = max(
                 found, key=lambda option: (option[0], -option[1])
             )

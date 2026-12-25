@@ -548,32 +548,19 @@ fn equal_touching_faces_are_told_apart_by_their_body() {
             serde_json::from_str(r#"[{"name":"both","select":{"by":"remaining"}}]"#).unwrap();
         run(&docker, &MeshJob::new(request, root.path())?)
     };
-    let stacked = "Box(1) = {0,0,0,1,1,1}; Box(2) = {0,0,1,1,1,2}; Box(3) = {1,0,0,1,1,3}; BooleanFragments{ Volume{1}; Delete; }{ Volume{3}; Delete; } BooleanFragments{ Volume{2}; Delete; }{ Volume{3}; Delete; }";
+    let stacked = "Box(1) = {0,0,0,1,1,1}; Box(2) = {0,0,1,1,1,2};";
     let lower = r#","body":{"volume_m3":1,"centre_m":[0.5,0.5,0.5]}"#;
     let upper = r#","body":{"volume_m3":2,"centre_m":[0.5,0.5,2]}"#;
-    let result = meshed(stacked, [lower, upper], false).unwrap();
-    for (name, is_under) in [("under", true), ("over", false)] {
-        let boundary = result
-            .mesh
-            .boundaries()
-            .iter()
-            .find(|boundary| boundary.name == name)
-            .unwrap();
-        for face in &boundary.faces {
-            let cell = result.mesh.cells().nth(face.0 as usize).unwrap();
-            let height = cell[..4]
-                .iter()
-                .map(|&node| result.mesh.points()[node as usize][2])
-                .sum::<f64>()
-                / 4.;
-            assert_eq!(height < 1., is_under, "{name}: {height}");
-        }
-        assert!((measure(&result.mesh, name) - 1.).abs() < 1e-9);
-    }
     let refused =
         |boxes: &str, bodies, joins| meshed(boxes, bodies, joins).unwrap_err().to_string();
+    assert!(refused(stacked, [lower, upper], false).contains("2 disconnected bodies"));
+    assert!(refused(stacked, [lower, lower], false).contains("belongs to both under and over"));
     assert!(refused(stacked, ["", ""], false).contains("fits 2 surfaces"));
     assert!(refused(stacked, [lower, upper], true).contains("joins_bodies: false"));
+    let wide = "Box(1) = {0,0,0,1,1,1}; Box(2) = {0,0,1,2,1,2};";
+    let other = r#","body":{"volume_m3":4,"centre_m":[1,0.5,2]}"#;
+    assert!(refused(wide, [other, lower], false).contains("region under fits 0 surfaces"));
+    assert!(refused(wide, [lower, other], false).contains("region over fits 0 surfaces"));
     let equal = "Box(1) = {0,0,0,1,1,1}; Box(2) = {0,0,0,1,1,1};";
     assert!(refused(equal, [lower, lower], false).contains("fits 2 volumes"));
 }

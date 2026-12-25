@@ -5,7 +5,7 @@ GMSH_SHARE = 0.4
 LEAST_SHARE_S = 2.0
 
 
-def attempt(work, folder, seconds):
+def attempt(work, folder, seconds, most):
     sys.stdout.flush()
     child = os.fork()
     if child == 0:
@@ -26,13 +26,14 @@ def attempt(work, folder, seconds):
         os.setpgid(child, child)
     except OSError:
         pass
-    until = time.monotonic() + seconds
+    started = time.monotonic()
     pause = 0.002
     while True:
         done, status = os.waitpid(child, os.WNOHANG)
         if done:
             return os.waitstatus_to_exitcode(status)
-        if time.monotonic() > until:
+        has_mesh = os.path.exists(f"/work/{folder}/{FIRST_MESH}")
+        if time.monotonic() - started > (most if has_mesh else seconds):
             os.killpg(child, signal.SIGKILL)
             os.waitpid(child, 0)
             return None
@@ -54,7 +55,7 @@ def mesh_every_solid(count, seconds, digest):
             if left <= 0:
                 print("\n*ERROR no time was left for this solid", flush=True)
                 break
-            status = attempt(work, folder, share)
+            status = attempt(work, folder, share, left)
             print(f"\nisogaze_route {name} {status}", flush=True)
             if status == 0:
                 break

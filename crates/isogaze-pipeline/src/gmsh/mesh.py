@@ -18,6 +18,7 @@ ANY_SKEW = 0.999
 REPAIR_VISITS = 400
 REPAIR_GOAL = 1.5
 CELL_VISITS = 1000
+FIRST_MESH = "first-mesh"
 REPAIR_REACH = 3e-3
 REPAIR_REACH_TO_THICKNESS = 0.2
 SOLVER_REPAIR_REACH = (1e-4, 0.01)
@@ -578,6 +579,7 @@ def mesh_one_solid(volume_regions, job, boundary_regions, work):
     for method, factor in ((FRONTAL_DELAUNAY, 1), (MESH_ADAPT, FINER_ATTEMPT)):
         gmsh.model.mesh.clear()
         generate_cells(method, volumes, {**job, "size_factor": factor})
+        open(f"{work}/{FIRST_MESH}", "w").close()
         if write_repaired(volume_regions, job, boundary_regions, work):
             return
         gmsh.model.mesh.setOrder(1)
