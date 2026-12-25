@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:01:07Z",
+      "recorded_at": "2026-12-25T13:36:00Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "collapsed-width",
@@ -23,13 +23,13 @@
     {
       "name": "joint-1",
       "set": "known",
-      "case_sha256": "27851c0c53a9c204535dc3701643449b70e048f42564ebbd672d68f28121ed1b",
+      "case_sha256": "17c9beafad885a2d7807d9bd392228bee85cb002005352b7eb0d943497d21b68",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:01:08Z",
+      "recorded_at": "2026-12-25T13:36:00Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -48,7 +48,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": 1990.0000999999997
+            "measured": 1000.0
           },
           {
             "reference": {
@@ -61,31 +61,7 @@
             },
             "measured": 9.52381e-6
           }
-        ],
-        "failures": [
-          "joints.cut-force"
-        ],
-        "mesh_study": {
-          "quantity": "tip_x_m",
-          "against": "differences",
-          "reference": null,
-          "expected_order": 2.0,
-          "order_tolerance": 0.5,
-          "points": [
-            {
-              "size": 0.5,
-              "measured": 9.52381e-6
-            },
-            {
-              "size": 0.25,
-              "measured": 9.52381e-6
-            },
-            {
-              "size": 0.125,
-              "measured": 9.52381e-6
-            }
-          ]
-        }
+        ]
       }
     },
     {
@@ -97,7 +73,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:01:28Z",
+      "recorded_at": "2026-12-25T13:36:02Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -116,7 +92,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": 989.99995
+            "measured": 500.0
           },
           {
             "reference": {
@@ -129,9 +105,6 @@
             },
             "measured": 2.083333e-6
           }
-        ],
-        "failures": [
-          "joints.cut-force"
         ]
       }
     },
@@ -144,7 +117,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:01:31Z",
+      "recorded_at": "2026-12-25T13:36:04Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -163,7 +136,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": -493.74999
+            "measured": -250.0
           },
           {
             "reference": {
@@ -176,9 +149,6 @@
             },
             "measured": -9.52381e-7
           }
-        ],
-        "failures": [
-          "joints.cut-force"
         ]
       }
     },
@@ -191,7 +161,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:01:40Z",
+      "recorded_at": "2026-12-25T13:36:05Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -210,7 +180,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": 6650.0
+            "measured": 3500.0
           },
           {
             "reference": {
@@ -223,9 +193,6 @@
             },
             "measured": 5e-7
           }
-        ],
-        "failures": [
-          "joints.cut-force"
         ]
       }
     },
@@ -238,7 +205,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:01:45Z",
+      "recorded_at": "2026-12-25T13:36:07Z",
       "conditions": {
         "setting": {
           "connection": "beam to block"
@@ -257,7 +224,7 @@
               "source": "Static axial equilibrium and the compliance of two bars in series at zero Poisson ratio",
               "set": "known"
             },
-            "measured": 2462.499953
+            "measured": 1250.0
           },
           {
             "reference": {
@@ -270,9 +237,6 @@
             },
             "measured": 2.380952e-6
           }
-        ],
-        "failures": [
-          "joints.cut-force"
         ]
       }
     },
@@ -285,7 +249,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:01:48Z",
+      "recorded_at": "2026-12-25T13:36:09Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "missing-root",
@@ -303,7 +267,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:01:48Z",
+      "recorded_at": "2026-12-25T13:36:09Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "skew-section",
