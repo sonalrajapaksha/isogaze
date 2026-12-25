@@ -190,10 +190,12 @@ impl AnisotropicElastic {
         let mut l = [[0.; 6]; 6];
         for i in 0..6 {
             for j in 0..=i {
-                let mut sum = a[i][j];
-                for k in 0..j {
-                    sum -= l[i][k] * l[j][k];
-                }
+                let sum = a[i][j]
+                    - l[i][..j]
+                        .iter()
+                        .zip(&l[j][..j])
+                        .map(|(x, y)| x * y)
+                        .sum::<f64>();
                 if i == j {
                     if !sum.is_finite() || sum <= 0. {
                         return false;
