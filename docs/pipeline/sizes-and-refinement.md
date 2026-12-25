@@ -151,7 +151,7 @@ A step of 0.2 mm has edges of 0.2 mm. Every cell at such an edge needs short oth
 
 If three times the width is below 2% of the element size, the job is refused at once. A step of 0.04 mm around a 5 mm hole needed 146,000 cells and kept 1,300 bad ones. After an error in the tetrahedra step Gmsh makes no more meshes in the same process, so the mesher then starts a new process and begins with step 2.
 
-B29 accepts much flatter cells. Its second attempt uses only the width of the faces, without the shortest edges. It takes the element sizes of the first mesh as a size field and makes only the narrow places smaller. A smaller limit for all elements would also refine every small rounding of the part: in part 099, two faces 0.01 mm wide then led to 336,190 cells instead of 178,408. The attempt is skipped when more than 1,500 elements would lie along the edges of the narrow faces. Each of them brings 40 to 250 cells.
+B29 accepts much flatter cells. Its second attempt uses only the width of the faces, without the shortest edges. It takes the element sizes of the first mesh as a size field and makes only the narrow places smaller. A smaller limit for all elements would also refine every small rounding of the part: in part 099, two faces 0.01 mm wide then led to 336,190 cells instead of 178,408. The attempt is skipped when more than 1,500 elements would lie along the edges of the narrow faces, or more than a fortieth of the cells that the solid may have. Each of these elements brings 40 to 250 cells.
 
 The straight edges of a cone that meet in its tip can make Gmsh fail with "Impossible to mesh periodic surface", because it splits them again and again. The mesher then fixes the number of elements on these edges, so that they are as long as those on the rim. It also limits the repeated splitting to three rounds.
 
@@ -172,10 +172,11 @@ Most of the cells are at the steps. Remove a step from the geometry if it does n
 
 ### Surface meshes that do not fit the plan
 
-The plan of the B29 runner estimates cells and sizes from volumes and round faces. For 410 solids the real number of cells was 1.7 times the estimate in the middle, and up to 8.8 times. Some plans also gave a round face too few elements, so the solid lost up to 4.4% of its volume. The job therefore names the number of cells to aim at, which is twice the first target, shared between the solids of the file. Each solid may have at least 5,000 cells, or half of the cell budget divided by the number of solids if that is more, also when the plan expects only a few. The mesher checks the surface mesh before it fills the solid:
+The plan of the B29 runner estimates cells and sizes from volumes and round faces. For 410 solids the real number of cells was 1.7 times the estimate in the middle, and up to 8.8 times. Some plans also gave a round face too few elements, so the solid lost up to 4.4% of its volume. The job therefore names the number of cells to aim at, which is twice the first target, shared between the solids of the file. Each solid may have at least 10,000 cells, or half of the cell budget divided by the number of solids if that is more, also when the plan expects only a few. The mesher checks the surface mesh before it fills the solid:
 
-- If the volume inside the surface differs from the CAD volume by more than 1.5%, it asks for 24 edges per turn and makes the smallest element 2, 4 and 8 times smaller, until the volume is right. The last trial uses 36 edges per turn. It stops early when a trial removes less than a tenth of the error, because then the size is not the cause.
+- If the volume inside the surface differs from the CAD volume by more than 1.5%, it asks for 24 edges per turn and makes the smallest element 2, 4 and 8 times smaller, until the volume is right. The last trial uses 36 edges per turn. With more than 5,000 triangles it stops early when a trial removes less than a tenth of the error, because then the size is probably not the cause. For a smaller surface it runs all trials, which take a few hundredths of a second.
 - If the volume is right but the surface has too many triangles, it raises the element size just enough. It expects 2.5 cells for each triangle. The real number was 1.1 to 3.3 for 90% of these solids. If the larger size changes the volume by more than 1.5%, it tries half and a quarter of that size.
+- If the plan has no rule for round faces and the surface has more than twice the expected triangles, it stops Gmsh from spreading the short edges of small holes over the whole face, and meshes the surface again with the planned sizes.
 
 If no trial has the right volume, the mesher keeps the last trial if it is better than the plan, and otherwise the planned sizes. The limit of 2% that judges the finished mesh is unchanged.
 
@@ -186,6 +187,9 @@ Measured on 26 December 2026 with one core on a busy computer, in processor time
 | Assembly 012, body 1 | 0.32% | 0.22% | 21.2 s | 5.1 s |
 | Assembly 012, body 2 | 3.91% | 0.50% | 12.2 s | 7.3 s |
 | Assembly 029, body 7 | 4.43% | 1.35% | 0.6 s | 0.8 s |
+| Part 167, body 78 | 4.51% | 1.06% | 0.3 s | 0.5 s |
+
+Body 1 of part 175 is a plate with about 100 small holes. With spread edges it got 222,144 cells in 7.7 s. Without them it got 20,127 cells in 1.0 s, for a plan of 14,709. All 108 solids of that file then took 10.3 s instead of 26.1 s.
 
 ### Solids go to Gmsh as BREP
 

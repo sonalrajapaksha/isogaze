@@ -15,6 +15,9 @@ FINER_ATTEMPT = 0.7
 CELLS_PER_TRIANGLE = 2.5
 MOST_VOLUME_CHANGE = 0.015
 LEAST_IMPROVEMENT = 0.9
+MANY_TIMES = 2
+FEW_TRIANGLES = 5_000
+SPREAD_FROM_EDGES = "Mesh.MeshSizeExtendFromBoundary"
 ROUNDER_TRIALS = ((2, 24), (4, 24), (8, 36))
 EDGES_TO_WIDTH = 3
 FINER_EDGES_TO_WIDTH = 2
@@ -35,6 +38,7 @@ MOST_SAMPLES = 400
 GROWTH = 1.2
 SMALL_LAYERS = 2
 MOST_NARROW_ELEMENTS = 1500
+CELLS_PER_NARROW_ELEMENT = 40
 NARROW_EDGES_PER_TURN = (12, 16)
 MOST_STRAIGHT_EDGES = 0.01
 MESH_TAG_OFFSET = 1
@@ -622,6 +626,9 @@ def fit_surface(volumes, aimed_cells):
             a, b, c = points[np.concatenate(list(sheets.values()))].transpose(1, 0, 2)
             size = smallest_size_for(np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2, wanted)
             trials = [(size / part, max(largest, size / part), edges_per_turn) for part in (1, 2, 4) if size / part > smallest]
+        elif len(corners) / 3 > MANY_TIMES * wanted:
+            gmsh.option.setNumber(SPREAD_FROM_EDGES, 0)
+            trials = [planned]
         else:
             return
         planned_change = change
@@ -632,12 +639,14 @@ def fit_surface(volumes, aimed_cells):
             print(f"isogaze_fitted_surface {len(corners) // 3} {triangles} {trial[0]:.6g} {change:.4f}", flush=True)
             if change <= MOST_VOLUME_CHANGE:
                 return
-            if change > LEAST_IMPROVEMENT * previous and previous > MOST_VOLUME_CHANGE:
+            if triangles > FEW_TRIANGLES and change > LEAST_IMPROVEMENT * previous and previous > MOST_VOLUME_CHANGE:
                 break
         if change >= planned_change:
+            gmsh.option.setNumber(SPREAD_FROM_EDGES, 1)
             surface_with(*planned)
     except Exception:
         gmsh.model.mesh.clear()
+        gmsh.option.setNumber(SPREAD_FROM_EDGES, 1)
         for name, value in zip(("Mesh.MeshSizeMin", "Mesh.MeshSizeMax", "Mesh.MeshSizeFromCurvature"), planned):
             gmsh.option.setNumber(name, value)
 
@@ -882,12 +891,12 @@ def sizes_of(mesh):
     return field
 
 
-def refined_at_narrow(faces, sizes, largest_size, remesh, write, first=None):
+def refined_at_narrow(faces, sizes, largest_size, remesh, write, first=None, most_elements=0):
     left = ()
     strict = first is None
     for edges_per_turn in NARROW_EDGES_PER_TURN if strict else (0,):
         narrow = narrow_places(faces, largest_size, left, strict)
-        if not strict and not 0 < elements_along(narrow) <= MOST_NARROW_ELEMENTS:
+        if not strict and not 0 < elements_along(narrow) <= most_elements:
             return False
         try:
             left = meshed_with_narrow(narrow, sizes, largest_size, edges_per_turn, remesh, write, first)
@@ -929,7 +938,8 @@ def mesh_one_solid(volumes, sizes, job, write, work):
     if (left := write()) is None:
         return
     remesh = lambda: generate_cells(FRONTAL_DELAUNAY, volumes, {**job, "aimed_cells": None})
-    if refined_at_narrow(left, sizes, gmsh.option.getNumber("Mesh.MeshSizeMax"), remesh, write, first):
+    most_elements = min(MOST_NARROW_ELEMENTS, (job["cell_limit"] or np.inf) / CELLS_PER_NARROW_ELEMENT)
+    if refined_at_narrow(left, sizes, gmsh.option.getNumber("Mesh.MeshSizeMax"), remesh, write, first, most_elements):
         return
     gmsh.model.mesh.clear()
     generate_cells(MESH_ADAPT, volumes, {**job, "size_factor": FINER_ATTEMPT})

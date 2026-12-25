@@ -19,6 +19,7 @@ use std::{
 
 const REPORT_VERSION: u32 = 3;
 const LEAST_CELLS: u64 = 5_000;
+const LEAST_ALLOWANCE: u64 = 10_000;
 const AIMED_CELLS_PER_TARGET: u64 = 2;
 const REPAIRS: [ChangeKind; 4] = [
     ChangeKind::CloseGap,
@@ -700,7 +701,7 @@ impl Docker {
                 .sum::<u64>()
                 .max(1);
             let least_cells =
-                (CELL_BUDGET / (2 * read.solids.len().max(1) as u64)).max(LEAST_CELLS);
+                (CELL_BUDGET / (2 * read.solids.len().max(1) as u64)).max(LEAST_ALLOWANCE);
             let mut jobs = Vec::new();
             for solid in &read.solids {
                 if solid.uses.is_empty()
