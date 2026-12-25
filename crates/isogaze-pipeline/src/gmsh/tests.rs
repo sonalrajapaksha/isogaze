@@ -1071,9 +1071,16 @@ fn a_step_far_smaller_than_the_elements_gets_small_elements_around_it() {
     let job = MeshJob::new(request, root.path()).unwrap();
     let mesh = run(&docker, &job).unwrap();
     assert!(mesh.quality.failures(mesh.mesh.element()).is_empty());
-    let seat = std::f64::consts::PI * (0.0072_f64.powi(2) - 0.0044_f64.powi(2));
-    let measured = measure(&mesh.mesh, "seat");
-    assert!((measured / seat - 1.).abs() < 1e-2, "{measured} {seat}");
+    let least_edges_per_turn = 12.;
+    let circle = |radius: f64| std::f64::consts::PI * radius.powi(2);
+    let polygon = |radius: f64| {
+        least_edges_per_turn / 2.
+            * radius.powi(2)
+            * (std::f64::consts::TAU / least_edges_per_turn).sin()
+    };
+    let seat = measure(&mesh.mesh, "seat");
+    assert!(seat >= polygon(0.0072) - circle(0.0044), "{seat}");
+    assert!(seat <= circle(0.0072) - polygon(0.0044), "{seat}");
     let cells = mesh.mesh.cells().len();
     assert!(cells < 20_000, "{cells}");
 }

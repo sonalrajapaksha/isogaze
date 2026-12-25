@@ -327,25 +327,29 @@ def rebuild_as_sweep(job, boundary_regions, volume_regions, tolerance):
     return regions, {name: volume for name in volume_regions}, largest_edge
 
 
-def mesh_solids(volumes, retry):
+def generate(dimension):
     try:
-        gmsh.model.mesh.generate(3)
+        gmsh.model.mesh.generate(dimension)
+        return
     except Exception as error:
-        if "impossible to mesh periodic surface" in str(error).lower():
-            gmsh.model.mesh.clear()
-            gmsh.option.setNumber("Mesh.IgnorePeriodicity", 1)
-            gmsh.option.setNumber("Mesh.MinimumCurvePoints", 4)
-            gmsh.option.setNumber("Mesh.MinimumCirclePoints", 24)
-            gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
-            gmsh.model.mesh.generate(3)
-        else:
-            faces = [tag for dim, tag in gmsh.model.mesh.getLastEntityError() if dim == 2]
-            if not faces:
-                raise
-            gmsh.model.mesh.clear()
-            for face in faces:
-                gmsh.model.mesh.setAlgorithm(2, face, MESH_ADAPT)
-            gmsh.model.mesh.generate(3)
+        periodic = "impossible to mesh periodic surface" in str(error).lower()
+        faces = [tag for dim, tag in gmsh.model.mesh.getLastEntityError() if dim == 2]
+        if not periodic and not faces:
+            raise
+    gmsh.model.mesh.clear()
+    if periodic:
+        gmsh.option.setNumber("Mesh.IgnorePeriodicity", 1)
+        gmsh.option.setNumber("Mesh.MinimumCurvePoints", 4)
+        gmsh.option.setNumber("Mesh.MinimumCirclePoints", 24)
+        gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
+    else:
+        for face in faces:
+            gmsh.model.mesh.setAlgorithm(2, face, MESH_ADAPT)
+    gmsh.model.mesh.generate(dimension)
+
+
+def mesh_solids(volumes, retry):
+    generate(3)
     recover_empty_volumes(volumes, retry)
 
 
@@ -493,7 +497,7 @@ def surface_with(smallest, largest, edges_per_turn):
     gmsh.option.setNumber("Mesh.MeshSizeMin", smallest)
     gmsh.option.setNumber("Mesh.MeshSizeMax", largest)
     gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", edges_per_turn)
-    gmsh.model.mesh.generate(2)
+    generate(2)
 
 
 def fit_surface(volumes, aimed_cells):
@@ -501,7 +505,7 @@ def fit_surface(volumes, aimed_cells):
         gmsh.option.getNumber(name) for name in ("Mesh.MeshSizeMin", "Mesh.MeshSizeMax", "Mesh.MeshSizeFromCurvature")
     ]
     try:
-        gmsh.model.mesh.generate(2)
+        generate(2)
         change = volume_change(volumes)
         corners = gmsh.model.mesh.getElementsByType(2)[1]
         wanted = aimed_cells / CELLS_PER_TRIANGLE
