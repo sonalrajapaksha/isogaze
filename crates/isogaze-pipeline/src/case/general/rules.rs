@@ -187,6 +187,10 @@ impl GeneralCase {
         unique("bodies", self.bodies.iter().map(|b| &b.name))?;
         unique("steps", self.steps.iter().map(|s| &s.name))?;
         unique("outputs", self.outputs.iter().map(|o| &o.name))?;
+        unique(
+            "interactions",
+            self.interactions.iter().filter_map(Interaction::name),
+        )?;
         distinct(self.bodies.iter().flat_map(|body| &body.regions))?;
         for (index, body) in self.bodies.iter().enumerate() {
             self.require_name(
@@ -195,6 +199,7 @@ impl GeneralCase {
                 self.materials.iter().map(|m| &m.name),
             )?;
         }
+        self.check_interactions()?;
         self.require_joined_bodies()?;
         self.capability = self.classify()?;
         for step in &self.steps {
@@ -226,20 +231,10 @@ impl GeneralCase {
     }
 
     fn require_joined_bodies(&self) -> Result<(), CaseError> {
-        let bonds: Vec<_> = self
-            .interactions
-            .iter()
-            .map(|Interaction::Bonded { bodies }| bodies)
-            .collect();
-        for (index, bond) in bonds.iter().enumerate() {
-            for name in *bond {
-                self.require_name(
-                    format!("interactions[{index}].bodies"),
-                    name,
-                    self.bodies.iter().map(|body| &body.name),
-                )?;
-            }
+        if self.is_assembly() {
+            return Ok(());
         }
+        let bonds: Vec<_> = self.interactions.iter().map(Interaction::bodies).collect();
         let mut joined = vec![&self.bodies[0].name];
         loop {
             let before = joined.len();
@@ -263,7 +258,7 @@ impl GeneralCase {
         {
             None => Ok(()),
             Some(loose) => Err(unsupported(format!(
-                "a case in which body {} has no bonded interaction that joins it to {}. Contact and separate bodies",
+                "a case in which body {} has no bonded interaction, contact, bolt or joint that joins it to {}. Separate bodies",
                 loose.name, self.bodies[0].name
             ))),
         }
@@ -284,8 +279,11 @@ impl GeneralCase {
                 });
             }
         }
+        if self.is_assembly() {
+            return self.assembly_capability();
+        }
         let analyses: Vec<&Analysis> = self.steps.iter().map(|step| &step.analysis).collect();
-        let is_plastic = self.materials_in_use().any(|m| m.plastic.is_some());
+        let is_plastic = self.has_plastic_material();
         let has_temperature = self.steps.iter().any(|step| {
             step.conditions
                 .iter()
@@ -356,6 +354,10 @@ impl GeneralCase {
             )));
         }
         Ok(capability)
+    }
+
+    pub fn has_plastic_material(&self) -> bool {
+        self.materials_in_use().any(|m| m.plastic.is_some())
     }
 
     fn materials_in_use(&self) -> impl Iterator<Item = &Material> {
@@ -613,7 +615,8 @@ impl GeneralCase {
         }
         let step = self.step_of(output);
         let analysis = &step.analysis;
-        let is_plastic = self.capability == Capability::MetalPlasticity;
+        let is_plastic = self.has_plastic_material();
+        let is_static = matches!(analysis, Analysis::Static { .. });
         let fits = match &output.quantity {
             Quantity::NaturalFrequency { mode } => {
                 matches!(analysis, Analysis::Frequency { modes, .. } if mode <= modes)
@@ -625,6 +628,23 @@ impl GeneralCase {
             | Quantity::Stress { .. }
             | Quantity::ReactionForce { .. } => matches!(analysis, Analysis::Static { .. }),
             Quantity::PlasticStrain { .. } => is_plastic,
+            Quantity::ContactForce { contact, .. } => {
+                self.require_name(
+                    format!("the contact of output {}", output.name),
+                    contact,
+                    self.contacts().map(|contact| &contact.name),
+                )?;
+                is_static
+            }
+            Quantity::ContactPressure { .. } => is_static && self.contacts().next().is_some(),
+            Quantity::BoltForce { bolt } => {
+                self.require_name(
+                    format!("the bolt of output {}", output.name),
+                    bolt,
+                    self.bolts().map(|bolt| &bolt.name),
+                )?;
+                is_static
+            }
             Quantity::ResponseAmplitude { frequency_hz, .. } => {
                 matches!(analysis, Analysis::Harmonic { from_hz, to_hz, .. }
                     if frequency_hz.is_none_or(|hz| (*from_hz..=*to_hz).contains(&hz)))
@@ -702,11 +722,21 @@ impl GeneralCase {
                 Target::Body(_) => None,
             })
             .collect();
+        let joined: Vec<_> = self
+            .interactions
+            .iter()
+            .flat_map(Interaction::surfaces)
+            .collect();
         let used = volumes
             .iter()
             .map(|name| (*name, Some(RegionKind::Volume)))
             .chain(
                 surfaces
+                    .iter()
+                    .map(|name| (*name, Some(RegionKind::Boundary))),
+            )
+            .chain(
+                joined
                     .iter()
                     .map(|name| (*name, Some(RegionKind::Boundary))),
             )
@@ -737,7 +767,9 @@ impl GeneralCase {
         for region in available {
             let name = region.name.to_string();
             match region.kind {
-                RegionKind::Boundary if !surfaces.contains(&&region.name) => {
+                RegionKind::Boundary
+                    if !surfaces.contains(&&region.name) && !joined.contains(&&region.name) =>
+                {
                     return Err(CaseError::MissingCondition { region: name });
                 }
                 RegionKind::Volume if !volumes.contains(&&region.name) => {
@@ -756,6 +788,7 @@ impl Quantity {
             Self::Displacement { place, .. }
             | Self::Stress { place, .. }
             | Self::PlasticStrain { place }
+            | Self::ContactPressure { place }
             | Self::ResponseAmplitude { place, .. }
             | Self::ResonanceFrequency { place, .. }
             | Self::Temperature { place, .. } => Some(place),

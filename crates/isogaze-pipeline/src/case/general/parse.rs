@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    interactions::{INTERACTIONS, InteractionName},
+    *,
+};
 use crate::{
     CaseError,
     case::{
@@ -295,18 +298,24 @@ fn body(value: Value) -> Result<Body, CaseError> {
 
 fn interaction(value: Value) -> Result<Interaction, CaseError> {
     object(value, |fields| {
-        fields.required("kind")?.choice(&[("bonded", ())])?;
-        let value = fields.required("bodies")?;
-        let field = value.path().to_owned();
-        let bodies = some(value, NAMES, region)?;
-        distinct(bodies.iter())?;
-        if bodies.len() < 2 {
-            return Err(CaseError::WrongType {
-                field,
-                expected: "a list of at least two bodies",
-            });
+        match fields.required("kind")?.choice(&INTERACTIONS)? {
+            InteractionName::Bonded => {
+                let value = fields.required("bodies")?;
+                let field = value.path().to_owned();
+                let bodies = some(value, NAMES, region)?;
+                distinct(bodies.iter())?;
+                if bodies.len() < 2 {
+                    return Err(CaseError::WrongType {
+                        field,
+                        expected: "a list of at least two bodies",
+                    });
+                }
+                Ok(Interaction::Bonded { bodies })
+            }
+            InteractionName::Contact => interactions::contact(fields),
+            InteractionName::Bolt => interactions::bolt(fields),
+            InteractionName::Joint => interactions::joint(fields, vector, nonzero_vector),
         }
-        Ok(Interaction::Bonded { bodies })
     })
 }
 
@@ -654,6 +663,9 @@ enum QuantityName {
     Stress,
     PlasticStrain,
     ReactionForce,
+    ContactForce,
+    ContactPressure,
+    BoltForce,
     ResponseAmplitude,
     ResonanceFrequency,
     Temperature,
@@ -705,6 +717,9 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             ("stress", QuantityName::Stress),
             ("plastic_strain", QuantityName::PlasticStrain),
             ("reaction_force", QuantityName::ReactionForce),
+            ("contact_force", QuantityName::ContactForce),
+            ("contact_pressure", QuantityName::ContactPressure),
+            ("bolt_force", QuantityName::BoltForce),
             ("response_amplitude", QuantityName::ResponseAmplitude),
             ("resonance_frequency", QuantityName::ResonanceFrequency),
             ("temperature", QuantityName::Temperature),
@@ -741,6 +756,16 @@ fn quantity(fields: &mut Fields) -> Result<Quantity, CaseError> {
             QuantityName::ReactionForce => Quantity::ReactionForce {
                 region: named(fields, "region")?,
                 component: vector_component(fields)?,
+            },
+            QuantityName::ContactForce => Quantity::ContactForce {
+                contact: named(fields, "contact")?,
+                component: vector_component(fields)?,
+            },
+            QuantityName::ContactPressure => Quantity::ContactPressure {
+                place: place(fields)?,
+            },
+            QuantityName::BoltForce => Quantity::BoltForce {
+                bolt: named(fields, "bolt")?,
             },
             QuantityName::ResponseAmplitude => Quantity::ResponseAmplitude {
                 place: place(fields)?,
