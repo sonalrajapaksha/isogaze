@@ -215,3 +215,11 @@ In a small-displacement elastic case, request `joint_utilization` and give the p
 
 The quantity is dimensionless. A value above one exceeds a supplied limit. Evaluate gasket seating only in compression, with shear below one percent of the pressure. Check preload and opening separately. These checks average over a single plane. They cannot locate a weld toe concentration, a growing debond or a local leak. Use a qualified physical test or design procedure to set each strength. The coupon references cover homogeneous stress.
 A small-displacement elastic body may specify its [solid element order](solid-elements.md).
+
+### Scope of the solid verification cases
+
+The centre-crack checks exercise a symmetric plate. The symmetry boundary at the crack mouth would constrain an edge crack. The load acts across the end face, so it cannot represent the bearing loads at the two pin holes in a compact tension specimen. Both geometries still need their own load and support fixtures and reference solutions. The release-rate set checks five energies. The intensity mesh study measures the stress intensity alone.
+
+The cylinder solution assumes concentric pressure surfaces and radial equilibrium. The wrong-surface case demonstrates the refusal when these fail. A perforated plate under tension needs a different stress field and a residual stress calculation for cyclic loads. The pressure study measures convergence of the bore stress. The closed-form load limits are independent of mesh size.
+
+The joint checks are uniform traction patches. The void-growth checks load a single material in proportional tension. Both give constant stress in the ideal patch, so these cases provide no independent convergence order. The compression case rejects the tensile growth law. Concrete cracking, soil compaction and pore-pressure transport require additional material state or flow unknowns. Neither the tensile index nor the joint output supplies them.
