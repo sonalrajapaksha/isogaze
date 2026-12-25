@@ -400,10 +400,38 @@ impl GeneralCase {
                         ));
                     }
                     Capability::ThermalStress
+                } else if is_plastic
+                    && self
+                        .outputs
+                        .iter()
+                        .any(|out| matches!(out.quantity, Quantity::VoidGrowth { .. }))
+                {
+                    Capability::DuctileGrowth
+                } else if is_plastic
+                    && self
+                        .outputs
+                        .iter()
+                        .any(|out| matches!(out.quantity, Quantity::CylinderStrength { .. }))
+                {
+                    Capability::LimitPressure
                 } else if is_plastic {
                     Capability::MetalPlasticity
                 } else if small == 0 {
                     Capability::LargeDisplacement
+                } else if all.len() == 1
+                    && self
+                        .outputs
+                        .iter()
+                        .any(|out| matches!(out.quantity, Quantity::ModeI { .. }))
+                {
+                    Capability::CrackOpening
+                } else if all.len() == 1
+                    && self
+                        .outputs
+                        .iter()
+                        .any(|out| matches!(out.quantity, Quantity::JointUtilization { .. }))
+                {
+                    Capability::JointTraction
                 } else if all.len() == 1 {
                     if self.bodies().iter().any(|body| body.solid_order.is_some()) {
                         Capability::SolidElements
@@ -531,7 +559,10 @@ impl GeneralCase {
         if is_plastic
             && !matches!(
                 capability,
-                Capability::MetalPlasticity | Capability::CreepAndRateDependence
+                Capability::MetalPlasticity
+                    | Capability::LimitPressure
+                    | Capability::DuctileGrowth
+                    | Capability::CreepAndRateDependence
             )
         {
             return Err(unsupported(format!(
@@ -912,6 +943,72 @@ impl GeneralCase {
         let is_plastic = self.has_plastic_material();
         let is_static = matches!(analysis, Analysis::Static { .. });
         let fits = match &output.quantity {
+            Quantity::VoidGrowth { .. } => {
+                if !is_plastic
+                    || self.steps.len() != 1
+                    || self.bodies.len() != 1
+                    || self.capability != Capability::DuctileGrowth
+                    || !matches!(
+                        analysis,
+                        Analysis::Static {
+                            displacement: DisplacementTheory::Small,
+                            ..
+                        }
+                    )
+                {
+                    return Err(refused(
+                        step,
+                        "Use one monotonic plastic step and one material under proportional tension for void growth. Use a calibrated history law for a changing triaxiality.",
+                    ));
+                }
+                true
+            }
+            Quantity::JointUtilization { law, .. } => {
+                if self.capability != Capability::JointTraction
+                    || self
+                        .outputs
+                        .iter()
+                        .any(|out| matches!(out.quantity, Quantity::ModeI { .. }))
+                {
+                    return Err(refused(
+                        step,
+                        "Choose a single small-displacement elastic joint and a named flat interface.",
+                    ));
+                }
+                if let JointCriterion::Gasket {
+                    minimum_pa,
+                    maximum_pa,
+                } = law
+                    && minimum_pa >= maximum_pa
+                {
+                    return Err(refused(
+                        step,
+                        "Enter a seating pressure below the gasket crushing pressure.",
+                    ));
+                }
+                true
+            }
+            Quantity::CylinderStrength { bore, outside, .. } => {
+                if self.capability != Capability::LimitPressure
+                    || !is_plastic
+                    || bore == outside
+                    || !matches!(
+                        analysis,
+                        Analysis::Static {
+                            displacement: DisplacementTheory::Small,
+                            ..
+                        }
+                    )
+                    || self.steps.len() != 1
+                    || self.bodies.len() != 1
+                {
+                    return Err(refused(
+                        step,
+                        "Choose one small-displacement elastic-perfectly plastic cylinder, a separate bore and outside, and one pressure step.",
+                    ));
+                }
+                true
+            }
             Quantity::ModeI {
                 upper_face,
                 lower_face,

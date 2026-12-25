@@ -281,6 +281,7 @@ impl Docker {
             SolveRoute::Native(engine) => Some(engine),
         };
         let solver = engine.map_or_else(|| case.solver(), |engine| engine.solver);
+        limits.require_engine_minimum(solver)?;
         let stored_docker = engine
             .filter(|entry| entry.containerized)
             .map(|_| Self::local())

@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/opening/value",
+  "unit": "Pa sqrt(m)",
+  "value": 303004.54681080265,
+  "relative_tolerance": 0.08,
+  "source": "Feddersen, centre crack in a tension panel of width 8a, K = stress sqrt(pi a sec(pi a/width))",
+  "set": "known"
+}

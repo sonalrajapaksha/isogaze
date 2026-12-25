@@ -122,3 +122,66 @@ impl SolveLimits {
         }
     }
 }
+
+impl crate::Solver {
+    pub fn capability_grant(self) -> SolveGrant {
+        if self != Self::CodeAster {
+            return SolveGrant::DEFAULT;
+        }
+        static MINIMUM: std::sync::LazyLock<SolveGrant> = std::sync::LazyLock::new(|| {
+            let catalog: serde_json::Value =
+                serde_json::from_str(include_str!("../../../engines/catalog.json"))
+                    .expect("the built-in engine catalogue is valid JSON");
+            serde_json::from_value(catalog["code-aster-18.2.1"]["minimum_grant"].clone())
+                .expect("the pinned Code_Aster recipe declares its minimum resources")
+        });
+        *MINIMUM
+    }
+}
+
+impl SolveLimits {
+    pub(crate) fn require_engine_minimum(self, solver: crate::Solver) -> Result<(), SolveError> {
+        if solver == crate::Solver::CodeAster {
+            let grant = solver.capability_grant();
+            if self.memory_bytes < grant.memory_bytes || self.disk_bytes < grant.disk_bytes {
+                return Err(SolveError::Budget(format!(
+                    "Code_Aster requires at least {} MiB of memory and {} MiB of staging disk. Select a grant with both amounts or use CalculiX.",
+                    grant.memory_bytes.get() >> 20,
+                    grant.disk_bytes.get() >> 20
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod aster_limits {
+    use super::*;
+    use crate::Solver;
+
+    #[test]
+    fn a_smaller_explicit_grant_is_refused_before_launch() {
+        let required = Solver::CodeAster
+            .capability_grant()
+            .limits(WallTime::default());
+        for limited in [
+            SolveLimits {
+                memory_bytes: SolveLimits::DEFAULT.memory_bytes,
+                ..required
+            },
+            SolveLimits {
+                disk_bytes: SolveLimits::DEFAULT.disk_bytes,
+                ..required
+            },
+        ] {
+            assert!(
+                matches!(limited.require_engine_minimum(Solver::CodeAster),Err(SolveError::Budget(message)) if message.contains("1500 MiB") && message.contains("384 MiB"))
+            );
+        }
+        assert!(required.require_engine_minimum(Solver::CodeAster).is_ok());
+        for solver in [Solver::Elmer, Solver::Calculix, Solver::OpenFoam] {
+            assert_eq!(solver.capability_grant(), SolveGrant::DEFAULT);
+        }
+    }
+}

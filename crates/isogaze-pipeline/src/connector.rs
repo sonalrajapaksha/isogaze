@@ -116,10 +116,14 @@ pub(crate) fn connect(
             require_areas(case, &mesh)?;
             let sha256 = mesh.sha256.clone();
             let connector: Arc<dyn Connector> = match case.capability() {
-                Capability::LinearStaticSolid | Capability::SolidElements => {
-                    Arc::new(solid_analysis::Statics::new(case, mesh)?)
-                }
-                Capability::LargeDisplacement | Capability::MetalPlasticity => {
+                Capability::LinearStaticSolid
+                | Capability::SolidElements
+                | Capability::CrackOpening
+                | Capability::JointTraction => Arc::new(solid_analysis::Statics::new(case, mesh)?),
+                Capability::LargeDisplacement
+                | Capability::MetalPlasticity
+                | Capability::DuctileGrowth
+                | Capability::LimitPressure => {
                     Arc::new(solid_analysis::Nonlinear::new(case, mesh)?)
                 }
                 Capability::HarmonicResponse => {

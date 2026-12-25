@@ -1,0 +1,95 @@
+{
+  "version": 3,
+  "intent": "Recover the mode I opening of a centre crack in a wide plate under remote tension.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "flat",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "base",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "symmetry",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "load",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            80.0,
+            0.0
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "free"
+        },
+        {
+          "region": "lower",
+          "condition": "free"
+        },
+        {
+          "region": "outside",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "opening",
+      "quantity": "mode_i",
+      "upper_face": "upper",
+      "lower_face": "lower",
+      "tip_m": [
+        0.01,
+        0.0,
+        0.001
+      ],
+      "distance_m": 0.001123,
+      "plane_strain": true,
+      "release_rate": false,
+      "relative_accuracy": 0.08,
+      "expected": {
+        "value": 184402.6947943407,
+        "relative_tolerance": 0.08,
+        "source": "Feddersen, centre crack in a tension panel of width 8a, K = stress sqrt(pi a sec(pi a/width))"
+      }
+    }
+  ]
+}
