@@ -208,6 +208,10 @@ const fn describe(step: &Step) -> &'static str {
         Analysis::Frequency { .. } => "natural frequencies",
         Analysis::Buckling { .. } => "buckling",
         Analysis::Harmonic { .. } => "harmonic response",
+        Analysis::Transient { .. } => "transient response",
+        Analysis::RandomVibration { .. } => "random vibration",
+        Analysis::ResponseSpectrum { .. } => "response spectrum",
+        Analysis::Fatigue { .. } => "fatigue",
         Analysis::SteadyHeat => "steady heat",
         Analysis::TransientHeat { .. } => "transient heat",
         Analysis::SteadyFlow | Analysis::NaturalConvection { .. } => "flow",
@@ -330,6 +334,10 @@ fn step_numbers(numbers: &mut Numbers, model: &SolidModel, step: &Step, thinnest
         }
         Analysis::Static { .. }
         | Analysis::Visco { .. }
+        | Analysis::Transient { .. }
+        | Analysis::RandomVibration { .. }
+        | Analysis::ResponseSpectrum { .. }
+        | Analysis::Fatigue { .. }
         | Analysis::SteadyHeat
         | Analysis::SteadyFlow
         | Analysis::NaturalConvection { .. } => {}

@@ -44,6 +44,7 @@ impl Frequency {
             modes,
             covers_up_to_hz,
             rigid_body_modes,
+            ..
         } = step.analysis
         else {
             unreachable!("a case of natural frequencies starts with a frequency step");

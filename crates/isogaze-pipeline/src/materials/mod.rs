@@ -502,6 +502,7 @@ impl ResolvedMaterial {
             thermal,
             expansion,
             fluid,
+            fatigue: None,
             origin: Some(origin),
             elastic_temperature: None,
             orthotropic: None,
