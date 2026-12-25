@@ -1,4 +1,4 @@
 {
   "mistake": "Peak stress sits at a singular clamped support corner",
-  "flagged_by": "fatigue.singular-corner"
+  "flagged_by": "refusal"
 }
