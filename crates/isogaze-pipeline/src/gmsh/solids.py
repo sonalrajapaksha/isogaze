@@ -3,6 +3,7 @@ import signal
 
 GMSH_SHARE = 0.4
 LEAST_SHARE_S = 2.0
+FAILED = 1
 
 
 def processor_time():
@@ -19,7 +20,7 @@ def attempt(work, folder, seconds, most):
     if child == 0:
         os.setpgid(0, 0)
         os.chdir(f"/work/{folder}")
-        status = 1
+        status = FAILED
         try:
             work(f"/input/{folder}", f"/work/{folder}")
             status = 0
@@ -49,15 +50,23 @@ def attempt(work, folder, seconds, most):
         pause = min(2 * pause, 0.05)
 
 
+def mesh_plainly(input, work):
+    os.environ[PLAIN] = "1"
+    mesh_in(input, work)
+
+
 def mesh_every_solid(count, seconds, digest):
     until = clock() + seconds
     for folder in range(count):
         print(f"\nisogaze_solid {folder}", flush=True)
         os.makedirs(f"/work/{folder}", exist_ok=True)
-        routes = [("gmsh", mesh_in)]
+        routes = [("gmsh", mesh_in), ("gmsh_plain", mesh_plainly)]
         if digest != "none":
             routes.append(("envelope", lambda input, work: mesh_in_envelope(input, work, digest)))
+        status = 0
         for index, (name, work) in enumerate(routes):
+            if name == "gmsh_plain" and status != FAILED:
+                continue
             left = until - clock()
             share = max(GMSH_SHARE * left, LEAST_SHARE_S) if index + 1 < len(routes) else left
             if left <= 0:

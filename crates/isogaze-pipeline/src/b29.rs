@@ -3,7 +3,6 @@ use crate::{
     MEMORY_BYTES, MeshJob, MeshQuality, SizePlan, SolidFile, SolidSizing, SolveError, SolveLimits,
     VolumeMesh, WallTime,
     cad::packages::{ENVELOPE_MESHER, EnginePackages},
-    docker::Staging,
     geometry::{cross, norm, subtract},
     gmsh::{read_bounded, solids::SolidJob},
     mesh::tetrahedron_volume,
@@ -709,11 +708,11 @@ impl Docker {
                         .uses
                         .iter()
                         .all(|instance| covered.insert(instance.body.clone()))
-                    || sha256_bytes(&solid.step) != solid.sha256
+                    || sha256_bytes(&solid.brep) != solid.sha256
                 {
                     return Err(SolveError::Geometry("Invalid solid export".into()));
                 }
-                let (mut job, floor) = solid_job(document, &plan, solid, limits, staging_root)?;
+                let (mut job, floor) = solid_job(document, &plan, solid, limits)?;
                 let cells = estimate(&plan, solid);
                 let allowance = CELL_BUDGET.saturating_mul(cells) / total;
                 job.cell_limit = Some(allowance.max(least_cells));
@@ -877,13 +876,9 @@ fn solid_job(
     plan: &SizePlan,
     solid: &SolidFile,
     limits: B29Limits,
-    staging_root: &Path,
 ) -> Result<(MeshJob, Option<B29Simplification>), SolveError> {
     let sizing = sizing_of(plan, solid)?;
-    let staging = Staging::new(staging_root, "isogaze-b29-")?;
-    let name = PathBuf::from("geometry.step");
-    fs::write(staging.input().join(&name), &solid.step)?;
-    let mut request = document.tetra_request(name, plan)?;
+    let mut request = document.tetra_request(PathBuf::from("geometry.brep"), plan)?;
     request.boundaries.clear();
     request.region_sizes_m.clear();
     let volume_m3 = document
@@ -909,7 +904,7 @@ fn solid_job(
         name: "solids".into(),
         select: crate::VolumeSelector::Remaining {},
     }];
-    let mut job = MeshJob::new(request, &staging.input())?;
+    let mut job = MeshJob::of_solid(request, solid.brep.clone())?;
     let floor = if small_body { smallest / 4. } else { smallest };
     job.size_floor_m = Some(floor);
     job.solid_quality = Some([limits.minimum_scaled_jacobian, limits.maximum_aspect_ratio]);

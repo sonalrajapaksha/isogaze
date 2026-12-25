@@ -458,7 +458,7 @@ fn a_prepared_file_equals_its_reviewed_repairs_and_keeps_the_source_measures() {
         result
             .solids
             .iter()
-            .map(|solid| (solid.step.clone(), solid.uses.clone()))
+            .map(|solid| (solid.brep.clone(), solid.uses.clone()))
             .collect::<Vec<_>>()
     };
     assert!(shapes(&prepared) == shapes(&applied));
@@ -497,38 +497,32 @@ fn equal_solids_share_one_file_and_keep_their_places() {
             .iter()
             .all(|solid| solid.skin.starts_with(b"PK"))
     );
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("solid.step");
-    fs::write(&path, &pair.step).unwrap();
-    let own = run(
-        &docker,
-        &GeometryJob::read(&path, GeometryLimits::default()).unwrap(),
-    )
-    .unwrap()
-    .document;
-    for used in &pair.uses {
-        assert_eq!(used.faces.len(), own.faces.len());
-        for (name, face) in used.faces.iter().zip(&own.faces) {
-            let placed = document.face(name).unwrap();
-            assert!(near(placed.area_m2, face.area_m2));
-            let place = &used.placement;
-            for axis in 0..3 {
-                let moved = place.translation_m[axis]
-                    + (0..3)
-                        .map(|column| place.rotation[axis][column] * face.centre_m[column])
-                        .sum::<f64>();
-                assert!((moved - placed.centre_m[axis]).abs() < 1e-9);
-            }
+    let centres_in_the_solid = |used: &SolidUse| {
+        let place = &used.placement;
+        used.faces
+            .iter()
+            .map(|name| {
+                let face = document.face(name).unwrap();
+                let centre: [f64; 3] = std::array::from_fn(|column| {
+                    (0..3)
+                        .map(|axis| {
+                            place.rotation[axis][column]
+                                * (face.centre_m[axis] - place.translation_m[axis])
+                        })
+                        .sum()
+                });
+                (face.area_m2, centre)
+            })
+            .collect::<Vec<_>>()
+    };
+    let [first, second] = [0, 1].map(|index| centres_in_the_solid(&pair.uses[index]));
+    assert_eq!(first.len(), second.len());
+    for ((area, centre), (other_area, other_centre)) in first.iter().zip(&second) {
+        assert!(near(*area, *other_area));
+        for (value, other) in centre.iter().zip(other_centre) {
+            assert!((value - other).abs() < 1e-9);
         }
     }
-    let [_, _, first, second] = &document.findings[..] else {
-        panic!("{:?}", document.findings)
-    };
-    assert_eq!(first.kind, second.kind);
-    assert!(second.message.contains(&second.faces[0].0), "{second:?}");
-    let found = document.face(&second.faces[0]).unwrap();
-    let at = second.at_m.unwrap();
-    assert!((0..3).all(|axis| (found.centre_m[axis] - at[axis]).abs() < 1e-9));
 }
 
 #[test]

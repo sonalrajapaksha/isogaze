@@ -1,5 +1,6 @@
 import json
 import math
+import ctypes
 import os
 import sys
 import time
@@ -23,6 +24,9 @@ MOST_BAD_CELLS = 0.1
 MOST_BAD_SOLVER_CELLS = 0.03
 MOST_RETRIES = 3
 TIP = "Unknown"
+AT_TIP = 1e-3
+METRES_PER_MM = 1e-3
+PLAIN = "ISOGAZE_PLAIN"
 AFTER_A_CRASH = "ISOGAZE_AFTER_A_CRASH"
 MOST_SAMPLES = 400
 GROWTH = 1.2
@@ -337,22 +341,26 @@ def rebuild_as_sweep(job, boundary_regions, volume_regions, tolerance):
     return regions, {name: volume for name in volume_regions}, largest_edge
 
 
+def ends_at(edge, place):
+    ends = np.array(gmsh.model.getValue(1, edge, np.ravel(gmsh.model.getParametrizationBounds(1, edge)))).reshape(-1, 3)
+    return np.linalg.norm(ends - place, axis=1).min() < AT_TIP * gmsh.model.occ.getMass(1, edge)
+
+
 def fix_edges_to_tips():
     count = 0
     for _, face in gmsh.model.getEntities(2):
         if gmsh.model.getType(2, face) != "Cone":
             continue
-        kinds = {
-            abs(edge): gmsh.model.getType(1, abs(edge))
-            for _, edge in gmsh.model.getBoundary([(2, face)], combined=False, oriented=False)
-        }
-        straight = [edge for edge, kind in kinds.items() if kind == "Line"]
-        rim = [edge for edge, kind in kinds.items() if kind not in ("Line", TIP)]
+        edges = edges_around(face)
+        tips = [edge for edge in edges if gmsh.model.getType(1, edge) == TIP]
+        places = [gmsh.model.getValue(1, tip, gmsh.model.getParametrizationBounds(1, tip)[0]) for tip in tips]
+        to_tip = [edge for edge in edges if edge not in tips and any(ends_at(edge, place) for place in places)]
+        rim = [edge for edge in edges if edge not in tips and edge not in to_tip]
         elements = sum(len(gmsh.model.mesh.getElementsByType(1, edge)[0]) for edge in rim)
-        if TIP not in kinds.values() or not elements:
+        if not to_tip or not elements:
             continue
         size = sum(gmsh.model.occ.getMass(1, edge) for edge in rim) / elements
-        for edge in straight:
+        for edge in to_tip:
             gmsh.model.mesh.setTransfiniteCurve(edge, math.ceil(gmsh.model.occ.getMass(1, edge) / size) + 1)
         count += 1
     return count
@@ -599,12 +607,13 @@ def fit_surface(volumes, aimed_cells):
     ]
     try:
         generate(2)
+        open(FIRST_MESH, "w").close()
         change = volume_change(volumes)
         corners = gmsh.model.mesh.getElementsByType(2)[1]
         wanted = aimed_cells / CELLS_PER_TRIANGLE
         if change > MOST_VOLUME_CHANGE:
             trials = [((smallest or largest) / part, largest, max(edges_per_turn, ROUND_EDGES_PER_TURN)) for part in (2, 4, 8)]
-        elif len(corners) / 3 > wanted:
+        elif len(corners) / 3 > wanted and edges_per_turn:
             points, sheets = surface_mesh([face for _, face in gmsh.model.getEntities(2)])
             a, b, c = points[np.concatenate(list(sheets.values()))].transpose(1, 0, 2)
             size = smallest_size_for(np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2, wanted)
@@ -635,9 +644,9 @@ def generate_cells(surface_algorithm, volumes, job):
     gmsh.option.setNumber("Mesh.Algorithm3D", 10 if heavy else 1)
     try:
         started = time.monotonic()
-        if job.get("solid_quality"):
+        if job.get("solid_quality") and PLAIN not in os.environ:
             swap_edges_on_narrow_curved_faces(volumes, job["maximum_size_m"])
-        if job.get("aimed_cells"):
+        if job.get("aimed_cells") and PLAIN not in os.environ:
             fit_surface(volumes, job["aimed_cells"])
         mesh_solids(volumes, retry)
         record_mesh_stage("generate", started)
@@ -747,11 +756,18 @@ def write_repaired(volume_regions, job, boundary_regions, work):
         })
     solids, surfaces, changes, moved, first = [], [], 0, 0.0, points
     started = time.monotonic()
-    for volume, cells in zip(volumes, before):
-        sheets = {
+    sheets_of = {
+        volume: {
             tag: of_kind(9, tag, 6)[:, :3]
             for _, tag in gmsh.model.getBoundary([(3, volume)], oriented=False)
         }
+        for volume in volumes
+    }
+    if job.get("solid_quality"):
+        gmsh.model.mesh.clear()
+        ctypes.CDLL(None).malloc_trim(0)
+    for volume, cells in zip(volumes, before):
+        sheets = sheets_of[volume]
         sides = np.concatenate(list(sheets.values()))
         repair = Repair(
             points,
@@ -769,6 +785,7 @@ def write_repaired(volume_regions, job, boundary_regions, work):
         surfaces.append((faces, labels))
         changes += repair.changes
         moved = max(moved, repair.moved)
+        del repair
     corners = np.concatenate(solids)
     record_mesh_stage("repair", started)
     faces = np.concatenate([faces for faces, _ in surfaces])
@@ -782,7 +799,7 @@ def write_repaired(volume_regions, job, boundary_regions, work):
     straight = straight_where_poor(points, cells, least)
     if not job.get("solid_quality") and len(straight[0]) > MOST_STRAIGHT_EDGES * len(cells):
         return []
-    if (scaled_jacobian(points[cells[:, :4]]) * np.sqrt(2) * curvature_ratio(points[cells])).min() < least:
+    if (scaled_jacobian(points[cells[:, :4]]) * np.sqrt(2) * curvature_ratio_of(points, cells)).min() < least:
         return []
     region_of = {
         tag: index + MESH_TAG_OFFSET
@@ -850,7 +867,7 @@ def meshed_with_narrow(narrow, sizes, largest_size, edges_per_turn, remesh, writ
 
 def mesh_one_solid(volumes, sizes, job, write, work):
     generate_cells(FRONTAL_DELAUNAY, volumes, job)
-    open(f"{work}/{FIRST_MESH}", "w").close()
+    open(FIRST_MESH, "w").close()
     if (left := write()) is None:
         return
     remesh = lambda: generate_cells(FRONTAL_DELAUNAY, volumes, {**job, "aimed_cells": None})
@@ -858,12 +875,6 @@ def mesh_one_solid(volumes, sizes, job, write, work):
         return
     gmsh.model.mesh.clear()
     generate_cells(MESH_ADAPT, volumes, {**job, "size_factor": FINER_ATTEMPT})
-    if write() is None:
-        return
-    gmsh.model.mesh.setOrder(1)
-    started = time.monotonic()
-    gmsh.model.mesh.optimize("Netgen")
-    record_mesh_stage("netgen", started)
     if write() is None:
         return
     stop(DISTORTED, "the repair left cells outside the quality limits")
@@ -971,6 +982,8 @@ def mesh_in(input, work):
     gmsh.option.setNumber("General.Terminal", 1)
     gmsh.option.setNumber("General.NumThreads", 1)
     gmsh.option.setString("Geometry.OCCTargetUnit", "M")
+    if job["geometry"].endswith(".brep"):
+        gmsh.option.setNumber("Geometry.OCCScaling", METRES_PER_MM)
     gmsh.open(f"{input}/{job['geometry']}")
 
     tolerance = job["selection_tolerance_m"]

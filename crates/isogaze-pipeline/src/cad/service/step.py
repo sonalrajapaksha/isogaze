@@ -2,11 +2,12 @@ import re
 
 import numpy
 from OCP.BRep import BRep_Builder
+from OCP.BRepTools import BRepTools
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.Quantity import Quantity_Color
 from OCP.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
-from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader
 from OCP.TColStd import TColStd_SequenceOfAsciiString
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name, TDataStd_Real
@@ -14,6 +15,7 @@ from OCP.TDF import TDF_Label, TDF_LabelSequence
 from OCP.TDocStd import TDocStd_Document
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopLoc import TopLoc_Location
+from OCP.TopTools import TopTools_FormatVersion
 from OCP.TopoDS import TopoDS_Shell
 from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import (
@@ -351,14 +353,9 @@ def write_solids(model, folder):
         own = body.shape.Located(TopLoc_Location())
         if hash(own) not in known:
             known[hash(own)] = len(files)
-            writer = STEPControl_Writer()
-            path = folder / f"{len(files)}.step"
-            if (
-                writer.Transfer(own, STEPControl_AsIs) != IFSelect_RetDone
-                or writer.Write(str(path)) != IFSelect_RetDone
-            ):
+            path = folder / f"{len(files)}.brep"
+            if not BRepTools.Write_s(own, str(path), False, False, TopTools_FormatVersion.TopTools_FormatVersion_CURRENT):
                 refuse(f"OpenCASCADE could not write {body.id}")
-            without_time(path)
             numpy.savez(folder / f"{len(files)}.npz", **measure.skin(own))
             files.append([])
         names = {hash(face): name for name, face in body.faces.items()}

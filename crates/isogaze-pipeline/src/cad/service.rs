@@ -157,7 +157,7 @@ impl GeometryResult {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolidFile {
     pub sha256: String,
-    pub step: Vec<u8>,
+    pub brep: Vec<u8>,
     pub skin: Vec<u8>,
     pub uses: Vec<SolidUse>,
 }
@@ -431,13 +431,13 @@ fn solid_files(output: &Path, limit: u64) -> Result<Vec<SolidFile>, SolveError> 
             .map_err(|error| SolveError::Failed(error.to_string()))?;
     let mut files: Vec<SolidFile> = Vec::with_capacity(uses.len());
     for (index, uses) in uses.into_iter().enumerate() {
-        let step = read_bounded(&output.join(format!("solids/{index}.step")), limit)?;
-        let sha256 = sha256_bytes(&step);
+        let brep = read_bounded(&output.join(format!("solids/{index}.brep")), limit)?;
+        let sha256 = sha256_bytes(&brep);
         match files.iter_mut().find(|file| file.sha256 == sha256) {
             Some(same) => same.uses.extend(uses),
             None => files.push(SolidFile {
                 sha256,
-                step,
+                brep,
                 skin: read_bounded(&output.join(format!("solids/{index}.npz")), limit)?,
                 uses,
             }),

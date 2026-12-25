@@ -344,6 +344,7 @@ pub enum GeometryFormat {
     Step,
     GmshGeo,
     Part,
+    Brep,
 }
 
 impl GeometryFormat {
@@ -366,12 +367,13 @@ impl GeometryFormat {
         match self {
             Self::Step | Self::Part => "geometry.step",
             Self::GmshGeo => "geometry.geo",
+            Self::Brep => "geometry.brep",
         }
     }
 
     pub(crate) const fn byte_limit(self) -> u64 {
         match self {
-            Self::Step | Self::Part => MAX_STEP_BYTES,
+            Self::Step | Self::Part | Self::Brep => MAX_STEP_BYTES,
             Self::GmshGeo => MAX_GEO_BYTES,
         }
     }
@@ -420,7 +422,8 @@ impl MeshJob {
             GeometryFormat::Part => crate::draft::PartDocument::step(&bytes)?,
             _ => bytes,
         };
-        let (staged, mut boundary_names, mut volume_names) = match format {
+        let (staged, boundary_names, volume_names) = match format {
+            GeometryFormat::Brep => (bytes, Vec::new(), Vec::new()),
             GeometryFormat::Step | GeometryFormat::Part => {
                 if !bytes.trim_ascii_start().starts_with(b"ISO-10303-21;") {
                     return Err(SolveError::InvalidMesh(
@@ -440,6 +443,37 @@ impl MeshJob {
                 )
             }
         };
+        Self::of_geometry(
+            request,
+            format,
+            source_sha256,
+            staged,
+            boundary_names,
+            volume_names,
+        )
+    }
+
+    pub(crate) fn of_solid(request: MeshRequest, brep: Vec<u8>) -> Result<Self, SolveError> {
+        request.validate()?;
+        let sha256 = sha256_bytes(&brep);
+        Self::of_geometry(
+            request,
+            GeometryFormat::Brep,
+            sha256,
+            brep,
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    fn of_geometry(
+        request: MeshRequest,
+        format: GeometryFormat,
+        source_sha256: String,
+        staged: Vec<u8>,
+        mut boundary_names: Vec<String>,
+        mut volume_names: Vec<String>,
+    ) -> Result<Self, SolveError> {
         boundary_names.extend(request.boundaries.iter().map(|region| region.name.clone()));
         volume_names.extend(request.volumes.iter().map(|region| region.name.clone()));
         require_region_names(

@@ -124,28 +124,105 @@ def unit(vector):
     return tuple(x / length for x in vector)
 
 
+def rows_with(members, count):
+    order = np.argsort(members, kind="stable")
+    return np.searchsorted(members[order], np.arange(count + 1)), order
+
+
+class Rows:
+    def __init__(self, table):
+        self.table = table
+        self.count = len(table)
+        self.known = {}
+
+    def __len__(self):
+        return self.count
+
+    def __getitem__(self, index):
+        if index not in self.known:
+            self.known[index] = tuple(self.table[index].tolist())
+        return self.known[index]
+
+    def __setitem__(self, index, row):
+        self.known[index] = row
+
+    def append(self, row):
+        self.known[self.count] = row
+        self.count += 1
+
+    def pop(self):
+        self.count -= 1
+        return self.known.pop(self.count)
+
+    def result(self):
+        extra = np.zeros((self.count - len(self.table), self.table.shape[1]), dtype=self.table.dtype)
+        table = np.concatenate([self.table, extra])
+        kept = np.ones(self.count, dtype=bool)
+        for index, row in self.known.items():
+            if row is None:
+                kept[index] = False
+            else:
+                table[index] = row
+        return table[kept]
+
+
+class Sides:
+    def __init__(self, faces, labels, count):
+        self.faces = faces
+        self.labels = labels
+        self.first, self.order = rows_with(faces.ravel(), count)
+        self.waiting = np.ones(len(faces), dtype=bool)
+        self.visited = set()
+        self.known = {}
+        self.keys_at = {}
+
+    def beside(self, node):
+        if node not in self.visited:
+            self.visited.add(node)
+            if node + 1 < len(self.first):
+                for index in (self.order[self.first[node] : self.first[node + 1]] // 3).tolist():
+                    if self.waiting[index]:
+                        self.waiting[index] = False
+                        self.add(tuple(self.faces[index].tolist()), int(self.labels[index]))
+        return self.keys_at.setdefault(node, set())
+
+    def add(self, face, label):
+        key = tuple(sorted(face))
+        self.known[key] = (face, label)
+        for node in key:
+            self.keys_at.setdefault(node, set()).add(key)
+
+    def remove(self, key):
+        del self.known[key]
+        for node in key:
+            self.keys_at[node].discard(key)
+
+    def __contains__(self, key):
+        self.beside(key[0])
+        return key in self.known
+
+    def __getitem__(self, key):
+        return self.known[key]
+
+    def result(self):
+        known = list(self.known.values())
+        faces = np.array([face for face, _ in known], dtype=int).reshape(-1, 3)
+        labels = np.array([label for _, label in known], dtype=int)
+        return np.concatenate([self.faces[self.waiting], faces]), np.concatenate([self.labels[self.waiting], labels])
+
+
 class Repair:
     def __init__(self, points, cells, faces, labels, measure, goal, reach, locked=()):
-        self.points = [tuple(point) for point in points.tolist()]
+        self.points = Rows(points)
         self.measure = measure
         self.goal = goal
         self.reach = reach
         self.locked = set(locked)
-        self.cells = [tuple(cell) for cell in cells.tolist()]
+        self.cells = Rows(cells)
         self.quality = {}
-        members = cells.ravel()
-        order = np.argsort(members, kind="stable")
-        self.first = np.searchsorted(members[order], np.arange(len(points) + 1))
-        self.owners = order // 4
+        self.first, self.order = rows_with(cells.ravel(), len(points))
         self.stars = {}
-        self.sides = {
-            tuple(sorted(face)): (tuple(face), label)
-            for face, label in zip(faces.tolist(), labels.tolist())
-        }
-        self.beside = {}
-        for key in self.sides:
-            for node in key:
-                self.beside.setdefault(node, set()).add(key)
+        self.sides = Sides(faces, labels, len(points))
         self.seen = {}
         self.shifted = set()
         self.moved = 0.0
@@ -155,7 +232,7 @@ class Repair:
         found = self.stars.get(node)
         if found is None:
             known = node + 1 < len(self.first)
-            found = set(self.owners[self.first[node] : self.first[node + 1]].tolist()) if known else set()
+            found = set((self.order[self.first[node] : self.first[node + 1]] // 4).tolist()) if known else set()
             self.stars[node] = found
         return found
 
@@ -224,14 +301,9 @@ class Repair:
             self.cells.append(cell)
         points = [*fresh, *(point for key in old_sides for point in self.seen.pop(key, ()))]
         for key in old_sides:
-            del self.sides[key]
-            for node in key:
-                self.beside[node].discard(key)
+            self.sides.remove(key)
         for face, label in new_sides:
-            key = tuple(sorted(face))
-            self.sides[key] = (face, label)
-            for node in key:
-                self.beside.setdefault(node, set()).add(key)
+            self.sides.add(face, label)
         for point in points:
             nearest = min((face for face, _ in new_sides), key=lambda face: self.away(point, face))
             self.seen.setdefault(tuple(sorted(nearest)), []).append(point)
@@ -240,7 +312,7 @@ class Repair:
     def collapse(self, gone, kept):
         if gone in self.locked:
             return None
-        old_sides = self.beside.get(gone) or ()
+        old_sides = self.sides.beside(gone)
         stay, crossed = [], []
         for key in old_sides:
             (crossed if kept in key else stay).append(key)
@@ -267,7 +339,7 @@ class Repair:
         new_sides, moved, fresh = [], 0.0, ()
         if old_sides:
             rim = {node for key in old_sides for node in key}
-            other = {node for key in self.beside.get(kept, ()) for node in key}
+            other = {node for key in self.sides.beside(kept) for node in key}
             if rim & other != {node for key in crossed for node in key}:
                 return None
             for key in stay:
@@ -412,7 +484,7 @@ class Repair:
         return min(least, self.goal) - worst, 0.0, [cell, other], new, (), (), None, ()
 
     def directions(self, node):
-        sides = self.beside.get(node)
+        sides = self.sides.beside(node)
         if not sides:
             return SPACE_DIRECTIONS
         meeting = {}
@@ -448,7 +520,7 @@ class Repair:
         near = {other for cell in around for other in self.cells[cell]} - {node}
         gaps = [minus(self.points[other], here) for other in near]
         nearest = sqrt(min(dot(gap, gap) for gap in gaps))
-        sides = list(self.beside.get(node, ()))
+        sides = list(self.sides.beside(node))
         before = [self.normal(self.sides[key][0]) for key in sides]
         best, place, moved = worst + LEAST_GAIN, None, 0.0
         for step in NODE_STEPS:
@@ -482,7 +554,7 @@ class Repair:
 
     def split(self, a, b, settled=False, forced=False):
         shared = self.around(a, b)
-        sides = [key for key in self.beside.get(a, ()) if b in key]
+        sides = [key for key in self.sides.beside(a) if b in key]
         if any(self.locked.issuperset(key) for key in sides):
             return None
         needed = min(map(self.value, shared)) + LEAST_GAIN
@@ -610,7 +682,10 @@ class Repair:
             self.moved = max(self.moved, moved)
             if place is not None:
                 self.shifted.add(place[0])
-                self.points[place[0] : place[0] + 1] = [place[1]]
+                if place[0] == len(self.points):
+                    self.points.append(place[1])
+                else:
+                    self.points[place[0]] = place[1]
             self.replace(old, new, old_sides, new_sides, fresh)
             for near in {cell for item in new for node in item for cell in self.star(node)}:
                 if near not in queued and self.value(near) < ENOUGH:
@@ -619,10 +694,7 @@ class Repair:
         return self
 
     def result(self):
-        cells = np.array([cell for cell in self.cells if cell is not None], dtype=int).reshape(-1, 4)
-        faces = np.array([face for face, _ in self.sides.values()], dtype=int).reshape(-1, 3)
-        labels = np.array([label for _, label in self.sides.values()], dtype=int)
-        return np.array(self.points), cells, faces, labels
+        return self.points.result(), self.cells.result(), *self.sides.result()
 
 
 def edge_keys(cells, count):

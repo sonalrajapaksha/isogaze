@@ -5,6 +5,7 @@ LARGEST_SKEW = 0.75
 SOLVER_LIMITS = (SCALED_JACOBIAN_LIMIT, LARGEST_SKEW)
 GOAL = 1.3
 MOST_CELLS = 150_000
+CELLS_AT_ONCE = 20_000
 SWEEPS = 25
 STEPS = (0.3, 0.12, 0.05, 0.02)
 STRAIGHTENING = (0.25, 0.5, 0.75, *[1.0] * 12)
@@ -160,6 +161,11 @@ def curvature_ratio(cells):
     return ratio
 
 
+def curvature_ratio_of(points, cells):
+    starts = range(0, max(len(cells), 1), CELLS_AT_ONCE)
+    return np.concatenate([curvature_ratio(points[cells[start : start + CELLS_AT_ONCE]]) for start in starts])
+
+
 def ratio_of_curved(cells):
     straight = np.sum(
         np.cross(cells[:, 1] - cells[:, 0], cells[:, 2] - cells[:, 0])
@@ -203,7 +209,7 @@ def straight_where_poor(points, cells, limit):
     before = points.copy()
     eligible = cells[corners >= limit]
     scores = corners[corners >= limit]
-    poor = eligible[scores * curvature_ratio(points[eligible]) < limit]
+    poor = eligible[scores * curvature_ratio_of(points, eligible) < limit]
     for fraction in STRAIGHTENING:
         if not len(poor):
             break
@@ -213,7 +219,7 @@ def straight_where_poor(points, cells, limit):
             points[nodes] = before[nodes] + fraction * (midpoint - before[nodes])
         affected = np.isin(eligible[:, 4:], poor[:, 4:]).any(axis=1)
         adjacent = eligible[affected]
-        poor = adjacent[scores[affected] * curvature_ratio(points[adjacent]) < limit]
+        poor = adjacent[scores[affected] * curvature_ratio_of(points, adjacent) < limit]
     moves = np.linalg.norm(points - before, axis=1)
     moved = np.flatnonzero(moves > 1e-9 * np.ptp(points, axis=0).max())
     return moved, float(moves.max())
