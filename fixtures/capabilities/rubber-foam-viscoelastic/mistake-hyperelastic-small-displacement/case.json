@@ -1,0 +1,50 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: small displacement theory with Neo-Hooke rubber.",
+  "materials": [
+    {
+      "name": "rubber",
+      "hyperelastic": {
+        "model": "neo_hooke",
+        "c10_pa": 500000.0,
+        "d1_per_pa": 2e-08
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "rubber"
+    }
+  ],
+  "steps": [
+    {
+      "name": "stretch",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.01,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ]
+}

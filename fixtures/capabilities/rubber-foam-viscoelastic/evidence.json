@@ -1,5 +1,834 @@
 {
   "version": 1,
   "capability": "rubber-foam-viscoelastic",
-  "cases": []
+  "cases": [
+    {
+      "name": "arruda-boyce-uniaxial-cube",
+      "set": "known",
+      "case_sha256": "5e92933a77a36f44057ea579bc18cf146633745bd1f5c4bdb9d4e7b6a79d9f23",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:59:46Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.29036255675964834,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.25256782372202946,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 772546.68,
+              "relative_tolerance": 0.03,
+              "source": "Exact analytical hyperelastic Cauchy stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": 767160.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "hyperfoam-compression-cube",
+      "set": "known",
+      "case_sha256": "35974834723c242d267c056c5ac83bb5bd230cd8376c48b664d230504c7fda4b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:59:50Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": -253672.89,
+              "relative_tolerance": 0.03,
+              "source": "Exact analytical hyperelastic Cauchy stress",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "external tool failed: \n iteration 1\n\n Using up to 1 cpu(s) for the stress calculation.\n\n Using up to 1 cpu(s) for the symmetric stiffness/mass contributions.\n\n Factoring the system of equations using the symmetric spooles solver\n Using up to 1 cpu(s) for spooles.\n\nisogaze_compute_seconds 1.413\nisogaze_container_peak_bytes 16695296"
+        ]
+      }
+    },
+    {
+      "name": "mistake-hyperelastic-small-displacement",
+      "set": "known",
+      "case_sha256": "cb5d9b6946b9d315eb21087aedcf22d05e2cb28fbea58e54a6af9e32b8f61012",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:59:55Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Hyperelastic rubber used with small displacement theory.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: hyperelastic or hyperfoam material with small displacement theory; set displacement to large is not supported"
+      }
+    },
+    {
+      "name": "mistake-prony-weights-over-one",
+      "set": "known",
+      "case_sha256": "1b8d4e51260cab4d4cb50b874850bd26e7ad53b5d5dc4abb8977c35567053a55",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:59:55Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Prony relaxation weights sum to 1.1 >= 1, giving negative long-term modulus.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].viscoelastic must be Prony terms with positive relaxation weight and sum strictly below 1"
+      }
+    },
+    {
+      "name": "mistake-unstable-yeoh-constants",
+      "set": "known",
+      "case_sha256": "abcc8206caf79b868335cccf6e62e0c69ee5a95d3797fa1f05a7250749b10729",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:59:55Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.06040216869103294,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.04902212761666667,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Yeoh constants with large negative C20 fail Drucker stability.",
+        "flagged_by": "hyperelastic.stability",
+        "found": true,
+        "detail": "hyperelastic.stability: Hyperelastic law fails Drucker stability in uniaxial deformation near stretch 0.550."
+      }
+    },
+    {
+      "name": "mooney-rivlin-biaxial-cube",
+      "set": "known",
+      "case_sha256": "71fab267e00dab59d71451029d889b01dc5763b30bb47a03f3a5c753cac7cb22",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:59:58Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.41291049753669373,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.34065000000001733,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 1042028.64,
+              "relative_tolerance": 0.03,
+              "source": "Exact analytical hyperelastic Cauchy stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": 1021950.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "neo-hooke-planar-shear",
+      "set": "known",
+      "case_sha256": "b6198e5300ce75426a200522779b631e6c89f35aaf235fc69eea6322efd1687c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:00:00Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.25850950485427027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.21385249005565413,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 745555.5555555554,
+              "relative_tolerance": 0.03,
+              "source": "Incompressible planar neo-Hookean limit at stretch 1.2",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": 736482.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "neo-hooke-uniaxial-cube",
+      "set": "known",
+      "case_sha256": "051511fd5becae46a2cd36beea78f20dfc135225b5d0308eae18d522fc0bead3",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:00:02Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.2342329019860788,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.20098199999994634,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 606666.67,
+              "relative_tolerance": 0.03,
+              "source": "Exact analytical hyperelastic Cauchy stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": 602946.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "ogden-uniaxial-cube",
+      "set": "known",
+      "case_sha256": "3887eb9e5bc5dee00c36eade3177b72786e92f9532f8e645c22ca2358489fc10",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:00:05Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.2903747854928179,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.2524206666663622,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 762500.0,
+              "relative_tolerance": 0.03,
+              "source": "Exact analytical hyperelastic Cauchy stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": 757262.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "rubber-block-bonded-compression",
+      "set": "known",
+      "case_sha256": "d4dad540776b3408add7099bd2006426e7fb99a61f0093cca423b7edf040cb73",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:00:07Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.000000000000001,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.09999999999999999,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.3007405682130549,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 7.999999999999994,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": -460000.0,
+              "relative_tolerance": 0.25,
+              "source": "Bonded Neo-Hookean elastomeric pad compression",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": -399167.40104166995
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/axial_stress/value",
+          "measure": {
+            "kind": "stress",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": -460000.0,
+          "expected_order": 2.0,
+          "order_tolerance": 0.8,
+          "points": [
+            {
+              "size": 0.025,
+              "measured": -405411.5
+            },
+            {
+              "size": 0.0125,
+              "measured": -404996.0624999996
+            },
+            {
+              "size": 0.00625,
+              "measured": -399167.40104166995
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "viscoelastic-maxwell-relaxation",
+      "set": "known",
+      "case_sha256": "50e5825d6be8a61bd88c1ac670deade20cd3191ff80d4587df38a5b2fe58331b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:00:27Z",
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/relaxed_stress/value",
+              "unit": "Pa",
+              "value": 371576.69,
+              "relative_tolerance": 0.03,
+              "source": "Exact Maxwell viscoelastic stress relaxation",
+              "set": "known"
+            },
+            "measured": null
+          }
+        ],
+        "failures": [
+          "invalid case: Prony relaxation requires a viscoelastic solver. Norton creep cannot reproduce the equilibrium modulus. is not supported"
+        ]
+      }
+    },
+    {
+      "name": "yeoh-uniaxial-cube",
+      "set": "known",
+      "case_sha256": "b18c83d44229bd8f73975f5e0200b22e7f3e112b019b6f93ac7637d08f2beb74",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:00:27Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.34657256560783917,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.30010031325,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 721228.33,
+              "relative_tolerance": 0.03,
+              "source": "Exact analytical hyperelastic Cauchy stress",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "mean"
+            },
+            "measured": 720270.9999999999
+          }
+        ]
+      }
+    }
+  ]
 }
