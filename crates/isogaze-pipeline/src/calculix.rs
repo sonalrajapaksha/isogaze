@@ -112,7 +112,6 @@ pub(crate) fn write(setup: &SolidSetup, root: &Path) -> Result<&'static str, Sol
     let solver = match setup.equation_solver {
         None => "",
         Some(EquationSolver::Direct) => ",SOLVER=SPOOLES",
-        #[cfg(test)]
         Some(EquationSolver::Iterative) => ",SOLVER=ITERATIVE CHOLESKY",
     };
     writeln!(deck, "*STEP\n*STATIC{solver}\n*CLOAD").unwrap();

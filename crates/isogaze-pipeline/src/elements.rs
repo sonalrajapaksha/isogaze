@@ -1,9 +1,11 @@
+mod joint;
+pub use joint::{EndBlock, JointSolution};
 mod solid_patch;
 pub use solid_patch::{SolidPatchCheck, solid_patch_check};
 mod connection;
 pub use connection::SolidPatch;
 mod collapse;
-pub use collapse::{Collapse, PathPoint, collapse_peak, imperfect_nodes};
+pub use collapse::{Collapse, PathPoint, TwoBarArch, collapse_peak, imperfect_nodes};
 mod transfer;
 pub use transfer::{CondensedPart, CutTransfer, CutTriangle, transfer_cut};
 mod laminate;
@@ -151,7 +153,7 @@ impl ReducedMesh {
                 "Select a quadrilateral surface for the ply stack.".into(),
             ));
         }
-        let mut deck = String::from("*NODE\n");
+        let mut deck = String::from("*NODE,NSET=ALLN\n");
         for (i, [x, y, z]) in nodes.iter().enumerate() {
             writeln!(deck, "{},{x:.10e},{y:.10e},{z:.10e}", i + 1).unwrap()
         }
@@ -175,7 +177,7 @@ impl ReducedMesh {
                 quadratic.push(expanded)
             }
         }
-        writeln!(deck, "*NSET,NSET=ALLN,GENERATE\n1,{},1", nodes.len()).unwrap();
+
         let mut elements = |kind: &str, cells: &[&[usize]]| {
             writeln!(deck, "*ELEMENT,TYPE={kind},ELSET=PART").unwrap();
             for (i, cell) in cells.iter().enumerate() {
@@ -304,12 +306,19 @@ impl ReducedMesh {
                 )));
             }
             let mut selected = ids.clone();
-            if layered && distribution.is_none() {
+            if layered
+                && (distribution.is_none()
+                    || matches!(
+                        condition.kind,
+                        ConditionKind::Fixed { .. } | ConditionKind::Displacement { .. }
+                    ))
+            {
                 let corners = ids.iter().copied().collect::<BTreeSet<_>>();
                 selected.extend(mids.iter().filter_map(|(&(a, b), &mid)| {
                     (corners.contains(&a) && corners.contains(&b)).then_some(mid)
                 }));
             }
+            let corner_count = ids.len();
             let ids = &selected;
             write_set(&mut deck, &format!("*NSET,NSET=R{i}"), ids);
             match condition.kind {
@@ -346,7 +355,20 @@ impl ReducedMesh {
                 ConditionKind::SurfaceForce { force_n } => {
                     for (axis, f) in force_n.into_iter().enumerate() {
                         if f != 0. {
-                            if let Some(weights) = distribution {
+                            if layered && distribution.is_none() && ids.len() > corner_count {
+                                for (j, &id) in ids.iter().enumerate() {
+                                    let factor = if j < corner_count { 1. } else { 4. };
+                                    let divisor = corner_count + 4 * (ids.len() - corner_count);
+                                    writeln!(
+                                        loads,
+                                        "{},{},{:.10e}",
+                                        id + 1,
+                                        axis + 1,
+                                        f * factor / divisor as f64
+                                    )
+                                    .unwrap()
+                                }
+                            } else if let Some(weights) = distribution {
                                 if ids.len() != weights.len()
                                     || weights.iter().any(|&v| !v.is_finite() || v < 0.)
                                     || (weights.iter().sum::<f64>() - 1.).abs() > 1e-9
@@ -567,6 +589,27 @@ impl crate::Docker {
         limits: crate::SolveLimits,
         token: &isogaze_core::graph::CancellationToken,
     ) -> Result<SectionSolution, SolveError> {
+        let count = deck
+            .lines()
+            .skip(1)
+            .take_while(|line| !line.starts_with('*'))
+            .count();
+        let data = self.run_section_job(deck, root, limits, token)?;
+        let cells = match mesh {
+            ReducedMesh::Shell { quads, .. } => quads.len(),
+            ReducedMesh::Sheet { triangles, .. } => triangles.len(),
+            ReducedMesh::Beam { segments, .. } => segments.len(),
+        };
+        SectionSolution::read(&data, count, cells)
+    }
+
+    pub(crate) fn run_section_job(
+        &self,
+        deck: String,
+        root: &std::path::Path,
+        limits: crate::SolveLimits,
+        token: &isogaze_core::graph::CancellationToken,
+    ) -> Result<String, SolveError> {
         use crate::{
             Solver, calculix,
             docker::{ContainerJob, Staging, platform},
@@ -607,11 +650,6 @@ impl crate::Docker {
         )?;
         let data = std::str::from_utf8(&bytes)
             .map_err(|_| SolveError::Failed("Invalid CalculiX text output.".into()))?;
-        let cells = match mesh {
-            ReducedMesh::Shell { quads, .. } => quads.len(),
-            ReducedMesh::Sheet { triangles, .. } => triangles.len(),
-            ReducedMesh::Beam { segments, .. } => segments.len(),
-        };
-        SectionSolution::read(data, mesh.nodes().len(), cells)
+        Ok(data.to_owned())
     }
 }

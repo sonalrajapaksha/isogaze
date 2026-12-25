@@ -1,0 +1,8 @@
+{
+  "quantity": "first_peak_n",
+  "unit": "N",
+  "value": 52567.651099150564,
+  "relative_tolerance": 0.04,
+  "source": "Two elastic links, P=2EAz(1/L\u22121/L0), dP/dz=0",
+  "set": "known"
+}

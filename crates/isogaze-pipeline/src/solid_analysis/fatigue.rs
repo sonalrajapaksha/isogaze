@@ -186,7 +186,10 @@ impl Connector for FatigueAnalysis {
         } else {
             return Ok(None);
         };
-        for count in divisions.iter_mut().chain(layers.iter_mut().map(|layer| &mut layer.divisions)) {
+        for count in divisions
+            .iter_mut()
+            .chain(layers.iter_mut().map(|layer| &mut layer.divisions))
+        {
             *count = count.checked_mul(2).ok_or_else(|| {
                 SolveError::InvalidCase("Fatigue refinement exceeds mesh capacity".into())
             })?;
@@ -260,8 +263,15 @@ impl Connector for FatigueAnalysis {
         let std_val = scatter_std.unwrap_or(0.0);
 
         let support_edge = |node: usize| {
-            held.get(&node).is_some_and(|axes| axes.iter().all(|&fixed| fixed))
-                && model.mesh.surfaces.iter().filter(|face| face.measure.nodes.contains(&node)).nth(1).is_some()
+            held.get(&node)
+                .is_some_and(|axes| axes.iter().all(|&fixed| fixed))
+                && model
+                    .mesh
+                    .surfaces
+                    .iter()
+                    .filter(|face| face.measure.nodes.contains(&node))
+                    .nth(1)
+                    .is_some()
         };
         let local_peak = |field: &[[f64; 6]]| {
             let held_node = |node| held.contains_key(&node);

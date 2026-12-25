@@ -1,6 +1,7 @@
 use super::{
-    BodyId, Change, ChangeId, ChangeState, FaceId, GeometryDocument, GeometryView, LengthUnit,
-    Placement, packages::GeometryPackages,
+    BodyId, Change, ChangeId, ChangeKind, ChangeState, FaceId, GeometryDocument, GeometryView,
+    LengthUnit, Placement,
+    packages::{EnginePackages, GEOMETRY},
 };
 use crate::{
     DISK_BYTES, Docker, EngineDigest, GMSH_IMAGE, SolveError, SolveGrant, SolveLimits,
@@ -113,6 +114,7 @@ enum Operation {
     Read,
     Apply,
     Build,
+    Prepare,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +126,15 @@ pub struct GeometryResult {
     pub packages: EngineDigest,
     pub container_peak_bytes: Option<u64>,
     pub solids: Vec<SolidFile>,
+    pub(crate) prepared: Option<Prepared>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Prepared {
+    pub volume_m3: f64,
+    pub area_m2: f64,
+    pub refused: Option<String>,
 }
 
 impl GeometryResult {
@@ -146,6 +157,7 @@ impl GeometryResult {
 pub struct SolidFile {
     pub sha256: String,
     pub step: Vec<u8>,
+    pub skin: Vec<u8>,
     pub uses: Vec<SolidUse>,
 }
 
@@ -160,6 +172,17 @@ pub struct SolidUse {
 impl GeometryJob {
     pub fn read(step: &Path, limits: GeometryLimits) -> Result<Self, SolveError> {
         Self::on_step(step, limits, Operation::Read, serde_json::json!({}))
+    }
+
+    pub(crate) fn prepare(
+        step: &Path,
+        repairs: &[ChangeKind],
+        limits: GeometryLimits,
+    ) -> Result<Self, SolveError> {
+        let mut job = Self::on_step(step, limits, Operation::Prepare, serde_json::json!({}))?;
+        job.request["repairs"] = serde_json::json!(repairs);
+        job.request["solids"] = true.into();
+        Ok(job)
     }
 
     pub fn apply(
@@ -298,7 +321,7 @@ impl Docker {
         cancellation: &CancellationToken,
     ) -> Result<GeometryResult, SolveError> {
         self.geometry_with(
-            GeometryPackages::open()?,
+            EnginePackages::open(GEOMETRY)?,
             job,
             staging_root,
             limits,
@@ -308,7 +331,7 @@ impl Docker {
 
     pub(super) fn geometry_with(
         &self,
-        packages: GeometryPackages,
+        packages: EnginePackages,
         job: &GeometryJob,
         staging_root: &Path,
         limits: SolveLimits,
@@ -365,7 +388,7 @@ impl Docker {
         }
         let document =
             GeometryDocument::parse(&read_bounded(&output.join("geometry.json"), DISK_BYTES)?)?;
-        let shape = if job.operation == Operation::Read && !document.source.unit_stated {
+        let shape = if document.source.shape_sha256 == sha256_bytes(&job.input.1) {
             job.input.1.clone()
         } else {
             read_bounded(&output.join("shape.step"), limits.disk_bytes.get())?
@@ -382,6 +405,15 @@ impl Docker {
             regions,
             packages: packages.digest,
             container_peak_bytes: run.container_peak_bytes,
+            prepared: if job.operation == Operation::Prepare {
+                let bytes = read_bounded(&output.join("prepared.json"), DISK_BYTES)?;
+                Some(
+                    serde_json::from_slice(&bytes)
+                        .map_err(|error| SolveError::Failed(error.to_string()))?,
+                )
+            } else {
+                None
+            },
             solids: if job.request["solids"] == true {
                 solid_files(&output, limits.disk_bytes.get())?
             } else {
@@ -401,7 +433,12 @@ fn solid_files(output: &Path, limit: u64) -> Result<Vec<SolidFile>, SolveError> 
         let sha256 = sha256_bytes(&step);
         match files.iter_mut().find(|file| file.sha256 == sha256) {
             Some(same) => same.uses.extend(uses),
-            None => files.push(SolidFile { sha256, step, uses }),
+            None => files.push(SolidFile {
+                sha256,
+                step,
+                skin: read_bounded(&output.join(format!("solids/{index}.npz")), limit)?,
+                uses,
+            }),
         }
     }
     Ok(files)

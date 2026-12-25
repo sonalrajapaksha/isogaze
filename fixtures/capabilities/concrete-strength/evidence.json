@@ -1,0 +1,558 @@
+{
+  "version": 1,
+  "capability": "concrete-strength",
+  "cases": [
+    {
+      "name": "bad-law",
+      "set": "known",
+      "case_sha256": "3579c93197c62aa3d0442183648b5527f578edb274c25997f693fa10f2cef19b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:41:56Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "bad-law",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: outputs[0].law.criterion has unsupported value \"unvalidated\", expected one of concrete, soil, porous"
+      }
+    },
+    {
+      "name": "bad-location",
+      "set": "known",
+      "case_sha256": "cbede81202d7577beafdaf61df201ffdf38acf52194c1a90c053caaca6dd7b37",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:41:56Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "bad-location",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the mesh has no point at [10.0, 10.0, 10.0] m, the nearest one is at [1.0, 1.0, 1.0] m. Place a mesh point there or ask for a value on a region"
+      }
+    },
+    {
+      "name": "biaxial",
+      "set": "known",
+      "case_sha256": "4b4f4c21132ae39c3de6a612b3c38084705577823c8b2fc8cb36a7d9060a1d82",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:41:58Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.26666666666666666,
+              "relative_tolerance": 0.002,
+              "source": "Rankine tension and compression limits. The maximum tensile stress and the magnitude of compression are divided by their respective strengths.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.266656
+          }
+        ]
+      }
+    },
+    {
+      "name": "bore",
+      "set": "known",
+      "case_sha256": "3df3745abfe8554b455e143726973644c0cf0214cddbb0a1226c5102e7925111",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:42:00Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "pressure",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.8000000000000065,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 3.333333333333334,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 2.2666666666666666,
+              "relative_tolerance": 0.025,
+              "source": "Rankine tension and compression limits. The maximum tensile stress and the magnitude of compression are divided by their respective strengths. The Lamé bore principal compressions are the internal pressure, the negative hoop stress and Poisson ratio times their sum.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 2.26558669078954
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/index/value",
+          "measure": {
+            "kind": "continuum_index"
+          },
+          "against": "reference",
+          "reference": 2.2666666666666666,
+          "expected_order": 1.0,
+          "order_tolerance": 0.25,
+          "points": [
+            {
+              "size": 0.0033333333333333335,
+              "measured": 2.264698223898712
+            },
+            {
+              "size": 0.0016666666666666668,
+              "measured": 2.26558669078954
+            },
+            {
+              "size": 0.0008333333333333334,
+              "measured": 2.2662500003390966
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "confined",
+      "set": "known",
+      "case_sha256": "ab83601b1134becb21069b0425a3f730959812a44e1f01d7aadbd7d044411f1c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:42:10Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.23333333333333334,
+              "relative_tolerance": 0.002,
+              "source": "Rankine tension and compression limits. The maximum tensile stress and the magnitude of compression are divided by their respective strengths.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.233324
+          }
+        ]
+      }
+    },
+    {
+      "name": "high",
+      "set": "known",
+      "case_sha256": "5e3b2424a9c77989f733f69e0b3e9946324a167f09e3824633af53bae28b0d6c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:42:12Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.3,
+              "relative_tolerance": 0.002,
+              "source": "Rankine tension and compression limits. The maximum tensile stress and the magnitude of compression are divided by their respective strengths.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.299988
+          }
+        ]
+      }
+    },
+    {
+      "name": "low",
+      "set": "known",
+      "case_sha256": "70cac1266cbe4100692ac12cadc32f23a0a3a7c5a2de8fb06492cef4bbc96ea2",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:42:14Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.3333333333333333,
+              "relative_tolerance": 0.002,
+              "source": "Rankine tension and compression limits. The maximum tensile stress and the magnitude of compression are divided by their respective strengths.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.33332
+          }
+        ]
+      }
+    },
+    {
+      "name": "medium",
+      "set": "known",
+      "case_sha256": "80ead076532f09a990813590b7c92809c270e9119bae0f523510f9e974079a88",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:42:16Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/index/value",
+              "unit": "1",
+              "value": 0.6666666666666666,
+              "relative_tolerance": 0.002,
+              "source": "Rankine tension and compression limits. The maximum tensile stress and the magnitude of compression are divided by their respective strengths.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "continuum_index"
+            },
+            "measured": 0.66664
+          }
+        ]
+      }
+    },
+    {
+      "name": "negative-strength",
+      "set": "known",
+      "case_sha256": "8ed3c14d0cd04d66ba842662c85b8e03cdd1c7e1b205c4f528592e0ec5b07872",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:42:18Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "negative-strength",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: outputs[0].law.tension_pa is -1, outside the supported range between 1 and 10000000000000, exclusive"
+      }
+    }
+  ]
+}

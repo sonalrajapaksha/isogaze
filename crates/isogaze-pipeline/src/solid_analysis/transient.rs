@@ -609,7 +609,10 @@ impl Connector for TransientResponse {
                 + self.rayleigh_beta_s.unwrap_or(0.0) * omega)
         });
         let modes_check = if found.is_modal {
-            let target_hz = self.transient_step().conditions.iter()
+            let target_hz = self
+                .transient_step()
+                .conditions
+                .iter()
                 .map(|condition| condition.history.as_slice())
                 .chain([self.base_history.as_slice()])
                 .flat_map(|history| history.windows(2))

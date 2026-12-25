@@ -39,6 +39,8 @@ On macOS Arm64, the CalculiX build ran with networking denied by `sandbox-exec`.
 
 On Linux Arm64, the build completed in a network-disabled container based on `dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436`. Receipt `59111c7f0b7a40519f506c76c90320ad6202783bbdc51f83ea2ad22dc2fafc20` verified against executable SHA-256 `6741e00ddb5bfbc58f561b496c7db1a42be65340d504721e608a6584f99a2758`. Both upstream beam jobs finished and wrote their result files. This earlier recipe checked completion before the numeric comparison was added.
 
+The fTetWild mesher at commit `8118f810` built from its cached archives in the same network-disabled container in 11 minutes on two cores on 26 December 2026. Receipt `95211dbce9b3da4a10625fcbe1842b2f943770e0999960b96ccce546f708a6c7` verified. Its smoke test meshes a unit cube and compares the volume with 1.
+
 The OpenFOAM and Elmer offline builds and the project reroute are recorded below.
 
 ## Select a local build
@@ -50,6 +52,8 @@ Native execution applies the configured solver grant through the existing filesy
 On case-insensitive macOS filesystems, set `TMPDIR` to a case-sensitive build volume before rebuilding OpenFOAM. The source includes headers whose names differ from system headers only by case.
 
 Use `rebuild <release> --container <image@sha256:digest>` to run a Linux build through a pinned local toolchain with networking disabled. An optional OpenFOAM bootstrap rebuilds the selected executables against the pinned OpenCFD image's prebuilt release libraries. Set `ISOGAZE_OPENFOAM_ABI_BASE=/usr/lib/openfoam/openfoam2412` and use the image from the solver ADR. The bootstrap keeps the release library dependency closure with the rebuilt programs and records the base image. It is a source rebuild of the selected programs, with the base providing the libraries.
+
+Add `--keep-build <folder>` to a container build to keep its build output. After a small change of the recipe, the next build with the same folder compiles only what changed. Start with an empty folder for a package that others will use, because only that is a clean rebuild. The tool prints a line when the folder was used before.
 
 ## Project reroute evidence
 
@@ -124,3 +128,24 @@ The pinned catalogue declares a Code_Aster capability-run minimum of 1500 MiB RA
 The axial cube produced 5.0e−9 m in the isolated Code_Aster smoke solve and approximately 5.0e−9 m in the CalculiX capability run. The full stored comparison on 26 December 2026 stopped at host admission twice. The command requested 1,841,299,456 bytes, and the two available budgets were 612,591,206 and 615,078,297 bytes. These are separate measurements. The comparison has no passing verdict. Standalone frequency and buckling smoke runs exercised the deck and extraction only. The modal and buckling comparisons also require the stored engine grant.
 
 The fixed secondary route has no history transfer for plasticity or large displacement and no complex response reader for harmonic cases. The nonlinear and harmonic connectors refuse these decks. Analyses outside this solid connector have no verified Code_Aster comparison. The source lock includes MFront 5.1 and MGIS 3.1. The receipt contains the shared libraries but lacks a C++ compiler for building a user law in the offline runtime. The connector has no loading path for user-supplied shared objects.
+
+### Resuming a comparison batch
+
+Build the release CLI once and run `python3 tools/compare_aster.py <receipt-sha256> /tmp/isogaze-comparisons` from the checkout on a quiet machine. The script discovers each reference directory ending in `-aster` in the capability fixtures. It runs a single stored comparison at a time and waits 60 seconds after a host capacity refusal. The same command resumes after interruption. Each result file includes the receipt, case and executable fingerprint, command status, diagnostics and comparison output. An unsuccessful comparison is retried on the next invocation. A changed executable, case, mesh, reference or receipt invalidates an earlier success. The script records other failures and continues, then returns nonzero if any comparison failed. No script option changes admission or solver limits.
+
+For a development executable add `--binary target/debug/isogaze`. Use a separate results directory per checkout and keep it outside the fixtures. A direct bounded container result checks the generated deck and the extraction script only. The stored route additionally checks the receipt, staging, resource admission, result interpretation and reference verdict.
+
+### Direct deck checks on one quadratic brick
+
+The following measurements come from isolated Linux amd64 containers with no network, a read-only engine mount, a private working directory, two CPUs, a 1500 MiB memory ceiling, a 100 second CPU allowance and a 135 second command timeout. The trial used the unit guided brick with 200 GPa Young modulus and 0.3 Poisson ratio. The loaded end received consistent nodal forces. Each trial used its own solver output and log. These direct checks do not confer a stored-comparison verdict.
+
+| Deck | Observed result | Check |
+| --- | --- | --- |
+| Static | 5.0000e-9 m | Unit area at 1000 N gives F/E |
+| Modes | 1115.800, 1115.800, 1124.893, 1393.693 Hz | Four eigenvectors and free mass extracted at 7850 kg/m³ |
+| Buckling | 44897024.08 first positive multiplier | Geometric stiffness assembled from a compressive preload. The guided cube has no slender-column reference |
+| Monotonic plastic | 0.026500 m extension, 0.025000 equivalent plastic strain | 300 MPa traction, 250 MPa initial yield and 2 GPa plastic slope |
+| Finite extension | 0.0004996255 m | 100 MPa nominal traction and Green strain. GROT_GDEP refused the quadratic hexahedron. GREEN_LAGRANGE accepted it |
+| Harmonic | 4.51712e-9 m in phase at 100 Hz on the loaded corner | Four retained modes, 2% damping, three response points. This checks complex extraction only |
+
+For harmonic response the fixed script keeps the modal load out of the eigenproblem, contracts the element mass with each eigenvector, then sums complex modal displacements at the requested frequencies. It also solves the full static load for the existing missing-mode check. Supports are homogeneous. The nonlinear connector admits a single fixed-support force ramp, uniform time stations within the requested bounds, and either an isothermal isotropic hardening curve at small strain or a finite elastic step. It rejects follower pressure, a release step, and mixed large-strain plasticity. The plasticity check reads the first internal variable of VMIS_ISOT_TRAC. The response reader shares the existing force and moment checks.

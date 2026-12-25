@@ -14,9 +14,9 @@ mod checkpoint_calculix;
 mod connector;
 mod elements;
 pub use elements::{
-    Collapse, CondensedPart, CutTransfer, CutTriangle, LaminateResponse, PathPoint, Ply, PlyPoint,
-    SectionSolution, SolidPatch, SolidPatchCheck, collapse_peak, imperfect_nodes,
-    laminate_response, solid_patch_check, transfer_cut,
+    Collapse, CondensedPart, CutTransfer, CutTriangle, EndBlock, JointSolution, LaminateResponse,
+    PathPoint, Ply, PlyPoint, SectionSolution, SolidPatch, SolidPatchCheck, TwoBarArch,
+    collapse_peak, imperfect_nodes, laminate_response, solid_patch_check, transfer_cut,
 };
 mod docker;
 pub mod draft;
@@ -117,9 +117,10 @@ pub use general_evidence::{
     NonlinearEvidence, OutputValue, StaticEvidence, StepEvidence,
 };
 pub use gmsh::{
-    Axis, BoundarySelection, BoundarySelector, FacePlace, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
-    GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    StraightEdges, Sweep, VolumeSelection, VolumeSelector, requested_geometry,
+    Axis, BodyPlace, BoundarySelection, BoundarySelector, FacePlace, GMSH_IMAGE, GMSH_KERNEL,
+    GMSH_VERSION, GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult,
+    MeshSummary, RepairedCells, StraightEdges, Sweep, VolumeSelection, VolumeSelector,
+    requested_geometry,
 };
 pub use interior_drop::InteriorPressureDrop;
 use isogaze_core::graph::{CancellationToken, StageOperation};

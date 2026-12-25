@@ -1,0 +1,103 @@
+{
+  "version": 3,
+  "intent": "Check porous elastic stress utilization under specified principal loads.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 30000000000.0,
+        "poisson_ratio": 0.2
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bottom",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "back",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            -6000000.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            -2000000.0,
+            0.0
+          ]
+        },
+        {
+          "region": "front",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            -2000000.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "index",
+      "quantity": "continuum_index",
+      "point_m": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "law": {
+        "criterion": "porous",
+        "cohesion_pa": 1000000.0,
+        "friction_deg": 21.0,
+        "biot": 0.8,
+        "pore_pressure_pa": 1000000.0
+      },
+      "relative_accuracy": 0.002,
+      "expected": {
+        "value": 0.9613730568223492,
+        "relative_tolerance": 0.002,
+        "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive."
+      }
+    }
+  ]
+}

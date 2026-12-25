@@ -18,7 +18,9 @@ use isogaze_verify::{
     Conditions, MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_element_mesh, moment_balance, solver_finished,
-        statics::{StaticLimits, elastic_yield, force_balance, small_displacement},
+        statics::{
+            StaticLimits, elastic_yield, force_balance, node_equilibrium, small_displacement,
+        },
     },
 };
 use std::{collections::BTreeMap, path::Path};
@@ -28,6 +30,8 @@ const LIMITS: StaticLimits = StaticLimits {
     displacement_to_size: 0.1,
     volume_above_strength: 0.01,
 };
+
+const UNREACHABLE_YIELD: &str = "*PLASTIC\n1.e20,0.\n";
 
 #[derive(Debug)]
 pub(crate) struct Statics {
@@ -88,6 +92,11 @@ impl Statics {
             })
         };
         let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::ContinuumIndex{place,law}=>{
+                let weights=model.weights(place)?;
+                let values=weights.keys().map(|&node|super::continuum::index(stress[node],*law).map(|index|(node,index))).collect::<Result<BTreeMap<_,_>,_>>()?;
+                model.at(place,|node|values[&node])
+            },
             Quantity::JointUtilization{face,law}=>{
                 let area=&model.mesh.surface(face)?.measure;
                 let refuse=|reason:&str| CaseError::UnsuitableRegion{region:face.to_string(),detail:reason.into()};
@@ -131,13 +140,28 @@ impl Statics {
         })?;
         let force_scale_n = model.largest_region_force(step, reaction);
         let reactions = held.keys().map(|&node| (node, reaction(node))).collect();
+        let node_residual_n = deck::is_iterative(model).then(|| {
+            (0..model.mesh.points.len())
+                .flat_map(|node| {
+                    let load = applied.get(&node).copied().unwrap_or_default();
+                    let axes = held.get(&node).copied().unwrap_or_default();
+                    (0..3)
+                        .filter(move |&axis| !axes[axis])
+                        .map(move |axis| (node, axis, load[axis]))
+                })
+                .map(|(node, axis, load)| (internal[node][axis] - load).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        });
         let evidence = StaticEvidence {
+            node_residual_n,
             stress_peak: crate::StressPeak::locate(
                 &model.mesh,
                 &stress,
                 |node| held.contains_key(&node),
                 |node| applied.contains_key(&node),
-            ),
+            )
+            .map(Box::new),
             moment_balance: model.moment_balance(
                 &model.mesh.points,
                 &applied,
@@ -180,7 +204,10 @@ impl Connector for Statics {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let step = &self.model.case.steps()[0];
         let supports = self.model.supports(step);
-        let mut text = deck::model(&self.model, deck::MaterialCards::default());
+        let refined = deck::is_iterative(&self.model);
+        let mut text = deck::model_with(&self.model, deck::MaterialCards::default(), |_| {
+            refined.then(|| UNREACHABLE_YIELD.to_owned())
+        });
         deck::node_sets(&mut text, &self.model, &supports);
         deck::fixed(&mut text, &supports);
         text.push_str(&format!(
@@ -282,6 +309,9 @@ impl Connector for Statics {
                 &self.stress_in_bodies(solution)?,
             ),
         ];
+        if let Some(residual) = found.node_residual_n {
+            checks.push(node_equilibrium(residual, found.force_scale_n, &LIMITS)?);
+        }
         let step = &self.model.case.steps()[0];
         if let Some(hand_check) = super::hand_estimate::axial_bar_check(
             &self.model,

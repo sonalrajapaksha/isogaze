@@ -1,0 +1,52 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake with no constants.",
+  "materials": [
+    {
+      "name": "u",
+      "user_law": {
+        "name": "custom",
+        "interface": "calculix_umat",
+        "code": "void umat_() {}",
+        "constants": [],
+        "state_variables": 0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "u"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            100.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ]
+}

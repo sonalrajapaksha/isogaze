@@ -139,7 +139,9 @@ impl Connector for PrestressedModes {
         if self.cyclic_symmetry.is_some() {
             let slave = self.model.mesh.surface_by_str("start_angle")?;
             for support in &mut supports {
-                support.nodes.retain(|node| !slave.measure.nodes.contains(node));
+                support
+                    .nodes
+                    .retain(|node| !slave.measure.nodes.contains(node));
             }
             supports.retain(|support| !support.nodes.is_empty());
         }

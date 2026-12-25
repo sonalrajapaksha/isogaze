@@ -38,6 +38,29 @@ pub fn force_balance(
     )
 }
 
+pub fn node_equilibrium(
+    residual_n: f64,
+    scale_n: f64,
+    limits: &StaticLimits,
+) -> Result<ReportCheck, ReportError> {
+    let allowed = limits.force_balance_relative * scale_n;
+    ReportCheck::new(
+        "statics.node-equilibrium",
+        1,
+        "Subtract the applied force from the internal force at every free node, and compare the size of all these differences together with a fraction of the largest force involved.",
+        limits.force_balance_relative,
+        check_outcome(
+            residual_n.is_finite() && residual_n <= allowed,
+            "The iterative solution holds every free node in equilibrium.",
+            "The iterative solution stopped before the free nodes were in equilibrium.",
+            vec![
+                measurement("node_residual", "N", residual_n),
+                measurement("allowed_node_residual", "N", allowed),
+            ],
+        ),
+    )
+}
+
 pub fn small_displacement(
     maximum_m: f64,
     size_m: f64,
@@ -110,6 +133,19 @@ mod tests {
         assert_eq!(balance(100.), Verdict::Pass);
         assert_eq!(balance(99.5), Verdict::Fail);
         assert_eq!(balance(f64::NAN), Verdict::Fail);
+    }
+
+    #[test]
+    fn an_iterative_solution_that_stopped_early_is_flagged() {
+        let verdict = |residual| {
+            node_equilibrium(residual, 100., &LIMITS)
+                .unwrap()
+                .outcome
+                .verdict
+        };
+        assert_eq!(verdict(0.001), Verdict::Pass);
+        assert_eq!(verdict(0.1), Verdict::Fail);
+        assert_eq!(verdict(f64::NAN), Verdict::Fail);
     }
 
     #[test]

@@ -138,11 +138,11 @@ class Report:
             self.changes.append({**renamed(entry), "id": f"change-{len(self.changes) + 1}"})
 
 
-def examine(model, allowed):
+def examine(model, allowed, review=True):
     report = Report()
     check_size(model, report)
     known = {}
-    deviation = view_deviation(model)
+    deviation = view_deviation(model) if review else None
     for body in model.bodies:
         own = hash(body.shape.Located(TopLoc_Location()))
         if own in known:
@@ -163,6 +163,8 @@ def examine_body(model, report, body, allowed, deviation):
     find_openings(report, body, topology, allowed)
     slivers = find_slivers(report, body, topology, measured, allowed, duplicates)
     find_small_edges(report, body, topology, allowed, slivers)
+    if deviation is None:
+        return
     holes = find_round_features(report, body, topology, kinds, allowed)
     find_details(report, body, topology, holes, allowed)
     check_shape(model, report, body, kinds, deviation)

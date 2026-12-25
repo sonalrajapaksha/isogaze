@@ -175,10 +175,23 @@ pub(super) fn run(
             _ => None,
         })
         .sum::<f64>();
-    let support = regions["x_min"]
-        .iter()
-        .map(|&id| result.forces_n[id][axis])
-        .sum::<f64>();
+    let mut fixed = regions["x_min"].clone();
+    if let ReducedMesh::Shell { quads, .. } = &mesh
+        && !case.bodies()[0].plies.is_empty()
+    {
+        let mut seen = std::collections::BTreeSet::new();
+        let corners = fixed.clone();
+        for &[a, b, c, d] in quads {
+            for (i, j) in [(a, b), (b, c), (c, d), (d, a)] {
+                let mid = mesh.nodes().len() + seen.len();
+                if seen.insert((i.min(j), i.max(j))) && corners.contains(&i) && corners.contains(&j)
+                {
+                    fixed.push(mid)
+                }
+            }
+        }
+    }
+    let support = fixed.iter().map(|&i| result.forces_n[i][axis]).sum::<f64>();
     let mut failures = vec![];
     if (support + applied).abs() > 0.001 * applied.abs().max(1.) {
         failures.push("sections.support-reaction".into())
