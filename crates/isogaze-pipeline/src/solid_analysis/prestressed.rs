@@ -195,7 +195,12 @@ impl Connector for PrestressedModes {
             )
             .unwrap();
         } else {
-            writeln!(text, "*STEP\n*FREQUENCY{solver}\n{}", self.modes).unwrap();
+            let roots = if self.cyclic_symmetry.is_some() {
+                2 * self.modes
+            } else {
+                self.modes
+            };
+            writeln!(text, "*STEP\n*FREQUENCY{solver}\n{roots}").unwrap();
             if let Some(cyc) = self.cyclic_symmetry {
                 writeln!(
                     text,
@@ -279,7 +284,7 @@ impl Connector for PrestressedModes {
             )));
         }
         let table = if self.cyclic_symmetry.is_some() {
-            modes::ModeTable::read_frequencies_only(work, modes, &shapes_raw)?
+            modes::ModeTable::cyclic_shapes(&shapes_raw)?
         } else {
             modes::ModeTable::read(work, modes)?.with_more_digits(&shapes_raw)?
         };
