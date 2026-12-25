@@ -24,15 +24,18 @@ time {
             }
             next
         }
-        /^ temperatures for set _NODES / { selected=1; next }
-        selected && NF == 0 { if (seen) exit; next }
+        /^ temperatures for set _NODES / { selected=1; seen=0; delete vals; next }
+        selected && NF == 0 { if (seen) selected=0; next }
         selected && NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[-+0-9.Ee]+$/ {
-            if (!seen) print "*TEMPERATURE"
-            print $1 "," $2
-            if (++seen != $1) exit 1
+            vals[$1] = $2
+            seen++
             next
         }
-        END { if (!expected || seen != expected) exit 1 }
+        END {
+            if (!expected || seen != expected) exit 1
+            print "*TEMPERATURE"
+            for (i = 1; i <= expected; i++) print i "," vals[i]
+        }
     ' heat.inp heat.dat > temperature.inc
     ccx -i beam
 }
@@ -42,11 +45,13 @@ pub(super) fn write(model: &SolidModel, directory: &Path) -> Result<&'static str
     let first = &model.case.steps()[0];
     let base = model_cards(model)?;
     if let Some(stress) = model.case.steps().get(1) {
-        if !matches!(first.analysis, Analysis::SteadyHeat)
-            || !matches!(stress.analysis, Analysis::Static { .. })
+        if !matches!(
+            first.analysis,
+            Analysis::SteadyHeat | Analysis::TransientHeat { .. }
+        ) || !matches!(stress.analysis, Analysis::Static { .. })
         {
             return Err(SolveError::Unsupported(
-                "the CalculiX connector supports steady conduction before a small static step"
+                "the CalculiX connector supports steady or transient conduction before a small static step"
                     .into(),
             ));
         }

@@ -1,0 +1,98 @@
+{
+  "version": 3,
+  "intent": "Compute peak axial tip displacement under step tip load (modal).",
+  "materials": [
+    {
+      "name": "mat",
+      "density_kg_m3": 4430.0,
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 32,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "ymax",
+          "condition": "free"
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "zmax",
+          "condition": "free"
+        }
+      ]
+    },
+    {
+      "name": "trans",
+      "after": "modes",
+      "analysis": "transient",
+      "method": "modal",
+      "duration_s": 0.0009632671676973302,
+      "time_step_s": 3.0102098990541568e-06,
+      "damping_ratio": 0.0,
+      "damping_source": "Undamped exact step-load benchmark",
+      "conditions": [
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            6000.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_peak_displacement",
+      "step": "trans",
+      "quantity": "transient_displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.04,
+      "expected": {
+        "value": 8.181818181818182e-05,
+        "relative_tolerance": 0.04,
+        "source": "Exact 1D wave / modal step-load dynamic amplification (2 * FL/EA)"
+      }
+    }
+  ]
+}

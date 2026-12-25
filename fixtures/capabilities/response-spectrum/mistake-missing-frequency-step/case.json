@@ -1,0 +1,64 @@
+{
+  "version": 3,
+  "intent": "Compute axial tip displacement via SRSS response spectrum.",
+  "materials": [
+    {
+      "name": "mat",
+      "density_kg_m3": 7850.0,
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "spec",
+      "analysis": "response_spectrum",
+      "combination": "srss",
+      "damping_ratio": 0.02,
+      "damping_source": "Specified benchmark modal damping",
+      "direction": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "spectrum_points": [
+        {
+          "frequency_hz": 126.1886162812672,
+          "acceleration_m_s2": 9.81
+        },
+        {
+          "frequency_hz": 2523.772325625344,
+          "acceleration_m_s2": 9.81
+        }
+      ],
+      "conditions": []
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_spectrum_displacement",
+      "step": "spec",
+      "quantity": "spectrum_displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 1.9883505344121089e-07,
+        "relative_tolerance": 0.03,
+        "source": "Exact 1D axial bar SRSS modal spectrum"
+      }
+    }
+  ]
+}

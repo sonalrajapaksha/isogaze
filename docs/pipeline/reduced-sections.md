@@ -26,3 +26,31 @@ Run `isogaze capability check reduced-sections`. The patch inputs use zero later
 The first run gave identical printed values on all three meshes for uniform strain and pure couples. The six original trial plans are retained as exact-strain-study.json for reproduction. They are patch tests. The transverse-force cantilevers measure order using successive displacement differences on 8, 16 and 32 elements. Their reference is the slender beam displacement PL³/(3EI) with a 2% bound and a minimum observed order of 1.5. The order check uses differences because shear deformation persists even when the mesh is fine.
 
 A moment uses the three rotational degrees of freedom on a shell or beam. The specified total is divided equally across the selected nodes. A prescribed displacement uses metres with an empty component left unconstrained.
+
+An axial force increasing linearly with position gives a nonuniform strain field. The graded cases integrate q(x) = 2Px/L² at the midpoint of each segment and put half the segment load on each end. Each transverse row gets half for a quadrilateral. The analytical displacement is the integral of xq(x)/(EA), or 2PL/(3EA). The 8, 16 and 32 segment meshes must show order 1.5 or higher and meet a final 0.2% bound. The root includes the end share of the distributed load.
+
+## Laminate reference
+
+Use laminate_response with bottom-to-top plies, membrane forces per metre and moments per metre of width. The input order is x, y, xy with engineering shear. Angles run in degrees from the positive plate x direction toward positive y as viewed from the positive normal. Curvature contributes z times curvature to strain. The mid-plane is z = 0. Each local plane stress stiffness is contracted with the engineering strain transform on the right and its transpose on the left. Integrating that matrix with weights 1, z and z² gives A, B and D. The solution retains both values at each interface.
+
+Supply tensile and compressive strengths as positive magnitudes. Tsai-Wu needs the measured interaction coefficient divided by the square root of F11 F22. The plane stress Hashin matrix compression calculation assumes transverse and longitudinal shear strengths are equal. The proportional first failure multiplier is the earliest unit crossing across all reported criteria. This elastic calculation ends at first failure. It cannot follow damage redistribution.
+
+The patch checks use single-axis tension and compression in both directions, pure shear, and a 2 mm homogeneous plate under unit bending moment per width. The exact surface stresses are ±1.5 MPa and the centre stress is zero. Require absolute error below 10⁻⁶ Pa there and 10⁻⁹ on the proportional load factor.
+
+## Cut motion
+
+Use transfer_cut with parent face triangles carrying nodal translations in the same Cartesian frame as the local cut nodes. Select one side of the cut. A node must project inside a triangle within the supplied distance in metres. The returned displacements use barycentric interpolation, which reproduces affine fields including small rigid rotations. A second admissible projection must agree within 1 nm. The test imposes a 0.001 rad rotation around z, checks the two in-plane components at (0.25, 0.5) m and seeds a missed triangle, an excessive gap and a discontinuity. This is one-way kinematic transfer. Recheck the local result with a larger cut before interpreting a stress concentration.
+
+## Imperfection and first peak
+
+Supply the mode translations in mesh order to imperfect_nodes. Their largest Euclidean length sets the normalisation. The signed amplitude in metres selects the side of the imperfection. Supply equilibrated samples in increasing end shortening to collapse_peak. The first sampled local maximum must have both an ascending and a descending neighbour. The two neighbour reactions describe resolution around the peak. Their values give no bound on an unsampled maximum. A monotone trace and a repeated shortening are seeded errors. The reference trace has forces of 0, 10, 19, 20, 18 and 22 N at 0.1 mm intervals. The first peak is 20 N at 0.3 mm even though a later force is larger. The caller must provide the nonlinear equilibrium history.
+
+## Eccentric solid patch
+
+SolidPatch uses a reference point with three translations and three independent rotations. Supply three non-collinear solid nodes and zero-based identifiers. Each emitted CalculiX equation eliminates one solid translation using the reference translation plus the small rotation crossed with the arm. Apply the equations only once per dependent degree of freedom. This imposes a rigid patch. It can over-stiffen a flexible wall. The master needs true rotational degrees of freedom, such as an independent rigid reference node. CalculiX expands a shell or beam before solving, so the raw equations alone do not qualify an expanded-element joint.
+
+Integrate the interface forces about the same reference point. For the triangular patch at the origin, unit x and unit y, place the master 100 mm above the origin. Apply (3,4,0), (0,0,10), (1,0,0) N. Expect (4,4,10) N and (0.4,−10.4,−1) N m. Require an absolute virtual work difference below 10⁻¹² J. A repeated master and slave id must fail.
+
+## Linear tetrahedral patch diagnostic
+
+Use solid_patch_check with the six prescribed engineering strains ordered xx, yy, zz, xy, xz, yz. A unit tetrahedron of volume 1/6 m³ at E = 1 GPa and ν = 0 has 1000/12 J under each normal strain of 0.001 and 1000/24 J under each engineering shear of 0.001. Require strain error below 10⁻¹² and energy error below 10⁻⁹ J. The nearly incompressible example cancels two normal strains and seeds a volumetric error of 0.0001. The volumetric share must exceed 95% for that seed. This diagnoses sensitivity to volume constraints. A locking benchmark also needs the displacement from an actual solve.

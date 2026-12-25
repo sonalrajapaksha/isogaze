@@ -1,0 +1,4 @@
+{
+  "mistake": "Stress-free reference temperature entered as 20 K (degrees Celsius instead of Kelvin)",
+  "flagged_by": "thermal.reference-temperature"
+}

@@ -1,0 +1,57 @@
+{
+  "version": 3,
+  "intent": "Detect stress-free reference temperature entered in Celsius (20) instead of Kelvin (293.15).",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 2.0e11,
+        "poisson_ratio": 0.3
+      },
+      "expansion": {
+        "coefficient_per_k": 1.2e-5,
+        "stress_free_temperature_k": 20.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": ["body"],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "thermal",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "body": "bar",
+          "condition": "uniform_temperature",
+          "temperature_k": 320.0
+        },
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": ["x", "y", "z"]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_disp",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.05
+    }
+  ]
+}

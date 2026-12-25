@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/first_mode/value",
+    "unit": "Hz",
+    "value": 14.614433962938385,
+    "relative_tolerance": 0.04,
+    "source": "Rayleigh-Ritz tensioned cantilever beam frequency",
+    "set": "known"
+  }
+]

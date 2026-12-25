@@ -1,0 +1,4 @@
+{
+  "mistake": "Damping ratio given without a source",
+  "flagged_by": "random.damping-source"
+}
