@@ -209,6 +209,28 @@ pub fn require_solvable_contacts(
                 )));
             }
         }
+        if contact.kind == ContactKind::Overlap || contact.overlap_volume_m3 > 0. {
+            let volume = if contact.overlap_volume_m3.is_finite() && contact.overlap_volume_m3 > 0.
+            {
+                format!(" ({:.3e} m^3)", contact.overlap_volume_m3)
+            } else {
+                String::new()
+            };
+            if contact.pairs.is_empty() {
+                return Err(SolveError::InvalidCase(format!(
+                    "{} between {} is an overlap{volume} with no meeting faces, so no surface can carry it. Cut the overlap out of one body in the CAD, then search again",
+                    entry.id,
+                    contact.describe()
+                )));
+            }
+            if contact.model == ContactModel::Bonded {
+                return Err(SolveError::InvalidCase(format!(
+                    "{} between {} overlaps in the CAD{volume}, so it cannot be solved as bonded. Cut the overlap out of one body in the CAD, then search again",
+                    entry.id,
+                    contact.describe()
+                )));
+            }
+        }
     }
     Ok(())
 }

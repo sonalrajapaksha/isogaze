@@ -1,5 +1,8 @@
+pub mod airfoil;
+pub mod backward_step;
 mod boundary;
 pub(crate) mod curved;
+mod flat_plate;
 mod geometry;
 mod graph;
 pub use boundary::{BoundaryFlow, FlowOpening, boundary_flow};
@@ -16,6 +19,7 @@ use thiserror::Error;
 use crate::{
     Association, CellBlock, DataError, Dataset, Field, NumericBuffer, operators::gathered_field,
 };
+pub use flat_plate::{FlatPlateBenchmark, verify_flat_plate};
 pub use geometry::{TraceDisplay, trace_geometry_at};
 pub(crate) use graph::{execute_streamlines, streamline_peak_bytes};
 pub use inlet::{inlet_label, inlet_point_mask};
