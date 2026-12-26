@@ -296,15 +296,22 @@ impl ContactSearch {
 impl From<FoundContact> for ContactProposal {
     fn from(found: FoundContact) -> Self {
         let (kind, area_m2, area_is_exact, distance_m) = if found.overlap_volume_m3 > 0. {
+            let distance_m = if found.overlap_area_m2 > 0. && found.overlap_area_m2.is_finite() {
+                let depth = -found.overlap_volume_m3 / found.overlap_area_m2;
+                if depth.is_finite() { depth } else { 0. }
+            } else {
+                0.
+            };
             (
                 ContactKind::Overlap,
                 found.overlap_area_m2,
                 false,
-                -found.overlap_volume_m3 / found.overlap_area_m2,
+                distance_m,
             )
         } else {
             let area = found.pairs.iter().map(|pair| pair.area_m2).sum();
-            let exact = found.pairs.iter().all(|pair| pair.area_is_exact);
+            let exact =
+                !found.pairs.is_empty() && found.pairs.iter().all(|pair| pair.area_is_exact);
             if found.distance_m > 0. {
                 (ContactKind::Gap, area, exact, found.distance_m)
             } else {
@@ -362,21 +369,49 @@ impl FluidRequest {
 
 impl GeometryDocument {
     fn known_bodies(&self) -> Result<Vec<Known<'_>>, SolveError> {
-        self.bodies
-            .iter()
-            .map(|body| match (body.kind, body.volume_m3) {
-                (BodyKind::Solid, Some(size)) => Ok(Known {
-                    id: &body.id.0,
-                    body: &body.id.0,
-                    size,
-                    centre_m: body.centre_m,
-                }),
-                _ => Err(SolveError::InvalidCase(format!(
-                    "{} is an open shell, so it has no inside. Repair it first",
-                    body.id
-                ))),
-            })
-            .collect()
+        let mut open_shells = Vec::new();
+        let mut invalid_solids = Vec::new();
+        let mut known = Vec::with_capacity(self.bodies.len());
+        for body in &self.bodies {
+            match (body.kind, body.volume_m3) {
+                (BodyKind::Solid, Some(size)) if size.is_finite() && size > 0. => {
+                    known.push(Known {
+                        id: &body.id.0,
+                        body: &body.id.0,
+                        size,
+                        centre_m: body.centre_m,
+                    });
+                }
+                (BodyKind::Solid, _) => invalid_solids.push(body.id.0.as_str()),
+                (BodyKind::OpenShell, _) => open_shells.push(body.id.0.as_str()),
+            }
+        }
+        if !open_shells.is_empty() {
+            let detail = match open_shells.as_slice() {
+                [only] => format!("{only} is an open shell, so it has no inside. Repair it first"),
+                many => format!(
+                    "{} of {} bodies are open shells ({}), so they have no inside. Repair them first",
+                    many.len(),
+                    self.bodies.len(),
+                    many.join(", ")
+                ),
+            };
+            return Err(SolveError::InvalidCase(detail));
+        }
+        if !invalid_solids.is_empty() {
+            let detail = match invalid_solids.as_slice() {
+                [only] => format!(
+                    "{only} has no positive volume, so it cannot be used as a solid. Repair it first"
+                ),
+                many => format!(
+                    "{} bodies have no positive volume ({}), so they cannot be used as solids. Repair them first",
+                    many.len(),
+                    many.join(", ")
+                ),
+            };
+            return Err(SolveError::InvalidCase(detail));
+        }
+        Ok(known)
     }
 }
 
@@ -596,6 +631,111 @@ impl Docker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cad::{
+        Body, Bounds, GEOMETRY_DOCUMENT_VERSION, GeometrySource, LengthUnit, PartId, SourceFormat,
+    };
+
+    fn body_record(id: &str, kind: BodyKind, volume_m3: Option<f64>) -> Body {
+        Body {
+            id: BodyId(id.into()),
+            part: PartId("part-1".into()),
+            kind,
+            volume_m3,
+            area_m2: 1e-4,
+            centre_m: [0.; 3],
+            bounds: Bounds {
+                minimum_m: [0.; 3],
+                maximum_m: [0.01; 3],
+            },
+            tolerance_m: 1e-7,
+        }
+    }
+
+    fn document_with(bodies: Vec<Body>) -> GeometryDocument {
+        GeometryDocument {
+            version: GEOMETRY_DOCUMENT_VERSION,
+            source: GeometrySource {
+                name: "assembly.step".into(),
+                sha256: "0".repeat(64),
+                shape_sha256: "0".repeat(64),
+                format: SourceFormat::Step,
+                unit: LengthUnit::Millimetre,
+                metres_per_unit: 1e-3,
+                unit_stated: true,
+                schema: None,
+                kernel: "occ".into(),
+            },
+            parts: Vec::new(),
+            bodies,
+            faces: Vec::new(),
+            edges: Vec::new(),
+            tolerances: Vec::new(),
+            findings: Vec::new(),
+            changes: Vec::new(),
+            not_read: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn overlap_with_zero_area_keeps_finite_distance() {
+        let proposal = ContactProposal::from(FoundContact {
+            first_body: BodyId("body-1".into()),
+            second_body: BodyId("body-2".into()),
+            distance_m: 0.,
+            overlap_volume_m3: 1e-6,
+            overlap_area_m2: 0.,
+            pairs: Vec::new(),
+        });
+        assert_eq!(proposal.kind, ContactKind::Overlap);
+        assert!(proposal.distance_m.is_finite());
+        assert_eq!(proposal.distance_m, 0.);
+        assert!(!proposal.area_is_exact);
+    }
+
+    #[test]
+    fn empty_non_overlap_pairs_are_not_marked_exact() {
+        let proposal = ContactProposal::from(FoundContact {
+            first_body: BodyId("body-1".into()),
+            second_body: BodyId("body-2".into()),
+            distance_m: 0.,
+            overlap_volume_m3: 0.,
+            overlap_area_m2: 0.,
+            pairs: Vec::new(),
+        });
+        assert_eq!(proposal.kind, ContactKind::Touching);
+        assert!(!proposal.area_is_exact);
+        assert_eq!(proposal.proposed, ContactModel::Contact);
+    }
+
+    #[test]
+    fn known_bodies_lists_every_open_shell_and_invalid_solid() {
+        let mixed = document_with(vec![
+            body_record("body-1", BodyKind::OpenShell, None),
+            body_record("body-2", BodyKind::Solid, Some(1e-6)),
+            body_record("body-3", BodyKind::OpenShell, None),
+        ]);
+        let refusal = mixed
+            .known_bodies()
+            .err()
+            .expect("invalid assembly must be refused")
+            .to_string();
+        assert!(
+            refusal.contains("2 of 3 bodies are open shells"),
+            "{refusal}"
+        );
+        assert!(refusal.contains("body-1, body-3"), "{refusal}");
+
+        let degenerate = document_with(vec![body_record("body-1", BodyKind::Solid, Some(0.))]);
+        let refusal = degenerate
+            .known_bodies()
+            .err()
+            .expect("invalid assembly must be refused")
+            .to_string();
+        assert!(
+            refusal.contains("body-1 has no positive volume"),
+            "{refusal}"
+        );
+    }
 
     #[test]
     fn thin_contacts_and_independent_leaks() {

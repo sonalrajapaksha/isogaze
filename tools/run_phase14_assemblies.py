@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -24,6 +25,15 @@ TURNS = 3
 FULL_MEMORY_GB = 4
 MEMORY_PAUSE_S = 5
 STAGES = (("mesh", "mesh"), ("case", "case"), ("solve", "solver"))
+ENGINE_FAULTS = (
+    "external tool unavailable:",
+    "external tool resource limit exceeded: Docker ",
+    "bytes of memory but Docker has",
+    "container creation failed",
+    "Cannot connect to the Docker daemon",
+    "error during connect",
+    "error waiting for container",
+)
 
 
 class HostFull(Exception):
@@ -34,6 +44,10 @@ class LimitTooSmall(Exception):
     pass
 
 
+class EngineUnavailable(Exception):
+    pass
+
+
 class Stopped(Exception):
     def __init__(self, stage, reason):
         super().__init__(reason)
@@ -41,9 +55,10 @@ class Stopped(Exception):
 
 
 def program(stage, *words):
-    done = subprocess.run([str(PROGRAM), *map(str, words)], capture_output=True, text=True)
-    if not done.stdout.strip() and done.returncode:
-        raise Stopped(stage, done.stderr.strip()[-600:])
+    done = patiently(*words)
+    if done.returncode:
+        require_engine(done.stderr)
+        raise Stopped(stage, (done.stderr.strip() or done.stdout.strip())[-600:])
     return done
 
 
@@ -159,7 +174,8 @@ def sizes(geometry, draft):
         for name in interaction["surfaces"]:
             found[name] = min(found.get(name, smaller), smaller)
     for name, size in draft["region_sizes_m"].items():
-        found[name] = min(found[name], max(size, extent / 60))
+        bounded = max(size, extent / 60)
+        found[name] = min(found.get(name, bounded), bounded)
     return found
 
 
@@ -227,12 +243,13 @@ def solve(name, shape, plan, folder, memory_gb, in_parts):
             [str(PROGRAM), "run", str(folder / "project.json"), "--out", str(folder / "result.json")],
             capture_output=True, text=True,
         )
-        if not is_host_full(done.stderr):
+        if not (done.returncode and is_host_full(done.stderr)):
             break
         time.sleep(MEMORY_PAUSE_S)
     (folder / "solve.log").write_text(done.stdout + done.stderr)
     if not (folder / "result.json").exists():
         finished = {path.name for path in folder.glob("*/*") if path.is_dir()}
+        require_engine(done.stderr)
         require_enough(done.stderr, memory_gb)
         if is_host_full(done.stderr):
             raise HostFull(done.stderr.strip()[-300:])
@@ -244,7 +261,7 @@ def solve(name, shape, plan, folder, memory_gb, in_parts):
 def patiently(*words):
     for _ in range(MEMORY_TRIES):
         done = subprocess.run([str(PROGRAM), *map(str, words)], capture_output=True, text=True)
-        if not is_host_full(done.stderr):
+        if not (done.returncode and is_host_full(done.stderr)):
             break
         time.sleep(MEMORY_PAUSE_S)
     else:
@@ -256,6 +273,7 @@ def solve_in_parts(folder, memory_gb):
     made = patiently("mesh", folder / "mesh.json", "--memory-bytes", int(memory_gb * 1024**3), "--wall-time", WALL_S, "--out", folder / "made.json", "--export", folder / "made")
     require_enough(made.stderr, memory_gb)
     if made.returncode:
+        require_engine(made.stderr)
         raise Stopped("mesh", made.stderr.strip()[-900:])
     memory = int(memory_gb * 1024**3)
     done = patiently(
@@ -265,6 +283,7 @@ def solve_in_parts(folder, memory_gb):
     (folder / "solve.log").write_text(done.stdout + done.stderr)
     require_enough(done.stderr, memory_gb)
     if not (folder / "result.json").exists():
+        require_engine(done.stderr)
         early = [("case", "invalid case"), ("mesh", "fails its quality limits")]
         stage = next((stage for stage, sign in early if sign in done.stderr), "solver")
         raise Stopped(stage, done.stderr.strip()[-900:])
@@ -276,8 +295,22 @@ def require_enough(message, memory_gb):
         raise LimitTooSmall(f"it needs more than the {memory_gb} GB of this run")
 
 
+def require_engine(message):
+    if any(sign in message for sign in ENGINE_FAULTS):
+        raise EngineUnavailable(message.strip()[-300:])
+
+
 def is_host_full(message):
-    return any(sign in message for sign in ("but the host has", "bytes of decode memory but only", "bytes of staging disk but only"))
+    return any(
+        sign in message
+        for sign in (
+            "but the host has",
+            "staging bytes but ",
+            "bytes of decode memory but only",
+            "bytes of staging disk but only",
+            "not enough free memory at the moment",
+        )
+    )
 
 
 def found(result, verdict):
@@ -294,7 +327,7 @@ def failing(result):
 
 def measured(name, shape, plan, folder, memory_gb, in_parts):
     started = time.monotonic()
-    entry = {"name": name, "family": plan["family"] if plan else "public"}
+    entry = {"name": name, "family": plan["family"] if plan else "public", "memory_gb": memory_gb, "in_parts": in_parts}
     try:
         result = solve(name, shape, plan, folder, memory_gb, in_parts)
         checks = failing(result)
@@ -314,12 +347,32 @@ def share(entries):
     return f"{sum(entry['solved'] for entry in entries)} of {len(entries)}"
 
 
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def is_settled(entry, memory_gb, in_parts):
+    if "memory_gb" not in entry or "in_parts" not in entry:
+        return False
+    if entry["solved"]:
+        return entry["memory_gb"] <= max(memory_gb, FULL_MEMORY_GB)
+    return entry["memory_gb"] >= memory_gb and (in_parts or not entry["in_parts"])
+
+
+def next_try(work, name):
+    prefix = f"{name}-try-"
+    seen = [int(suffix) for path in work.glob(f"{prefix}*") if (suffix := path.name.removeprefix(prefix)).isdigit()]
+    return work / f"{prefix}{max(seen, default=0) + 1}"
+
+
 def main():
     parser = argparse.ArgumentParser(description="Count the assemblies that solve without help")
     parser.add_argument("work", type=Path)
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--generated", type=Path)
     parser.add_argument("--only")
+    parser.add_argument("--resume", action="store_true", help="Skip results that the same binary and inputs already settled")
     parser.add_argument("--memory-gb", type=float, default=FULL_MEMORY_GB)
     parser.add_argument("--in-parts", action="store_true")
     arguments = parser.parse_args()
@@ -329,31 +382,64 @@ def main():
     report = work / "report.json"
     known = {entry["name"]: entry for entry in json.loads(report.read_text())} if report.exists() else {}
     wanted = [job for job in jobs if not arguments.only or job[0] in arguments.only.split(",")]
+    if len({job[0] for job in jobs}) != len(jobs):
+        parser.error("Assembly names must be unique across the measurement set")
+    versions = [digest(PROGRAM), digest(Path(__file__))]
+    identities = {
+        name: hashlib.sha256(json.dumps([versions, digest(shape), plan], sort_keys=True).encode()).hexdigest()
+        for name, shape, plan in jobs
+        if shape.is_file()
+    }
+
+    def current(name):
+        entry = known.get(name)
+        is_same = name in identities and entry and entry.get("inputs") == identities[name]
+        return entry if is_same and not entry.get("stale") and is_settled(entry, arguments.memory_gb, arguments.in_parts) else None
+
+    for name, shape, _ in wanted:
+        if name not in identities:
+            print(f"{name} is not measured, its STEP file is missing: {shape}", flush=True)
+    wanted = [job for job in wanted if job[0] in identities]
+    if arguments.resume:
+        wanted = [job for job in wanted if not current(job[0])]
+    for name, _, _ in wanted:
+        if name in known and known[name].get("inputs") == identities[name]:
+            known[name]["stale"] = True
     waiting = [(*job, 1) for job in wanted]
+
+    def save():
+        pending = report.with_suffix(".tmp")
+        pending.write_text(json.dumps(list(known.values()), indent=1))
+        pending.replace(report)
+
+    if waiting:
+        save()
     while waiting:
         name, shape, plan, turn = waiting.pop(0)
-        tries = len(list(work.glob(f"{name}-try-*")))
         try:
-            entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb, arguments.in_parts)
+            entry = measured(name, shape, plan, next_try(work, name), arguments.memory_gb, arguments.in_parts)
         except LimitTooSmall as refusal:
             print(f"{name} is not measured: {refusal}", flush=True)
-            if name in known and not known[name]["solved"]:
-                del known[name]
-                report.write_text(json.dumps(list(known.values()), indent=1))
+            continue
+        except EngineUnavailable as fault:
+            print(f"{name} is not measured, the engine is unavailable: {fault}", flush=True)
             continue
         except HostFull as refusal:
             print(f"{name} is not measured in turn {turn}, the computer is full: {refusal}", flush=True)
             if turn < TURNS:
                 waiting.append((name, shape, plan, turn + 1))
             continue
+        entry["inputs"] = identities[name]
         known[name] = entry
         print(json.dumps(entry), flush=True)
-        report.write_text(json.dumps(list(known.values()), indent=1))
-    entries = list(known.values())
+        save()
+    entries = [entry for name, _, _ in jobs if (entry := current(name))]
     contact = [entry for entry in entries if entry["has_contact"] and entry["stage"] in ("solver", "checks", "done")]
-    missing = [name for name, _, _ in jobs if name not in known]
+    missing = [name for name, _, _ in jobs if not current(name)]
+    kept = [name for name in known if not current(name)]
     print("not measured yet:", ", ".join(missing) or "none")
-    print("solved without help:", share(entries))
+    print("kept in the report but not counted:", ", ".join(kept) or "none")
+    print("solved without help:", sum(entry["solved"] for entry in entries), "of", len(jobs))
     print("contact alone:", share(contact))
 
 

@@ -145,7 +145,7 @@ The grades above apply only to the quantities listed below. Read the levels with
 | Friction, large sliding, self contact | `friction-contact` | Contact force for sliding blocks, shaft withdrawal, belt wrap and slit closure. Excludes local slip fields. |
 | Solid elements, linear and quadratic | `solid-elements` | Solid patch and beam displacement on both orders. Excludes stresses at singular supports. |
 | Shells, beams, trusses and membranes | `reduced-sections` | Axial extension and selected beam and shell deflections. Excludes general stresses and section-to-solid transfer. |
-| Layered composites and their failure | `layered-composites` | Cross-ply axial extension. Graded loading fails and progressive failure is open. |
+| Layered composites and their failure | `layered-composites` | Cross-ply axial extension. Graded traction passes on the refined mesh. Progressive failure remains open. |
 | Elastic, orthotropic and temperature dependent | `orthotropic-thermal-elasticity` | Displacement in oriented solids and bars with tabulated stiffness. Excludes general temperature histories. |
 | Metal plasticity and cyclic hardening | `metal-plasticity` | Stress in monotonic loading. Cyclic hardening misses its unload reference. |
 | Rate dependence and creep | `creep-and-rate-dependence` | Linear viscous Norton bar only. The other creep cases lack a passing study. |

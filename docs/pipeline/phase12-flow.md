@@ -1,6 +1,6 @@
 # General laminar flow and natural convection
 
-[Version 3 case model](case-model.md) · [Add an analysis](add-an-analysis.md)
+[Version 3 case model](case-model.md) · [Add an analysis](add-an-analysis.md) · [Flat plate benchmark](flat-plate.md)
 
 General laminar flow uses OpenFOAM 2412 `simpleFoam`. It reads a closed mesh, sets velocity on the named inlet patches and gauge pressure on the named outlets, and applies the declared conditions on the walls. It reads every patch's signed volume flow and mean pressure. Positive flux is outward. The report compares total resolved inflow with the prescribed inlet flow, sums signed fluxes over all patches, checks the direction at each opening, and checks pressure and velocity convergence.
 

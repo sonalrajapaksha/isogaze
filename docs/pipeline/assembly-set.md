@@ -30,7 +30,7 @@ A public assembly has no plan. Every part is steel. The runner holds the lowest 
 
 The mesh size follows one rule for all assemblies. Each body gets a third of the cube root of its volume, between 1/60 and 1/8 of the size of the assembly. The two surfaces of a contact get the smaller size of their bodies. A curved contact surface gets the size that the program suggests for it, if that is smaller, but never less than 1/60 of the size of the assembly.
 
-Each solve may use 300 s, 4 GB of memory, 1 GB of disk and 2 cores. `--memory-gb` gives it less on a busy computer, which only makes the test harder. `--in-parts` calls `isogaze mesh` and `isogaze solve` instead of `isogaze run`, which needs less than half of the memory. The program then cannot repair a stop with a better mesh, so this also makes the test harder. When the computer itself has too little free memory or disk, the runner goes on with the next assembly and comes back later, three times in all. After that, and when a solve needs more than a limit below 4 GB, the assembly stays not measured. The runner lists it, and it needs a run on a computer with more memory. An older failure of the same assembly is then dropped from the count, because it no longer says anything about the current program. An older success stays. The memory limit also holds for the mesher. `--only` runs some assemblies by name. `report.json` keeps the last result of each one, so the set can run in small batches.
+Each solve may use 300 s, 4 GB of memory, 1 GB of disk and 2 cores. `--memory-gb` gives it less on a busy computer, which only makes the test harder. `--in-parts` calls `isogaze mesh` and `isogaze solve` instead of `isogaze run`, which needs less than half of the memory. The program then cannot repair a stop with a better mesh, so this also makes the test harder. When the computer itself has too little free memory or disk, the runner goes on with the next assembly and comes back later, three times in all. After that, and when a solve needs more than a limit below 4 GB, the assembly stays not measured. The runner lists it, and it needs a run on a computer with more memory. An assembly also stays not measured when Docker, a solver image or an installed engine is unavailable, because that says nothing about the program. The same holds when its STEP file is missing, and the runner goes on with the others. The memory limit also holds for the mesher. `--only` runs some assemblies by name. `report.json` keeps the last result of each one, with its memory limit and whether it ran in parts, so the set can run in small batches with different limits.
 
 ## When an assembly counts as solved
 
@@ -79,3 +79,24 @@ The last six cannot solve without a decision by a person, so the public part can
 
 - 2026-12-26, after the first press fit: the runner uses the element size that `draft-contacts` suggests for a curved contact surface. The program did not suggest one before. With 11 elements around the seat, the solver found contact on a fifth of the surface and a pressure ten times too high, and every check passed. The program now warns about such a pressure too.
 - 2026-12-26, after the first clamp: the runner finds the bodies by their order, not by their name alone. The two halves of a clamp have the same shape, so the STEP file stores one product with one name for both. The program had read both bodies correctly.
+
+## Resuming a measurement
+
+After a refusal, an unavailable engine or an interruption, repeat the command with `--resume`. The runner reuses a result only if the binary, runner source, geometry and plan are the same. Reports without fingerprints need a new run.
+
+`--resume` accepts a higher `--memory-gb` or another `--in-parts` setting than before:
+
+| Earlier result | `--resume` skips it when |
+| --- | --- |
+| Solved | Its memory limit was at most 4 GB, or at most the limit of this run. Less memory and `--in-parts` only make the test harder |
+| Not solved | Its memory limit was at least the limit of this run, and it did not run in parts unless this run does too. Otherwise an easier test could still solve it |
+
+The runner never removes the result of an assembly that it does not run again. A result from another binary, other inputs or another part of the set, or whose STEP file is missing, stays in `report.json`, and the runner lists it as kept but not counted. When an assembly runs again, with or without `--resume`, its earlier result is marked `stale` and does not count. It stays in the file until a new result replaces it. The solve count uses the full requested corpus as its denominator, including unmeasured jobs and jobs outside an `--only` filter. The contact count covers only cases that reached the solver.
+
+## Testing the runner
+
+```sh
+python3 -m unittest discover -s tools
+```
+
+`tools/test_run_phase14_assemblies.py` replaces the program with a stub, so it needs no Docker and no build. It covers resumed runs, mixed memory limits, unavailable engines, missing STEP files and interruptions. Run it after each change of the runner.
