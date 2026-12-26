@@ -3,6 +3,24 @@
   "capability": "solid-elements",
   "cases": [
     {
+      "name": "inverted-cell",
+      "set": "known",
+      "case_sha256": "2b503aff582aef9e2815401b536e9e4eca83cbdcdbde1d039ac4271fabb32918",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:12Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A quadratic tetrahedron has inverted corner ordering (nonpositive volume)",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: invalid mesh file mesh.inp: element 1 has a nonpositive volume"
+      }
+    },
+    {
       "name": "inverted-support",
       "set": "known",
       "case_sha256": "c810057f58dd0f4bac915075c8192a36ae43bafc159785aa62b78ebbd5c46e2a",
@@ -11,7 +29,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:25:02Z",
+      "recorded_at": "2026-12-26T00:44:12Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The end can slide in the force direction",
@@ -29,7 +47,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:16:57Z",
+      "recorded_at": "2026-12-26T00:44:12Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -134,7 +152,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:17:20Z",
+      "recorded_at": "2026-12-26T00:44:14Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -214,7 +232,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:17:31Z",
+      "recorded_at": "2026-12-26T00:44:15Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -294,7 +312,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:17:41Z",
+      "recorded_at": "2026-12-26T00:44:16Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -374,7 +392,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:17:50Z",
+      "recorded_at": "2026-12-26T00:44:18Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -454,7 +472,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:18:04Z",
+      "recorded_at": "2026-12-26T00:44:19Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -549,7 +567,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:18:15Z",
+      "recorded_at": "2026-12-26T00:44:19Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -644,7 +662,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:18:22Z",
+      "recorded_at": "2026-12-26T00:44:20Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -739,7 +757,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:18:29Z",
+      "recorded_at": "2026-12-26T00:44:20Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -834,7 +852,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:18:34Z",
+      "recorded_at": "2026-12-26T00:44:21Z",
       "conditions": {
         "setting": {
           "mesh": "linear hexahedra"
@@ -929,7 +947,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:18:38Z",
+      "recorded_at": "2026-12-26T00:44:21Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1034,7 +1052,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:00Z",
+      "recorded_at": "2026-12-26T00:44:23Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1114,7 +1132,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:07Z",
+      "recorded_at": "2026-12-26T00:44:24Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1194,7 +1212,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:15Z",
+      "recorded_at": "2026-12-26T00:44:25Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1274,7 +1292,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:24Z",
+      "recorded_at": "2026-12-26T00:44:25Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1354,7 +1372,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:29Z",
+      "recorded_at": "2026-12-26T00:44:26Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1449,7 +1467,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:34Z",
+      "recorded_at": "2026-12-26T00:44:27Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1544,7 +1562,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:38Z",
+      "recorded_at": "2026-12-26T00:44:27Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1639,7 +1657,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:44Z",
+      "recorded_at": "2026-12-26T00:44:28Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1734,7 +1752,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:49Z",
+      "recorded_at": "2026-12-26T00:44:29Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1829,7 +1847,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:52Z",
+      "recorded_at": "2026-12-26T00:44:29Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The requested order differs from the actual element connectivity",
@@ -1847,7 +1865,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:19:52Z",
+      "recorded_at": "2026-12-26T00:44:29Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The requested order differs from the actual element connectivity",

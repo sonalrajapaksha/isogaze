@@ -5,13 +5,13 @@
     {
       "name": "mistake-missing-weld-source",
       "set": "known",
-      "case_sha256": "0f89ee04fe03501a9707c38781bf9ec1765449231a6a9c3fdfb65bb4e95c0f55",
+      "case_sha256": "e742c50316b8c3820712f2f67035cfbff10a8808d5bd75c933292cbe9ca5bfcc",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:52:48Z",
+      "recorded_at": "2026-12-26T00:41:13Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -72,13 +72,13 @@
     {
       "name": "mistake-singular-weld-corner",
       "set": "known",
-      "case_sha256": "22950d928c5e2dd2fc3fb63996bd9332165a8ff3d1e839e94e038250fa97962c",
+      "case_sha256": "9af4b2ebbcc69f25c2407652280013fbb3568d9f96e53d4103ffc506afb8cf5f",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:52:53Z",
+      "recorded_at": "2026-12-26T00:41:15Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Peak stress sits at a singular clamped support corner",
@@ -90,13 +90,13 @@
     {
       "name": "mistake-vibration-without-random-step",
       "set": "known",
-      "case_sha256": "f33a5f6301b48618f984c1ac4a08e3ae93eb8feb73ce856977a81a2615e6aceb",
+      "case_sha256": "8b3a3758bda4df450686d5e2d3eec6e96171ebb76e3f96b5d218c4f931044ec4",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:52:58Z",
+      "recorded_at": "2026-12-26T00:41:17Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Vibration Dirlik fatigue after a static step instead of random vibration",
@@ -114,7 +114,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:52:58Z",
+      "recorded_at": "2026-12-26T00:41:17Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -188,13 +188,13 @@
     {
       "name": "weld-fat63-high-load",
       "set": "known",
-      "case_sha256": "be19900735d2649763f3ef7593f0877ab5cb0b76940b98dfca4263f17f65e9ff",
+      "case_sha256": "c55bec59da37b4798a25ebd0dffb6e60bfb1bc6ce8c43369ab03dba8eeacbb2c",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:53:04Z",
+      "recorded_at": "2026-12-26T00:41:18Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -253,7 +253,7 @@
               "unit": "cycles",
               "value": 511142.6555792641,
               "relative_tolerance": 0.05,
-              "source": "Exact FAT 63 S-N relation",
+              "source": "Synthetic median S-N curve with log-life scatter",
               "set": "known"
             },
             "measure": {
@@ -268,13 +268,13 @@
     {
       "name": "weld-fat80-pulsating",
       "set": "known",
-      "case_sha256": "f663105adfe4f8c7fac0bf3125444531a4471a7cd2fad4ba09767acc75563449",
+      "case_sha256": "f509dfdb2088de96a7e9c15134aa28ea8a320fbfd8ffc79b410de1d397588473",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:53:09Z",
+      "recorded_at": "2026-12-26T00:41:19Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -333,7 +333,7 @@
               "unit": "cycles",
               "value": 701155.9061443955,
               "relative_tolerance": 0.05,
-              "source": "Exact FAT 80 S-N relation",
+              "source": "Synthetic median S-N curve with log-life scatter",
               "set": "known"
             },
             "measure": {
@@ -348,13 +348,13 @@
     {
       "name": "weld-fat80-reversed",
       "set": "known",
-      "case_sha256": "1728946ab293da6e102a09e7ed05dcdc9e50f9e48c6daaadaa56c03a6fcb8858",
+      "case_sha256": "6171ffe06233c66634800290b9062f00ccff4b07469272db8eac929f99cce1f0",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:53:15Z",
+      "recorded_at": "2026-12-26T00:41:20Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -413,7 +413,7 @@
               "unit": "cycles",
               "value": 171180.64114853402,
               "relative_tolerance": 0.05,
-              "source": "Exact FAT 80 S-N relation",
+              "source": "Synthetic median S-N curve with log-life scatter",
               "set": "known"
             },
             "measure": {
@@ -453,13 +453,13 @@
     {
       "name": "weld-fat90-surface-factor",
       "set": "known",
-      "case_sha256": "a378a6efe91a6ff8f8a922ddc95590799af47548933ce83024719754faf14c95",
+      "case_sha256": "2e0ae02d4dd84a77fea5e93d63e3817c4431e2d6fbaee3a28a65bb9ea01d53c9",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:53:32Z",
+      "recorded_at": "2026-12-26T00:41:24Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -518,7 +518,7 @@
               "unit": "cycles",
               "value": 727779.2889009445,
               "relative_tolerance": 0.05,
-              "source": "Exact FAT 90 S-N relation",
+              "source": "Synthetic median S-N curve with log-life scatter",
               "set": "known"
             },
             "measure": {

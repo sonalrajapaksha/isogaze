@@ -30,6 +30,7 @@ pub(crate) struct FocusMarker {
 struct FieldExtremes {
     min: f64,
     max: f64,
+    min_pos: Option<[f64; 3]>,
     max_pos: Option<[f64; 3]>,
 }
 
@@ -76,6 +77,7 @@ fn field_extremes(
     let n = field.tuple_count();
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
+    let mut min_idx = None;
     let mut max_idx = None;
     for i in 0..n {
         let Some(val) = tuple_scalar(field, i, display) else {
@@ -86,6 +88,7 @@ fn field_extremes(
         }
         if val < min {
             min = val;
+            min_idx = Some(i);
         }
         if val > max {
             max = val;
@@ -98,6 +101,7 @@ fn field_extremes(
     Some(FieldExtremes {
         min,
         max,
+        min_pos: min_idx.and_then(|i| sample_position(dataset, field.association, i)),
         max_pos: max_idx.and_then(|i| sample_position(dataset, field.association, i)),
     })
 }
@@ -191,7 +195,7 @@ fn exact_field<'a>(
 
 fn maximum_answer(dataset: &Dataset, field: &Field, label: String) -> Option<KeyAnswer> {
     let ext = field_extremes(dataset, field, VectorDisplay::Magnitude)?;
-    let unit = field_unit(&field.name);
+    let unit = wording::display_field_unit(&field.name);
     let mut exact_tooltip = format!(
         "{}: {}",
         field.name,
@@ -298,7 +302,7 @@ pub(crate) fn requested_answers(
     active_field: Option<&(Association, String)>,
 ) -> Vec<KeyAnswer> {
     let row = |label: String, value: f64, unit: &str| {
-        let unit = (unit != "1").then_some(unit);
+        let unit = (unit != "1" && !unit.is_empty()).then_some(unit);
         KeyAnswer {
             exact_tooltip: format!("{label}: {}", wording::format_exact_with_unit(value, unit)),
             label,
@@ -309,6 +313,7 @@ pub(crate) fn requested_answers(
     };
     let modes = match &evidence.details {
         AnalysisEvidence::Frequency(found) => Some((&found.frequencies_hz, "Hz")),
+        AnalysisEvidence::PrestressedModes(found) => Some((&found.frequencies_hz, "Hz")),
         AnalysisEvidence::Buckling(found) => Some((&found.factors, "× the given load")),
         _ => None,
     };
@@ -319,11 +324,165 @@ pub(crate) fn requested_answers(
             let value = values.get(mode.checked_sub(1)?)?;
             Some(row(format!("Mode {mode}, size is relative"), *value, unit))
         });
-    let outputs = evidence.outputs.iter().map(|(name, output)| {
-        let label = crate::review_text::readable_parameter(name, None);
-        row(label, output.value, &output.unit)
-    });
-    shown_mode.into_iter().chain(outputs).collect()
+    let mut answers: Vec<KeyAnswer> = shown_mode
+        .into_iter()
+        .chain(evidence.outputs.iter().map(|(name, output)| {
+            let label = crate::review_text::readable_parameter(name, None);
+            row(label, output.value, &output.unit)
+        }))
+        .collect();
+
+    match &evidence.details {
+        AnalysisEvidence::PrestressedModes(found) => {
+            if let Some(speed) = found.operating_speed_hz {
+                answers.push(row("Operating speed".to_owned(), speed, "Hz"));
+            }
+        }
+        AnalysisEvidence::Harmonic(found) => {
+            if let Some((peak_hz, peak_amp)) = found
+                .sweep_hz
+                .iter()
+                .copied()
+                .zip(found.largest_amplitude_m.iter().copied())
+                .filter(|(f, a)| f.is_finite() && a.is_finite())
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+            {
+                answers.push(KeyAnswer {
+                    label: "Peak harmonic amplitude".to_owned(),
+                    value_text: wording::format_with_unit(peak_amp, Some("m")),
+                    exact_tooltip: format!(
+                        "Peak amplitude: {} at {}",
+                        wording::format_exact_with_unit(peak_amp, Some("m")),
+                        wording::format_exact_with_unit(peak_hz, Some("Hz")),
+                    ),
+                    location: None,
+                    field_binding: None,
+                });
+            }
+        }
+        AnalysisEvidence::Transient(found) => {
+            answers.push(row(
+                "Peak transient movement".to_owned(),
+                found.peak_displacement_m,
+                "m",
+            ));
+        }
+        AnalysisEvidence::RandomVibration(found) => {
+            answers.push(row(
+                "Peak 3σ stress".to_owned(),
+                found.peak_3sigma_stress_pa,
+                "Pa",
+            ));
+            answers.push(row(
+                "Peak RMS movement".to_owned(),
+                found.peak_rms_displacement_m,
+                "m",
+            ));
+        }
+        AnalysisEvidence::ResponseSpectrum(found) => {
+            answers.push(row(
+                "Spectrum peak stress".to_owned(),
+                found.peak_stress_pa,
+                "Pa",
+            ));
+            answers.push(row(
+                "Captured effective mass".to_owned(),
+                found.captured_mass_fraction * 100.0,
+                "%",
+            ));
+        }
+        AnalysisEvidence::Fatigue(found) => {
+            let label = if found.is_singular_corner {
+                "Min fatigue life (singular — refused)".to_owned()
+            } else {
+                format!(
+                    "Min fatigue life ({}% survival)",
+                    wording::format_number(found.survival_probability * 100.0)
+                )
+            };
+            let mut tooltip = format!(
+                "Survival life: {}\nMedian life: {}\nMax damage: {}\nMin safety factor: {}{}",
+                wording::format_exact_with_unit(found.min_life_cycles, Some("cycles")),
+                wording::format_exact_with_unit(found.median_life_cycles, Some("cycles")),
+                crate::review_text::number(found.max_damage),
+                crate::review_text::number(found.min_safety_factor),
+                coord_tooltip(Some(found.critical_point_m)),
+            );
+            if found.is_singular_corner {
+                tooltip.push_str(&format!(
+                    "\nRefused at singular corner: {}",
+                    found.singular_cause
+                ));
+            }
+            answers.push(KeyAnswer {
+                label,
+                value_text: wording::format_with_unit(found.min_life_cycles, Some("cycles")),
+                exact_tooltip: tooltip,
+                location: Some(found.critical_point_m),
+                field_binding: None,
+            });
+            answers.push(row(
+                "Min safety factor".to_owned(),
+                found.min_safety_factor,
+                "1",
+            ));
+        }
+        AnalysisEvidence::Nonlinear(found) => {
+            if let Some(last) = found.steps.last()
+                && let Some(assembly) = &last.assembly
+            {
+                if let Some(max_bolt) = assembly
+                    .bolts
+                    .iter()
+                    .filter(|b| b.force_n.is_finite())
+                    .max_by(|a, b| a.force_n.total_cmp(&b.force_n))
+                {
+                    answers.push(row(
+                        format!("Bolt {} force", max_bolt.name),
+                        max_bolt.force_n,
+                        "N",
+                    ));
+                }
+                if let Some(max_contact) = assembly
+                    .contacts
+                    .iter()
+                    .filter(|c| c.largest_pressure_pa.is_finite() && c.largest_pressure_pa > 0.0)
+                    .max_by(|a, b| a.largest_pressure_pa.total_cmp(&b.largest_pressure_pa))
+                {
+                    answers.push(row(
+                        format!("Contact {} pressure", max_contact.name),
+                        max_contact.largest_pressure_pa,
+                        "Pa",
+                    ));
+                }
+            }
+        }
+        AnalysisEvidence::Static(found) => {
+            if let Some(peak) = &found.stress_peak {
+                answers.push(KeyAnswer {
+                    label: "Peak stress location".to_owned(),
+                    value_text: wording::format_with_unit(peak.von_mises_pa, Some("Pa")),
+                    exact_tooltip: format!(
+                        "Stress peak: {}{}",
+                        wording::format_exact_with_unit(peak.von_mises_pa, Some("Pa")),
+                        coord_tooltip(Some(peak.point_m)),
+                    ),
+                    location: Some(peak.point_m),
+                    field_binding: None,
+                });
+            }
+        }
+        AnalysisEvidence::Thermal(found) => {
+            answers.push(row("Peak temperature".to_owned(), found.maximum_k, "K"));
+            answers.push(row("Minimum temperature".to_owned(), found.minimum_k, "K"));
+        }
+        AnalysisEvidence::Frequency(_)
+        | AnalysisEvidence::Buckling(_)
+        | AnalysisEvidence::Flow { .. }
+        | AnalysisEvidence::NaturalConvection { .. } => {}
+    }
+
+    answers
 }
 
 pub(crate) fn summarize_dataset(
@@ -590,8 +749,13 @@ pub(crate) fn summarize_dataset(
         answers.push(KeyAnswer {
             label: "Minimum fatigue life".to_owned(),
             value_text: wording::format_with_unit(ext.min, Some("cycles")),
-            exact_tooltip: format!("{}: {} cycles", life.name, wording::format_number(ext.min)),
-            location: ext.max_pos,
+            exact_tooltip: format!(
+                "{}: {}{}",
+                life.name,
+                wording::format_exact_with_unit(ext.min, Some("cycles")),
+                coord_tooltip(ext.min_pos),
+            ),
+            location: ext.min_pos,
             field_binding: Some((life.association, life.name.clone())),
         });
     }
@@ -607,6 +771,62 @@ pub(crate) fn summarize_dataset(
         &["inelasticstrain", "plasticstrain", "creepstrain", "peeq"],
         &[1],
     ) && let Some(answer) = maximum_answer(dataset, inelastic, "Peak inelastic strain".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(sigma3) = exact_field(dataset, &["vonmises3sigmapa"], &[1])
+        && let Some(answer) = maximum_answer(dataset, sigma3, "Peak 3σ stress".into())
+    {
+        answers.push(answer);
+    } else if let Some(rms_stress) =
+        exact_field(dataset, &["rmsvonmisesstresspa", "vonmises1sigmapa"], &[1])
+        && let Some(answer) = maximum_answer(dataset, rms_stress, "Peak RMS stress".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(spec_stress) = exact_field(dataset, &["spectrumvonmisesstresspa"], &[1])
+        && let Some(answer) = maximum_answer(dataset, spec_stress, "Peak spectrum stress".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(peak_stress) = exact_field(dataset, &["peakvonmisesstresspa"], &[1])
+        && let Some(answer) = maximum_answer(dataset, peak_stress, "Peak transient stress".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(rms_disp) = exact_field(
+        dataset,
+        &["rmsdisplacementmagnitudem", "rmsdisplacementm"],
+        &[1, 3],
+    ) && let Some(answer) = maximum_answer(dataset, rms_disp, "Peak RMS movement".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(spec_disp) = exact_field(
+        dataset,
+        &["spectrumdisplacementmagnitudem", "spectrumdisplacementm"],
+        &[1, 3],
+    ) && let Some(answer) = maximum_answer(dataset, spec_disp, "Peak spectrum movement".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(peak_disp) = exact_field(
+        dataset,
+        &["peakdisplacementmagnitudem", "peakdisplacementm"],
+        &[1, 3],
+    ) && let Some(answer) = maximum_answer(dataset, peak_disp, "Peak transient movement".into())
+    {
+        answers.push(answer);
+    }
+
+    if let Some(amp) = exact_field(dataset, &["peakamplitudem"], &[1, 3])
+        && let Some(answer) = maximum_answer(dataset, amp, "Peak harmonic amplitude".into())
     {
         answers.push(answer);
     }
@@ -1232,5 +1452,77 @@ $EndElementData
         assert_eq!(cell_answers[0].value_text, "0.0175 m/s");
         assert!(point_answers[0].exact_tooltip.contains("cell values"));
         assert!(point_answers[0].exact_tooltip.contains("0.01682 m/s"));
+    }
+
+    #[test]
+    fn minimum_fatigue_life_locates_the_lowest_life_point() {
+        let ds = Dataset {
+            pieces_of: None,
+            schema_version: 1,
+            source_generation: 1,
+            mode_shape: None,
+            points: vec![[0.0, 0.0, 0.0], [1.0, 2.0, 3.0], [4.0, 5.0, 6.0]].into(),
+            cells: isogaze_core::CellBlock {
+                types: vec![5].into(),
+                offsets: vec![3].into(),
+                connectivity: vec![0, 1, 2].into(),
+            },
+            fields: vec![Field {
+                name: "fatigue_life_cycles".into(),
+                association: Association::Point,
+                components: 1,
+                values: isogaze_core::NumericBuffer::F64(vec![1e7, 5000.0, 9e7].into()),
+            }]
+            .into(),
+        };
+        let answers = summarize_dataset(&ds, None, None, None);
+        assert_eq!(answers[0].label, "Minimum fatigue life");
+        assert_eq!(answers[0].value_text, "5000 cycles");
+        assert_eq!(answers[0].location, Some([1.0, 2.0, 3.0]));
+    }
+
+    #[test]
+    fn phase14_requested_answers_cover_prestressed_fatigue_and_vibration() {
+        let prestressed: isogaze_pipeline::GeneralEvidence =
+            serde_json::from_value(serde_json::json!({
+                "capability": "prestressed-modes",
+                "outputs": {},
+                "analysis": "prestressed_modes",
+                "frequencies_hz": [11.92, 74.6],
+                "effective_mass_kg": [[0.0, 0.0, 0.5], [0.0, 0.0, 0.2]],
+                "moving_mass_kg": [1.0, 1.0, 1.0],
+                "midside_deviation": [0.01, 0.01],
+                "preload_net_force_n": 0.01,
+                "preload_force_scale_n": 1000.0,
+                "operating_speed_hz": 8.0,
+                "is_cyclic_symmetry": false
+            }))
+            .unwrap();
+        let shown = (Association::Point, "mode_001_shape".into());
+        let answers = requested_answers(&prestressed, Some(&shown));
+        assert_eq!(answers[0].label, "Mode 1, size is relative");
+        assert_eq!(answers[0].value_text, "11.92 Hz");
+        assert!(answers.iter().any(|a| a.label == "Operating speed"));
+
+        let fatigue: isogaze_pipeline::GeneralEvidence =
+            serde_json::from_value(serde_json::json!({
+                "capability": "fatigue-life",
+                "outputs": {},
+                "analysis": "fatigue",
+                "min_life_cycles": 701156.0,
+                "median_life_cycles": 1024000.0,
+                "max_damage": 0.12,
+                "min_safety_factor": 1.8,
+                "critical_point_m": [0.25, 0.0, 0.01],
+                "critical_stress_pa": 1.25e8,
+                "is_singular_corner": true,
+                "singular_cause": "support edge",
+                "survival_probability": 0.95,
+                "scatter_log10_std": 0.1
+            }))
+            .unwrap();
+        let answers = requested_answers(&fatigue, None);
+        assert!(answers[0].label.contains("singular"));
+        assert_eq!(answers[0].location, Some([0.25, 0.0, 0.01]));
     }
 }

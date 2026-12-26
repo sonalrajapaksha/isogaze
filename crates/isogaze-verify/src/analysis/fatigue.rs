@@ -140,10 +140,11 @@ pub fn strain_life_cycles(
     sigma_m: f64,
     kt: f64,
     material: &EnMaterial,
+    model: MeanStressModel,
     marin_factor: f64,
 ) -> f64 {
     let k = marin_factor.clamp(0.05, 1.5);
-    let (_, eps_a) = neuber_local_stress_strain(
+    let (sigma_a, eps_a) = neuber_local_stress_strain(
         nominal_stress_a / k,
         kt,
         material.young_modulus_pa,
@@ -153,23 +154,40 @@ pub fn strain_life_cycles(
     if eps_a <= 0.0 {
         return f64::INFINITY;
     }
-    let eff_sf = (material.fatigue_strength_coeff_pa - sigma_m.max(0.0)).max(1.0);
+    let sf = material.fatigue_strength_coeff_pa;
+    let e = material.young_modulus_pa;
+    let b = material.fatigue_strength_exp;
+    let ef = material.fatigue_ductility_coeff;
+    let c = material.fatigue_ductility_exp;
+    let (target, c1, p1, c2, p2) = match model {
+        MeanStressModel::None => (eps_a, sf / e, b, ef, c),
+        MeanStressModel::Goodman | MeanStressModel::Gerber => {
+            let eff_sf = (sf - sigma_m.max(0.0)).max(1.0);
+            (eps_a, eff_sf / e, b, ef, c)
+        }
+        MeanStressModel::Swt => {
+            let sigma_max = sigma_a + sigma_m;
+            if sigma_max <= 0.0 {
+                return f64::INFINITY;
+            }
+            (sigma_max * eps_a, sf * sf / e, 2.0 * b, sf * ef, b + c)
+        }
+    };
     let eval = |log_two_n: f64| -> f64 {
         let two_n = 10.0_f64.powf(log_two_n);
-        (eff_sf / material.young_modulus_pa) * two_n.powf(material.fatigue_strength_exp)
-            + material.fatigue_ductility_coeff * two_n.powf(material.fatigue_ductility_exp)
+        c1 * two_n.powf(p1) + c2 * two_n.powf(p2)
     };
     let mut lo = 0.0_f64;
     let mut hi = 12.0_f64;
-    if eval(lo) <= eps_a {
+    if eval(lo) <= target {
         return 1.0;
     }
-    if eval(hi) >= eps_a {
+    if eval(hi) >= target {
         return 0.5 * 10.0_f64.powf(hi);
     }
     for _ in 0..80 {
         let mid = 0.5 * (lo + hi);
-        if eval(mid) > eps_a {
+        if eval(mid) > target {
             lo = mid;
         } else {
             hi = mid;
@@ -373,12 +391,16 @@ pub fn vibration_damage_dirlik(
     ((vp * exposure_time_s / sn_c_range) * (2.0 * rms).powf(slope_m) * (term1 + term2)).max(0.0)
 }
 
+pub fn survival_life_factor(scatter_log10_std: f64, survival_probability: f64) -> f64 {
+    let z = normal_quantile(survival_probability.clamp(0.01, 0.9999));
+    10.0_f64.powf(-z * scatter_log10_std.max(0.0))
+}
+
 pub fn survival_life(median_cycles: f64, scatter_log10_std: f64, survival_probability: f64) -> f64 {
     if !median_cycles.is_finite() {
         return f64::INFINITY;
     }
-    let z = normal_quantile(survival_probability.clamp(0.01, 0.9999));
-    (median_cycles * 10.0_f64.powf(-z * scatter_log10_std.max(0.0))).max(1.0)
+    (median_cycles * survival_life_factor(scatter_log10_std, survival_probability)).max(1.0)
 }
 
 fn normal_quantile(p: f64) -> f64 {
@@ -611,5 +633,44 @@ mod tests {
         let (stress, strain) = neuber_local_stress_strain(300e6, 3.0, 200e9, 2050e6, 0.15);
         assert!((stress / 1e6 - 768.0).abs() < 1.0);
         assert!((strain - 0.00527).abs() < 1e-5);
+    }
+
+    #[test]
+    fn strain_life_respects_mean_stress_model_and_sign() {
+        let mat = EnMaterial {
+            young_modulus_pa: 200e9,
+            fatigue_strength_coeff_pa: 900e6,
+            fatigue_strength_exp: -0.09,
+            fatigue_ductility_coeff: 0.5,
+            fatigue_ductility_exp: -0.6,
+            cyclic_strength_coeff_pa: 1000e6,
+            cyclic_hardening_exp: 0.15,
+            scatter_log10_std: 0.0,
+        };
+        let n_zero = strain_life_cycles(250e6, 0.0, 1.0, &mat, MeanStressModel::None, 1.0);
+        let n_none = strain_life_cycles(250e6, 150e6, 1.0, &mat, MeanStressModel::None, 1.0);
+        assert_eq!(n_zero, n_none);
+        let n_comp = strain_life_cycles(250e6, -150e6, 1.0, &mat, MeanStressModel::Goodman, 1.0);
+        assert_eq!(n_zero, n_comp);
+        let n_tens = strain_life_cycles(250e6, 150e6, 1.0, &mat, MeanStressModel::Goodman, 1.0);
+        assert!(n_tens < n_none);
+        let n_swt_tens = strain_life_cycles(250e6, 150e6, 1.0, &mat, MeanStressModel::Swt, 1.0);
+        let n_swt_zero = strain_life_cycles(250e6, 0.0, 1.0, &mat, MeanStressModel::Swt, 1.0);
+        assert!(n_swt_tens < n_swt_zero);
+        let n_swt_comp = strain_life_cycles(250e6, -300e6, 1.0, &mat, MeanStressModel::Swt, 1.0);
+        assert!(n_swt_comp.is_infinite());
+    }
+
+    #[test]
+    fn findley_normalized_uniaxial_reversed_matches_amplitude() {
+        let sigma_a = 200e6;
+        let k = 0.3;
+        let (fp, _) = critical_plane_findley(
+            [sigma_a, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-sigma_a, 0.0, 0.0, 0.0, 0.0, 0.0],
+            k,
+        );
+        let eq = 2.0 * fp / ((1.0 + k * k).sqrt() + k);
+        assert!((eq - sigma_a).abs() / sigma_a < 0.01);
     }
 }

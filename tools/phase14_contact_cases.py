@@ -350,7 +350,10 @@ def assemblies():
     save(
         kind,
         "mistake-forgotten-bond",
-        ("Forget to join the arm to the bar", "The arm carries the load, and no interaction leads from it to a support."),
+        (
+            "Forget to join the arm to the bar",
+            "The arm carries the load, and no interaction leads from it to a support. This seed exercises the assembly restraint and connectivity refusal only; mistake-part-inside-another tests contact.missing-pair on an independently supported arm.",
+        ),
         bar(3, 2) + [third],
         [material("steel", 2.1e11, 0.3)],
         "steel",
@@ -767,6 +770,7 @@ def rough_contact():
         [static("push", [fixed("foot", "xyz"), pressed, fixed("slider_end", "x"), force("slider_top", [1500.0, 0, 0])])],
         [output("clamp", "contact_force", 1e7 * area, 0.01, "Balance of forces", contact="seat", component="z")],
     )
+    sliding("far-slide-as-large", "Slide a block by 10 mm with the setting for large sliding", 0.2, 9e3, [0.01, 0.0], True)
     save(
         kind,
         "mistake-far-slide-as-small",
@@ -1080,10 +1084,24 @@ def bolts():
         [output("force", "reaction_force", value, 0.02, "Timoshenko beam with guided ends", region="reach_end", component="z")],
     )
 
+    plate_share = bolt_stiffness / (bolt_stiffness + plate_stiffness)
+    joint(
+        "preload-in-newtons-control",
+        "Tighten the same bolt in newtons with a 10 N pull",
+        f"This is the 20 kN control for mistake-preload-in-kilonewtons under the same 10 N pull. The joint stays closed and the bolt carries {2e4 + 10.0 * plate_share:.5f} N.",
+        2e4,
+        10.0,
+        2e4 + 10.0 * plate_share,
+        2e4 - 10.0 * (1 - plate_share),
+    )
+
     save(
         kind,
         "mistake-preload-in-kilonewtons",
-        ("Give the preload in kilonewtons", "The bolt gets 20 N instead of 20 kN. The pull is only 10 N, so the joint stays closed and nothing else looks wrong."),
+        (
+            "Give the preload in kilonewtons",
+            "The bolt gets 20 N instead of 20 kN (compare preload-in-newtons-control). The pull is only 10 N, so the joint stays closed and nothing else looks wrong.",
+        ),
         plates(),
         free,
         everywhere,

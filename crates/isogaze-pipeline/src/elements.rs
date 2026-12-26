@@ -310,7 +310,8 @@ impl ReducedMesh {
             let first_mid = selected.len();
             if layered
                 && (distribution.is_none()
-                    || distribution.is_some_and(|w| w.len() > nodes.len())
+                    || (matches!(condition.kind, ConditionKind::SurfaceForce { .. })
+                        && distribution.is_some_and(|w| w.len() > ids.len()))
                     || matches!(
                         condition.kind,
                         ConditionKind::Fixed { .. } | ConditionKind::Displacement { .. }
@@ -360,17 +361,32 @@ impl ReducedMesh {
                     for (axis, f) in force_n.into_iter().enumerate() {
                         if f != 0. {
                             if layered && distribution.is_none() && ids.len() > corner_count {
-                                for (j, &id) in ids.iter().enumerate() {
-                                    let factor = if j < corner_count { 1. } else { 4. };
-                                    let divisor = corner_count + 4 * (ids.len() - corner_count);
-                                    writeln!(
-                                        loads,
-                                        "{},{},{:.10e}",
-                                        id + 1,
-                                        axis + 1,
-                                        f * factor / divisor as f64
-                                    )
-                                    .unwrap()
+                                let corners =
+                                    ids[..corner_count].iter().copied().collect::<BTreeSet<_>>();
+                                let mut edge_weights = BTreeMap::<usize, f64>::new();
+                                let mut total_length = 0.;
+                                for (&(a, b), &mid) in &mids {
+                                    if corners.contains(&a) && corners.contains(&b) {
+                                        let length = norm(subtract(nodes[b], nodes[a]));
+                                        *edge_weights.entry(a).or_default() += length / 6.;
+                                        *edge_weights.entry(b).or_default() += length / 6.;
+                                        *edge_weights.entry(mid).or_default() += 4. * length / 6.;
+                                        total_length += length;
+                                    }
+                                }
+                                for &id in ids {
+                                    let weight =
+                                        edge_weights.get(&id).copied().unwrap_or(0.) / total_length;
+                                    if weight > 0. {
+                                        writeln!(
+                                            loads,
+                                            "{},{},{:.10e}",
+                                            id + 1,
+                                            axis + 1,
+                                            f * weight
+                                        )
+                                        .unwrap()
+                                    }
                                 }
                             } else if let Some(weights) = distribution {
                                 if ids.len() != weights.len()
@@ -382,8 +398,16 @@ impl ReducedMesh {
                                     ));
                                 }
                                 for (&id, &weight) in ids.iter().zip(weights) {
-                                    writeln!(loads, "{},{},{:.10e}", id + 1, axis + 1, f * weight)
+                                    if weight > 0. {
+                                        writeln!(
+                                            loads,
+                                            "{},{},{:.10e}",
+                                            id + 1,
+                                            axis + 1,
+                                            f * weight
+                                        )
                                         .unwrap()
+                                    }
                                 }
                             } else {
                                 writeln!(loads, "R{i},{},{:.10e}", axis + 1, f / ids.len() as f64)
@@ -473,6 +497,86 @@ mod tests {
             .replace("0.01", "0.02");
         let wrong = GeneralCase::parse(wrong.as_bytes()).unwrap();
         assert!(mesh.static_deck(&wrong, &regions).is_err());
+    }
+
+    #[test]
+    fn layered_edge_loads_use_simpson_weights_and_partial_distributions_include_midsides() {
+        let input = br#"{
+          "version":3,"intent":"Check layered S8R edge weighting",
+          "materials":[{"name":"steel","elastic":{"young_modulus_pa":210000000000,"poisson_ratio":0.0}}],
+          "bodies":[{"name":"plate","regions":["skin"],"material":"steel",
+            "section":{"kind":"shell","thickness_m":0.01,"offset":0.0},
+            "plies":[{
+              "thickness_m":0.01,"angle_deg":0,"e1_pa":100000000000,"e2_pa":10000000000,
+              "g12_pa":5000000000,"nu12":0,"xt_pa":1000000000,"xc_pa":500000000,
+              "yt_pa":50000000,"yc_pa":100000000,"shear_pa":60000000,"interaction":-0.5
+            }]}],
+          "steps":[{"name":"load","analysis":"static","displacement":"small","conditions":[
+              {"region":"root","condition":"fixed","axes":["x","y","z"]},
+              {"region":"tip","condition":"surface_force","force_n":[240,0,0]}]}],
+          "outputs":[{"name":"tip_motion","quantity":"displacement","region":"tip","statistic":"mean","component":"x","relative_accuracy":0.02}]
+        }"#;
+        let case = GeneralCase::parse(input).unwrap();
+        let mesh = ReducedMesh::Shell {
+            points_m: vec![
+                [0., 0., 0.],
+                [1., 0., 0.],
+                [1., 1., 0.],
+                [0., 1., 0.],
+                [1., 4., 0.],
+                [0., 4., 0.],
+            ],
+            quads: vec![[0, 1, 2, 3], [3, 2, 4, 5]],
+            thickness_m: 0.01,
+        };
+        let regions = BTreeMap::from([
+            ("root".into(), vec![0, 3, 5]),
+            ("tip".into(), vec![1, 2, 4]),
+        ]);
+        let deck = mesh.static_deck(&case, &regions).unwrap();
+        let cloads: BTreeMap<usize, f64> = deck
+            .split("*CLOAD\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .take_while(|line| !line.starts_with('*'))
+            .map(|line| {
+                let mut cols = line.split(',');
+                let node = cols.next().unwrap().parse::<usize>().unwrap();
+                let _dof = cols.next().unwrap();
+                let val = cols.next().unwrap().parse::<f64>().unwrap();
+                (node, val)
+            })
+            .collect();
+        assert_eq!(cloads.len(), 5);
+        assert!((cloads[&2] - 10.).abs() < 1e-9);
+        assert!((cloads[&3] - 40.).abs() < 1e-9);
+        assert!((cloads[&5] - 30.).abs() < 1e-9);
+        assert!((cloads[&8] - 40.).abs() < 1e-9);
+        assert!((cloads[&11] - 120.).abs() < 1e-9);
+
+        let partial = BTreeMap::from([("root".into(), vec![0, 3, 5]), ("tip".into(), vec![1, 2])]);
+        let weighted = mesh
+            .weighted_deck(&case, &partial, Some(&[0.2, 0.2, 0.6]))
+            .unwrap();
+        let partial_cloads: BTreeMap<usize, f64> = weighted
+            .split("*CLOAD\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .take_while(|line| !line.starts_with('*'))
+            .map(|line| {
+                let mut cols = line.split(',');
+                let node = cols.next().unwrap().parse::<usize>().unwrap();
+                let _dof = cols.next().unwrap();
+                let val = cols.next().unwrap().parse::<f64>().unwrap();
+                (node, val)
+            })
+            .collect();
+        assert_eq!(partial_cloads.len(), 3);
+        assert!((partial_cloads[&2] - 48.).abs() < 1e-9);
+        assert!((partial_cloads[&3] - 48.).abs() < 1e-9);
+        assert!((partial_cloads[&8] - 144.).abs() < 1e-9);
     }
 }
 

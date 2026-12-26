@@ -30,6 +30,7 @@ pub struct Deck {
     pub model: ImportedModel,
     pub cards: Vec<Card>,
     pub refusals: Vec<String>,
+    #[serde(skip)]
     pub(crate) source: String,
 }
 
@@ -305,7 +306,7 @@ pub fn inspect(
                 material.density_kg_m3 = material.density_kg_m3.map(|rho| rho * 1e12);
                 material.specific_heat_j_kg_k = material.specific_heat_j_kg_k.map(|c| c * 1e-6);
                 for point in &mut material.plastic_points {
-                    point[0] *= 1e6;
+                    point[1] *= 1e6;
                 }
             }
             None => {
@@ -567,5 +568,23 @@ ALL,P3,5
         let changed = text.replace("ALL,P3,5", "ALL,GRAV,9.81");
         let invalid = inspect(ImportFormat::AbaqusInp, &changed, Some(UnitSystem::MmNS)).unwrap();
         assert!(!invalid.can_solve());
+    }
+
+    #[test]
+    fn mm_n_s_scales_plastic_stress_and_deck_json_omits_source() {
+        let text = "*MATERIAL,NAME=STEEL\n*ELASTIC\n210000,0.3\n*PLASTIC\n250,0.0\n350,0.05\n";
+        let mm = inspect(ImportFormat::AbaqusInp, text, Some(UnitSystem::MmNS)).unwrap();
+        assert_eq!(mm.model.materials.len(), 1);
+        assert_eq!(
+            mm.model.materials[0].plastic_points,
+            vec![[0.0, 250e6], [0.05, 350e6]]
+        );
+        let si = inspect(ImportFormat::AbaqusInp, text, Some(UnitSystem::Si)).unwrap();
+        assert_eq!(
+            si.model.materials[0].plastic_points,
+            vec![[0.0, 250.0], [0.05, 350.0]]
+        );
+        let json = serde_json::to_value(&mm).unwrap();
+        assert!(json.get("source").is_none());
     }
 }

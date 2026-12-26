@@ -2,7 +2,7 @@ use super::{
     SolidModel, deck,
     material_cards::{check_hyperelastic_drucker_stability, write_model_with_materials},
     modes,
-    outputs::{stress_component, vector_component},
+    outputs::{strain_component, stress_component, vector_component},
     result_size::StoredFields,
     results,
 };
@@ -526,7 +526,7 @@ impl Connector for MaterialLaws {
                 Quantity::Strain { place, component } => model.at(place, |node| {
                     strain
                         .as_ref()
-                        .map_or(f64::NAN, |s| stress_component(*component, s[node]))
+                        .map_or(f64::NAN, |s| strain_component(*component, s[node]))
                 }),
                 Quantity::PlasticStrain { place } | Quantity::CreepStrain { place } => model
                     .at(place, |node| {

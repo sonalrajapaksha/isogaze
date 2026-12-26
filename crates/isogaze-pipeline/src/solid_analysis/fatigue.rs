@@ -25,7 +25,8 @@ use isogaze_verify::{
             EnMaterial, MeanStressModel, SnMaterial, critical_plane_findley, curve_source_check,
             miner_damage_sum, rainflow_count, scatter_reported_check, singular_corner_check,
             strain_life_cycles, stress_life_cycles, surface_size_source_check, survival_life,
-            vibration_damage_dirlik, vibration_damage_narrow_band, weld_hot_spot_life,
+            survival_life_factor, vibration_damage_dirlik, vibration_damage_narrow_band,
+            weld_hot_spot_life,
         },
         finite_element_mesh, solver_finished,
     },
@@ -36,6 +37,7 @@ use std::{fmt::Write, path::Path};
 pub(crate) struct FatigueAnalysis {
     model: SolidModel,
     built: Option<crate::BuiltMesh>,
+    checked_by_refinement: bool,
     method: FatigueMethod,
     mean_stress: MeanStressCorrection,
     load_ratio: f64,
@@ -89,8 +91,12 @@ impl FatigueAnalysis {
         }
         model.require_held_bodies(&case.steps()[0])?;
         model.require_places()?;
+        let checked_by_refinement = built
+            .as_ref()
+            .is_some_and(|b| b.block.is_some() || b.cylinder_sector.is_some());
         Ok(Self {
             built,
+            checked_by_refinement,
             model,
             method,
             mean_stress: mean_stress.unwrap_or(MeanStressCorrection::None),
@@ -200,7 +206,8 @@ impl Connector for FatigueAnalysis {
         let digest = isogaze_core::project::sha256_bytes(&bytes);
         let mesh = built.solid(digest.clone())?;
         let case = &self.model.case;
-        let analysis = Self::new(case, mesh, None)?;
+        let mut analysis = Self::new(case, mesh, None)?;
+        analysis.checked_by_refinement = true;
         Ok(Some(crate::PreparedCase {
             document: crate::CaseDocument::General(case.clone()),
             setup: crate::prepared::Setup::General(std::sync::Arc::new(analysis)),
@@ -276,8 +283,12 @@ impl Connector for FatigueAnalysis {
         let local_peak = |field: &[[f64; 6]]| {
             let held_node = |node| held.contains_key(&node);
             let loaded_node = |node| applied.contains_key(&node);
-            StressPeak::locate_where(&model.mesh, field, held_node, loaded_node, support_edge)
-                .or_else(|| StressPeak::locate(&model.mesh, field, held_node, loaded_node))
+            if self.checked_by_refinement {
+                StressPeak::locate_where(&model.mesh, field, held_node, loaded_node, support_edge)
+                    .or_else(|| StressPeak::locate(&model.mesh, field, held_node, loaded_node))
+            } else {
+                StressPeak::locate(&model.mesh, field, held_node, loaded_node)
+            }
         };
         let (life_field, damage_field, stress_field, stress_peak) = if self.is_vibration {
             let Analysis::Frequency { modes, .. } = self.first_step().analysis else {
@@ -370,14 +381,15 @@ impl Connector for FatigueAnalysis {
                     let ms = self.mean_stress_model();
                     for &s in &stress {
                         let vm = results::von_mises(s);
+                        let signed_vm = results::signed_von_mises(s);
                         let (life, dmg) = if let Some(cyc) = &cycles {
                             let d = miner_damage_sum(cyc, |amp, mean| {
-                                stress_life_cycles(amp * vm, mean * vm, &sn, ms, marin)
+                                stress_life_cycles(amp * vm, mean * signed_vm, &sn, ms, marin)
                             });
                             (if d > 0.0 { (1.0 / d).min(1e12) } else { 1e12 }, d)
                         } else {
                             let sa = 0.5 * vm * (1.0 - self.load_ratio);
-                            let sm = 0.5 * vm * (1.0 + self.load_ratio);
+                            let sm = 0.5 * signed_vm * (1.0 + self.load_ratio);
                             let n = stress_life_cycles(sa, sm, &sn, ms, marin).min(1e12);
                             (n, 1.0 / n.max(1.0))
                         };
@@ -387,27 +399,31 @@ impl Connector for FatigueAnalysis {
                 }
                 FatigueMethod::StrainLife => {
                     let en = self.en_material()?;
+                    let ms = self.mean_stress_model();
                     for &s in &stress {
                         let vm = results::von_mises(s);
+                        let signed_vm = results::signed_von_mises(s);
                         let (life, dmg) = if let Some(cyc) = &cycles {
                             let d = miner_damage_sum(cyc, |amp, mean| {
                                 strain_life_cycles(
                                     amp * vm,
-                                    mean * vm,
+                                    mean * signed_vm,
                                     self.stress_concentration_kt,
                                     &en,
+                                    ms,
                                     marin,
                                 )
                             });
                             (if d > 0.0 { (1.0 / d).min(1e12) } else { 1e12 }, d)
                         } else {
                             let sa = 0.5 * vm * (1.0 - self.load_ratio);
-                            let sm = 0.5 * vm * (1.0 + self.load_ratio);
+                            let sm = 0.5 * signed_vm * (1.0 + self.load_ratio);
                             let n = strain_life_cycles(
                                 sa,
                                 sm,
                                 self.stress_concentration_kt,
                                 &en,
+                                ms,
                                 marin,
                             )
                             .min(1e12);
@@ -419,11 +435,12 @@ impl Connector for FatigueAnalysis {
                 }
                 FatigueMethod::MultiaxialCriticalPlane => {
                     let sn = self.sn_material()?;
-                    let findley_k = 0.3;
+                    let findley_k: f64 = 0.3;
+                    let findley_norm = (1.0 + findley_k * findley_k).sqrt() + findley_k;
                     for &s in &stress {
                         let s_min = s.map(|c| c * self.load_ratio);
                         let (fp, _) = critical_plane_findley(s, s_min, findley_k);
-                        let eq_sigma = 2.0 * fp;
+                        let eq_sigma = 2.0 * fp / findley_norm;
                         let n =
                             stress_life_cycles(eq_sigma, 0.0, &sn, MeanStressModel::None, marin)
                                 .min(1e12);
@@ -460,11 +477,27 @@ impl Connector for FatigueAnalysis {
         let max_damage = damage_field.iter().copied().fold(0.0, f64::max);
         let critical_point_m = model.mesh.points[crit_node];
         let critical_stress_pa = results::von_mises(stress_field[crit_node]);
-        let min_safety_factor = if max_damage > 0.0 {
-            (1.0 / max_damage).powf(0.1).min(100.0)
-        } else {
-            100.0
+        let safety_exponent = match self.method {
+            FatigueMethod::WeldHotSpot => 1.0 / self.weld_slope.max(1.0),
+            FatigueMethod::StrainLife => {
+                (-self.en_material()?.fatigue_strength_exp).clamp(1e-4, 1.0)
+            }
+            FatigueMethod::StressLife
+            | FatigueMethod::MultiaxialCriticalPlane
+            | FatigueMethod::VibrationDirlik
+            | FatigueMethod::VibrationNarrowBand => {
+                (-self.sn_material()?.sn_exponent).clamp(1e-4, 1.0)
+            }
         };
+        let survival_factor = survival_life_factor(std_val, self.survival_probability);
+        let safety_factor = |damage: f64| -> f64 {
+            if damage > 0.0 {
+                (survival_factor / damage).powf(safety_exponent).min(100.0)
+            } else {
+                100.0
+            }
+        };
+        let min_safety_factor = safety_factor(max_damage);
 
         let outputs = model.outputs(|output| match &output.quantity {
             Quantity::FatigueLifeCycles { place } => match place {
@@ -476,14 +509,7 @@ impl Connector for FatigueAnalysis {
                 None => Ok(max_damage),
             },
             Quantity::FatigueSafetyFactor { place } => match place {
-                Some(p) => model.at(p, |node| {
-                    let d = damage_field[node];
-                    if d > 0.0 {
-                        (1.0 / d).powf(0.1).min(100.0)
-                    } else {
-                        100.0
-                    }
-                }),
+                Some(p) => model.at(p, |node| safety_factor(damage_field[node])),
                 None => Ok(min_safety_factor),
             },
             other => unreachable!("fatigue has no output {other:?}"),
@@ -502,7 +528,8 @@ impl Connector for FatigueAnalysis {
             results::point_field("stress_pa", &stress_field),
         ];
 
-        let (is_singular, singular_cause) = singularity_from_peak(stress_peak.as_ref());
+        let (is_singular, singular_cause) =
+            singularity_from_peak(stress_peak.as_ref(), self.checked_by_refinement);
         let evidence = FatigueEvidence {
             stress_peak,
             min_life_cycles,
@@ -597,7 +624,7 @@ impl Connector for FatigueAnalysis {
     }
 }
 
-fn singularity_from_peak(peak: Option<&StressPeak>) -> (bool, String) {
+fn singularity_from_peak(peak: Option<&StressPeak>, checked_by_refinement: bool) -> (bool, String) {
     let Some(peak) = peak else {
         return (false, "no peak".into());
     };
@@ -607,5 +634,60 @@ fn singularity_from_peak(peak: Option<&StressPeak>) -> (bool, String) {
         PeakCause::LoadTransfer => "load transfer",
         PeakCause::Unresolved => "smooth surface or interior",
     };
-    (false, cause.into())
+    let is_singular = !checked_by_refinement
+        && peak.von_mises_pa > 0.0
+        && !matches!(peak.likely_cause, PeakCause::Unresolved);
+    (is_singular, cause.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn singularity_from_peak_refuses_unrefined_support_and_junction_peaks() {
+        let peak = |likely_cause| StressPeak {
+            point_m: [0.0, 0.0, 0.0],
+            von_mises_pa: 250e6,
+            regions: vec!["root".into(), "side".into()],
+            likely_cause,
+            element_span_m: 0.01,
+        };
+        assert_eq!(
+            singularity_from_peak(Some(&peak(PeakCause::Support)), false),
+            (true, "support".into())
+        );
+        assert_eq!(
+            singularity_from_peak(Some(&peak(PeakCause::SurfaceJunction)), false),
+            (true, "surface junction".into())
+        );
+        assert_eq!(
+            singularity_from_peak(Some(&peak(PeakCause::LoadTransfer)), false),
+            (true, "load transfer".into())
+        );
+        assert_eq!(
+            singularity_from_peak(Some(&peak(PeakCause::Unresolved)), false),
+            (false, "smooth surface or interior".into())
+        );
+        assert_eq!(
+            singularity_from_peak(Some(&peak(PeakCause::Support)), true),
+            (false, "support".into())
+        );
+    }
+
+    #[test]
+    fn signed_von_mises_preserves_hydrostatic_sign() {
+        assert_eq!(
+            results::signed_von_mises([200e6, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            200e6
+        );
+        assert_eq!(
+            results::signed_von_mises([-200e6, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            -200e6
+        );
+        assert_eq!(
+            results::signed_von_mises([0.0, 0.0, 0.0, 100e6, 0.0, 0.0]),
+            0.0
+        );
+    }
 }

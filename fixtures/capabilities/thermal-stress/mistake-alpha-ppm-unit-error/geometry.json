@@ -5,6 +5,6 @@
     "step_type": "static-thermal-stress",
     "element_family": "C3D20"
   },
-  "seeded_mistake": "mistake-overconstrained-free-expansion",
-  "description": "Free-expanding aluminum block fixed on opposite faces, inducing spurious thermal stress."
+  "seeded_mistake": "mistake-alpha-ppm-unit-error",
+  "description": "Thermal expansion coefficient entered in ppm/K (23.6 K^-1) instead of K^-1 (23.6e-6 K^-1) on a freely expanding aluminum block."
 }

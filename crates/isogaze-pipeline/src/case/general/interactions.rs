@@ -221,6 +221,11 @@ pub(super) fn contact(fields: &mut Fields) -> Result<Interaction, CaseError> {
     if contact.is_self_contact() && contact.bodies.len() != 1 {
         return Err(invalid("a surface that touches itself belongs to one body"));
     }
+    if contact.bodies.len() != contact.surfaces.len() {
+        return Err(invalid(
+            "contact between two surfaces needs two bodies, or name both sides of a self-contact gap as one surface on one body",
+        ));
+    }
     if contact.is_self_contact() && contact.clearance_m.is_some() {
         return Err(invalid(
             "the clearance of a surface to itself follows from its shape",

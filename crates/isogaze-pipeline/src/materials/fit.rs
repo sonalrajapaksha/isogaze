@@ -367,7 +367,7 @@ fn fit_hyperelastic(
             (law, c)
         }
         FitTargetLaw::Ogden1 => {
-            let mut best = (f64::INFINITY, 1.0, 2.0);
+            let mut best: Option<(f64, f64, f64)> = None;
             for step in -40..=80 {
                 let alpha = step as f64 * 0.25;
                 if alpha.abs() < 0.1 {
@@ -385,15 +385,19 @@ fn fit_hyperelastic(
                     .map(|&l| hyper_basis_stress(dataset.mode, &unit, l))
                     .collect();
                 let mu = fit_1d_linear(&phi, &ys);
-                if mu <= 0. {
+                if !mu.is_finite() || mu <= 0. {
                     continue;
                 }
                 let err: f64 = phi.iter().zip(&ys).map(|(p, y)| (mu * p - y).powi(2)).sum();
-                if err < best.0 {
-                    best = (err, mu, alpha);
+                if err.is_finite() && best.is_none_or(|(best_err, _, _)| err < best_err) {
+                    best = Some((err, mu, alpha));
                 }
             }
-            let (_, mu, alpha) = best;
+            let Some((_, mu, alpha)) = best else {
+                return Err(MaterialError::Invalid(
+                    "Ogden shear modulus must be positive and finite.".into(),
+                ));
+            };
             let law = HyperelasticLaw::Ogden {
                 terms: vec![crate::general::OgdenTerm {
                     mu_pa: mu,
@@ -408,7 +412,7 @@ fn fit_hyperelastic(
             (law, c)
         }
         FitTargetLaw::ArrudaBoyce => {
-            let mut best = (f64::INFINITY, 1.0, 7.0);
+            let mut best: Option<(f64, f64, f64)> = None;
             for step in 15..=250 {
                 let lm = step as f64 * 0.1;
                 let unit = HyperelasticLaw::ArrudaBoyce {
@@ -421,15 +425,19 @@ fn fit_hyperelastic(
                     .map(|&l| hyper_basis_stress(dataset.mode, &unit, l))
                     .collect();
                 let mu = fit_1d_linear(&phi, &ys);
-                if mu <= 0. {
+                if !mu.is_finite() || mu <= 0. {
                     continue;
                 }
                 let err: f64 = phi.iter().zip(&ys).map(|(p, y)| (mu * p - y).powi(2)).sum();
-                if err < best.0 {
-                    best = (err, mu, lm);
+                if err.is_finite() && best.is_none_or(|(best_err, _, _)| err < best_err) {
+                    best = Some((err, mu, lm));
                 }
             }
-            let (_, mu, lm) = best;
+            let Some((_, mu, lm)) = best else {
+                return Err(MaterialError::Invalid(
+                    "Arruda-Boyce shear modulus must be positive and finite.".into(),
+                ));
+            };
             let law = HyperelasticLaw::ArrudaBoyce {
                 mu_pa: mu,
                 lambda_m: lm,
@@ -954,5 +962,30 @@ mod tests {
         assert!(fit.converted_from_engineering);
         assert!(fit.stability_ok);
         assert!(fit.constants["hardening_modulus_pa"] > 0.);
+    }
+
+    #[test]
+    fn ogden_and_arruda_boyce_reject_inverted_stress_data() {
+        let inverted: Vec<TestPoint> = (1..=6)
+            .map(|i| {
+                let lam = 1.0 + 0.1 * i as f64;
+                TestPoint {
+                    x: lam.ln(),
+                    y: -1e5 * (lam * lam - 1.0 / lam),
+                }
+            })
+            .collect();
+        for target_law in [FitTargetLaw::Ogden1, FitTargetLaw::ArrudaBoyce] {
+            let err = fit_test_data(&TestDataset {
+                mode: TestMode::Tension,
+                target_law,
+                convention: Some(CurveConvention::True),
+                young_modulus_pa: None,
+                creep_stress_pa: None,
+                compressibility_d1_per_pa: Some(2.0e-8),
+                points: inverted.clone(),
+            });
+            assert!(err.is_err());
+        }
     }
 }

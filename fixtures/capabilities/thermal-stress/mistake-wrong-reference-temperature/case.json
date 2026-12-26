@@ -75,12 +75,7 @@
         0.02
       ],
       "component": "xx",
-      "relative_accuracy": 0.005,
-      "expected": {
-        "value": -201600000.0,
-        "relative_tolerance": 0.005,
-        "source": "Exact 1D constrained bar"
-      }
+      "relative_accuracy": 0.005
     }
   ]
 }

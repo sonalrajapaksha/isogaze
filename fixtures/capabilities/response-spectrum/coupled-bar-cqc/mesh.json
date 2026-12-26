@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "block": {
+    "origin_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "size_m": [
+      0.04,
+      0.04,
+      0.8
+    ],
+    "divisions": [
+      2,
+      2
+    ],
+    "layers": [
+      {
+        "name": "spring1_vol",
+        "divisions": 4
+      },
+      {
+        "name": "mass1_vol",
+        "divisions": 4
+      },
+      {
+        "name": "spring2_vol",
+        "divisions": 4
+      },
+      {
+        "name": "mass2_vol",
+        "divisions": 4
+      }
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "x_min": "xmin",
+      "x_max": "xmax",
+      "y_min": "ymin",
+      "y_max": "ymax",
+      "z_min": "root",
+      "z_max": "tip"
+    }
+  }
+}

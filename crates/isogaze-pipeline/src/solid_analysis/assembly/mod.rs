@@ -268,6 +268,12 @@ impl Assembly {
     }
 
     fn pair(&self, model: &SolidModel, contact: &Contact) -> Result<Pair, CaseError> {
+        if contact.bodies.len() != contact.surfaces.len() {
+            return Err(CaseError::InvalidStep {
+                step: format!("contact {}", contact.name),
+                detail: "contact must pair each surface with its body".into(),
+            });
+        }
         let mesh = &model.mesh;
         let surfaces = contact
             .bodies

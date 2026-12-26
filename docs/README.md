@@ -21,6 +21,6 @@ Detail specs written before the pivot cite sections of the [archived ParaView-al
 | Platform | [Remote and cluster execution](platform/compute.md), [Extensions and domain coverage](platform/extensions.md) |
 | Security | [Threat model and data governance](security/threat-model.md) |
 | Quality | [Fixture and validation plan](quality/validation.md), [Benchmark gates](quality/benchmarks.md), [Traceability](quality/traceability.md), [Geometry corpus](quality/geometry-corpus.md), [Geometry results](quality/geometry-release.md), [Phase 13 status](product/phase-13-status.md) |
-| Delivery and support | [CI](delivery/ci.md), [Developer preview packaging](delivery/developer-preview.md), [Release and operations](delivery/release.md), [User documentation and support](support/docs-and-support.md) |
+| Delivery and support | [CI](delivery/ci.md), [Developer preview packaging](delivery/developer-preview.md), [Release and operations](delivery/release.md), [Third-party notices](delivery/third-party-notices.md), [Licence proposal](delivery/licence-proposal.md), [User documentation and support](support/docs-and-support.md) |
 
 New specs describe required behavior and planned evidence. Track fixture status, supported variants and performance results as the implementation lands. Preserve explicit unsupported cases and make scope changes visible through the decision register and release sign-off.

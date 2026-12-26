@@ -519,7 +519,19 @@ pub(super) fn parse_hyperfoam(value: Value) -> Result<HyperfoamLaw, CaseError> {
                     Ok(HyperfoamTerm {
                         mu_pa: f.required("mu_pa")?.within(-1e11, 1e11)?,
                         alpha: f.required("alpha")?.within(-50., 50.)?,
-                        beta: f.required("beta")?.within(-0.49, 100.)?,
+                        beta: {
+                            let entry = f.required("beta")?;
+                            let entry_field = entry.path().to_owned();
+                            let value = entry.within(-1. / 3., 100.)?;
+                            if value <= -1. / 3. {
+                                return Err(CaseError::OutOfRange {
+                                    field: entry_field,
+                                    value,
+                                    range: "greater than -1/3 and at most 100".into(),
+                                });
+                            }
+                            value
+                        },
                     })
                 })
             })?,
@@ -756,5 +768,28 @@ mod tests {
             r#"{"name": "hold", "analysis": "visco", "displacement": "small", "duration_s": 10.0, "conditions": [{"region": "root", "condition": "fixed", "axes": ["x", "y", "z"]}, {"region": "tip", "condition": "surface_force", "force_n": [100.0, 0.0, 0.0]}]}"#,
         );
         assert!(GeneralCase::parse(visco_elastic.as_bytes()).is_err());
+
+        for bad_beta in ["-0.49", "-0.3333333333333333"] {
+            let bad_foam = base_case(
+                &format!(
+                    r#"{{"name": "mat", "hyperfoam": {{"terms": [{{"mu_pa": 5.0e5, "alpha": 2.0, "beta": {bad_beta}}}]}}}}"#
+                ),
+                "",
+                static_step("large"),
+            );
+            assert!(GeneralCase::parse(bad_foam.as_bytes()).is_err());
+        }
+
+        let auxetic_foam = base_case(
+            r#"{"name": "mat", "hyperfoam": {"terms": [{"mu_pa": 5.0e5, "alpha": 2.0, "beta": -0.3}]}}"#,
+            "",
+            static_step("large"),
+        );
+        assert_eq!(
+            GeneralCase::parse(auxetic_foam.as_bytes())
+                .unwrap()
+                .capability(),
+            Capability::RubberFoamViscoelastic
+        );
     }
 }

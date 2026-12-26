@@ -110,7 +110,7 @@ elif data["modes"] and not data["buckling"]:
     fields = [parameters["FREQ"], list(zip(*effective, strict=True)), total.tolist(), shapes]
     if data.get("sweep"):
         start, end, count, damping, *extra = data["sweep"]
-        frequencies = [*np.linspace(start, end, count), *extra]
+        frequencies = [*np.linspace(start, end, int(count)).tolist(), *extra]
         loads = np.zeros((mesh.getNumberOfNodes(), 3))
         for node, force in data["loads"].items():
             loads[int(node)] = force

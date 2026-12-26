@@ -911,8 +911,12 @@ impl Connector for Nonlinear {
             |value: fn(&StepEvidence) -> f64| found.steps.iter().map(value).fold(0., f64::max);
         let mut checks = vec![
             solver_finished(
-                results::finished(&solution.log),
-                "CalculiX did not reach the full load.",
+                if solution.provenance.solver == Solver::CodeAster {
+                    solution.log.contains("ARRET NORMAL")
+                } else {
+                    results::finished(&solution.log)
+                },
+                "The solver did not reach the full load.",
             )?,
             finite_element_mesh(model.quality(), &model.mesh_limits())?,
             step_force_balance(&balances, &LIMITS)?,

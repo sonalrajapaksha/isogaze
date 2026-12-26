@@ -259,6 +259,34 @@ pub fn laminate_response(
     })
 }
 
+pub(super) fn composite_section(
+    plies: &[Ply],
+    thickness: f64,
+    offset: f64,
+) -> Result<String, SolveError> {
+    use std::fmt::Write;
+    let total = plies.iter().map(|p| p.thickness_m).sum::<f64>();
+    if (total - thickness).abs() > thickness * 1e-9 {
+        return Err(SolveError::InvalidCase("The ply thicknesses must add up to the shell thickness. Check the stack from bottom to top.".into()));
+    }
+    let mut deck = String::new();
+    let mut section = format!("*SHELL SECTION,ELSET=PART,COMPOSITE,OFFSET={offset}\n");
+    for (index, ply) in plies.iter().enumerate() {
+        ply.stiffness()?;
+        let (s, c) = ply.angle_deg.to_radians().sin_cos();
+        writeln!(
+            deck,
+            "*ORIENTATION,NAME=DIR{index}\n{c:.10e},{s:.10e},0.,{:.10e},{c:.10e},0.",
+            -s
+        )
+        .unwrap();
+        writeln!(deck,"*MATERIAL,NAME=PLY{index}\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n{:.10e},{:.10e},{:.10e},{:.10e},{:.10e},0.,{:.10e},{:.10e}\n{:.10e}",ply.e1_pa,ply.e2_pa,ply.e2_pa,ply.nu12,ply.nu12,ply.g12_pa,ply.g12_pa,ply.g12_pa).unwrap();
+        writeln!(section, "{:.10e},,PLY{index},DIR{index}", ply.thickness_m).unwrap();
+    }
+    deck.push_str(&section);
+    Ok(deck)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -337,32 +365,4 @@ mod tests {
             .is_err()
         );
     }
-}
-
-pub(super) fn composite_section(
-    plies: &[Ply],
-    thickness: f64,
-    offset: f64,
-) -> Result<String, SolveError> {
-    use std::fmt::Write;
-    let total = plies.iter().map(|p| p.thickness_m).sum::<f64>();
-    if (total - thickness).abs() > thickness * 1e-9 {
-        return Err(SolveError::InvalidCase("The ply thicknesses must add up to the shell thickness. Check the stack from bottom to top.".into()));
-    }
-    let mut deck = String::new();
-    let mut section = format!("*SHELL SECTION,ELSET=PART,COMPOSITE,OFFSET={offset}\n");
-    for (index, ply) in plies.iter().enumerate() {
-        ply.stiffness()?;
-        let (s, c) = ply.angle_deg.to_radians().sin_cos();
-        writeln!(
-            deck,
-            "*ORIENTATION,NAME=DIR{index}\n{c:.10e},{s:.10e},0.,{:.10e},{c:.10e},0.",
-            -s
-        )
-        .unwrap();
-        writeln!(deck,"*MATERIAL,NAME=PLY{index}\n*ELASTIC,TYPE=ENGINEERING CONSTANTS\n{:.10e},{:.10e},{:.10e},{:.10e},{:.10e},0.,{:.10e},{:.10e}\n{:.10e}",ply.e1_pa,ply.e2_pa,ply.e2_pa,ply.nu12,ply.nu12,ply.g12_pa,ply.g12_pa,ply.g12_pa).unwrap();
-        writeln!(section, "{:.10e},,PLY{index},DIR{index}", ply.thickness_m).unwrap();
-    }
-    deck.push_str(&section);
-    Ok(deck)
 }

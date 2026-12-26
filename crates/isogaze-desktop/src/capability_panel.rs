@@ -143,4 +143,21 @@ pub(crate) fn draw_standing(ui: &mut egui::Ui, standing: &ResultStanding) {
                 .color(palette.secondary),
         );
     }
+    if !standing.outputs.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for output in &standing.outputs {
+                let text = format!("{}: {}", clean(&output.name), level_words(output.level));
+                let detail = if output.reasons.is_empty() {
+                    format!("{} · {}", clean(&output.kind), level_words(output.level))
+                } else {
+                    format!("{} · {}", clean(&output.kind), output.reasons.join("; "))
+                };
+                ui.colored_label(
+                    level_tone(output.level).color_for(ui),
+                    egui::RichText::new(text).small(),
+                )
+                .on_hover_text(detail);
+            }
+        });
+    }
 }

@@ -13,6 +13,22 @@ pub(crate) fn mode_of_shape(raw_name: &str) -> Option<usize> {
         .ok()
 }
 
+pub(crate) fn display_field_unit(raw_name: &str) -> Option<&'static str> {
+    if let Some(unit) = field_unit(raw_name) {
+        return Some(unit);
+    }
+    [
+        ("_rad_s", "rad/s"),
+        ("_cycles", "cycles"),
+        ("_hz", "Hz"),
+        ("_n", "N"),
+        ("_j", "J"),
+        ("_w", "W"),
+    ]
+    .into_iter()
+    .find_map(|(suffix, unit)| raw_name.ends_with(suffix).then_some(unit))
+}
+
 pub(crate) fn field_display_name(raw_name: &str) -> String {
     if let Some(stem) = raw_name.strip_suffix("_vorticity") {
         return match field_unit(stem) {
@@ -48,7 +64,7 @@ pub(crate) fn field_display_name(raw_name: &str) -> String {
     if let Some(mode) = mode_of_shape(raw_name) {
         return format!("Mode {mode} shape (scaled to 1)");
     }
-    let unit = field_unit(raw_name);
+    let unit = display_field_unit(raw_name);
     let base = match raw_name {
         "U" => "Velocity".to_owned(),
         "p" => "Pressure".to_owned(),
@@ -58,8 +74,31 @@ pub(crate) fn field_display_name(raw_name: &str) -> String {
         "STRESS" => "Stress".to_owned(),
         "TOSTRAIN" | "STRAIN" => "Strain".to_owned(),
         "FORC" => "Force".to_owned(),
-        "PEEQ" => "Plastic strain".to_owned(),
-        "MISES" | "Mises" | "von_mises_pa" | "von_mises" => "Von Mises stress".to_owned(),
+        "PEEQ" | "plastic_strain" => "Plastic strain".to_owned(),
+        "inelastic_strain" => "Inelastic strain".to_owned(),
+        "MISES" | "Mises" | "von_mises_pa" | "von_mises" | "von_mises_stress_pa" => {
+            "Von Mises stress".to_owned()
+        }
+        "contact_pressure_pa" => "Contact pressure".to_owned(),
+        "fatigue_life_cycles" => "Fatigue life".to_owned(),
+        "fatigue_log10_life" => "Fatigue life (log10 cycles)".to_owned(),
+        "fatigue_damage" => "Fatigue damage".to_owned(),
+        "von_mises_1sigma_pa" => "Von Mises stress 1σ".to_owned(),
+        "von_mises_2sigma_pa" => "Von Mises stress 2σ".to_owned(),
+        "von_mises_3sigma_pa" => "Von Mises stress 3σ".to_owned(),
+        "rms_von_mises_stress_pa" => "RMS von Mises stress".to_owned(),
+        "rms_displacement_m" | "rms_displacement_magnitude_m" => "RMS displacement".to_owned(),
+        "rms_stress_pa" => "RMS stress".to_owned(),
+        "spectrum_von_mises_stress_pa" => "Spectrum von Mises stress".to_owned(),
+        "spectrum_displacement_m" | "spectrum_displacement_magnitude_m" => {
+            "Spectrum displacement".to_owned()
+        }
+        "spectrum_stress_pa" => "Spectrum stress".to_owned(),
+        "peak_von_mises_stress_pa" => "Peak von Mises stress".to_owned(),
+        "peak_displacement_m" | "peak_displacement_magnitude_m" => "Peak displacement".to_owned(),
+        "peak_stress_pa" => "Peak stress".to_owned(),
+        "peak_amplitude_m" => "Peak amplitude".to_owned(),
+        "nodal_force_n" => "Nodal force".to_owned(),
         _ => review_text::readable_parameter(raw_name, unit),
     };
     match unit {
@@ -356,6 +395,19 @@ mod tests {
         );
         assert_eq!(field_display_name("U"), "Velocity");
         assert_eq!(field_display_name("p"), "Pressure");
+        assert_eq!(
+            field_display_name("fatigue_life_cycles"),
+            "Fatigue life (cycles)"
+        );
+        assert_eq!(
+            field_display_name("von_mises_3sigma_pa"),
+            "Von Mises stress 3σ (Pa)"
+        );
+        assert_eq!(
+            field_display_name("contact_pressure_pa"),
+            "Contact pressure (Pa)"
+        );
+        assert_eq!(field_display_name("nodal_force_n"), "Nodal force (N)");
     }
 
     #[test]

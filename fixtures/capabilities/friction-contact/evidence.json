@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:07:12Z",
+      "recorded_at": "2026-12-26T00:42:42Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -110,7 +110,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:13:03Z",
+      "recorded_at": "2026-12-26T00:42:49Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -223,7 +223,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:06:57Z",
+      "recorded_at": "2026-12-26T00:42:55Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -322,7 +322,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:06:38Z",
+      "recorded_at": "2026-12-26T00:43:04Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -413,6 +413,105 @@
       }
     },
     {
+      "name": "far-slide-as-large",
+      "set": "known",
+      "case_sha256": "233bfe91b5d92afb149867569b4f10806a4937fd3ef29627f81b048581e7fd83",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:43:09Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "friction with large sliding",
+          "loads": "displacement along the longest side and pressure",
+          "shape": "block",
+          "steps": "static with large displacement, then static with large displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000013,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.12500000157753938,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "friction_coefficient": {
+            "value": 0.2,
+            "unit": "1",
+            "covered": "between"
+          },
+          "longest_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 3.0000000000000004,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00011312059537244849,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.6666666666666666,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/friction_x/value",
+              "unit": "N",
+              "value": -1800.0,
+              "relative_tolerance": 0.01,
+              "source": "Coulomb, F = mu N",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_force"
+            },
+            "measured": -1799.99
+          }
+        ]
+      }
+    },
+    {
       "name": "mistake-far-slide-as-small",
       "set": "known",
       "case_sha256": "12163298548029deb7a13cbbae237feafaaa33a5307a9b21e01e0e8581306237",
@@ -421,7 +520,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:07:48Z",
+      "recorded_at": "2026-12-26T00:43:18Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -508,7 +607,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T11:39:03Z",
+      "recorded_at": "2026-12-26T00:43:25Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The friction coefficient is given in percent",
@@ -526,7 +625,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:08:24Z",
+      "recorded_at": "2026-12-26T00:43:25Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -613,7 +712,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:07:28Z",
+      "recorded_at": "2026-12-26T00:43:27Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -712,7 +811,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:06:28Z",
+      "recorded_at": "2026-12-26T00:43:32Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -811,7 +910,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:02:03Z",
+      "recorded_at": "2026-12-26T00:43:37Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -943,7 +1042,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:07:44Z",
+      "recorded_at": "2026-12-26T00:44:02Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1056,7 +1155,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T14:08:28Z",
+      "recorded_at": "2026-12-26T00:44:03Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

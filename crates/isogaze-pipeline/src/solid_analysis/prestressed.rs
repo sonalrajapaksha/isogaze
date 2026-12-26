@@ -104,6 +104,27 @@ impl PrestressedModes {
         &self.model.case.steps()[0]
     }
 
+    fn has_paired_cyclic_modes(&self) -> bool {
+        self.cyclic_symmetry
+            .is_some_and(|cyc| cyc.nodal_diameter > 0 && 2 * cyc.nodal_diameter < cyc.sectors)
+    }
+
+    fn frequency_roots(&self) -> u32 {
+        if self.has_paired_cyclic_modes() {
+            2 * self.modes
+        } else {
+            self.modes
+        }
+    }
+
+    fn has_centrifugal_preload(&self) -> bool {
+        self.has_preload
+            && self.model.case.steps()[0]
+                .conditions
+                .iter()
+                .any(|c| matches!(c.kind, ConditionKind::Centrifugal { .. }))
+    }
+
     fn write_centrifugal(&self, text: &mut String, step: &Step) {
         let mut any = false;
         for condition in &step.conditions {
@@ -196,36 +217,30 @@ impl Connector for PrestressedModes {
             deck::loads(&mut text, &self.model, preload);
             self.write_centrifugal(&mut text, preload);
             text.push_str("*NODE FILE\nU,RF\n*END STEP\n");
+        }
+        let step_header = if self.has_preload {
+            "*STEP,PERTURBATION"
+        } else {
+            "*STEP"
+        };
+        let roots = self.frequency_roots();
+        writeln!(text, "{step_header}\n*FREQUENCY{solver}\n{roots}").unwrap();
+        if let Some(cyc) = self.cyclic_symmetry {
             writeln!(
                 text,
-                "*STEP,PERTURBATION\n*FREQUENCY{solver}\n{}\n*NODE FILE\nU\n*END STEP",
-                self.modes
+                "*SELECT CYCLIC SYMMETRY MODES,NMIN={},NMAX={}",
+                cyc.nodal_diameter, cyc.nodal_diameter
             )
             .unwrap();
-        } else {
-            let roots = if self.cyclic_symmetry.is_some() {
-                2 * self.modes
-            } else {
-                self.modes
-            };
-            writeln!(text, "*STEP\n*FREQUENCY{solver}\n{roots}").unwrap();
-            if let Some(cyc) = self.cyclic_symmetry {
-                writeln!(
-                    text,
-                    "*SELECT CYCLIC SYMMETRY MODES,NMIN={},NMAX={}",
-                    cyc.nodal_diameter, cyc.nodal_diameter
-                )
-                .unwrap();
-            }
-            text.push_str("*NODE FILE\nU\n*END STEP\n");
         }
+        text.push_str("*NODE FILE\nU\n*END STEP\n");
         deck::save(&text, directory)
     }
 
     fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
         self.model.require_storable_result(
             StoredFields {
-                mode_shapes: self.modes,
+                mode_shapes: self.frequency_roots(),
                 movements: u32::from(self.has_preload),
                 ..Default::default()
             },
@@ -241,11 +256,19 @@ impl Connector for PrestressedModes {
         let blocks = modes::Blocks::read(work)?;
         let mut all_vectors = blocks.vectors(points)?;
         let (preload_net_force_n, preload_force_scale_n) = if self.has_preload {
-            if !all_vectors.is_empty() {
-                all_vectors.remove(0);
+            if all_vectors.is_empty() {
+                return Err(SolveError::Failed(
+                    "CalculiX did not write the preload displacement block".into(),
+                ));
             }
-            if let Ok(forc_block) = blocks.nth("FORC", 0) {
-                let forces = results::vectors(forc_block, "FORC", points)?;
+            all_vectors.remove(0);
+            let forc_block = blocks.nth("FORC", 0).map_err(|_| {
+                SolveError::Failed("CalculiX did not write the preload reaction force block".into())
+            })?;
+            let forces = results::vectors(forc_block, "FORC", points)?;
+            if self.has_centrifugal_preload() || self.cyclic_symmetry.is_some() {
+                (0.0, 0.0)
+            } else {
                 let preload = &model.case.steps()[0];
                 let applied = model.applied_loads(preload);
                 let held = model.held_axes(preload);
@@ -264,33 +287,17 @@ impl Connector for PrestressedModes {
                     .keys()
                     .fold([0.; 3], |sum, &node| add(sum, reaction(node)));
                 let net_a = applied.values().fold([0.; 3], |sum, &f| add(sum, f));
-                let has_centrifugal = preload
-                    .conditions
-                    .iter()
-                    .any(|c| matches!(c.kind, ConditionKind::Centrifugal { .. }));
-                if has_centrifugal {
-                    (0.0, 1.0)
-                } else {
-                    let scale = held
-                        .keys()
-                        .map(|&n| norm(reaction(n)))
-                        .sum::<f64>()
-                        .max(applied.values().map(|&f| norm(f)).sum::<f64>());
-                    (norm(add(net_r, net_a)), scale)
-                }
-            } else {
-                (0.0, 1.0)
+                let scale = held
+                    .keys()
+                    .map(|&n| norm(reaction(n)))
+                    .sum::<f64>()
+                    .max(applied.values().map(|&f| norm(f)).sum::<f64>());
+                (norm(add(net_r, net_a)), scale)
             }
         } else {
-            (0.0, 1.0)
+            (0.0, 0.0)
         };
-        let shapes_raw: Vec<_> = all_vectors.into_iter().take(modes).collect();
-        if shapes_raw.len() != modes {
-            return Err(SolveError::Failed(format!(
-                "CalculiX gave {} mode shapes and {modes} were requested",
-                shapes_raw.len()
-            )));
-        }
+        let shapes_raw = select_mode_shapes(all_vectors, modes, self.has_paired_cyclic_modes())?;
         let table = if self.cyclic_symmetry.is_some() {
             modes::ModeTable::cyclic_shapes(&shapes_raw)?
         } else {
@@ -360,6 +367,49 @@ impl Connector for PrestressedModes {
                 found.moving_mass_kg,
             )?
         };
+        let preload_equilibrium = if !self.has_preload {
+            ReportCheck::new(
+                "prestressed.preload-equilibrium",
+                1,
+                "Verify force balance of the preload static step before modal extraction.",
+                PRELOAD_BALANCE_TOL,
+                isogaze_verify::CheckOutcome {
+                    verdict: isogaze_verify::Verdict::NotApplicable,
+                    reason: "This case has no static preload step.".into(),
+                    evidence: Vec::new(),
+                },
+            )?
+        } else if self.has_centrifugal_preload() {
+            ReportCheck::new(
+                "prestressed.preload-equilibrium",
+                1,
+                "Verify force balance of the preload static step before modal extraction.",
+                PRELOAD_BALANCE_TOL,
+                isogaze_verify::CheckOutcome {
+                    verdict: isogaze_verify::Verdict::NotApplicable,
+                    reason: "Centrifugal body-load reaction balance is not computed from nodal surface loads.".into(),
+                    evidence: Vec::new(),
+                },
+            )?
+        } else if self.cyclic_symmetry.is_some() {
+            ReportCheck::new(
+                "prestressed.preload-equilibrium",
+                1,
+                "Verify force balance of the preload static step before modal extraction.",
+                PRELOAD_BALANCE_TOL,
+                isogaze_verify::CheckOutcome {
+                    verdict: isogaze_verify::Verdict::NotApplicable,
+                    reason: "Single-sector cyclic symmetry reactions are coupled across sector boundaries.".into(),
+                    evidence: Vec::new(),
+                },
+            )?
+        } else {
+            prestressed_equilibrium_check(
+                found.preload_net_force_n,
+                found.preload_force_scale_n,
+                PRELOAD_BALANCE_TOL,
+            )?
+        };
         Ok(vec![
             solver_finished(
                 results::finished(&solution.log),
@@ -382,11 +432,7 @@ impl Connector for PrestressedModes {
                 &found.midside_deviation,
                 FREQ_LIMITS.midside_deviation,
             )?,
-            prestressed_equilibrium_check(
-                found.preload_net_force_n,
-                found.preload_force_scale_n,
-                PRELOAD_BALANCE_TOL,
-            )?,
+            preload_equilibrium,
             critical_speed_margin_check(
                 found.operating_speed_hz,
                 &found.frequencies_hz,
@@ -425,6 +471,52 @@ impl Connector for PrestressedModes {
     fn mesh_failures(&self) -> Vec<MeshFailure> {
         self.model.mesh_failures()
     }
+}
+
+fn select_mode_shapes(
+    vectors: Vec<modes::ModeShape>,
+    modes: usize,
+    paired: bool,
+) -> Result<Vec<modes::ModeShape>, SolveError> {
+    if !paired {
+        let shapes: Vec<_> = vectors.into_iter().take(modes).collect();
+        if shapes.len() != modes {
+            return Err(SolveError::Failed(format!(
+                "CalculiX gave {} mode shapes and {modes} were requested",
+                shapes.len()
+            )));
+        }
+        return Ok(shapes);
+    }
+    let expected = 2 * modes;
+    if vectors.len() < expected {
+        return Err(SolveError::Failed(format!(
+            "CalculiX gave {} cyclic mode shapes and {expected} were requested",
+            vectors.len()
+        )));
+    }
+    let mut iter = vectors.into_iter();
+    let mut shapes = Vec::with_capacity(modes);
+    for _ in 0..modes {
+        let first = iter.next().expect("checked length");
+        let second = iter.next().expect("checked length");
+        let scale = first
+            .printed_value
+            .abs()
+            .max(second.printed_value.abs())
+            .max(1.0);
+        if !first.printed_value.is_finite()
+            || !second.printed_value.is_finite()
+            || (first.printed_value - second.printed_value).abs() > 1e-3 * scale
+        {
+            return Err(SolveError::Failed(
+                "CalculiX cyclic symmetry mode shapes did not form matching cosine/sine pairs"
+                    .into(),
+            ));
+        }
+        shapes.push(first);
+    }
+    Ok(shapes)
 }
 
 fn matching_sector_faces(start: &[Vector], end: &[Vector], cyclic: CyclicSymmetry) -> bool {
@@ -496,5 +588,28 @@ mod sector_tests {
                 ..sector
             }
         ));
+    }
+
+    #[test]
+    fn paired_cyclic_modes_deduplicate_cosine_sine_pairs() {
+        let shape = |hz: f64| modes::ModeShape {
+            printed_value: hz,
+            movement: vec![[1.0, 0.0, 0.0]],
+        };
+        let paired = select_mode_shapes(
+            vec![shape(100.0), shape(100.0), shape(250.0), shape(250.0)],
+            2,
+            true,
+        )
+        .unwrap();
+        let frequencies: Vec<f64> = paired.iter().map(|s| s.printed_value).collect();
+        assert_eq!(frequencies, vec![100.0, 250.0]);
+        assert!(select_mode_shapes(vec![shape(100.0), shape(250.0)], 1, true).is_err());
+        assert!(select_mode_shapes(vec![shape(100.0), shape(100.0)], 2, true).is_err());
+        let unpaired = select_mode_shapes(vec![shape(100.0), shape(250.0)], 2, false).unwrap();
+        assert_eq!(
+            unpaired.iter().map(|s| s.printed_value).collect::<Vec<_>>(),
+            vec![100.0, 250.0]
+        );
     }
 }

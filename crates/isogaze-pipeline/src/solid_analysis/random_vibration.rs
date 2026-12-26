@@ -19,7 +19,8 @@ use isogaze_verify::{
     analysis::{
         dynamics::{
             PsdSample, SpectralMoments, damping_source_check, modal_random_moments,
-            modes_cover_range_check, psd_positive_check, small_amplitude_check,
+            modal_random_stress_moments, modes_cover_range_check, psd_positive_check,
+            small_amplitude_check,
         },
         expected_values, finite_element_mesh, solver_finished,
     },
@@ -126,39 +127,21 @@ pub(crate) fn compute_random_fields(
                 modal_random_moments(frequencies_hz, &weights, damping_ratio, from_hz, to_hz, psd);
             rms_disp[node][axis] = mom.rms();
         }
-        let mut comp_moments = [SpectralMoments {
-            m0: 0.0,
-            m1: 0.0,
-            m2: 0.0,
-            m4: 0.0,
-        }; 6];
-        for comp in 0..6 {
-            let weights: Vec<f64> = gamma
-                .iter()
-                .zip(mode_stresses)
-                .map(|(&g, s)| g * s[node][comp])
-                .collect();
-            let mom =
-                modal_random_moments(frequencies_hz, &weights, damping_ratio, from_hz, to_hz, psd);
-            rms_stress[node][comp] = mom.rms();
-            comp_moments[comp] = mom;
-        }
-        let sxx = comp_moments[0];
-        let syy = comp_moments[1];
-        let szz = comp_moments[2];
-        let sxy = comp_moments[3];
-        let syz = comp_moments[4];
-        let szx = comp_moments[5];
-        let vm_m0 = sxx.m0 + syy.m0 + szz.m0 + 3.0 * (sxy.m0 + syz.m0 + szx.m0);
-        let vm_m1 = sxx.m1 + syy.m1 + szz.m1 + 3.0 * (sxy.m1 + syz.m1 + szx.m1);
-        let vm_m2 = sxx.m2 + syy.m2 + szz.m2 + 3.0 * (sxy.m2 + syz.m2 + szx.m2);
-        let vm_m4 = sxx.m4 + syy.m4 + szz.m4 + 3.0 * (sxy.m4 + syz.m4 + szx.m4);
-        vm_moments.push(SpectralMoments {
-            m0: vm_m0,
-            m1: vm_m1,
-            m2: vm_m2,
-            m4: vm_m4,
-        });
+        let modal_node_stresses: Vec<[f64; 6]> = gamma
+            .iter()
+            .zip(mode_stresses)
+            .map(|(&g, s)| s[node].map(|c| g * c))
+            .collect();
+        let (comp_moments, vm) = modal_random_stress_moments(
+            frequencies_hz,
+            &modal_node_stresses,
+            damping_ratio,
+            from_hz,
+            to_hz,
+            psd,
+        );
+        rms_stress[node] = comp_moments.map(SpectralMoments::rms);
+        vm_moments.push(vm);
     }
     (rms_disp, rms_stress, vm_moments)
 }

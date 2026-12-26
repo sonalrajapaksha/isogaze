@@ -1,4 +1,5 @@
 import os
+import shutil
 import signal
 
 GMSH_SHARE = 0.4
@@ -14,7 +15,15 @@ def processor_time():
 clock = processor_time if sys.argv[4] == "processor" else time.monotonic
 
 
+def clean_work(folder):
+    path = f"/work/{folder}"
+    if os.path.exists(path):
+        shutil.rmtree(path)
+    os.makedirs(path)
+
+
 def attempt(work, folder, seconds, most):
+    clean_work(folder)
     sys.stdout.flush()
     child = os.fork()
     if child == 0:

@@ -1,0 +1,82 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: free-expanding aluminum block with conflicting free and fixed x-axis restraints on face x1 using a valid expansion coefficient must be refused.",
+  "materials": [
+    {
+      "name": "al6061",
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      },
+      "expansion": {
+        "coefficient_per_k": 2.36e-05,
+        "stress_free_temperature_k": 293.15
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "block",
+      "regions": [
+        "body"
+      ],
+      "material": "al6061"
+    }
+  ],
+  "steps": [
+    {
+      "name": "thermal",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "body": "block",
+          "condition": "uniform_temperature",
+          "temperature_k": 413.15
+        },
+        {
+          "region": "x0",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "x1",
+          "condition": "free"
+        },
+        {
+          "region": "x1",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y0",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z0",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "x_elongation",
+      "quantity": "displacement",
+      "region": "x1",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.005
+    }
+  ]
+}

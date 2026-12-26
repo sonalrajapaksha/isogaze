@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:20Z",
+      "recorded_at": "2026-12-26T00:44:07Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -96,7 +96,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:22Z",
+      "recorded_at": "2026-12-26T00:44:07Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -173,6 +173,91 @@
       }
     },
     {
+      "name": "coupled-bar-cqc",
+      "set": "known",
+      "case_sha256": "dd7a848fbb75bd0f929aa7771dd366fe10d5c480409b656e5556c0f78f791def",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:08Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "bonded",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies, then response spectrum",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.500000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 160000.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.7999999999999993,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_spectrum_displacement/value",
+              "unit": "m",
+              "value": 0.0001443061271794,
+              "relative_tolerance": 0.03,
+              "source": "Exact 1D piecewise-constant coupled axial bar CQC modal spectrum",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "spectrum_displacement",
+              "place": "mean"
+            },
+            "measured": 0.00014430621830494595
+          }
+        ]
+      }
+    },
+    {
       "name": "mistake-low-effective-mass",
       "set": "known",
       "case_sha256": "921e82f9527e5d284c364b22603e79257d2f17136b49ecb3064619e8acfd4277",
@@ -181,7 +266,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:24Z",
+      "recorded_at": "2026-12-26T00:44:08Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -253,7 +338,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:25Z",
+      "recorded_at": "2026-12-26T00:44:09Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Response spectrum without a frequency step",
@@ -271,7 +356,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:25Z",
+      "recorded_at": "2026-12-26T00:44:09Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -343,7 +428,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:27Z",
+      "recorded_at": "2026-12-26T00:44:09Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -428,7 +513,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:29Z",
+      "recorded_at": "2026-12-26T00:44:10Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -538,7 +623,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:13:35Z",
+      "recorded_at": "2026-12-26T00:44:11Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

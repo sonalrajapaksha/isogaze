@@ -11,7 +11,7 @@
       },
       "fatigue": {
         "scatter_log10_std": 0.1,
-        "source": "Published IIW FAT 80"
+        "source": "Synthetic median weld curve, 80 MPa range at two million cycles"
       }
     }
   ],
@@ -74,7 +74,7 @@
       "load_ratio": -1.0,
       "weld_class_fat_mpa": 80.0,
       "weld_slope": 3.0,
-      "weld_source": "Published IIW FAT 80 weld class",
+      "weld_source": "Synthetic median weld curve, 80 MPa range at two million cycles",
       "survival_probability": 0.95,
       "conditions": []
     }

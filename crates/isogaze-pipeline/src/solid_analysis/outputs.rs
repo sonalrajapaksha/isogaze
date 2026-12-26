@@ -1,7 +1,7 @@
 use super::{SolidModel, results::von_mises};
 use crate::{
     CaseError,
-    general::{Output, Place, Statistic, StressComponent, VectorComponent},
+    general::{Output, Place, Quantity, Statistic, StressComponent, VectorComponent},
     general_evidence::OutputValue,
     geometry::*,
 };
@@ -31,11 +31,39 @@ pub(crate) fn stress_component(component: StressComponent, stress: [f64; 6]) -> 
     }
 }
 
+pub(crate) fn strain_component(component: StressComponent, strain: [f64; 6]) -> f64 {
+    match component {
+        StressComponent::Xx => strain[0],
+        StressComponent::Yy => strain[1],
+        StressComponent::Zz => strain[2],
+        StressComponent::Xy => strain[3],
+        StressComponent::Yz => strain[4],
+        StressComponent::Zx => strain[5],
+        StressComponent::VonMises => (2.0 / 3.0) * von_mises(strain),
+    }
+}
+
 impl SolidModel {
     pub(crate) fn require_places(&self) -> Result<(), CaseError> {
         for output in self.case.outputs() {
             if let Some(place) = output.quantity.place() {
                 self.weights(place)?;
+            }
+            match &output.quantity {
+                Quantity::JointUtilization { face, .. } => {
+                    self.mesh.surface(face)?;
+                }
+                Quantity::ModeI {
+                    upper_face,
+                    lower_face,
+                    tip_m,
+                    ..
+                } => {
+                    self.mesh.surface(upper_face)?;
+                    self.mesh.surface(lower_face)?;
+                    self.node_at(*tip_m)?;
+                }
+                _ => {}
             }
         }
         Ok(())
@@ -157,5 +185,21 @@ impl crate::GeneralCase {
                 }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn von_mises_strain_scales_by_two_thirds() {
+        let uniaxial = [0.01, -0.005, -0.005, 0.0, 0.0, 0.0];
+        assert!((strain_component(StressComponent::VonMises, uniaxial) - 0.01).abs() < 1e-15);
+        let shear = [0.0, 0.0, 0.0, 0.01, 0.0, 0.0];
+        let expected_shear = (2.0 / 3.0_f64.sqrt()) * 0.01;
+        assert!(
+            (strain_component(StressComponent::VonMises, shear) - expected_shear).abs() < 1e-15
+        );
     }
 }

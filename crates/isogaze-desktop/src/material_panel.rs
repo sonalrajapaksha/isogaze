@@ -32,6 +32,9 @@ pub struct MaterialPanelState {
     pub fit_open: bool,
     pub fit_mode: TestMode,
     pub fit_law: FitTargetLaw,
+    pub fit_young_gpa: String,
+    pub fit_creep_stress_mpa: String,
+    pub fit_compressibility_d1_per_pa: String,
     pub fit_table_text: String,
     pub fit_result: Option<FitResult>,
     pub fit_error: Option<String>,
@@ -65,6 +68,9 @@ impl Default for MaterialPanelState {
             fit_open: false,
             fit_mode: TestMode::Tension,
             fit_law: FitTargetLaw::MooneyRivlin,
+            fit_young_gpa: "200.0".into(),
+            fit_creep_stress_mpa: "100.0".into(),
+            fit_compressibility_d1_per_pa: "2.0e-8".into(),
             fit_table_text:
                 "0.05, 1.48e5\n0.10, 2.94e5\n0.18, 5.45e5\n0.26, 8.20e5\n0.34, 1.12e6\n0.42, 1.45e6"
                     .into(),
@@ -187,23 +193,77 @@ impl MaterialPanelState {
                 .filter(|s| !s.is_empty())
                 .collect();
             if parts.len() < 2 {
-                return Err(format!("Line {} needs two numbers: x, y", idx + 1));
+                let err = format!("Line {} needs two numbers: x, y", idx + 1);
+                self.fit_error = Some(err.clone());
+                return Err(err);
             }
-            let x = parts[0]
-                .parse::<f64>()
-                .map_err(|_| format!("Line {}: invalid x value '{}'", idx + 1, parts[0]))?;
-            let y = parts[1]
-                .parse::<f64>()
-                .map_err(|_| format!("Line {}: invalid y value '{}'", idx + 1, parts[1]))?;
+            let x = match parts[0].parse::<f64>() {
+                Ok(v) => v,
+                Err(_) => {
+                    let err = format!("Line {}: invalid x value '{}'", idx + 1, parts[0]);
+                    self.fit_error = Some(err.clone());
+                    return Err(err);
+                }
+            };
+            let y = match parts[1].parse::<f64>() {
+                Ok(v) => v,
+                Err(_) => {
+                    let err = format!("Line {}: invalid y value '{}'", idx + 1, parts[1]);
+                    self.fit_error = Some(err.clone());
+                    return Err(err);
+                }
+            };
             points.push(TestPoint { x, y });
         }
+        let young_modulus_pa = match self.fit_law {
+            FitTargetLaw::PlasticIsotropic
+            | FitTargetLaw::PlasticKinematic
+            | FitTargetLaw::PlasticCombined => match self.fit_young_gpa.trim().parse::<f64>() {
+                Ok(gpa) if gpa.is_finite() && gpa > 0.0 => Some(gpa * 1e9),
+                _ => {
+                    let err = "Young's modulus (GPa) must be a positive number".to_owned();
+                    self.fit_error = Some(err.clone());
+                    return Err(err);
+                }
+            },
+            _ => None,
+        };
+        let creep_stress_pa = match self.fit_law {
+            FitTargetLaw::NortonCreep => match self.fit_creep_stress_mpa.trim().parse::<f64>() {
+                Ok(mpa) if mpa.is_finite() && mpa > 0.0 => Some(mpa * 1e6),
+                _ => {
+                    let err = "Creep stress (MPa) must be a positive number".to_owned();
+                    self.fit_error = Some(err.clone());
+                    return Err(err);
+                }
+            },
+            _ => None,
+        };
+        let compressibility_d1_per_pa = match self.fit_law {
+            FitTargetLaw::NeoHooke
+            | FitTargetLaw::MooneyRivlin
+            | FitTargetLaw::Yeoh
+            | FitTargetLaw::Ogden1
+            | FitTargetLaw::ArrudaBoyce => {
+                match self.fit_compressibility_d1_per_pa.trim().parse::<f64>() {
+                    Ok(d1) if d1.is_finite() && d1 >= 0.0 => Some(d1),
+                    _ => {
+                        let err =
+                            "Compressibility D1 (1/Pa) must be a non-negative number".to_owned();
+                        self.fit_error = Some(err.clone());
+                        return Err(err);
+                    }
+                }
+            }
+            _ => None,
+        };
         let dataset = TestDataset {
             mode: self.fit_mode,
             target_law: self.fit_law,
             convention: None,
-            young_modulus_pa: Some(2.0e11),
-            creep_stress_pa: Some(1.0e8),
-            compressibility_d1_per_pa: Some(2.0e-8),
+            young_modulus_pa,
+            creep_stress_pa,
+            compressibility_d1_per_pa,
             points,
         };
         match fit_test_data(&dataset) {
@@ -476,6 +536,40 @@ impl MaterialPanelState {
                     });
 
                     ui.add_space(Metrics::UNIT);
+                    ui.horizontal(|ui| match self.fit_law {
+                        FitTargetLaw::PlasticIsotropic
+                        | FitTargetLaw::PlasticKinematic
+                        | FitTargetLaw::PlasticCombined => {
+                            let lbl = ui.label("Young's modulus (GPa)");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.fit_young_gpa)
+                                    .desired_width(90.0),
+                            )
+                            .labelled_by(lbl.id);
+                        }
+                        FitTargetLaw::NortonCreep => {
+                            let lbl = ui.label("Creep stress (MPa)");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.fit_creep_stress_mpa)
+                                    .desired_width(90.0),
+                            )
+                            .labelled_by(lbl.id);
+                        }
+                        FitTargetLaw::NeoHooke
+                        | FitTargetLaw::MooneyRivlin
+                        | FitTargetLaw::Yeoh
+                        | FitTargetLaw::Ogden1
+                        | FitTargetLaw::ArrudaBoyce => {
+                            let lbl = ui.label("Compressibility D1 (1/Pa)");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.fit_compressibility_d1_per_pa)
+                                    .desired_width(90.0),
+                            )
+                            .labelled_by(lbl.id);
+                        }
+                    });
+
+                    ui.add_space(Metrics::UNIT);
                     ui.label(
                         "Test table (x = strain or time [s], y = stress [Pa] or creep strain):",
                     );
@@ -652,5 +746,49 @@ mod tests {
         assert!(fit.stability_ok);
         assert!(fit.r_squared > 0.99);
         assert_eq!(fit.fitted_series.len(), 41);
+    }
+
+    #[test]
+    fn fit_uses_user_supplied_modulus_creep_stress_and_compressibility() {
+        let mut panel = MaterialPanelState {
+            fit_compressibility_d1_per_pa: "1.0e-9".into(),
+            ..MaterialPanelState::default()
+        };
+        panel
+            .run_fit_from_table()
+            .expect("hyperelastic fit succeeds");
+        assert_eq!(
+            panel.fit_result.as_ref().unwrap().constants["d1_per_pa"],
+            1.0e-9
+        );
+
+        panel.fit_mode = TestMode::Creep;
+        panel.fit_law = FitTargetLaw::NortonCreep;
+        panel.fit_creep_stress_mpa = "250.0".into();
+        panel.fit_table_text = "1, 2e-5\n4, 4e-5\n9, 6e-5".into();
+        panel.run_fit_from_table().expect("creep fit succeeds");
+        assert_eq!(
+            panel.fit_result.as_ref().unwrap().constants["reference_stress_pa"],
+            250.0e6
+        );
+
+        panel.fit_mode = TestMode::Tension;
+        panel.fit_law = FitTargetLaw::PlasticIsotropic;
+        panel.fit_young_gpa = "70.0".into();
+        panel.fit_table_text = "0.005, 280e6\n0.02, 310e6\n0.05, 340e6".into();
+        panel
+            .run_fit_from_table()
+            .expect("aluminum plastic fit succeeds");
+        let alu_yield = panel.fit_result.as_ref().unwrap().constants["yield_stress_pa"];
+        panel.fit_young_gpa = "200.0".into();
+        panel
+            .run_fit_from_table()
+            .expect("steel plastic fit succeeds");
+        let steel_yield = panel.fit_result.as_ref().unwrap().constants["yield_stress_pa"];
+        assert!((alu_yield - steel_yield).abs() > 1e5);
+
+        panel.fit_young_gpa = "not-a-number".into();
+        assert!(panel.run_fit_from_table().is_err());
+        assert!(panel.fit_error.is_some());
     }
 }

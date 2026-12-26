@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:39Z",
+      "recorded_at": "2026-12-26T00:44:29Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -50,7 +50,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:42Z",
+      "recorded_at": "2026-12-26T00:44:30Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -89,7 +89,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:43Z",
+      "recorded_at": "2026-12-26T00:44:30Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "excessive-interaction",
@@ -107,7 +107,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:43Z",
+      "recorded_at": "2026-12-26T00:44:30Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -132,11 +132,8 @@
               "source": "Integrate x q(x)/(EA) for a symmetric longitudinal stack loaded along its fibre axis.",
               "set": "known"
             },
-            "measured": 7.272315e-6
+            "measured": 6.640625e-6
           }
-        ],
-        "failures": [
-          "sections.support-reaction"
         ],
         "mesh_study": {
           "quantity": "mean_extension_m",
@@ -147,15 +144,15 @@
           "points": [
             {
               "size": 0.5,
-              "measured": 6.569317e-6
+              "measured": 6.25e-6
             },
             {
               "size": 0.25,
-              "measured": 6.986646e-6
+              "measured": 6.5625e-6
             },
             {
               "size": 0.125,
-              "measured": 7.272315e-6
+              "measured": 6.640625e-6
             }
           ]
         }
@@ -170,7 +167,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:49Z",
+      "recorded_at": "2026-12-26T00:44:32Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "negative-thickness",
@@ -188,7 +185,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:49Z",
+      "recorded_at": "2026-12-26T00:44:32Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -227,7 +224,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:50Z",
+      "recorded_at": "2026-12-26T00:44:32Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -266,7 +263,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:53Z",
+      "recorded_at": "2026-12-26T00:44:33Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -305,7 +302,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:55Z",
+      "recorded_at": "2026-12-26T00:44:33Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -344,7 +341,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:57Z",
+      "recorded_at": "2026-12-26T00:44:34Z",
       "conditions": {
         "setting": {
           "section": "shell"
@@ -383,7 +380,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:36:59Z",
+      "recorded_at": "2026-12-26T00:44:34Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "unstable-poisson",

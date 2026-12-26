@@ -1,0 +1,10 @@
+{
+  "capability": "thermal-stress",
+  "kind": {
+    "equations": "one-way-linear-thermoelasticity",
+    "step_type": "static-thermal-stress",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-overconstrained-free-expansion",
+  "description": "Free-expanding aluminum block with conflicting free and fixed x-axis restraints on the expanding face x1, using a valid thermal expansion coefficient (2.36e-5 K^-1)."
+}

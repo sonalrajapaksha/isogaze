@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:52:59Z",
+      "recorded_at": "2026-12-26T00:41:35Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -105,7 +105,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:05:21Z",
+      "recorded_at": "2026-12-26T00:41:36Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -237,7 +237,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:53:14Z",
+      "recorded_at": "2026-12-26T00:42:25Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The cut is not inside the bolt",
@@ -255,7 +255,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:53:14Z",
+      "recorded_at": "2026-12-26T00:42:25Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -337,7 +337,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:54:30Z",
+      "recorded_at": "2026-12-26T00:42:27Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -419,7 +419,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:54:34Z",
+      "recorded_at": "2026-12-26T00:42:29Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -501,7 +501,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:53:29Z",
+      "recorded_at": "2026-12-26T00:42:30Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -587,6 +587,114 @@
       }
     },
     {
+      "name": "preload-in-newtons-control",
+      "set": "known",
+      "case_sha256": "bd6c19fafc6df176586c8bae2890eae5b0d5621e87ddbdd49e20bcfa5802381e",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:42:32Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact and simple bolt",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00010665175000000612,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00010576621946805815,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bolt/value",
+              "unit": "N",
+              "value": 20000.605427974948,
+              "relative_tolerance": 0.01,
+              "source": "Joint diagram",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "bolt_force"
+            },
+            "measured": 20000.61
+          },
+          {
+            "reference": {
+              "quantity": "outputs/clamp/value",
+              "unit": "N",
+              "value": -19990.605427974948,
+              "relative_tolerance": 0.01,
+              "source": "Joint diagram",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_force"
+            },
+            "measured": -19990.61
+          }
+        ]
+      }
+    },
+    {
       "name": "preload-kept-in-later-steps",
       "set": "known",
       "case_sha256": "02683dbd1a59d19f55ad4e3aa010b09467acadd6bdc345197a0a4c9bf9c6261f",
@@ -595,7 +703,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:53:36Z",
+      "recorded_at": "2026-12-26T00:42:34Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -703,7 +811,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:53:44Z",
+      "recorded_at": "2026-12-26T00:42:36Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -811,7 +919,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:53:52Z",
+      "recorded_at": "2026-12-26T00:42:38Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -906,7 +1014,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T12:46:28Z",
+      "recorded_at": "2026-12-26T00:42:38Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -1000,7 +1108,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-25T13:07:37Z",
+      "recorded_at": "2026-12-26T00:42:39Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

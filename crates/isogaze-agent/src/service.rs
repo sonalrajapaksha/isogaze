@@ -503,8 +503,33 @@ impl Agent {
                 let result =
                     isogaze_pipeline::model_import::inspect(args.format, &args.text, args.units)
                         .map_err(|err| ToolError::new(ErrorCode::InvalidInput, err.to_string()))?;
-                serde_json::to_value(result)
-                    .map_err(|err| ToolError::new(ErrorCode::ToolFailed, err.to_string()))?
+                let value = serde_json::to_value(&result)
+                    .map_err(|err| ToolError::new(ErrorCode::ToolFailed, err.to_string()))?;
+                if value.to_string().len() > MAX_RESPONSE_BYTES {
+                    let cards = result
+                        .cards
+                        .iter()
+                        .map(|card| {
+                            json!({
+                                "line": card.line,
+                                "keyword": card.keyword,
+                                "status": card.status,
+                                "effect": card.effect,
+                                "header": card.header,
+                                "record_count": card.records.len(),
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    json!({
+                        "units": result.units,
+                        "model": result.model,
+                        "cards": cards,
+                        "refusals": result.refusals,
+                        "truncated": true,
+                    })
+                } else {
+                    value
+                }
             }
             ToolArgs::HandCalc(args) => {
                 let result = isogaze_verify::hand_calc::evaluate(&args.request)
@@ -871,5 +896,48 @@ mod tests {
             };
             assert_eq!(state, "completed");
         });
+    }
+
+    #[test]
+    fn model_import_omits_source_and_stays_within_response_budget_for_large_decks() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let source = root.join("cube.vtu");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+            &source,
+        )
+        .unwrap();
+        let manifest = root.join("project.json");
+        let project =
+            default_project_for_source(&open_source(&source).unwrap(), &manifest).unwrap();
+        let mut document: Value = serde_json::from_str(&project.to_json().unwrap()).unwrap();
+        document["agent_scope"] = json!({
+            "readable_roots":[root],
+            "writable_roots":[root],
+            "allowed_tools":["model_import"],
+            "budget":{"memory_bytes":536870912_u64,"disk_bytes":16777216,"wall_time_ms":30000,"concurrent_processes":2},
+            "approval":{"starts_process_requires_approval":true}
+        });
+        fs::write(&manifest, document.to_string()).unwrap();
+        let agent = Agent::open(&manifest).unwrap();
+
+        let mut text = String::from("*NODE\n");
+        for i in 1..=3500 {
+            text.push_str(&format!("{i}, 0.123456, 0.234567, 0.345678\n"));
+        }
+        assert!(text.len() > 100_000 && text.len() < 262_144);
+        let args = ToolArgs::parse(
+            "model_import",
+            json!({"format": "abaqus_inp", "text": text, "units": "si"}),
+        )
+        .unwrap();
+        let result = agent
+            .execute(1, args, &CancellationToken::default())
+            .unwrap();
+        assert!(result.data.get("source").is_none());
+        assert_eq!(result.data["truncated"], true);
+        assert_eq!(result.data["model"]["node_count"], 3500);
+        assert!(result.data.to_string().len() <= MAX_RESPONSE_BYTES);
     }
 }

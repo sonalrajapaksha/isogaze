@@ -488,7 +488,7 @@ def narrow_places(faces, largest_size, finer, strict):
         stretch = FINER_EDGES_TO_WIDTH if face in finer else EDGES_TO_WIDTH
         width, edges = width_of(face), edges_around(face)
         lengths = {edge: gmsh.model.occ.getMass(1, edge) for edge in edges if gmsh.model.getType(1, edge) != TIP}
-        narrowest = max(min(width, *lengths.values()), width / 2) if strict else width
+        narrowest = max(min((width, *lengths.values())), width / 2) if strict else width
         if needs_small(narrowest):
             found.append((face, edges, stretch * narrowest))
         for edge, length in lengths.items():
@@ -996,7 +996,9 @@ def mesh_for_solver(volumes, surfaces, sizes, job, write):
         if (left := write()) is None:
             return True
         if too_narrow(left):
-            refuse_narrow(left, largest_size)
+            if len(gmsh.model.occ.getCurveLoops(narrowest(left)[1])[0]) > 1:
+                refuse_narrow(left, largest_size)
+            return False
         if method == FRONTAL_DELAUNAY and refined_at_narrow(
             left, sizes, largest_size, lambda: mesh_with(method, volumes, job), write
         ):

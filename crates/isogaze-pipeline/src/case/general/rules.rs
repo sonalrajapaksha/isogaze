@@ -89,12 +89,7 @@ impl Analysis {
                 ..
             } => matches!(
                 condition,
-                Fixed { .. }
-                    | Displacement { .. }
-                    | SurfaceForce { .. }
-                    | Moment { .. }
-                    | Pressure { .. }
-                    | Free
+                Fixed { .. } | SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
             ),
             Self::Transient {
                 method: TransientMethod::Modal,
@@ -640,6 +635,14 @@ impl GeneralCase {
                             kind.name()
                         ),
                     },
+                ));
+            }
+            if matches!(kind, ConditionKind::Centrifugal { .. })
+                && self.capability != Capability::PrestressedModes
+            {
+                return Err(refused(
+                    step,
+                    "a centrifugal load is supported only in the static preload step of prestressed modes",
                 ));
             }
             if let Target::Body(name) = &condition.target {
@@ -1303,7 +1306,9 @@ impl GeneralCase {
 impl Quantity {
     pub fn place(&self) -> Option<&Place> {
         match self {
-            Self::Displacement { place, .. }
+            Self::ContinuumIndex { place, .. }
+            | Self::VoidGrowth { place, .. }
+            | Self::Displacement { place, .. }
             | Self::Stress { place, .. }
             | Self::PlasticStrain { place }
             | Self::Strain { place, .. }
@@ -1327,6 +1332,13 @@ impl Quantity {
 
     pub fn regions(&self) -> Vec<&RegionName> {
         match self {
+            Self::JointUtilization { face, .. } => vec![face],
+            Self::CylinderStrength { bore, outside, .. } => vec![bore, outside],
+            Self::ModeI {
+                upper_face,
+                lower_face,
+                ..
+            } => vec![upper_face, lower_face],
             Self::ReactionForce { region, .. }
             | Self::HeatFlow { region, .. }
             | Self::VolumeFlow { region }

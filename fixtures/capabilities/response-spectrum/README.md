@@ -11,3 +11,15 @@ Set rⱼ = bⱼ Sa/ωⱼ² with constant spectral acceleration extended at both 
 | steel-bar-cqc | 2.77768644e-07 | 2.77903952e-07 | 2.77904354e-07 | 2.77904305e-07 |
 | steel-bar-srss | 1.98691383e-07 | 1.98834811e-07 | 1.98835092e-07 | 1.98835053e-07 |
 | titanium-bar-srss | 3.25857307e-07 | 3.2609253e-07 | 3.26092992e-07 | 3.26092929e-07 |
+
+Because odd axial harmonics of a uniform fixed-free rod sit at frequency ratios 1 : 3 : 5 : …, CQC, SRSS and `N = 1` agree within 0.1% on the five uniform bars above and do not discriminate the combination rule within ±3%.
+
+## Close-mode CQC discrimination (`coupled-bar-cqc`)
+
+`coupled-bar-cqc` uses a guided four-layer bar (`0.04 m × 0.04 m × 0.8 m`, `ν = 0`) whose first two axial modes sit at `85.6135 Hz` and `97.1690 Hz` with opposite-sign tip responses (`r_1 = +1.616909e-4 m`, `r_2 = -9.874421e-5 m`) and `ρ_12 = 0.47194` at `ζ = 0.06` (`S_a = 10 m/s²`, `50–400 Hz`, 4 modes retained, 99.8% effective mass).
+
+| Rule / truncation | Tip displacement (m) | Error vs CQC | Passes ±3%? |
+|---|---:|---:|---|
+| CQC (`N = 4`, target) | 1.44306127e-04 | 0.00% | Yes |
+| Truncated first mode (`N = 1`) | 1.61690934e-04 | +12.05% | No |
+| SRSS (`N = 4`) | 1.89458116e-04 | +31.29% | No |

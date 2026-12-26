@@ -1,7 +1,7 @@
 use super::run::{Runner, read_document, read_json};
 use crate::{
     GeneralCase, ReducedMesh, SolveError, SolveGrant,
-    general::{ConditionKind, Section},
+    general::{ConditionKind, Section, Target},
 };
 use isogaze_verify::{
     CaseEvidence, CaseOutcome, Comparison, Conditions, Covered, Parameter, Reference,
@@ -47,6 +47,40 @@ fn rectangular_mesh(
     }
 }
 
+fn graded_weights(mesh: &ReducedMesh, layered: bool, count: usize) -> Vec<f64> {
+    let mut slice = vec![0.; count + 1];
+    for i in 0..count {
+        let half = (2 * i + 1) as f64 / (2. * (count * count) as f64);
+        slice[i] += half;
+        slice[i + 1] += half;
+    }
+    if mesh.nodes().len() != 2 * (count + 1) {
+        return slice;
+    }
+    if !layered {
+        for w in &mut slice {
+            *w *= 0.5;
+        }
+        slice.extend_from_within(..);
+        return slice;
+    }
+    let mut weights = vec![0.; mesh.nodes().len()];
+    for (j, &w) in slice.iter().enumerate() {
+        weights[j] = w / 6.;
+        weights[count + 1 + j] = w / 6.;
+    }
+    for i in 0..count {
+        let right = slice[i + 1] * (2. / 3.);
+        if i == 0 {
+            let left = slice[0] * (2. / 3.);
+            weights.extend([0., right, 0., left]);
+        } else {
+            weights.extend([0., right, 0.]);
+        }
+    }
+    weights
+}
+
 pub(super) fn run(
     runner: &Runner<'_>,
     folder: &Path,
@@ -80,39 +114,8 @@ pub(super) fn run(
                  case: &GeneralCase,
                  regions: &BTreeMap<String, Vec<usize>>,
                  count: usize| {
-        let weights = if linearly_increasing {
-            let mut weights = vec![0.; count + 1];
-            for i in 0..count {
-                let half = (2 * i + 1) as f64 / (2. * (count * count) as f64);
-                weights[i] += half;
-                weights[i + 1] += half;
-            }
-            if mesh.nodes().len() == 2 * (count + 1) {
-                for w in &mut weights {
-                    *w *= 0.5
-                }
-                weights.extend_from_within(..);
-            }
-            if !case.bodies()[0].plies.is_empty() {
-                let mut edge_weights = vec![0.; mesh.nodes().len()];
-                for i in 0..count {
-                    let total = (2 * i + 1) as f64 / (count * count) as f64;
-                    for row in [0, count + 1] {
-                        edge_weights[row + i] += total / 12.;
-                        edge_weights[row + i + 1] += total / 12.;
-                    }
-                    if i == 0 {
-                        edge_weights.extend([total / 3., 0., total / 3., 0.])
-                    } else {
-                        edge_weights.extend([total / 3., 0., total / 3.])
-                    }
-                }
-                weights = edge_weights;
-            }
-            Some(weights)
-        } else {
-            None
-        };
+        let weights = linearly_increasing
+            .then(|| graded_weights(mesh, !case.bodies()[0].plies.is_empty(), count));
         let deck = mesh.weighted_deck(case, regions, weights.as_deref())?;
         runner.engine.docker()?.solve_section_input(
             mesh,
@@ -207,9 +210,32 @@ pub(super) fn run(
             }
         }
     }
+    let direct_fixed = if linearly_increasing {
+        let weights = graded_weights(&mesh, !case.bodies()[0].plies.is_empty(), divisions);
+        case.steps()[0]
+            .conditions
+            .iter()
+            .filter_map(|c| match (&c.target, c.kind) {
+                (Target::Region(name), ConditionKind::SurfaceForce { force_n })
+                    if name.to_string() == "graded" =>
+                {
+                    Some(
+                        fixed
+                            .iter()
+                            .filter_map(|&id| weights.get(id).copied())
+                            .sum::<f64>()
+                            * force_n[axis],
+                    )
+                }
+                _ => None,
+            })
+            .sum::<f64>()
+    } else {
+        0.
+    };
     let support = fixed.iter().map(|&i| result.forces_n[i][axis]).sum::<f64>();
     let mut failures = vec![];
-    if (support + applied).abs() > 0.001 * applied.abs().max(1.) {
+    if (support + applied - direct_fixed).abs() > 0.001 * applied.abs().max(1.) {
         failures.push("sections.support-reaction".into())
     }
     evidence.conditions = Some(Conditions {
@@ -300,4 +326,33 @@ pub(super) fn run(
         time_study: None,
     };
     Ok(evidence)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graded_layered_weights_use_vertical_simpson_slices_and_match_fixed_share() {
+        let section = Section::Shell {
+            thickness_m: 0.01,
+            offset: 0.,
+        };
+        let count = 4;
+        let (mesh, base, tip) = rectangular_mesh(section, 1.0, 0.1, 0.01, count);
+        let weights = graded_weights(&mesh, true, count);
+        assert_eq!(weights.len(), 5 * count + 3);
+        assert!(weights.iter().all(|&w| w >= 0.));
+        assert!((weights.iter().sum::<f64>() - 1.).abs() < 1e-12);
+        let fixed_mid = mesh.nodes().len() + 3;
+        let fixed_share = weights[base[0]] + weights[base[1]] + weights[fixed_mid];
+        let expected_first_slice = 1. / (2. * (count * count) as f64);
+        assert!((fixed_share - expected_first_slice).abs() < 1e-12);
+        assert!((weights[base[0]] - expected_first_slice / 6.).abs() < 1e-12);
+        assert!((weights[base[1]] - expected_first_slice / 6.).abs() < 1e-12);
+        assert!((weights[fixed_mid] - expected_first_slice * 4. / 6.).abs() < 1e-12);
+        assert_eq!(weights[mesh.nodes().len()], 0.);
+        assert_eq!(weights[mesh.nodes().len() + 2], 0.);
+        assert_eq!(tip, vec![count, 2 * count + 1]);
+    }
 }

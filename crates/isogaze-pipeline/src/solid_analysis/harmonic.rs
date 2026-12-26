@@ -519,8 +519,12 @@ impl Connector for Harmonic {
             .collect();
         Ok(vec![
             solver_finished(
-                results::finished(&solution.log),
-                "CalculiX did not finish the harmonic step.",
+                if solution.provenance.solver == Solver::CodeAster {
+                    solution.log.contains("ARRET NORMAL")
+                } else {
+                    results::finished(&solution.log)
+                },
+                "The solver did not finish the harmonic step.",
             )?,
             finite_element_mesh(model.quality(), &model.mesh_limits())?,
             mass_check(

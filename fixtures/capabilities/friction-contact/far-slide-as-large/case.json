@@ -1,0 +1,123 @@
+{
+  "version": 3,
+  "intent": "Slide a block by 10 mm with the setting for large sliding.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "table",
+      "regions": [
+        "table"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "slider",
+      "regions": [
+        "slider"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "seat",
+      "bodies": [
+        "slider",
+        "table"
+      ],
+      "surfaces": [
+        "slider_foot",
+        "table_top"
+      ],
+      "behaviour": "friction",
+      "friction_coefficient": 0.2,
+      "sliding": "large"
+    }
+  ],
+  "steps": [
+    {
+      "name": "press",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "slider_top",
+          "condition": "pressure",
+          "pressure_pa": 10000000.0
+        },
+        {
+          "region": "slider_top",
+          "condition": "displacement",
+          "displacement_m": [
+            0,
+            0,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "slide",
+      "analysis": "static",
+      "displacement": "large",
+      "after": "press",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "slider_top",
+          "condition": "pressure",
+          "pressure_pa": 10000000.0
+        },
+        {
+          "region": "slider_top",
+          "condition": "displacement",
+          "displacement_m": [
+            0.01,
+            0.0,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "friction_x",
+      "quantity": "contact_force",
+      "contact": "seat",
+      "component": "x",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": -1800.0,
+        "relative_tolerance": 0.01,
+        "source": "Coulomb, F = mu N"
+      }
+    }
+  ]
+}

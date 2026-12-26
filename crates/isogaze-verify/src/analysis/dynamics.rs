@@ -181,6 +181,82 @@ pub fn modal_random_moments(
     SpectralMoments { m0, m1, m2, m4 }
 }
 
+fn von_mises_squared([xx, yy, zz, xy, yz, zx]: [f64; 6]) -> f64 {
+    0.5 * ((xx - yy).powi(2) + (yy - zz).powi(2) + (zz - xx).powi(2))
+        + 3.0 * (xy * xy + yz * yz + zx * zx)
+}
+
+pub fn modal_random_stress_moments(
+    mode_frequencies_hz: &[f64],
+    modal_stresses: &[[f64; 6]],
+    damping_ratio: f64,
+    from_hz: f64,
+    to_hz: f64,
+    psd_points: &[PsdSample],
+) -> ([SpectralMoments; 6], SpectralMoments) {
+    let grid = build_random_frequency_grid(
+        from_hz,
+        to_hz,
+        mode_frequencies_hz,
+        damping_ratio,
+        psd_points,
+    );
+    let zero = SpectralMoments {
+        m0: 0.0,
+        m1: 0.0,
+        m2: 0.0,
+        m4: 0.0,
+    };
+    let mut comp_moments = [zero; 6];
+    let mut vm_moments = zero;
+    let eval_psd = |f: f64| -> ([f64; 6], f64) {
+        let w = TAU * f;
+        let mut re = [0.0; 6];
+        let mut im = [0.0; 6];
+        for (&fn_hz, stress) in mode_frequencies_hz.iter().zip(modal_stresses) {
+            if fn_hz <= 0.0 {
+                continue;
+            }
+            let wn = TAU * fn_hz;
+            let dr = wn * wn - w * w;
+            let di = 2.0 * damping_ratio * wn * w;
+            let denom = dr * dr + di * di;
+            if denom > 0.0 {
+                let hr = dr / denom;
+                let hi = -di / denom;
+                for ((r, i), &s) in re.iter_mut().zip(&mut im).zip(stress) {
+                    *r += s * hr;
+                    *i += s * hi;
+                }
+            }
+        }
+        let g = interpolate_log_log(psd_points, f);
+        let comp = std::array::from_fn(|c| (re[c] * re[c] + im[c] * im[c]) * g);
+        let vm = (von_mises_squared(re) + von_mises_squared(im)) * g;
+        (comp, vm)
+    };
+    let accumulate = |moments: &mut SpectralMoments, prev_f: f64, prev_s: f64, f: f64, s: f64| {
+        let df = f - prev_f;
+        moments.m0 += 0.5 * (prev_s + s) * df;
+        moments.m1 += 0.5 * (prev_f * prev_s + f * s) * df;
+        moments.m2 += 0.5 * (prev_f.powi(2) * prev_s + f.powi(2) * s) * df;
+        moments.m4 += 0.5 * (prev_f.powi(4) * prev_s + f.powi(4) * s) * df;
+    };
+    let mut prev_f = grid[0];
+    let (mut prev_comp, mut prev_vm) = eval_psd(prev_f);
+    for &f in &grid[1..] {
+        let (comp, vm) = eval_psd(f);
+        for ((moments, &prev), &curr) in comp_moments.iter_mut().zip(&prev_comp).zip(&comp) {
+            accumulate(moments, prev_f, prev, f, curr);
+        }
+        accumulate(&mut vm_moments, prev_f, prev_vm, f, vm);
+        prev_f = f;
+        prev_comp = comp;
+        prev_vm = vm;
+    }
+    (comp_moments, vm_moments)
+}
+
 pub fn cqc_correlation(fi_hz: f64, fj_hz: f64, zeta: f64) -> f64 {
     if fi_hz <= 0.0 || fj_hz <= 0.0 {
         return 0.0;
@@ -504,10 +580,12 @@ pub fn prestressed_equilibrium_check(
     force_scale_n: f64,
     tolerance: f64,
 ) -> Result<ReportCheck, ReportError> {
-    let ratio = if force_scale_n > 0.0 {
+    let ratio = if force_scale_n > 0.0 && force_scale_n.is_finite() {
         net_force_n / force_scale_n
-    } else {
+    } else if force_scale_n == 0.0 && net_force_n == 0.0 {
         0.0
+    } else {
+        f64::INFINITY
     };
     ReportCheck::new(
         "prestressed.preload-equilibrium",
@@ -515,7 +593,7 @@ pub fn prestressed_equilibrium_check(
         "Verify force balance of the preload static step before modal extraction.",
         tolerance,
         check_outcome(
-            ratio.is_finite() && ratio <= tolerance,
+            net_force_n >= 0.0 && ratio.is_finite() && ratio <= tolerance,
             "Preload static step is in equilibrium.",
             "Preload static step has an excessive force imbalance.",
             vec![
@@ -675,5 +753,50 @@ mod tests {
             let combined = combine_cqc(&responses, &[10.0, 8.0], 0.05);
             assert!((combined.powi(2) - expected).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn random_von_mises_psd_includes_normal_stress_cross_terms() {
+        let psd = [
+            PsdSample {
+                frequency_hz: 1.0,
+                value: 1.0,
+            },
+            PsdSample {
+                frequency_hz: 200.0,
+                value: 1.0,
+            },
+        ];
+        let (hydro_comp, hydro_vm) = modal_random_stress_moments(
+            &[50.0],
+            &[[100.0, 100.0, 100.0, 0.0, 0.0, 0.0]],
+            0.02,
+            1.0,
+            200.0,
+            &psd,
+        );
+        assert!(hydro_comp[0].m0 > 0.0);
+        assert_eq!(hydro_vm.m0, 0.0);
+
+        let (eq_comp, eq_vm) = modal_random_stress_moments(
+            &[50.0],
+            &[[100.0, 100.0, 0.0, 0.0, 0.0, 0.0]],
+            0.02,
+            1.0,
+            200.0,
+            &psd,
+        );
+        assert!((eq_vm.rms() - eq_comp[0].rms()).abs() <= 1e-12 * eq_comp[0].rms());
+
+        let (opp_comp, opp_vm) = modal_random_stress_moments(
+            &[50.0],
+            &[[100.0, -100.0, 0.0, 0.0, 0.0, 0.0]],
+            0.02,
+            1.0,
+            200.0,
+            &psd,
+        );
+        let expected_opp = 3.0_f64.sqrt() * opp_comp[0].rms();
+        assert!((opp_vm.rms() - expected_opp).abs() <= 1e-12 * expected_opp);
     }
 }

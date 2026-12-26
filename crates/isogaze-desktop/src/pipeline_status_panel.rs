@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::design::{
-    CellKind, Column, Control, ControlKind, ControlState, Metrics, Palette, ReviewCell,
-    emphasis_label, review_table,
+    CellKind, Column, Control, ControlKind, ControlState, Icon, Metrics, Palette, ReviewCell,
+    emphasis_label, paint_icon, review_table,
 };
 use isogaze_pipeline::{
     ProjectInspection, ResultCurrency, StageEntryStatus, StageInspectionState, StageName,
@@ -19,6 +19,7 @@ pub enum PipelineStatusAction {
     None,
     Refresh(PathBuf),
     SaveResources(PathBuf, SaveResources),
+    OpenConvergenceAssistant,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -30,6 +31,8 @@ pub struct PipelineStatusState {
     pub selected_stage: usize,
     pub(crate) resource_editor: Option<ResourceEditor>,
     pub(crate) saving_resources: bool,
+    pub repair_count: usize,
+    pub has_convergence_stop: bool,
 }
 
 impl PipelineStatusState {
@@ -40,6 +43,13 @@ impl PipelineStatusState {
         self.loading = true;
         self.rechecking = false;
         self.saving_resources = false;
+        self.repair_count = 0;
+        self.has_convergence_stop = false;
+    }
+
+    pub fn set_convergence_summary(&mut self, repair_count: usize, has_stop: bool) {
+        self.repair_count = repair_count;
+        self.has_convergence_stop = has_stop;
     }
 
     pub fn apply_inspection(
@@ -141,6 +151,57 @@ impl PipelineStatusState {
                     && let Some(save) = editor.ui(ui, self.saving_resources)
                 {
                     action = PipelineStatusAction::SaveResources(path.clone(), save);
+                }
+
+                if self.has_convergence_stop || self.repair_count > 0 {
+                    let palette = Palette::for_ui(ui);
+                    let (icon, color, text) = if self.has_convergence_stop {
+                        (
+                            Icon::Warning,
+                            palette.caution,
+                            "Nonlinear convergence stop recorded. Inspect cause and allowed repairs."
+                                .to_owned(),
+                        )
+                    } else {
+                        (
+                            Icon::Info,
+                            palette.accent,
+                            format!(
+                                "Solve used {} automatic convergence {}.",
+                                self.repair_count,
+                                if self.repair_count == 1 {
+                                    "repair"
+                                } else {
+                                    "repairs"
+                                }
+                            ),
+                        )
+                    };
+                    egui::Frame::new()
+                        .fill(palette.chassis)
+                        .corner_radius(Metrics::CORNER)
+                        .inner_margin(egui::Margin::same(Metrics::GAP as i8))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                let (icon_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(14.0, 14.0),
+                                    egui::Sense::hover(),
+                                );
+                                paint_icon(ui.painter(), icon_rect, icon, color);
+                                ui.colored_label(color, text);
+                                if (Control {
+                                    label: "Open Convergence Assistant",
+                                    state: ControlState::Ready,
+                                })
+                                .show_kind(ui, palette, ControlKind::Secondary)
+                                .clicked()
+                                {
+                                    action = PipelineStatusAction::OpenConvergenceAssistant;
+                                }
+                            });
+                        });
+                    ui.add_space(Metrics::UNIT);
                 }
 
                 let rows: Vec<_> = inspection

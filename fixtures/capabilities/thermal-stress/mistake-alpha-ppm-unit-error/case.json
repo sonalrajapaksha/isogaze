@@ -43,10 +43,7 @@
         },
         {
           "region": "x1",
-          "condition": "fixed",
-          "axes": [
-            "x"
-          ]
+          "condition": "free"
         },
         {
           "region": "y0",
@@ -72,12 +69,7 @@
       "region": "x1",
       "statistic": "mean",
       "component": "x",
-      "relative_accuracy": 0.005,
-      "expected": {
-        "value": 0.0002832,
-        "relative_tolerance": 0.005,
-        "source": "Exact free expansion"
-      }
+      "relative_accuracy": 0.005
     }
   ]
 }

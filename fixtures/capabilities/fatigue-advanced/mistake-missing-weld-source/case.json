@@ -11,7 +11,7 @@
       },
       "fatigue": {
         "scatter_log10_std": 0.1,
-        "source": "Published IIW FAT 80"
+        "source": "Synthetic median weld curve, 80 MPa range at two million cycles"
       }
     }
   ],
