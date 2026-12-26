@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -314,12 +315,18 @@ def share(entries):
     return f"{sum(entry['solved'] for entry in entries)} of {len(entries)}"
 
 
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Count the assemblies that solve without help")
     parser.add_argument("work", type=Path)
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--generated", type=Path)
     parser.add_argument("--only")
+    parser.add_argument("--resume", action="store_true", help="Run only unmeasured jobs from the same set and binary")
     parser.add_argument("--memory-gb", type=float, default=FULL_MEMORY_GB)
     parser.add_argument("--in-parts", action="store_true")
     arguments = parser.parse_args()
@@ -329,7 +336,29 @@ def main():
     report = work / "report.json"
     known = {entry["name"]: entry for entry in json.loads(report.read_text())} if report.exists() else {}
     wanted = [job for job in jobs if not arguments.only or job[0] in arguments.only.split(",")]
+    if len({job[0] for job in jobs}) != len(jobs):
+        parser.error("Assembly names must be unique across the measurement set")
+    settings = [digest(PROGRAM), digest(Path(__file__)), arguments.memory_gb, arguments.in_parts]
+    identities = {
+        name: hashlib.sha256(json.dumps([settings, digest(shape), plan], sort_keys=True).encode()).hexdigest()
+        for name, shape, plan in jobs
+    }
+    known = {
+        name: entry for name, entry in known.items()
+        if name in identities and entry.get("inputs") == identities[name]
+    }
+    if arguments.resume:
+        wanted = [job for job in wanted if job[0] not in known]
+    for name, _, _ in wanted:
+        known.pop(name, None)
     waiting = [(*job, 1) for job in wanted]
+    def save():
+        pending = report.with_suffix(".tmp")
+        pending.write_text(json.dumps(list(known.values()), indent=1))
+        pending.replace(report)
+
+    if waiting:
+        save()
     while waiting:
         name, shape, plan, turn = waiting.pop(0)
         tries = len(list(work.glob(f"{name}-try-*")))
@@ -337,23 +366,21 @@ def main():
             entry = measured(name, shape, plan, work / f"{name}-try-{tries + 1}", arguments.memory_gb, arguments.in_parts)
         except LimitTooSmall as refusal:
             print(f"{name} is not measured: {refusal}", flush=True)
-            if name in known and not known[name]["solved"]:
-                del known[name]
-                report.write_text(json.dumps(list(known.values()), indent=1))
             continue
         except HostFull as refusal:
             print(f"{name} is not measured in turn {turn}, the computer is full: {refusal}", flush=True)
             if turn < TURNS:
                 waiting.append((name, shape, plan, turn + 1))
             continue
+        entry["inputs"] = identities[name]
         known[name] = entry
         print(json.dumps(entry), flush=True)
-        report.write_text(json.dumps(list(known.values()), indent=1))
-    entries = list(known.values())
+        save()
+    entries = [known[name] for name, _, _ in jobs if name in known]
     contact = [entry for entry in entries if entry["has_contact"] and entry["stage"] in ("solver", "checks", "done")]
     missing = [name for name, _, _ in jobs if name not in known]
     print("not measured yet:", ", ".join(missing) or "none")
-    print("solved without help:", share(entries))
+    print("solved without help:", sum(entry["solved"] for entry in entries), "of", len(jobs))
     print("contact alone:", share(contact))
 
 
