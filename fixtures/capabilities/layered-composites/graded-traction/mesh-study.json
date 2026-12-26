@@ -4,8 +4,8 @@
   "expected_order": 2,
   "order_tolerance": 0.5,
   "divisions": [
-    2,
     4,
-    8
+    8,
+    16
   ]
 }
