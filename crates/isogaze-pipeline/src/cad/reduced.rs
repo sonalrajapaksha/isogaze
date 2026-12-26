@@ -8,6 +8,7 @@ pub enum ReducedMesh {
         points_m: Vec<[f64; 3]>,
         triangles: Vec<[usize; 3]>,
         skins: Vec<[super::FaceId; 2]>,
+        borders: std::collections::BTreeMap<String, Vec<usize>>,
         thickness_m: f64,
     },
     Shell {
@@ -20,22 +21,6 @@ pub enum ReducedMesh {
         segments: Vec<[usize; 2]>,
         section_m: [f64; 2],
     },
-}
-
-impl ReducedMesh {
-    pub fn require_solver(&self) -> Result<(), SolveError> {
-        Err(SolveError::Unsupported(
-            match self {
-                Self::Shell { .. } | Self::Sheet { .. } => {
-                    "The static connector has no shell formulation. Use solid elements."
-                }
-                Self::Beam { .. } => {
-                    "The static connector has no beam formulation. Use solid elements."
-                }
-            }
-            .into(),
-        ))
-    }
 }
 
 impl GeometryDocument {

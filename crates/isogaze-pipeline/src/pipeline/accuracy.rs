@@ -2,6 +2,45 @@ use super::*;
 use crate::{MeshResult, StaticStudy};
 
 impl Pipeline {
+    fn run_with_better_mesh(
+        &self,
+        docker: impl Fn() -> Result<Docker, SolveError>,
+        store: &StageStore,
+        accepted: impl FnOnce(&str, &[MeshFailure]) -> Result<Option<MeshQualityOverride>, SolveError>,
+        token: &CancellationToken,
+        mut report: impl FnMut(PipelineProgress) + Send,
+    ) -> Result<PipelineRun, SolveError> {
+        let started = Instant::now();
+        let stop = match self.run_once(&docker, store, accepted, token, &mut report) {
+            Err(SolveError::Stopped(stop)) => stop,
+            run => return run,
+        };
+        let (Some(better), left) = (
+            stop.better_mesh(),
+            self.limits.wall_time.saturating_sub(started.elapsed()),
+        ) else {
+            return Err(SolveError::Stopped(stop));
+        };
+        if left.is_zero() {
+            return Err(SolveError::Stopped(stop));
+        }
+        let mut again = self.clone();
+        again.better_mesh = Some(better.clone());
+        again.limits.wall_time = left;
+        match again.run_once(&docker, store, |_, _| Ok(None), token, &mut report) {
+            Err(SolveError::Stopped(later)) => {
+                Err(SolveError::Stopped(Box::new(later.after(better))))
+            }
+            Err(error) if !matches!(error, SolveError::Cancelled) => {
+                Err(SolveError::Stopped(Box::new(crate::StoppedSolve {
+                    tried: better.records,
+                    ..*stop
+                })))
+            }
+            run => run,
+        }
+    }
+
     pub fn run(
         &self,
         docker: impl Fn() -> Result<Docker, SolveError>,
@@ -11,7 +50,7 @@ impl Pipeline {
         mut report: impl FnMut(PipelineProgress) + Send,
     ) -> Result<PipelineRun, SolveError> {
         let Some(goal) = self.accuracy else {
-            return self.run_once(docker, store, accepted, token, report);
+            return self.run_with_better_mesh(docker, store, accepted, token, report);
         };
         let mut study = StaticStudy::new(goal.relative_target, goal.max_cells, goal.max_solves)?;
         let base = self.mesh_job()?;
@@ -68,6 +107,7 @@ impl Pipeline {
                                 | SolveError::MeshQuality { .. }
                                 | SolveError::Budget(_)
                                 | SolveError::WallTimeExceeded { .. }
+                                | SolveError::Stopped(_)
                                 | SolveError::Failed(_)
                         ) =>
                 {

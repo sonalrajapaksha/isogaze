@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "parts": [
+    {
+      "mesh": {
+        "version": 1,
+        "cylinder_sector": {
+          "inner_radius_m": 0.04,
+          "outer_radius_m": 0.05,
+          "angle_deg": 90,
+          "length_m": 0.01,
+          "divisions": [
+            2,
+            8
+          ],
+          "layers": [
+            {
+              "name": "drum",
+              "divisions": 1
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "inner": "drum_bore",
+            "outer": "drum_side"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "cylinder_sector": {
+          "inner_radius_m": 0.05,
+          "outer_radius_m": 0.0505,
+          "angle_deg": 90,
+          "length_m": 0.01,
+          "divisions": [
+            1,
+            12
+          ],
+          "layers": [
+            {
+              "name": "belt",
+              "divisions": 2
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "inner": "belt_foot",
+            "start_angle": "belt_pull",
+            "end_angle": "belt_slack",
+            "bottom": "belt_edge"
+          }
+        }
+      }
+    }
+  ]
+}

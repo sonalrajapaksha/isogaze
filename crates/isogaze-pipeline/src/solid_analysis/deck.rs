@@ -1,12 +1,13 @@
 use super::SolidModel;
 use crate::{
-    SolveError,
+    EquationSolver, SolveError,
     calculix::{PRINTED_NODES, SCRIPT, write_mesh, write_set},
-    general::{ConditionKind, Material, Step},
+    general::{CalculixSettings, ConditionKind, Material, Step},
     geometry::*,
     solid::Support,
+    solid_mesh::SolidSurface,
 };
-use std::{fmt::Write, fs, path::Path};
+use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct MaterialCards {
@@ -90,22 +91,74 @@ pub(crate) fn fixed(deck: &mut String, supports: &[Support]) {
 pub(crate) fn equation_solver(model: &SolidModel) -> &'static str {
     match model.case.engine().calculix {
         None => "",
-        Some(_) => ",SOLVER=SPOOLES",
+        Some(CalculixSettings {
+            equation_solver: EquationSolver::Direct,
+        }) => ",SOLVER=SPOOLES",
+        Some(CalculixSettings {
+            equation_solver: EquationSolver::Iterative,
+        }) => ",SOLVER=ITERATIVE CHOLESKY",
     }
+}
+
+pub(crate) fn is_iterative(model: &SolidModel) -> bool {
+    model
+        .case
+        .engine()
+        .calculix
+        .is_some_and(|settings| settings.equation_solver == EquationSolver::Iterative)
 }
 
 pub(crate) fn displacements(deck: &mut String, model: &SolidModel, step: &Step) {
     part_of_displacements(deck, model, step, 1.);
 }
 
-pub(crate) fn part_of_displacements(deck: &mut String, model: &SolidModel, step: &Step, part: f64) {
-    let moved: Vec<_> = model
+pub(crate) fn displacements_between(
+    deck: &mut String,
+    model: &SolidModel,
+    before: Option<&Step>,
+    step: &Step,
+    part: f64,
+) {
+    let earlier: Vec<_> = before
+        .into_iter()
+        .flat_map(|before| moved_surfaces(model, before))
+        .collect();
+    let moved = moved_surfaces(model, step)
+        .map(|(surface, target)| {
+            let start = earlier
+                .iter()
+                .find(|(known, _)| known.name == surface.name)
+                .map_or([None; 3], |(_, start)| *start);
+            let value = std::array::from_fn(|axis| {
+                let start = start[axis].unwrap_or(0.);
+                target[axis].map(|target| start + part * (target - start))
+            });
+            (surface, value)
+        })
+        .collect();
+    write_displacements(deck, moved);
+}
+
+fn moved_surfaces<'a>(
+    model: &'a SolidModel,
+    step: &'a Step,
+) -> impl Iterator<Item = (&'a SolidSurface, [Option<f64>; 3])> {
+    model
         .on_surfaces(step)
         .filter_map(|(surface, condition)| match condition.kind {
             ConditionKind::Displacement { displacement_m } => Some((surface, displacement_m)),
             _ => None,
         })
+}
+
+pub(crate) fn part_of_displacements(deck: &mut String, model: &SolidModel, step: &Step, part: f64) {
+    let moved = moved_surfaces(model, step)
+        .map(|(surface, target)| (surface, target.map(|value| value.map(|value| part * value))))
         .collect();
+    write_displacements(deck, moved);
+}
+
+fn write_displacements(deck: &mut String, moved: Vec<(&SolidSurface, [Option<f64>; 3])>) {
     if moved.is_empty() {
         return;
     }
@@ -120,7 +173,7 @@ pub(crate) fn part_of_displacements(deck: &mut String, model: &SolidModel, step:
                         node + 1,
                         axis + 1,
                         axis + 1,
-                        part * value
+                        value
                     )
                     .unwrap();
                 }
@@ -147,18 +200,35 @@ pub(crate) fn inertia_of_moving_base(deck: &mut String, model: &SolidModel, acce
     }
 }
 
-pub(crate) fn loads(deck: &mut String, model: &SolidModel, step: &Step) {
-    let forces = model.nodal_forces(step);
+pub(crate) fn nodal_loads(
+    deck: &mut String,
+    forces: &BTreeMap<usize, Vector>,
+    stress_unit_pa: f64,
+) {
     if !forces.is_empty() {
         deck.push_str("*CLOAD\n");
     }
-    for (node, force) in &forces {
+    for (node, force) in forces {
         for (axis, component) in force.iter().enumerate() {
             if *component != 0. {
+                let component = component / stress_unit_pa;
                 writeln!(deck, "{},{},{component:.10e}", node + 1, axis + 1).unwrap();
             }
         }
     }
+}
+
+pub(crate) fn loads(deck: &mut String, model: &SolidModel, step: &Step) {
+    scaled_loads(deck, model, step, 1.);
+}
+
+pub(crate) fn scaled_loads(
+    deck: &mut String,
+    model: &SolidModel,
+    step: &Step,
+    stress_unit_pa: f64,
+) {
+    nodal_loads(deck, &model.nodal_forces(step), stress_unit_pa);
     let pressures = model.pressures(step);
     if !pressures.is_empty() {
         deck.push_str("*DLOAD\n");
@@ -170,7 +240,7 @@ pub(crate) fn loads(deck: &mut String, model: &SolidModel, step: &Step) {
                 "{},P{},{:.10e}",
                 element + 1,
                 side + 1,
-                pressed.pressure_pa
+                pressed.pressure_pa / stress_unit_pa
             )
             .unwrap();
         }

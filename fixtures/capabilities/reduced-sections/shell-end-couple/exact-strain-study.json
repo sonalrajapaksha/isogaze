@@ -1,0 +1,11 @@
+{
+  "quantity": "mean_tip_z_m",
+  "against": "reference",
+  "expected_order": 2.0,
+  "order_tolerance": 0.5,
+  "divisions": [
+    8,
+    16,
+    32
+  ]
+}

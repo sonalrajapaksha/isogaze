@@ -1,4 +1,4 @@
 {
-  "mistake": "Thermal expansion coefficient entered in ppm/K (23.6 K^-1) instead of K^-1, outside valid physical range and refused.",
+  "mistake": "Free-expanding aluminum block adds a fixed x-axis restraint on the free face x1 while keeping a valid expansion coefficient (2.36e-5 K^-1), refused before solving.",
   "flagged_by": "refusal"
 }

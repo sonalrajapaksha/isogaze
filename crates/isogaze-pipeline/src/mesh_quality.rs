@@ -20,7 +20,7 @@ impl MeshQuality {
     pub fn of(solver: Solver, mesh: &VolumeMesh) -> Result<Self, SolveError> {
         match solver {
             Solver::OpenFoam => Ok(Self::OpenFoam(finite_volume_quality(mesh))),
-            Solver::Calculix | Solver::Elmer => finite_element_quality(mesh)
+            Solver::Calculix | Solver::Elmer | Solver::CodeAster => finite_element_quality(mesh)
                 .map(Self::Calculix)
                 .ok_or_else(|| {
                     SolveError::InvalidMesh("a CalculiX mesh needs ten-node elements".into())
@@ -197,6 +197,39 @@ mod tests {
     }
 
     const RIGHT: [[f64; 3]; 4] = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+
+    #[test]
+    fn separate_bodies_need_a_volume_region_each() {
+        let away = RIGHT.map(|[x, y, z]| [x + 5., y, z]);
+        let mesh = |regions: &[&[u32]]| {
+            VolumeMesh::try_from(MeshParts {
+                element: Element::Tetrahedron10,
+                connectivity: (0..20).collect(),
+                points: [quadratic(RIGHT), quadratic(away)].concat(),
+                boundaries: Vec::new(),
+                volumes: regions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, cells)| VolumeRegion {
+                        name: format!("body-{index}"),
+                        cells: cells.to_vec(),
+                    })
+                    .collect(),
+            })
+        };
+        let refused = mesh(&[&[0, 1]]).unwrap_err().to_string();
+        assert!(
+            refused.contains("body-0 has 2 disconnected bodies"),
+            "{refused}"
+        );
+        let named = mesh(&[&[0], &[1]]).unwrap();
+        assert!(named.require_one_body().is_err());
+        assert!(
+            single(Element::Tetrahedron10, quadratic(RIGHT))
+                .require_one_body()
+                .is_ok()
+        );
+    }
 
     #[test]
     fn a_regular_tetrahedron_is_ideal() {

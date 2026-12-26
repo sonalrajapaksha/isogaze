@@ -1,7 +1,7 @@
 use super::{RegisteredCapability, engine};
 use crate::{
-    CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError, SolveLimits,
-    Solver, WallTime, case,
+    CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError, Solver,
+    WallTime, case,
     engine_store::StoredEngine,
     engineer_override::utc_time,
     general::{Analysis, ConditionKind, Place, Quantity, Target},
@@ -31,6 +31,7 @@ const TIME_STUDY: &str = "time-study.json";
 const MISTAKE: &str = "mistake.json";
 const VERIFICATION: &str = "verification.json";
 const REFUSAL: &str = "refusal";
+const STOP: &str = "stop";
 const MESHES: [&str; 3] = ["mesh.json", "mesh.inp", "polyMesh"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,10 +95,17 @@ pub struct CaseEngine<'a> {
 }
 
 impl CaseEngine<'_> {
+    pub fn solver(self, solver: Solver) -> Result<Solver, SolveError> {
+        match self.stored {
+            Some(digest) => StoredEngine::metadata(digest, solver).map(|entry| entry.solver),
+            None => Ok(solver),
+        }
+    }
+
     fn identity(self, solver: Solver) -> Result<Engine, SolveError> {
         Ok(match self.stored {
             Some(digest) => {
-                let installed = StoredEngine::open(digest, solver)?.solver;
+                let installed = self.solver(solver)?;
                 engine(
                     installed,
                     installed.version(),
@@ -108,7 +116,7 @@ impl CaseEngine<'_> {
         })
     }
 
-    fn docker(&self) -> Result<&Docker, SolveError> {
+    pub(super) fn docker(&self) -> Result<&Docker, SolveError> {
         self.docker
             .ok_or_else(|| SolveError::Unavailable("Docker is needed to mesh this case".into()))
     }
@@ -116,9 +124,9 @@ impl CaseEngine<'_> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Mistake {
-    mistake: String,
-    flagged_by: String,
+pub(super) struct Mistake {
+    pub(super) mistake: String,
+    pub(super) flagged_by: String,
     #[serde(default = "known")]
     set: CaseSet,
 }
@@ -164,7 +172,7 @@ fn about(path: &Path, error: io::Error) -> SolveError {
     io::Error::new(error.kind(), format!("{}: {error}", path.display())).into()
 }
 
-fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, SolveError> {
+pub(super) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, SolveError> {
     stage_store::read_json(path).map_err(|error| match error {
         SolveError::Io(error) => about(path, error),
         SolveError::Failed(reason) => SolveError::Failed(format!("{}: {reason}", path.display())),
@@ -172,7 +180,7 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, SolveError> {
     })
 }
 
-fn read_document(path: &Path) -> Result<Vec<u8>, SolveError> {
+pub(super) fn read_document(path: &Path) -> Result<Vec<u8>, SolveError> {
     case::read_document(path).map_err(|error| match error {
         SolveError::Io(error) => about(path, error),
         error => error,
@@ -227,12 +235,12 @@ pub fn run_capability(
     })
 }
 
-struct Runner<'a> {
-    capability: &'a RegisteredCapability,
-    wall_time: WallTime,
-    engine: CaseEngine<'a>,
+pub(super) struct Runner<'a> {
+    pub(super) capability: &'a RegisteredCapability,
+    pub(super) wall_time: WallTime,
+    pub(super) engine: CaseEngine<'a>,
     identity: &'a Engine,
-    token: &'a CancellationToken,
+    pub(super) token: &'a CancellationToken,
 }
 
 impl Runner<'_> {
@@ -255,6 +263,18 @@ impl Runner<'_> {
                 detail: String::new(),
             },
         };
+        if self.capability.id == "imperfect-collapse" {
+            return super::collapse::run(self, folder, evidence).map_err(described);
+        }
+        if self.capability.id == "section-solid-joints" {
+            return super::joint::run(self, folder, evidence).map_err(described);
+        }
+        if matches!(
+            self.capability.id,
+            "reduced-sections" | "layered-composites"
+        ) {
+            return super::sections::run(self, folder, evidence).map_err(described);
+        }
         if folder.join(MISTAKE).is_file() {
             self.mistake(folder, &mut evidence).map_err(described)?;
         } else {
@@ -493,7 +513,8 @@ impl Runner<'_> {
                 (found, detail)
             }
             Err(error) => (
-                flagged_by == REFUSAL && is_refusal(&error),
+                (flagged_by == REFUSAL && is_refusal(&error))
+                    || (flagged_by == STOP && matches!(error, SolveError::Stopped(_))),
                 case_failure(error)?,
             ),
         };
@@ -513,7 +534,11 @@ impl Runner<'_> {
         mesh: Option<&Path>,
         studied_output: Option<&str>,
     ) -> Result<Solved, SolveError> {
-        let limits: SolveLimits = self.wall_time.into();
+        let limits = self
+            .engine
+            .solver(self.capability.solver)?
+            .capability_grant()
+            .limits(self.wall_time);
         let work = tempfile::Builder::new()
             .prefix("isogaze-capability-")
             .tempdir_in(env::temp_dir())?;
@@ -528,7 +553,7 @@ impl Runner<'_> {
                     .export(&export, &[])?;
                 Some(export.join(match document.solver() {
                     Solver::OpenFoam => "constant/polyMesh",
-                    Solver::Calculix | Solver::Elmer => "mesh.inp",
+                    Solver::Calculix | Solver::Elmer | Solver::CodeAster => "mesh.inp",
                 }))
             }
             mesh => mesh.map(Path::to_path_buf),

@@ -52,6 +52,31 @@ impl ModeTable {
         Self::parse(&fs::read_to_string(work.join("beam.dat"))?, modes)
     }
 
+    pub(crate) fn cyclic_shapes(shapes: &[ModeShape]) -> Result<Self, SolveError> {
+        let frequencies_hz: Vec<_> = shapes.iter().map(|shape| shape.printed_value).collect();
+        if frequencies_hz.iter().any(|f| !f.is_finite() || *f < 0.0)
+            || frequencies_hz.windows(2).any(|pair| pair[0] > pair[1])
+        {
+            return Err(malformed());
+        }
+        Ok(Self {
+            frequencies_hz,
+            effective_mass_kg: vec![[0.0; 3]; shapes.len()],
+            moving_mass_kg: [0.0; 3],
+        })
+    }
+
+    pub(crate) fn read_participation(work: &Path, modes: usize) -> Result<Vec<Vector>, SolveError> {
+        let text = fs::read_to_string(work.join("beam.dat"))?;
+        numbered(
+            section(&text, "P A R T I C I P A T I O N   F A C T O R S")?,
+            modes,
+        )?
+        .iter()
+        .map(|row| first_three(row))
+        .collect()
+    }
+
     fn parse(text: &str, modes: usize) -> Result<Self, SolveError> {
         let frequencies_hz = numbered(section(text, "E I G E N V A L U E   O U T P U T")?, modes)?
             .into_iter()
@@ -167,6 +192,22 @@ impl Blocks {
         Ok(Self(fs::read_to_string(work.join("beam.frd"))?))
     }
 
+    pub(crate) fn of_first_nodes(self, points: usize) -> Self {
+        let is_kept = |line: &&str| {
+            !line.starts_with(" -1")
+                || line
+                    .get(3..13)
+                    .and_then(|node| node.trim().parse::<usize>().ok())
+                    .is_none_or(|node| node <= points)
+        };
+        let mut kept = String::with_capacity(self.0.len());
+        for line in self.0.lines().filter(is_kept) {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+        Self(kept)
+    }
+
     pub(crate) fn of<'a>(&'a self, field: &'a str) -> impl Iterator<Item = &'a str> {
         self.0.split("\n  100CL").skip(1).filter(move |block| {
             block.lines().any(|line| {
@@ -193,6 +234,12 @@ impl Blocks {
 
     pub(crate) fn first_stress(&self, points: usize) -> Result<Vec<[f64; 6]>, SolveError> {
         results::tensors(self.nth("STRESS", 0)?, points)
+    }
+
+    pub(crate) fn stresses(&self, points: usize) -> Result<Vec<Vec<[f64; 6]>>, SolveError> {
+        self.of("STRESS")
+            .map(|block| results::tensors(block, points))
+            .collect()
     }
 }
 

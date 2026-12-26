@@ -1,0 +1,81 @@
+{
+  "version": 3,
+  "intent": "Measure end displacement under a transverse force and check bending stiffness.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "body"
+      ],
+      "material": "steel",
+      "solid_order": 2
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            -100
+          ]
+        },
+        {
+          "region": "bottom",
+          "condition": "free"
+        },
+        {
+          "region": "upper",
+          "condition": "free"
+        },
+        {
+          "region": "back",
+          "condition": "free"
+        },
+        {
+          "region": "front",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.04,
+      "expected": {
+        "value": -1.341333333333333e-05,
+        "relative_tolerance": 0.04,
+        "source": "Rectangular cantilever including shear, k=5/6"
+      }
+    }
+  ]
+}

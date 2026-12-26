@@ -62,6 +62,7 @@ pub struct PipelineDocument {
 pub struct Pipeline {
     accuracy: Option<crate::AccuracyGoal>,
     trial_size_m: Option<f64>,
+    better_mesh: Option<crate::convergence::BetterMesh>,
     accuracy_geometry: Option<crate::GeometryDocument>,
     mesh_request: PathBuf,
     regions: Option<(RegionInputs, PathBuf)>,
@@ -164,6 +165,7 @@ impl Pipeline {
                 .map(|path| crate::GeometryDocument::read(&resolve(path, directory)?))
                 .transpose()?,
             trial_size_m: None,
+            better_mesh: None,
             mesh_request: resolve(&document.mesh, directory)?,
             regions: document
                 .regions
@@ -215,8 +217,13 @@ impl Pipeline {
         &self,
         base: MeshJob,
         size: Option<f64>,
+        place: Option<crate::RefinedPlace>,
     ) -> Result<(MeshJob, Vec<Vec<u8>>), SolveError> {
         let Some(goal) = self.accuracy else {
+            let base = match place {
+                Some(place) => base.refined_at(place)?,
+                None => base,
+            };
             let inputs = mesh_signature_inputs(&base)?;
             return Ok((base, inputs));
         };
@@ -228,6 +235,10 @@ impl Pipeline {
         let mut inputs = mesh_signature_inputs(&job)?;
         inputs.push(original);
         Ok((job, inputs))
+    }
+
+    fn finer_place(&self) -> Option<crate::RefinedPlace> {
+        self.better_mesh.as_ref().map(|better| better.place)
     }
 
     pub(crate) fn mesh_job(&self) -> Result<MeshJob, SolveError> {
@@ -263,7 +274,7 @@ impl Pipeline {
 
         let (source, mesh_request_sha256) = self.hashed_mesh_job()?;
         let base = self.geometry(&mut stages, source)?;
-        let (job, mesh_inputs) = self.trial_mesh(base, self.trial_size_m)?;
+        let (job, mesh_inputs) = self.trial_mesh(base, self.trial_size_m, self.finer_place())?;
         let mesh_refs: Vec<&[u8]> = mesh_inputs.iter().map(Vec::as_slice).collect();
         let mesher_wall_ms = stages.run(
             StageName::Mesh,
@@ -355,6 +366,7 @@ impl Pipeline {
             mesh_request_sha256,
             self.case_sha256.clone(),
             self.trial_size_m,
+            self.finer_place(),
         )?;
         Ok(PipelineRun {
             accuracy: vec![],
@@ -475,7 +487,7 @@ impl Pipeline {
         let export = mesh_stage_dir.join(EXPORT);
         let mesh = match self.case.solver() {
             Solver::OpenFoam => export.join("constant/polyMesh"),
-            Solver::Calculix | Solver::Elmer => export.join("mesh.inp"),
+            Solver::Calculix | Solver::Elmer | Solver::CodeAster => export.join("mesh.inp"),
         };
         PreparedCase::new(self.case.clone(), Some(&mesh), token)
     }
@@ -515,7 +527,7 @@ impl Pipeline {
                 Ok((solution, 0))
             },
             |staged| {
-                let solution = in_run_directory(store, |directory| {
+                let mut solution = in_run_directory(store, |directory| {
                     Docker::solve_input(
                         docker,
                         signature,
@@ -531,6 +543,12 @@ impl Pipeline {
                         |event| report(PipelineProgress::Solve(event)),
                     )
                 })?;
+                if let Some(better) = &self.better_mesh {
+                    solution
+                        .provenance
+                        .repairs
+                        .splice(0..0, better.records.iter().cloned());
+                }
                 publish_artifact(&solution, &staged.join(SOLUTION), token)?;
                 let solver_wall_ms = solution.provenance.solver_wall_ms;
                 Ok((solution, solver_wall_ms))

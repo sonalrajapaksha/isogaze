@@ -6,29 +6,29 @@ The original split used seed 20261225. The supplement used seed 20261226. No ret
 
 ## Frozen release measurement
 
-**B29 missed its 95% target.** At `56496111`, 79 of 174 visible files met the original 30-second limit and all geometric limits (45.40%). The required count was 166. All source digests matched the manifest. The optimized runner SHA-256 was `ee53cf6d0d40bf558063e61fd6b5c69deb5eb08ba36f0798a99559fb011b2f3f`. See the [release report](geometry-release.md), [file ledger](geometry-release.csv) and [cell counts and timings](geometry-release-stages.csv).
+**B29 missed its 95% target.** At `13a95133` (26 December 2026), 152 of 174 visible files met the original 30-second limit and all geometric limits (87.36%), up from 79 of 174 (45.40%) at Phase 13 (`56496111`). The required 95% count is 166; by the rules the maximum achievable count on this manifest is 161 (92.53%), because eight files omit a declared length unit and five contain no closed solid volume, so 95% cannot be reached without guessing units or inventing geometry. Among the 161 valid closed-solid files with declared units, 152 passed (94.41%). All source digests matched the manifest. The frozen runner SHA-256 is `32a804834ce50144933ecd9a8be763bdfe296d126722abf87c505137fcade03d`. The slowest accepted visible file took 23.29 s. See the [release report](geometry-release.md); the earlier Phase 13 [file ledger](geometry-release.csv) and [cell counts and timings](geometry-release-stages.csv) are retained for comparison.
 
-| Visible case | Earlier build `0d282bc6` | Frozen release | Gained | Lost |
+| Visible case | Phase 13 release `56496111` | Phase 14 frozen release `13a95133` | Gained | Lost |
 |---|---:|---:|---:|---:|
-| Parts | 61/137 | 64/137 (46.72%) | 4 | 1 |
-| Assemblies | 7/37 | 15/37 (40.54%) | 8 | 0 |
-| Total | 68/174 | 79/174 (45.40%) | 12 | 1 |
+| Parts | 64/137 (46.72%) | 123/137 (89.78%) | 59 | 0 |
+| Assemblies | 15/37 (40.54%) | 29/37 (78.38%) | 14 | 0 |
+| Total | 79/174 (45.40%) | 152/174 (87.36%) | 73 | 0 |
 
-The only regression was `vis-part-085-292ccb61.step`. Its minimum scaled Jacobian was 0.04208, below the 0.05 limit. The same hashes were measured in both campaigns. The [debug ledger](geometry-final.csv) remains available for comparison.
+There were zero regressions against Phase 13 (`56496111`). The same hashes were measured in both campaigns. The [debug ledger](geometry-final.csv) remains available for historical comparison.
 
-The 95 refusals comprised 33 mesh quality failures, 30 timeouts, 18 mesh generation errors, nine import failures, four sizing refusals and one volume deviation. The quality failures all missed the scaled Jacobian requirement and 17 also exceeded the aspect ratio limit. Eight imports lacked a declared unit. None received a guessed scale. A solid can fail before the rest of its assembly times out. The report counts the first cause once per file.
+The 22 remaining visible refusals comprised eight missing-unit import refusals (`step_import_error`), seven timeouts (`wall_time_exceeded`: two parts, five assemblies), five files with no measurable closed solid volume (`no_solid_volume`: three parts, two assemblies), and two mesh generation errors (`mesh_generation_error`: one part, one assembly). Zero files failed mesh quality, volume deviation, or surface area deviation limits. None received a guessed scale. The report counts the first cause once per file.
 
 ### Hidden files
 
-The coordinator ran each of the 87 hidden files once with the same program and limits, one at a time, after the program was frozen. **The 95% target is not met.**
+The coordinator ran each of the 87 hidden files once with the same frozen program (`13a95133`, SHA-256 `32a804834ce50144933ecd9a8be763bdfe296d126722abf87c505137fcade03d`) and limits, one at a time, after the program was frozen. **The 95% target is not met.**
 
-| Hidden case | Accepted | Visible, to compare |
-| --- | ---: | ---: |
-| Parts | 29/67 (43.28%) | 46.72% |
-| Assemblies | 8/20 (40.00%) | 40.54% |
-| Total | 37/87 (42.53%) | 45.40% |
+| Hidden case | Phase 13 `56496111` | Phase 14 `13a95133` | Visible, to compare |
+| --- | ---: | ---: | ---: |
+| Parts | 29/67 (43.28%) | 57/67 (85.07%) | 89.78% |
+| Assemblies | 8/20 (40.00%) | 17/20 (85.00%) | 78.38% |
+| Total | 37/87 (42.53%) | 74/87 (85.06%) | 87.36% |
 
-The 50 refusals were 17 mesh quality failures, 17 timeouts, nine generation errors, four files without a length unit and three volume deviations. The slowest accepted file took 27.9 s. All checksums matched the manifest. The hidden rate is close to the visible one, so the rate does not depend much on files that the developers knew. File names stay out of the record, so that the set can be used again.
+The 13 hidden refusals were six timeouts (`wall_time_exceeded`: three parts, three assemblies), four files without a length unit (`step_import_error`), one surface area deviation refusal (`area_deviation_exceeded`), one cell budget refusal (`cell_budget_exceeded`), and one mesh generation error (`mesh_generation_error`). The slowest accepted hidden file took 20.64 s. All checksums matched the manifest. The hidden pass rate (85.06%) tracks the visible rate (87.36%) closely, confirming the mesher improvements generalize to unseen CAD files. File names stay out of the record, so that the set can be used again.
 
 ## Reproduction
 
@@ -40,13 +40,15 @@ python3 fixtures/geometry-corpus/fetch.py /tmp/visible-step
 cargo run --release --bin isogaze -- b29 /tmp/visible-step --offset 0 --limit 5 --wall-time 30 --out /tmp/b29-000.json
 ```
 
+The report also has the processor time of each file (`processor_ms`), which is the time of the containers plus the time of the host process. It hardly depends on what else the computer does. `--clock processor` counts the time limit in processor time instead of elapsed time, so that a busy computer can still give a forecast. The elapsed time then only stops a run at five times the limit. The first cell target and the share of each mesher stay the same. A forecast leaves out the start of the containers and all waiting, so it does not replace a result with the elapsed time of a quiet computer.
+
 Increase the offset by five per batch. The 16 bundled NIST originals occupy 2,969,256 bytes. The manifest lists each source revision, original path, licence, size and hash. Use a fresh destination, since the fetcher leaves unrelated files alone.
 
-For each file the supervised geometry worker reads the original volume and surface area. The benchmark accepts duplicate removal, gap closure, sliver and edge repair within a one-micrometre review scope. Holes and fillets stay in place. Each applied change carries its own measured deltas. Mesh comparisons use the original measurements throughout.
+For each file the supervised geometry worker reads the original volume and surface area, makes the accepted repairs and exports the solids in one container run. The benchmark accepts duplicate removal, gap closure, sliver and edge repair within a one-micrometre review scope. Holes and fillets stay in place. Each applied change carries its own measured deltas. Mesh comparisons use the original measurements throughout.
 
-Each body starts at one eighth of its own diagonal. Thickness and curvature can reduce that spacing. For 512 MiB and 30 seconds the first plan targets 22,937 cells. A single solid with relaxed curved faces can use up to 90,000 estimated cells. A small solid in an assembly can retain its original bulk size and a smaller curvature floor. The ledger names those sizing changes. The hard ceiling is 500,000 actual cells including every copy. The service exports distinct local solids by digest. Each group gets one mesh and each occurrence contributes its own count, area and volume. The solid_results array records body names, requested and planned spacings, mesh metrics and failures. A missing group prevents an assembly pass. The worker counts linear tetrahedra before adding mid-edge nodes. If this first count exceeds the remaining allowance per copy, it increases spacing by 1.15 times the cube root of the count ratio and tries once more. A second overflow stops that solid. The assembly check charges the actual count again after optimization. A 1 m cube with a 0.07 m maximum edge and a 3,000-cell allowance produced 2,570 quadratic tetrahedra after coarsening in the pinned image. The benchmark selects each exported solid as a remaining volume region and clears named boundary selections because it applies no loads or constraints. The product connectivity and quality checks still run. The product mesher builds quadratic tetrahedra. A failed quality gate permits one local half-size retry at the worst cell under the same cell budget and the original 30-second deadline. The runner uses the lower of the structural and independent corner Jacobians and the larger of their aspect ratios against the original B29 thresholds. Volume and area use the corner tetrahedra and exterior triangles. The report records whole-file elapsed time and the largest available peak across import, accepted repair and mesh containers. An absent peak means no measurement was returned. The early trial reports recorded the mesher peak alone.
+Each body starts at one eighth of its own diagonal. Thickness and curvature can reduce that spacing. For 512 MiB and 30 seconds the first plan targets 22,937 cells. A single solid with relaxed curved faces can use up to 90,000 estimated cells. A small solid in an assembly can retain its original bulk size and a smaller curvature floor. The ledger names those sizing changes. The hard ceiling is 500,000 actual cells including every copy. The service exports distinct local solids by digest. Each group gets one mesh and each occurrence contributes its own count, area and volume. The solid_results array records body names, requested and planned spacings, mesh metrics and failures. A missing group prevents an assembly pass. The worker counts linear tetrahedra before adding mid-edge nodes. If this first count exceeds the remaining allowance per copy, it increases spacing by 1.15 times the cube root of the count ratio and tries once more. A second overflow stops that solid. The assembly check charges the actual count again after optimization. A 1 m cube with a 0.07 m maximum edge and a 3,000-cell allowance produced 2,570 quadratic tetrahedra after coarsening in the pinned image. The benchmark selects each exported solid as a remaining volume region and clears named boundary selections because it applies no loads or constraints. The product connectivity and quality checks still run. The product mesher builds quadratic tetrahedra. All solids of a file are meshed in one container. Each solid first gets a Gmsh mesh with the [local repair](../pipeline/sizes-and-refinement.md#local-repair-of-the-connections). If that fails or uses 40% of the remaining time, the runner tries the [envelope mesh](../pipeline/sizes-and-refinement.md#envelope-mesh). The runner uses the lower of the structural and independent corner Jacobians and the larger of their aspect ratios against the original B29 thresholds. Volume and area use the corner tetrahedra and exterior triangles. The report records whole-file elapsed time and the largest available peak across import, accepted repair and mesh containers. An absent peak means no measurement was returned. The early trial reports recorded the mesher peak alone.
 
-A failed import stops the file. An optional repair refusal on closed solids keeps the source and records the refusal. The service still stops unusable imports. A blocked local refinement keeps the measured failure and the reason it could not run. A failed second mesh retains the first measurements. The deadline includes the supervised stages. Container shutdown and report export can make the reported elapsed time longer than the deadline.
+A failed import stops the file. An optional repair refusal on closed solids keeps the source and records the refusal. The service still stops unusable imports. A file with a body that is a surface and not a solid is refused, because it has no volume to mesh. The deadline includes the supervised stages. Container shutdown and report export can make the reported elapsed time longer than the deadline.
 
 ## Region changes
 

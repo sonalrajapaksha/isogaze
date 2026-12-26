@@ -75,3 +75,15 @@ pub(crate) fn von_mises([xx, yy, zz, xy, yz, zx]: [f64; 6]) -> f64 {
         + 3. * (xy * xy + yz * yz + zx * zx))
         .sqrt()
 }
+
+pub(crate) fn signed_von_mises(stress: [f64; 6]) -> f64 {
+    let vm = von_mises(stress);
+    let trace = stress[0] + stress[1] + stress[2];
+    if trace > 1e-12 * vm {
+        vm
+    } else if trace < -1e-12 * vm {
+        -vm
+    } else {
+        0.0
+    }
+}

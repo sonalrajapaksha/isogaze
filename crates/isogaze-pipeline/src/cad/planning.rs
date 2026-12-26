@@ -382,6 +382,7 @@ impl GeometryDocument {
             element: HexahedronOrder::Hexahedron20,
             faces,
             lines: vec![],
+            grading: None,
         });
         mesh.validate().map_err(SolveError::InvalidMesh)?;
         Ok(mesh)
@@ -616,7 +617,7 @@ mod tests {
             "face5"
         );
         let shell = doc.reduce_block(&plan, 10000).unwrap();
-        assert!(shell.require_solver().is_err());
+        assert!(shell.require_solver().is_ok());
         assert!(matches!(shell,ReducedMesh::Shell{quads,..} if quads.len()==10000));
         let peak = crate::StressPeak {
             point_m: [0., 0., 0.025],
@@ -675,7 +676,7 @@ mod tests {
         };
         let skins = [[bent.faces[0].id.clone(), bent.faces[1].id.clone()]];
         let midsurface = bent.mid_surface(&view, &skins, 2).unwrap();
-        assert!(midsurface.require_solver().is_err());
+        assert!(midsurface.require_solver().is_ok());
         let ReducedMesh::Sheet {
             points_m,
             thickness_m,

@@ -5,9 +5,10 @@ use super::{
 };
 use crate::{
     Body, BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker, Edge,
-    EdgeId, EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, GeometryView, MeshJob,
-    MeshRequest, MeshResult, PreparedCase, RefinedPlace, SolveError, SolveLimits, SolveResult,
-    Solver, StaticStudy, Surface, VolumeSelection, VolumeSelector, calculix,
+    EdgeId, EdgeJoin, EquationSolver, FaceId, FacePlace, GeneralCase, GeometryDocument,
+    GeometryView, MeshJob, MeshRequest, MeshResult, PreparedCase, RefinedPlace, SolveError,
+    SolveLimits, SolveResult, Solver, StaticStudy, Surface, VolumeSelection, VolumeSelector,
+    calculix,
     geometry::{Vector, dot, norm, subtract},
     refined_places,
     solid_analysis::results::von_mises,
@@ -20,7 +21,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 const MOST_CELLS: f64 = 150_000.;
@@ -41,6 +42,7 @@ const STRESS_OUTSIDE_SUPPORTS: &str = "stress_outside_support_zone_pa";
 const MASS: &str = "mass_kg";
 const SURFACE_TOLERANCE: f64 = 0.02;
 const CORNER_REACH: f64 = 1. / 3.;
+const TIME_TO_STORE: u32 = 10;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Judged {
@@ -87,7 +89,10 @@ pub struct Analysed {
     pub evidence: Value,
     pub mesh_size_mm: f64,
     pub cells: usize,
+    pub solver: EquationSolver,
     pub mesh_check: Option<MeshCheck>,
+    pub repaired_cells: Option<crate::RepairedCells>,
+    pub straight_edges: Option<crate::StraightEdges>,
     pub(super) files: [(&'static str, String); 3],
     pub failed_checks: Vec<String>,
 }
@@ -176,6 +181,7 @@ pub(super) fn mesh_request(
                 .map(|face| FacePlace {
                     area_m2: face.area_m2,
                     centre_m: face.centre_m,
+                    body: None,
                 })
                 .collect();
             BoundarySelection {
@@ -279,6 +285,7 @@ struct Finer {
     coarse_cells: usize,
     aimed: f64,
     most_cells: f64,
+    solver: EquationSolver,
 }
 
 enum Spacing {
@@ -321,7 +328,10 @@ impl Analysis<'_> {
         let Some(target) = accuracy.filter(|_| solved.failed_checks.is_empty()) else {
             return Ok(solved);
         };
-        let affordable = self.affordable_cells(&solved);
+        let affordable = match solved.solver {
+            EquationSolver::Direct => self.affordable_cells(&solved),
+            EquationSolver::Iterative => self.iterative_cells(),
+        };
         if let Some(plan) = refined_places::adapted(&solved.refinement, affordable) {
             let adapted = Spacing::Finer(Finer {
                 size_mm: solved.mesh_size_mm,
@@ -330,6 +340,7 @@ impl Analysis<'_> {
                 coarse_cells: solved.cells,
                 aimed: plan.cells,
                 most_cells: plan.cells * MOST_ADAPTED,
+                solver: solved.solver,
             });
             match self.solve(adapted) {
                 Ok(adapted) if adapted.failed_checks.is_empty() => solved = adapted,
@@ -387,48 +398,69 @@ impl Analysis<'_> {
                 return Ok(solved);
             };
             step = next;
-            let affordable = self.affordable_cells(&solved);
-            let plan = refined_places::plan(&solved.refinement, affordable);
-            if !plan.is_enough() {
-                solved.mesh_check = Some(MeshCheck {
-                    reason: format!(
-                        "The memory for one solve allows about {affordable:.0} cells, and this mesh has {}. That leaves no room for a mesh that is {} times finer where the results are decided. Start with a larger mesh_size_mm or fewer edges_per_turn. {}",
-                        solved.cells,
-                        crate::local_refinement::MINIMUM_REFINEMENT,
-                        check.reason
-                    ),
-                    ..check
-                });
-                return Ok(solved);
+            let finer = self.finer(&solved);
+            if self.token.is_cancelled() {
+                return Err(SolveError::Cancelled);
             }
-            previous = Some((stress, solved.judged.clone(), solved.cells));
-            let finer = Spacing::Finer(Finer {
-                size_mm: solved.mesh_size_mm,
-                kept: solved.refined_places.clone(),
-                places: plan.places,
-                coarse_cells: solved.cells,
-                aimed: plan.cells.min(affordable * MESH_MARGIN),
-                most_cells: affordable,
-            });
-            match self.solve(finer) {
-                Ok(finer) if finer.failed_checks.is_empty() => solved = finer,
-                Err(error) if self.token.is_cancelled() => return Err(error),
-                unusable => {
-                    let why = match unusable {
-                        Ok(finer) => finer.failed_checks.join("; "),
-                        Err(error) => error.to_string(),
-                    };
+            match finer {
+                Ok(finer) => {
+                    previous = Some((stress, std::mem::take(&mut solved.judged), solved.cells));
+                    solved = finer;
+                }
+                Err(why) => {
                     solved.mesh_check = Some(MeshCheck {
-                        reason: format!(
-                            "The solve on a mesh that is finer where the results are decided did not work, so this result is from the coarser mesh: {why}. {}",
-                            check.reason
-                        ),
+                        reason: format!("{}. {}", why.trim_end_matches('.'), check.reason),
                         ..check
                     });
                     return Ok(solved);
                 }
             }
         }
+    }
+
+    fn finer(&self, solved: &Analysed) -> Result<Analysed, String> {
+        let iterative = self
+            .setup
+            .parsed()
+            .is_ok_and(|case| case.with_iterative_solver().is_some());
+        let direct = solved.solver == EquationSolver::Direct;
+        let rooms = [
+            direct.then(|| (EquationSolver::Direct, self.affordable_cells(solved))),
+            iterative.then(|| (EquationSolver::Iterative, self.iterative_cells())),
+        ];
+        let mut refusal = String::new();
+        for (solver, affordable) in rooms.into_iter().flatten() {
+            let plan = refined_places::plan(&solved.refinement, affordable);
+            if !plan.is_enough() {
+                refusal = format!(
+                    "The memory for one {solver} solve allows about {affordable:.0} cells, and this mesh has {}. That leaves no room for a mesh that is {} times finer where the results are decided. Start with a larger mesh_size_mm or fewer edges_per_turn",
+                    solved.cells,
+                    crate::local_refinement::MINIMUM_REFINEMENT,
+                );
+                continue;
+            }
+            let finer = self.solve(Spacing::Finer(Finer {
+                size_mm: solved.mesh_size_mm,
+                kept: solved.refined_places.clone(),
+                places: plan.places,
+                coarse_cells: solved.cells,
+                aimed: plan.cells.min(affordable * MESH_MARGIN),
+                most_cells: affordable,
+                solver,
+            }));
+            let why = match finer {
+                Ok(finer) if finer.failed_checks.is_empty() => return Ok(finer),
+                Ok(finer) => finer.failed_checks.join("; "),
+                Err(error) => error.to_string(),
+            };
+            refusal = format!(
+                "The {solver} solve on a mesh that is finer where the results are decided did not work, so this result is from the coarser mesh: {why}"
+            );
+            if self.token.is_cancelled() {
+                break;
+            }
+        }
+        Err(refusal)
     }
 
     fn affordable_cells(&self, solved: &Analysed) -> f64 {
@@ -439,11 +471,13 @@ impl Analysis<'_> {
         )
     }
 
+    fn iterative_cells(&self) -> f64 {
+        refined_places::iterative_cells(self.limits.memory_bytes.get()).min(MOST_CELLS)
+    }
+
     fn time_left(&self) -> Result<SolveLimits, SolveError> {
-        let wall_time = self.limits.wall_time.saturating_sub(self.started.elapsed());
-        if wall_time.is_zero() {
-            return Err(self.limits.exceeded());
-        }
+        let wall_time = solving_time(self.limits.wall_time, self.started.elapsed())
+            .ok_or_else(|| self.limits.exceeded())?;
         Ok(SolveLimits {
             wall_time,
             ..self.limits
@@ -574,6 +608,33 @@ impl Analysis<'_> {
     }
 
     fn solve(&self, spacing: Spacing) -> Result<Analysed, SolveError> {
+        let case = self.setup.parsed()?;
+        match &spacing {
+            Spacing::Even(size_mm, aimed) => {
+                let (request, mesh) = self.even_mesh(&case, *size_mm, *aimed)?;
+                match self.solve_on(&case, &request, &mesh, EquationSolver::Direct) {
+                    Err(SolveError::Budget(_))
+                        if case.clone().with_iterative_solver().is_some() =>
+                    {
+                        self.solve_on(&case, &request, &mesh, EquationSolver::Iterative)
+                    }
+                    solved => solved,
+                }
+            }
+            Spacing::Finer(finer) => {
+                let (request, mesh) = self.finer_mesh(&case, finer)?;
+                self.solve_on(&case, &request, &mesh, finer.solver)
+            }
+        }
+    }
+
+    fn solve_on(
+        &self,
+        case: &GeneralCase,
+        request: &MeshRequest,
+        mesh: &MeshResult,
+        solver: EquationSolver,
+    ) -> Result<Analysed, SolveError> {
         let Self {
             docker,
             directory,
@@ -583,18 +644,20 @@ impl Analysis<'_> {
             token,
             ..
         } = *self;
-        let case = setup.parsed()?;
         let document = &built.geometry.document;
-        let (request, mesh) = match &spacing {
-            Spacing::Even(size_mm, aimed) => self.even_mesh(&case, *size_mm, *aimed)?,
-            Spacing::Finer(finer) => self.finer_mesh(&case, finer)?,
-        };
+        let solved_case = match solver {
+            EquationSolver::Direct => Some(case.clone()),
+            EquationSolver::Iterative => case.clone().with_iterative_solver(),
+        }
+        .ok_or_else(|| {
+            SolveError::Unsupported("The iterative solver needs a linear static step".into())
+        })?;
         let mesh_size_mm = request.maximum_size_m * 1e3;
         let export = tempfile::tempdir_in(directory)?;
         let export = export.path().join("mesh");
         mesh.export(&export, &[])?;
         let path = export.join("mesh.inp");
-        let prepared = PreparedCase::new(CaseDocument::General(case.clone()), Some(&path), token)?;
+        let prepared = PreparedCase::new(CaseDocument::General(solved_case), Some(&path), token)?;
         let stage = prepared.stage()?;
         let admitted = prepared.admit()?;
         let result = docker
@@ -610,9 +673,9 @@ impl Analysis<'_> {
             .verify(&admitted)?;
         let solid = SolidMesh::read(&path, token)?;
         let stress = node_stress(&result.solution.dataset)?;
-        let (worst, site) = find_worst(&stress, &solid, built, setup, &case, mesh_size_mm * 1e-3)?;
+        let (worst, site) = find_worst(&stress, &solid, built, setup, case, mesh_size_mm * 1e-3)?;
         let evidence = json!(result.solution.evidence);
-        let mass = mass_kg(document, &case)?;
+        let mass = mass_kg(document, case)?;
         let judged = judge(requirements, mass, Some((&evidence, worst.von_mises_pa)))?;
         let failed_checks: Vec<String> = result
             .verification_report
@@ -630,7 +693,7 @@ impl Analysis<'_> {
             ),
         ];
         let data = &result.solution.dataset;
-        let model = crate::solid_analysis::SolidModel::new(&case, solid);
+        let model = crate::solid_analysis::SolidModel::new(case, solid);
         let energies = crate::local_refinement::strain_energies(data, model.elastic_of_cells())?;
         let mut sampling = crate::MeshSampling::displacement(
             data,
@@ -670,14 +733,17 @@ impl Analysis<'_> {
         Ok(Analysed {
             sampling,
             refinement: refined_places::measured(data, &energies, &nearness)?,
-            refined_places: request.refined_places,
+            refined_places: request.refined_places.clone(),
             cells: result.solution.dataset.cells.types.len(),
+            solver,
             result,
             judged,
             worst,
             evidence,
             mesh_size_mm,
             mesh_check: None,
+            repaired_cells: mesh.repaired_cells,
+            straight_edges: mesh.straight_edges,
             files,
             failed_checks,
         })
@@ -1078,6 +1144,11 @@ fn on_edge(edge: &Edge, view: &GeometryView, point: Vector, tolerance: f64) -> b
     }
 }
 
+fn solving_time(limit: Duration, elapsed: Duration) -> Option<Duration> {
+    let left = (limit - limit / TIME_TO_STORE).saturating_sub(elapsed);
+    (!left.is_zero()).then_some(left)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1091,6 +1162,16 @@ mod tests {
             faces: vec![],
             edges,
         }
+    }
+
+    #[test]
+    fn a_solve_ends_before_the_time_limit_so_that_an_earlier_result_can_be_stored() {
+        let seconds = Duration::from_secs;
+        let limit = seconds(600);
+        assert_eq!(solving_time(limit, seconds(0)), Some(seconds(540)));
+        assert_eq!(solving_time(limit, seconds(500)), Some(seconds(40)));
+        assert_eq!(solving_time(limit, seconds(540)), None);
+        assert_eq!(solving_time(limit, seconds(700)), None);
     }
 
     #[test]

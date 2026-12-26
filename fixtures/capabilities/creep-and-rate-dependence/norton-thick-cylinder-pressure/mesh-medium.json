@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "cylinder_sector": {
+    "inner_radius_m": 0.05,
+    "outer_radius_m": 0.1,
+    "angle_deg": 90.0,
+    "length_m": 0.02,
+    "divisions": [
+      4,
+      4
+    ],
+    "layers": [
+      {
+        "name": "part",
+        "divisions": 1
+      }
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "inner": "inner",
+      "outer": "outer",
+      "start_angle": "start_angle",
+      "end_angle": "end_angle",
+      "bottom": "bottom",
+      "top": "top"
+    }
+  }
+}

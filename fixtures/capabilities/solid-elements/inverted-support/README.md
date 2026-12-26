@@ -1,0 +1,1 @@
+A mistaken support axis on the root face leaves axial motion completely unrestrained (rigid-body motion along x). This seed tests missing axial restraint, not an inverted element; see `../inverted-cell` for a negatively oriented solid element.

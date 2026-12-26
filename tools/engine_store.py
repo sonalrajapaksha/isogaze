@@ -95,7 +95,7 @@ def verify_entry(root, key):
     return receipt
 
 
-def build_command(recipe, inputs, output, work, container):
+def build_command(recipe, inputs, output, work, container, kept=None):
     if container is None:
         return ["bash", recipe, inputs, output]
     if not re.fullmatch(r"[a-zA-Z0-9./_:-]+@sha256:[a-f0-9]{64}", container):
@@ -113,10 +113,11 @@ def build_command(recipe, inputs, output, work, container):
         "--volume", f"{inputs}:/sources:ro",
         "--volume", f"{output}:/install",
         "--volume", f"{work}:/diagnostics",
+        *(["--volume", f"{kept}:/tmp/isogaze-build"] if kept else []),
         "--workdir", "/tmp", "--entrypoint", "/bin/bash",
         container, "-c", r"""
 set -u
-mkdir /tmp/isogaze-build || exit
+mkdir -p /tmp/isogaze-build || exit
 cd /tmp/isogaze-build || exit
 nice -n 10 bash /rebuild.sh /sources /install
 status=$?
@@ -127,7 +128,17 @@ exit "$status"
     return arguments
 
 
-def rebuild(root, name, manifest, original_recipe, container=None):
+def kept_directory(path, container):
+    if container is None:
+        raise ValueError("--keep-build needs --container")
+    path.mkdir(parents=True, exist_ok=True)
+    if any(path.iterdir()):
+        print("This build continues in a used folder, so it is not a clean rebuild.", file=sys.stderr)
+    return path.resolve()
+
+
+def rebuild(root, name, manifest, original_recipe, container=None, keep_build=None):
+    kept = kept_directory(keep_build, container) if keep_build else None
     originals = sources(root, manifest)
     entries = root / "entries"
     if entries.is_symlink():
@@ -145,6 +156,12 @@ def rebuild(root, name, manifest, original_recipe, container=None):
             copy = inputs / filename
             shutil.copyfile(originals / filename, copy)
             check(copy, expected)
+        if "explicit_lock" in manifest:
+            lock = inputs / "explicit.txt"
+            lock.write_text("@EXPLICIT\n" + "".join(
+                f"file:///sources/{filename}#{manifest['sources'][filename][1]}\n"
+                for filename in manifest["explicit_lock"]
+            ))
         recipe = output / "build.sh"
         shutil.copyfile(original_recipe, recipe)
         build_log = output / "build.log"
@@ -153,7 +170,7 @@ def rebuild(root, name, manifest, original_recipe, container=None):
         if abi_base is not None:
             build_environment["ISOGAZE_OPENFOAM_ABI_BASE"] = abi_base
         with build_log.open("wb") as log:
-            command = build_command(recipe, inputs, output, build, container)
+            command = build_command(recipe, inputs, output, build, container, kept)
             result = subprocess.run(command, cwd=build, env=build_environment, stdout=log, stderr=subprocess.STDOUT)
         if result.returncode:
             print(build_log.read_text(errors="replace")[-8000:], file=sys.stderr)
@@ -194,6 +211,8 @@ def rebuild(root, name, manifest, original_recipe, container=None):
             "build_container": container,
             "openfoam_abi_base": build_environment.get("ISOGAZE_OPENFOAM_ABI_BASE"),
         }
+        if "explicit_lock" in manifest:
+            receipt["explicit_lock"] = manifest["explicit_lock"]
         record = output / "receipt.json"
         record.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         key = digest(record)
@@ -214,6 +233,7 @@ def main():
     rebuild_parser = commands.add_parser("rebuild")
     rebuild_parser.add_argument("release_or_digest")
     rebuild_parser.add_argument("--container")
+    rebuild_parser.add_argument("--keep-build", type=Path)
     commands.add_parser("verify").add_argument("release_or_digest")
     args = parser.parse_args()
     root = store_path()
@@ -248,7 +268,7 @@ def main():
             ]
             recipe = root / "entries" / key / "build.sh"
         container = args.container or manifest.get("build_container")
-        print(rebuild(root, manifest.get("name", key), manifest, recipe, container))
+        print(rebuild(root, manifest.get("name", key), manifest, recipe, container, args.keep_build))
 
 
 if __name__ == "__main__":

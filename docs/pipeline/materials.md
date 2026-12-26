@@ -46,12 +46,37 @@ Version 3 cases store material values inline (scalars and curves) so solver inpu
   - `isogaze material list`
   - `isogaze material show <id-or-file>`
   - `isogaze material resolve <id-or-file> [--temperature-k <K>] [--thickness-m <m>]`
+  - `isogaze material fit <test-data.json>`
+  - `isogaze material import <model.inp|model.cdb>`
   - `isogaze material custom --id <id> --name <name> --source <text> --condition <text> --scatter <text> --rank <rank> --young-modulus-pa <Pa> --poisson-ratio <v> --density-kg-m3 <kg/m3> [--yield-strength-pa <Pa>] [--lower-bound] [--thickness-range-m <min,max>] --temperature-range-k <min,max> --out <file.json>`
 - Desktop:
-  - Open **Set up -> Materials** to browse built-in materials, enter operating temperature and thickness, inspect provenance, curves, and range/estimate warnings, or add custom customer-supplied material records.
+  - Open **Set up -> Materials** to browse built-in materials, enter operating temperature and thickness, inspect provenance, curves, and range/estimate warnings, add custom customer-supplied material records, or open **Fit law from test data** to fit hyperelastic, creep, or plasticity laws from tension, biaxial, shear, creep, or cyclic tables with engineering-to-true conversion, Drucker stability checks, and an overlaid data/fit chart.
+
+## Phase 14 material laws, test-data fitting, and model import
+
+- **Version 3 material laws:** `elastic_temperature`, `orthotropic` (with body `orientation`), `anisotropic` (21-constant symmetric stiffness checked for positive-definiteness via Cholesky decomposition), `creep` (Norton-Bailey in `visco` steps), `rate_dependent` (Cowper-Symonds power law), `hyperelastic` (Neo-Hooke, Mooney-Rivlin, Yeoh, Ogden, Arruda-Boyce), `hyperfoam`, `viscoelastic` (Prony relaxation), `plastic` with `combined` cyclic hardening (`cyclic_hardening`), and `user_law` (`calculix_umat` or `mfront`, compiled only inside the solver container).
+- **Nearly incompressible elements:** Nearly incompressible hyperelastic materials on `C3D10` tetrahedra are refused in plain words in favor of reduced-integration hexahedra (`hexahedron20` / `C3D20R`) to prevent volumetric locking.
+- **Test-data fitting (`isogaze_pipeline::materials::fit`):** Fits tension, equibiaxial, shear, creep, and cyclic tables to Neo-Hooke, Mooney-Rivlin, Yeoh, Ogden (N=1), Arruda-Boyce, Norton creep, or plasticity laws. Engineering stress-strain curves with necking peaks are automatically detected and converted to true stress and logarithmic strain. Each fit returns fitted constants, RMS/relative error, $R^2$, valid range, a Drucker/monotonicity stability check, and chartable `measured_series` / `fitted_series`. Queries outside the measured range warn or refuse via `OutOfRangePolicy`.
+- **Abaqus `.inp` and Ansys `.cdb` import (`isogaze_pipeline::materials::import_model`):** Imports nodes, elements, sets, materials, sections, contacts, loads, boundaries, and steps into a version 3 case preview. Every keyword line is either imported or recorded in `report.unsupported_keywords` with its 1-based line number so zero keywords are dropped silently. Benchmark B27 uses 60 licensed models (48 CalculiX 2.23 `.inp` under GPL-2.0-or-later and 12 Ansys `pymapdl-reader` `.cdb` under MIT; 8.42 MB total; fixed split seed `20261427` into 40 visible models in `fixtures/b27/` and 20 held-out models).
 
 ## Known limits
 
 - Built-in strength values and plasticity curves are `estimate` entries until verified against licensed or open primary standard tables; engineers making strength claims must enter verified lower-bound standard or customer-measured values.
 - Custom material entry in the desktop form creates scalar solid records in the current session; curve editing and fluid custom entry use JSON files via the CLI.
 - `check_general_case_materials` is wired into `Statics::checks`; future analysis connectors call the same function to emit `material.valid-range`. It compares each strength only with the peak stress of the bodies that use that material. A mesh point that two bodies share holds the mean stress of both, so its value counts for both bodies.
+- Stock `ale10tech/calculix-core` 2.23 includes `gcc` and `gfortran` inside the container, but its `ccx` binary was compiled without `CALCULIX_EXTERNAL_BEHAVIOURS_SUPPORT` (`dlopen`), so arbitrary dynamically loaded UMAT shared libraries require a `dlopen`-enabled CalculiX build or Code_Aster with MFront.
+- The CalculiX connector refuses Prony relaxation because linear Norton creep loses the equilibrium modulus.
+
+## Solver limits and reference cases
+
+See the [structural import guide](structural-import.md) for keyword coverage and material assignments.
+
+The CalculiX 2.23 one-element bar with 200 GPa stiffness, 200 MPa yield stress and 20 GPa hardening reverses yield during unloading. At an axial strain of 0.005 the first plastic strain is 0.004 / 1.1. At zero total strain the reversed yield condition gives −200 / 1.1 MPa. Reloading reaches (200 + 20,000 × 0.005) / 1.1 MPa. A constant cyclic yield radius gives the same result as kinematic hardening. These are first-cycle small-strain limits. The finite-deformation solver tracks the reversal with logarithmic strain, so the fixtures retain the original limits and tolerance. The small-displacement solver gave increment-dependent reverse stress on one brick.
+
+The Norton connector uses MPa for homogeneous elastic creep models to avoid loss of precision in the constitutive iteration. With seconds and metres unchanged, E and tractions divide by 10⁶ and A multiplies by 10^(6n). Reported stresses and forces return to SI. The initial time step resolves the integrable singularity for a negative time exponent. A constant stress gives creep strain A σ^n t^(m+1)/(m+1). A cylinder redistributes stress during creep, so its steady-state estimate alone cannot certify the transient.
+
+CalculiX expects Poisson ratios after the foam shear and power pairs. A single term with weight μ is represented by two terms with weights μ/2, identical powers and identical Poisson ratios. The stored 2.23 executable exited 255 when a single term was used with free lateral contraction. The two-term sum has the same strain energy.
+
+The bonded cube has shape factor 0.25 and 10% compression. Its end stress includes free-edge effects. A thin-layer estimate cannot supply an exact end-face mean or establish the mesh order. The recorded mesh failure stays open.
+
+The stored Code_Aster distribution lacks a compiler for custom MFront laws. The CalculiX image lacks dynamic user material loading. The refusal checks only establish detection of unsupported requests. Prony relaxation needs a history-dependent constitutive update with an equilibrium spring.

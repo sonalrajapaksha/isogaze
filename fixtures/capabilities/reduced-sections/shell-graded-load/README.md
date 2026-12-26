@@ -1,0 +1,1 @@
+Use the midpoint resultant of each interval for q(x)=2Px/L², half at either node. The reaction includes the share applied to fixed nodes. Exact extension 2PL/(3EA). Accept 0.2% error and at least order 1.5.

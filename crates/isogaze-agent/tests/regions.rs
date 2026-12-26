@@ -177,7 +177,7 @@ fn an_agent_sees_lost_regions_and_only_the_engineer_puts_them_back() {
 }
 
 #[test]
-fn contacts_wait_for_the_engineer_and_accepted_contact_stops_the_solve() {
+fn contacts_wait_for_the_engineer_and_the_case_must_treat_them_as_accepted() {
     match Docker::local().and_then(|docker| docker.discover_gmsh(&CancellationToken::default())) {
         Ok(_) => {}
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
@@ -226,7 +226,7 @@ fn contacts_wait_for_the_engineer_and_accepted_contact_stops_the_solve() {
     store.confirm(&entry(2), "A. Engineer").unwrap();
     let refusal = solvable().unwrap_err();
     assert!(
-        refusal.contains("contact-3") && refusal.contains("Nothing was solved"),
+        refusal.contains("contact-3") && refusal.contains("no frictionless or friction contact"),
         "{refusal}"
     );
     store
@@ -261,6 +261,19 @@ fn contacts_wait_for_the_engineer_and_accepted_contact_stops_the_solve() {
     request["joins_bodies"] = json!(true);
     fs::write(&mesh, request.to_string()).unwrap();
     assert_eq!(solvable(), Ok(()));
+    request["joins_bodies"] = json!(false);
+    fs::write(&mesh, request.to_string()).unwrap();
+    let mut tied = case;
+    tied["interactions"] = json!([{
+        "kind": "contact", "name": "glue", "bodies": bodies,
+        "surfaces": ["one_top", "two_foot"], "behaviour": "bonded",
+    }]);
+    let path = design.folder.path().join("case.json");
+    fs::write(&path, tied.to_string()).unwrap();
+    assert_eq!(solvable(), Ok(()));
+    tied["interactions"][0]["behaviour"] = json!("frictionless");
+    fs::write(&path, tied.to_string()).unwrap();
+    assert!(solvable().unwrap_err().contains("no bonded interaction"));
 
     let agent = Agent::open(&design.project).unwrap();
     let seen = wait(async { agent.call("contact_read", json!({})).await.unwrap().data });

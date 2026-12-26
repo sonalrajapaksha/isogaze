@@ -238,6 +238,131 @@ impl Harmonic {
     }
 }
 
+impl Harmonic {
+    fn finish(
+        &self,
+        generation: u64,
+        table: modes::ModeTable,
+        shapes: Vec<Vec<Vector>>,
+        fixed_load: Vec<Vector>,
+        mut responses: Vec<Response>,
+        sources: ResultSources,
+    ) -> Result<ConnectorResult, SolveError> {
+        let model = &self.model;
+        let points = model.mesh.points.len();
+        let missing = || SolveError::Failed("The frequency sweep is incomplete.".into());
+        let almost_static_hz = self.almost_static_hz();
+        let is_at = |response: &Response, hz: f64| is_printed_as(hz, response.frequency_hz);
+        let almost_static = responses.pop().ok_or_else(missing)?;
+        if !is_at(&almost_static, almost_static_hz) {
+            return Err(missing());
+        }
+        while responses
+            .last()
+            .is_some_and(|response| is_at(response, almost_static_hz))
+        {
+            responses.pop();
+        }
+        let sweep_end = responses
+            .iter()
+            .position(|response| is_at(response, self.sweep.to_hz))
+            .ok_or_else(missing)?;
+        let (sweep, requested) = responses.split_at(sweep_end + 1);
+        let at_frequency = |hz: f64| {
+            requested
+                .iter()
+                .find(|response| is_at(response, hz))
+                .ok_or_else(missing)
+        };
+        let peak = |place: &Place, component| -> Result<(&Response, f64), CaseError> {
+            let mut best = (&sweep[0], f64::NEG_INFINITY);
+            for response in sweep {
+                let found = response.at(model, place, component)?;
+                if found > best.1 {
+                    best = (response, found);
+                }
+            }
+            Ok(best)
+        };
+        for &hz in &self.requested_hz {
+            at_frequency(hz)?;
+        }
+        let mut missing_part: f64 = 0.;
+        let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::ResponseAmplitude {
+                place,
+                component,
+                frequency_hz,
+            } => {
+                let (response, found) = match frequency_hz {
+                    Some(hz) => {
+                        let response =
+                            at_frequency(*hz).expect("the requested responses were found above");
+                        (response, response.at(model, place, *component)?)
+                    }
+                    None => peak(place, *component)?,
+                };
+                let lost = Response {
+                    frequency_hz: 0.,
+                    real: almost_static
+                        .real
+                        .iter()
+                        .zip(&fixed_load)
+                        .map(|(&modal, &full)| subtract(full, modal))
+                        .collect(),
+                    imaginary: vec![[0.; 3]; points],
+                };
+                missing_part = larger_or_nan(
+                    missing_part,
+                    relative_loss(
+                        lost.at(model, place, *component)?,
+                        found,
+                        response.largest_m(),
+                    ),
+                );
+                Ok(found)
+            }
+            Quantity::ResonanceFrequency { place, component } => {
+                Ok(peak(place, *component)?.0.frequency_hz)
+            }
+            other => unreachable!("a parsed harmonic case has no output {other:?}"),
+        })?;
+        let highest = sweep
+            .iter()
+            .max_by(|a, b| a.largest_m().total_cmp(&b.largest_m()))
+            .ok_or_else(missing)?;
+        let peak_shape: Vec<Vector> = (0..points)
+            .map(|node| {
+                [VectorComponent::X, VectorComponent::Y, VectorComponent::Z]
+                    .map(|component| highest.amplitude_at(node, component))
+            })
+            .collect();
+        let mut fields = vec![results::point_field("peak_amplitude_m", &peak_shape)];
+        fields.extend(modes::shape_fields(&shapes));
+        let evidence = HarmonicEvidence {
+            midside_deviation: shapes
+                .iter()
+                .map(|shape| modes::midside_deviation(&model.mesh.elements, shape))
+                .collect(),
+            sweep_hz: sweep.iter().map(|response| response.frequency_hz).collect(),
+            largest_amplitude_m: sweep.iter().map(Response::largest_m).collect(),
+            missing_part_of_response: missing_part,
+            moving_mass_kg: table.moving_mass_kg,
+            effective_mass_kg: table.effective_mass_kg,
+            frequencies_hz: table.frequencies_hz,
+        };
+        Ok(ConnectorResult {
+            dataset: results::dataset(model, generation, fields)?.into(),
+            evidence: GeneralEvidence {
+                capability: model.case.capability(),
+                outputs,
+                details: AnalysisEvidence::Harmonic(evidence),
+            },
+            sources,
+        })
+    }
+}
+
 impl Connector for Harmonic {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let supports = self.model.supports(self.supported_step());
@@ -295,121 +420,82 @@ impl Connector for Harmonic {
         if shapes.len() != modes {
             return Err(missing());
         }
-        let mut responses = blocks
+        let responses = blocks
             .of("PDISP")
             .map(|block| Response::read(block, points))
             .collect::<Result<Vec<_>, _>>()?;
-        let almost_static_hz = self.almost_static_hz();
-        let is_at = |response: &Response, hz: f64| is_printed_as(hz, response.frequency_hz);
-        let almost_static = responses.pop().ok_or_else(missing)?;
-        if !is_at(&almost_static, almost_static_hz) {
-            return Err(missing());
-        }
-        while responses
-            .last()
-            .is_some_and(|response| is_at(response, almost_static_hz))
-        {
-            responses.pop();
-        }
-        let sweep_end = responses
-            .iter()
-            .position(|response| is_at(response, self.sweep.to_hz))
-            .ok_or_else(missing)?;
-        let (sweep, requested) = responses.split_at(sweep_end + 1);
-        let at_frequency = |hz: f64| {
-            requested
-                .iter()
-                .find(|response| is_at(response, hz))
-                .ok_or_else(missing)
-        };
-        let peak = |place: &Place, component| -> Result<(&Response, f64), CaseError> {
-            let mut best = (&sweep[0], f64::NEG_INFINITY);
-            for response in sweep {
-                let found = response.at(model, place, component)?;
-                if found > best.1 {
-                    best = (response, found);
-                }
-            }
-            Ok(best)
-        };
-        for &hz in &self.requested_hz {
-            at_frequency(hz)?;
-        }
-        let mut missing_part: f64 = 0.;
-        let outputs = model.outputs(|output| match &output.quantity {
-            Quantity::ResponseAmplitude {
-                place,
-                component,
-                frequency_hz,
-            } => {
-                let (response, found) = match frequency_hz {
-                    Some(hz) => {
-                        let response =
-                            at_frequency(*hz).expect("the requested responses were found above");
-                        (response, response.at(model, place, *component)?)
-                    }
-                    None => peak(place, *component)?,
-                };
-                let lost = Response {
-                    frequency_hz: 0.,
-                    real: almost_static
-                        .real
-                        .iter()
-                        .zip(&fixed_load.movement)
-                        .map(|(&modal, &full)| subtract(full, modal))
-                        .collect(),
-                    imaginary: vec![[0.; 3]; points],
-                };
-                missing_part = larger_or_nan(
-                    missing_part,
-                    relative_loss(
-                        lost.at(model, place, *component)?,
-                        found,
-                        response.largest_m(),
-                    ),
-                );
-                Ok(found)
-            }
-            Quantity::ResonanceFrequency { place, component } => {
-                Ok(peak(place, *component)?.0.frequency_hz)
-            }
-            other => unreachable!("a parsed harmonic case has no output {other:?}"),
-        })?;
         let table = modes::ModeTable::read(work, modes)?.with_more_digits(&shapes)?;
-        let shapes: Vec<_> = shapes.iter().map(modes::ModeShape::scaled_to_one).collect();
-        let highest = sweep
-            .iter()
-            .max_by(|a, b| a.largest_m().total_cmp(&b.largest_m()))
-            .ok_or_else(missing)?;
-        let peak_shape: Vec<Vector> = (0..points)
-            .map(|node| {
-                [VectorComponent::X, VectorComponent::Y, VectorComponent::Z]
-                    .map(|component| highest.amplitude_at(node, component))
+        let shapes = shapes.iter().map(modes::ModeShape::scaled_to_one).collect();
+        self.finish(
+            generation,
+            table,
+            shapes,
+            fixed_load.movement,
+            responses,
+            ResultSources::calculix(work)?,
+        )
+    }
+
+    fn write_aster(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        let mut sweep = vec![
+            self.sweep.from_hz,
+            self.sweep.to_hz,
+            f64::from(self.sweep.points),
+            self.sweep.damping_ratio,
+        ];
+        sweep.extend(&self.requested_hz);
+        sweep.push(self.almost_static_hz());
+        super::aster::write_step(
+            &self.model,
+            directory,
+            Some((self.loaded_step(), sweep)),
+            None,
+        )
+    }
+
+    fn read_aster(
+        &self,
+        work: &Path,
+        log: &str,
+        generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        type ModalFields = (Vec<f64>, Vec<Vector>, Vector, Vec<Vec<Vector>>);
+        type Spectrum = (
+            ModalFields,
+            Vec<Vector>,
+            Vec<(f64, Vec<Vector>, Vec<Vector>)>,
+        );
+        let ((fields, fixed_load, rows), sources) = super::aster::read::<Spectrum>(work, log)?;
+        let (frequencies_hz, effective_mass_kg, moving_mass_kg, mut shapes) = fields;
+        let points = self.model.mesh.points.len();
+        let modes = self.modes as usize;
+        super::aster::normalize(&mut shapes, points, modes)?;
+        if frequencies_hz.len() != modes
+            || effective_mass_kg.len() != modes
+            || fixed_load.len() != points
+            || rows.len() != self.sweep.points as usize + self.requested_hz.len() + 1
+            || rows
+                .iter()
+                .any(|(_, real, imaginary)| real.len() != points || imaginary.len() != points)
+        {
+            return Err(SolveError::Failed(
+                "The Code_Aster sweep has an incomplete response or mode shape.".into(),
+            ));
+        }
+        let table = modes::ModeTable {
+            frequencies_hz,
+            effective_mass_kg,
+            moving_mass_kg,
+        };
+        let responses = rows
+            .into_iter()
+            .map(|(frequency_hz, real, imaginary)| Response {
+                frequency_hz,
+                real,
+                imaginary,
             })
             .collect();
-        let mut fields = vec![results::point_field("peak_amplitude_m", &peak_shape)];
-        fields.extend(modes::shape_fields(&shapes));
-        let evidence = HarmonicEvidence {
-            midside_deviation: shapes
-                .iter()
-                .map(|shape| modes::midside_deviation(&model.mesh.elements, shape))
-                .collect(),
-            sweep_hz: sweep.iter().map(|response| response.frequency_hz).collect(),
-            largest_amplitude_m: sweep.iter().map(Response::largest_m).collect(),
-            missing_part_of_response: missing_part,
-            moving_mass_kg: table.moving_mass_kg,
-            effective_mass_kg: table.effective_mass_kg,
-            frequencies_hz: table.frequencies_hz,
-        };
-        Ok(ConnectorResult {
-            dataset: results::dataset(model, generation, fields)?.into(),
-            evidence: GeneralEvidence {
-                capability: model.case.capability(),
-                outputs,
-                details: AnalysisEvidence::Harmonic(evidence),
-            },
-            sources: ResultSources::calculix(work)?,
-        })
+        self.finish(generation, table, shapes, fixed_load, responses, sources)
     }
 
     fn checks(
@@ -433,8 +519,12 @@ impl Connector for Harmonic {
             .collect();
         Ok(vec![
             solver_finished(
-                results::finished(&solution.log),
-                "CalculiX did not finish the harmonic step.",
+                if solution.provenance.solver == Solver::CodeAster {
+                    solution.log.contains("ARRET NORMAL")
+                } else {
+                    results::finished(&solution.log)
+                },
+                "The solver did not finish the harmonic step.",
             )?,
             finite_element_mesh(model.quality(), &model.mesh_limits())?,
             mass_check(

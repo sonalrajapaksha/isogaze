@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/pressure/value",
+    "unit": "Pa",
+    "value": 24609375.000000007,
+    "relative_tolerance": 0.02,
+    "source": "Lam\u00e9, press fit of two rings",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/growth/value",
+    "unit": "m",
+    "value": 1.1250000000000004e-05,
+    "relative_tolerance": 0.02,
+    "source": "Lam\u00e9, ring under internal pressure",
+    "set": "known"
+  }
+]

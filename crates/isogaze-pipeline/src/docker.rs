@@ -1,6 +1,6 @@
 use crate::{
     AdmittedCase, Continuation, MEMORY_BYTES, Progress, ProgressParser, Provenance, Solution,
-    SolveError, SolveLimits, Solver, calculix, checkpoint::Checkpoint,
+    SolveError, SolveLimits, Solver, calculix, checkpoint::Checkpoint, convergence,
     interior_drop::behind_uniform_inlet, openfoam, prepared::Setup, verification::ResultSources,
 };
 use crate::{CaseDocument, Evidence, flow_outputs};
@@ -25,6 +25,7 @@ use std::{
 const STAGING_LOCK_FILE: &str = ".isogaze-staging.lock";
 const STAGING_OWNER_FILE: &str = ".isogaze-staging-owner";
 const STAGING_OWNER_MARKER: &str = "isogaze-staging-v1";
+const SEEN_LOG_BYTES: usize = 1 << 20;
 const SOLVE_STAGING_PREFIX: &str = "isogaze-solve-";
 pub(crate) const MESH_STAGING_PREFIX: &str = "isogaze-mesh-";
 
@@ -47,6 +48,7 @@ pub struct Docker {
     socket: PathBuf,
 }
 
+#[derive(Clone, Copy)]
 enum SolveRoute<'a> {
     Docker(&'a Docker),
     Native(&'a StoredEngine),
@@ -275,12 +277,50 @@ impl Docker {
             return Err(SolveError::Cancelled);
         }
         let case = case.case();
+        let mut limits = limits;
+        let refined_fatigue = if let Setup::General(connector) = &case.setup
+            && let Some(refined) = connector.fatigue_refinement()?
+        {
+            let refined = refined.admit()?;
+            let write: &dyn Fn(&Path) -> Result<String, SolveError> =
+                &|input| refined.case().write(input).map(str::to_owned);
+            let quiet: &mut (dyn FnMut(Progress) + Send) = &mut |_| {};
+            let solution = Self::solve_input_on_route(
+                route,
+                refined.case().stage()?.content_signature(),
+                &refined,
+                write,
+                staging_root,
+                limits,
+                cancellation,
+                Continuation::default(),
+                quiet,
+            )?;
+            limits.wall_time =
+                limits
+                    .wall_time
+                    .checked_sub(started.elapsed())
+                    .ok_or_else(|| {
+                        SolveError::InvalidCase(
+                            "Fatigue refinement exhausted the solve time".into(),
+                        )
+                    })?;
+            let crate::Evidence::General(evidence) = solution.evidence else {
+                return Err(SolveError::InvalidCase(
+                    "Missing refined fatigue evidence".into(),
+                ));
+            };
+            Some(evidence.details)
+        } else {
+            None
+        };
         limits.validate_host(staging_root)?;
         let engine = match route {
             SolveRoute::Docker(_) => None,
             SolveRoute::Native(engine) => Some(engine),
         };
         let solver = engine.map_or_else(|| case.solver(), |engine| engine.solver);
+        limits.require_engine_minimum(solver)?;
         let stored_docker = engine
             .filter(|entry| entry.containerized)
             .map(|_| Self::local())
@@ -295,7 +335,14 @@ impl Docker {
         case.require_storable_result(solver)?;
         let staging = Staging::new(staging_root, SOLVE_STAGING_PREFIX)?;
         let work = staging.work();
-        let script = if solver == Solver::Elmer {
+        let script = if solver == Solver::CodeAster {
+            let Setup::General(connector) = &case.setup else {
+                return Err(SolveError::Unsupported(
+                    "Code_Aster needs a version 3 solid case.".into(),
+                ));
+            };
+            connector.write_aster(&staging.input())?.to_owned()
+        } else if solver == Solver::Elmer {
             let Setup::General(connector) = &case.setup else {
                 return Err(SolveError::Unsupported(
                     "Elmer requires a version 3 case".into(),
@@ -320,14 +367,15 @@ impl Docker {
             None,
             engine.map(|engine| &engine.digest),
         ));
-        let run = match docker {
+        let seen = std::sync::Mutex::new(String::new());
+        let mut attempt = || match docker {
             None => engine.expect("a direct solve has a stored engine").run(
                 solver,
                 &staging,
                 limits,
                 started,
                 cancellation,
-                report,
+                &mut report,
             ),
             Some(docker) => {
                 let mut live = ProgressParser::default();
@@ -344,12 +392,20 @@ impl Docker {
                         limits,
                     },
                     cancellation,
-                    |line| live.line(line),
-                    report,
+                    |line| {
+                        let mut seen = seen.lock().expect("no holder of the log can panic");
+                        if seen.len() > SEEN_LOG_BYTES {
+                            seen.clear();
+                        }
+                        seen.push_str(line);
+                        seen.push('\n');
+                        live.line(line)
+                    },
+                    &mut report,
                 )
             }
-        }
-        .map_err(|error| match &checkpoint {
+        };
+        let mut run = attempt().map_err(|error| match &checkpoint {
             Some(checkpoint)
                 if matches!(
                     error,
@@ -363,8 +419,31 @@ impl Docker {
                     limits.disk_bytes.get(),
                 )
             }
+            None if solver == Solver::Calculix => match &case.setup {
+                Setup::General(connector) => convergence::explain_time_limit(
+                    error,
+                    &seen.lock().expect("no holder of the log can panic"),
+                    &staging,
+                    |index| connector.contact_name(index),
+                ),
+                _ => error,
+            },
             _ => error,
         })?;
+        let mut repairs = Vec::new();
+        if run.exit_code != 0
+            && checkpoint.is_none()
+            && solver == Solver::Calculix
+            && let Setup::General(connector) = &case.setup
+        {
+            (run, repairs) = convergence::repair(
+                run,
+                &staging,
+                limits,
+                |index| connector.contact_name(index),
+                attempt,
+            )?;
+        }
         if run.exit_code != 0 {
             return Err(run.failure(limits));
         }
@@ -377,6 +456,7 @@ impl Docker {
             exit_code,
             docker_client_peak_bytes,
             container_peak_bytes,
+            container_cpu: _,
             staging_peak_bytes,
         } = run;
         let generation = signature.max(1);
@@ -402,11 +482,26 @@ impl Docker {
                 (dataset.into(), evidence, sources, Some(residual))
             }
             Setup::General(connector) => {
-                let result = if solver == Solver::Elmer {
+                let result = if solver == Solver::CodeAster {
+                    connector.read_aster(&work, &log, generation)?
+                } else if solver == Solver::Elmer {
                     connector.read_elmer(&work, &log, generation)?
                 } else {
                     connector.read(&work, &log, generation)?
                 };
+                if let (
+                    crate::general_evidence::AnalysisEvidence::Fatigue(base),
+                    Some(crate::general_evidence::AnalysisEvidence::Fatigue(fine)),
+                ) = (&result.evidence.details, refined_fatigue)
+                    && base.unresolved_peak(&fine)
+                {
+                    return Err(SolveError::InvalidCase(format!(
+                        "fatigue.singular-corner: stress at {} rises from {:.8e} Pa to {:.8e} Pa on refinement. Life is refused until the local stress converges.",
+                        fine.singular_cause,
+                        base.stress_peak.as_ref().map_or(0.0, |p| p.von_mises_pa),
+                        fine.stress_peak.as_ref().map_or(0.0, |p| p.von_mises_pa)
+                    )));
+                }
                 (
                     result.dataset,
                     crate::Evidence::General(result.evidence),
@@ -445,6 +540,7 @@ impl Docker {
                 staging_limit_bytes: limits.disk_bytes.get(),
                 staging_peak_bytes: Some(staging_peak_bytes),
                 continuation: checkpoint.and_then(Checkpoint::continued_run),
+                repairs,
                 wall_time_limit_ms: limits.wall_time.as_millis() as u64,
                 case: case.document.clone(),
                 mesh_sha256: case.mesh_sha256.clone(),
@@ -541,6 +637,10 @@ status=$?
 if test -r /sys/fs/cgroup/memory.peak; then
     read -r peak < /sys/fs/cgroup/memory.peak
     printf 'isogaze_container_peak_bytes %s\n' "$peak"
+fi
+if test -r /sys/fs/cgroup/cpu.stat; then
+    read -r _ used < /sys/fs/cgroup/cpu.stat
+    printf 'isogaze_container_cpu_us %s\n' "$used"
 fi
 exit "$status""#,
             "isogaze",
@@ -655,16 +755,19 @@ exit "$status""#,
                 "expected {image} {version}"
             )));
         }
-        let container_peak_bytes = log.lines().rev().find_map(|line| {
-            line.strip_prefix("isogaze_container_peak_bytes ")?
-                .parse()
-                .ok()
-        });
+        let measured = |name: &str| -> Option<u64> {
+            log.lines()
+                .rev()
+                .find_map(|line| line.strip_prefix(name)?.trim().parse().ok())
+        };
+        let container_peak_bytes = measured("isogaze_container_peak_bytes ");
+        let container_cpu = measured("isogaze_container_cpu_us ").map(Duration::from_micros);
         Ok(ContainerRun {
             log,
             exit_code: status.code().unwrap_or(-1),
             docker_client_peak_bytes: exit.peak_footprint,
             container_peak_bytes,
+            container_cpu,
             staging_peak_bytes,
         })
     }
@@ -954,6 +1057,7 @@ pub(crate) struct ContainerRun {
     pub exit_code: i32,
     pub docker_client_peak_bytes: Option<u64>,
     pub container_peak_bytes: Option<u64>,
+    pub container_cpu: Option<Duration>,
     pub staging_peak_bytes: u64,
 }
 
@@ -962,9 +1066,12 @@ impl ContainerRun {
         if self.exit_code == KILLED_EXIT
             && self
                 .container_peak_bytes
-                .is_some_and(|peak| peak >= limits.memory_bytes.get())
+                .is_some_and(|peak| peak >= limits.memory_bytes.get() / 100 * 99)
         {
-            return SolveError::Budget("container memory".into());
+            return SolveError::Budget(format!(
+                "container memory: the program needs more than its limit of {} MB. Raise the memory limit, or use larger elements away from the places that matter",
+                limits.memory_bytes.get() / 1_000_000
+            ));
         }
         let lines = self.log.lines().collect::<Vec<_>>();
         let start = lines
@@ -1025,7 +1132,7 @@ pub(crate) fn latest_progress<P>(
 
 pub(crate) fn platform(solver: Solver) -> &'static str {
     match solver {
-        Solver::Calculix => "linux/amd64",
+        Solver::Calculix | Solver::CodeAster => "linux/amd64",
         Solver::OpenFoam | Solver::Elmer => native_platform(),
     }
 }

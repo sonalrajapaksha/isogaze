@@ -1,0 +1,694 @@
+{
+  "version": 1,
+  "capability": "orthotropic-thermal-elasticity",
+  "cases": [
+    {
+      "name": "anisotropic-monoclinic-uniaxial-z",
+      "set": "known",
+      "case_sha256": "4c5c6c45decae721d2eae40aa43d1b5d1bdd6ef7090127f2a583d547ca6dc224",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:17Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.000021603157024535572,
+              "relative_tolerance": 0.01,
+              "source": "Exact inverse of 6x6 anisotropic stiffness matrix",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.000021601475000000005
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-collinear-orientation",
+      "set": "known",
+      "case_sha256": "d90d78b029803052ea0ae20be9fb10d2e9c524fb5459eb0de77f28b30ddf0c46",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:18Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Material orientation axis_1 and axis_2 are collinear.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: bodies[0].orientation must be two non-collinear direction vectors axis_1 and axis_2"
+      }
+    },
+    {
+      "name": "mistake-non-positive-definite-ortho",
+      "set": "known",
+      "case_sha256": "f5aa5b11d41c2c602873b2db6de5906457ac4996f2f9e7efb45aae165fa57579",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:18Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Orthotropic Poisson ratios violate thermodynamic positive-definiteness.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].orthotropic must be thermodynamically admissible orthotropic constants whose compliance matrix is positive definite"
+      }
+    },
+    {
+      "name": "mistake-temperature-outside-table",
+      "set": "known",
+      "case_sha256": "d58ea7b33f1f241e056c2fa1fdcf05c06a673cbd21ed085eeb320e84015b5c7c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:18Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side and uniform temperature",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.39999999999999997,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Uniform temperature 750 K exceeds the tabulated elastic_temperature range [293, 593] K.",
+        "flagged_by": "material.elastic-stability",
+        "found": true,
+        "detail": "material.elastic-stability: The operating temperature lies outside the tabulated temperature range of the material. Add data covering this temperature."
+      }
+    },
+    {
+      "name": "orthotropic-cantilever-bending",
+      "set": "known",
+      "case_sha256": "560eb5834fefd9d639b2fd99d4ed3dd581f29f63ace7c2d0a2b485eceb90f4af",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:20Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.5000000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.4,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.5999999999999985,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": -0.00007742857,
+              "relative_tolerance": 0.05,
+              "source": "Timoshenko orthotropic cantilever beam",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.00007732544374999993
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/tip_displacement/value",
+          "measure": {
+            "kind": "displacement",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": -0.00007742857,
+          "expected_order": 2.0,
+          "order_tolerance": 0.6,
+          "points": [
+            {
+              "size": 0.04,
+              "measured": -0.00007623713333333333
+            },
+            {
+              "size": 0.02,
+              "measured": -0.0000772375666666667
+            },
+            {
+              "size": 0.01,
+              "measured": -0.00007732544374999993
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "orthotropic-rotated-90",
+      "set": "known",
+      "case_sha256": "1efdfdecb834c0bf7b9492ccd660c502ccbbf9f71c589d2e742e84e4279b6ec8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.4,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.0001,
+              "relative_tolerance": 0.01,
+              "source": "Exact rotated orthotropic elasticity",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.0001
+          }
+        ]
+      }
+    },
+    {
+      "name": "orthotropic-uniaxial-x",
+      "set": "known",
+      "case_sha256": "e03e7514346cc60d485cb1e0cfbffb301d85dc3715530691ca45d80cc76f9dbd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:26Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.4,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999998,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.00002,
+              "relative_tolerance": 0.01,
+              "source": "Exact orthotropic uniaxial elasticity",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.00002000000000000001
+          }
+        ]
+      }
+    },
+    {
+      "name": "orthotropic-uniaxial-y",
+      "set": "known",
+      "case_sha256": "595457872b24dc595e51d5a1778de9aecf8f055fe04eca8d89ffafe89ad1985f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:28Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.4,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.0001,
+              "relative_tolerance": 0.01,
+              "source": "Exact orthotropic uniaxial elasticity",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.00010000000000000002
+          }
+        ]
+      }
+    },
+    {
+      "name": "temperature-dependent-elastic-bar",
+      "set": "known",
+      "case_sha256": "5a5d9fb277fdc8b7fa423c214349e0fc5bf89e13623fd33e6db584c60ca25221",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:29Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side and uniform temperature",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999998,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.00002,
+              "relative_tolerance": 0.01,
+              "source": "Exact linear interpolation of E(T)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.00002000000000000001
+          }
+        ]
+      }
+    },
+    {
+      "name": "temperature-dependent-elastic-hot",
+      "set": "known",
+      "case_sha256": "0cfc15935f6169eccd4ee9fcd49d0a4532a7f6b62b3b163159a5f7172acbfc99",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T11:50:30Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side and uniform temperature",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999998,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_displacement/value",
+              "unit": "m",
+              "value": 0.000024,
+              "relative_tolerance": 0.01,
+              "source": "Exact linear upper endpoint of E(T)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.000024
+          }
+        ]
+      }
+    }
+  ]
+}

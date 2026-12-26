@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "parts": [
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0,
+            0,
+            0
+          ],
+          "size_m": [
+            0.08,
+            0.03,
+            0.02
+          ],
+          "divisions": [
+            6,
+            2
+          ],
+          "layers": [
+            {
+              "name": "table",
+              "divisions": 2
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "z_min": "foot",
+            "z_max": "table_top"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "block": {
+          "origin_m": [
+            0.01,
+            0,
+            0.02
+          ],
+          "size_m": [
+            0.03,
+            0.03,
+            0.01
+          ],
+          "divisions": [
+            4,
+            3
+          ],
+          "layers": [
+            {
+              "name": "slider",
+              "divisions": 2
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "z_min": "slider_foot",
+            "z_max": "slider_top",
+            "x_max": "slider_end"
+          }
+        }
+      }
+    }
+  ]
+}

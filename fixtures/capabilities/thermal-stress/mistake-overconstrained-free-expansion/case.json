@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Seeded mistake: thermal expansion coefficient entered in ppm/K (23.6 instead of 23.6e-6) must be refused.",
+  "intent": "Seeded mistake: free-expanding aluminum block with conflicting free and fixed x-axis restraints on face x1 using a valid expansion coefficient must be refused.",
   "materials": [
     {
       "name": "al6061",
@@ -9,7 +9,7 @@
         "poisson_ratio": 0.33
       },
       "expansion": {
-        "coefficient_per_k": 23.6,
+        "coefficient_per_k": 2.36e-05,
         "stress_free_temperature_k": 293.15
       }
     }
@@ -43,6 +43,10 @@
         },
         {
           "region": "x1",
+          "condition": "free"
+        },
+        {
+          "region": "x1",
           "condition": "fixed",
           "axes": [
             "x"
@@ -72,12 +76,7 @@
       "region": "x1",
       "statistic": "mean",
       "component": "x",
-      "relative_accuracy": 0.005,
-      "expected": {
-        "value": 0.0002832,
-        "relative_tolerance": 0.005,
-        "source": "Exact free expansion"
-      }
+      "relative_accuracy": 0.005
     }
   ]
 }

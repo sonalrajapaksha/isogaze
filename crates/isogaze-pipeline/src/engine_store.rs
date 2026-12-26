@@ -66,6 +66,17 @@ pub(crate) struct StoredEngine {
 
 impl StoredEngine {
     pub(crate) fn open(digest: &EngineDigest, solver: Solver) -> Result<Self, SolveError> {
+        let installed = Self::metadata(digest, solver)?;
+        let mut remaining = installed.files.clone();
+        remaining.insert("receipt.json".into(), digest.as_str().into());
+        verify_tree(&installed.entry, &installed.entry, &mut remaining)?;
+        if let Some(missing) = remaining.keys().next() {
+            return Err(changed(&installed.entry.join(missing)));
+        }
+        Ok(installed)
+    }
+
+    pub(crate) fn metadata(digest: &EngineDigest, solver: Solver) -> Result<Self, SolveError> {
         let store = store()?;
         let entries = directory(&store, "entries")?;
         let entry = directory(&entries, digest.as_str())?;
@@ -82,13 +93,14 @@ impl StoredEngine {
             "calculix" => Solver::Calculix,
             "open_foam" => Solver::OpenFoam,
             "elmer" => Solver::Elmer,
+            "code_aster" => Solver::CodeAster,
             _ => {
                 return Err(SolveError::Unsupported(
                     "unknown engine family in the receipt".into(),
                 ));
             }
         };
-        let containerized = installed == Solver::Elmer
+        let containerized = matches!(installed, Solver::Elmer | Solver::CodeAster)
             || (installed == Solver::OpenFoam && receipt.build_container.is_some());
         let platform = if containerized {
             if receipt.build_container.as_deref() != Some(installed.image()) {
@@ -96,24 +108,24 @@ impl StoredEngine {
                     "the stored engine needs the pinned runtime image".into(),
                 ));
             }
-            format!("linux-{}", env::consts::ARCH)
+            if installed == Solver::CodeAster {
+                "linux-x86_64".to_owned()
+            } else {
+                format!("linux-{}", env::consts::ARCH)
+            }
         } else {
             format!("{}-{}", env::consts::OS, env::consts::ARCH)
         };
         if receipt.format != 1
-            || (installed != solver && installed != Solver::Elmer)
+            || (installed != solver
+                && installed != Solver::Elmer
+                && !(installed == Solver::CodeAster && solver == Solver::Calculix))
             || receipt.version != installed.version()
             || receipt.platform != platform
         {
             return Err(SolveError::Unsupported(format!(
                 "engine receipt does not match the requested solver and platform {platform}",
             )));
-        }
-        let mut remaining = receipt.files.clone();
-        remaining.insert("receipt.json".into(), digest.as_str().into());
-        verify_tree(&entry, &entry, &mut remaining)?;
-        if let Some(missing) = remaining.keys().next() {
-            return Err(changed(&entry.join(missing)));
         }
         Ok(Self {
             digest: digest.clone(),

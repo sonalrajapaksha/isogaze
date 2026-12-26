@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_spectrum_displacement/value",
+    "unit": "m",
+    "value": 4.265834979990278e-07,
+    "relative_tolerance": 0.03,
+    "source": "Exact 1D axial bar CQC modal spectrum",
+    "set": "known"
+  }
+]

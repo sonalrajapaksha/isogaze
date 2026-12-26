@@ -1,4 +1,6 @@
 mod check;
+pub mod fit;
+pub use crate::model_import as import_model;
 mod library;
 mod plausible;
 
@@ -8,6 +10,14 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
 pub use check::{MaterialCheckInput, check_general_case_materials, check_material_validity};
+pub use fit::{
+    CurveConvention, FitEvaluation, FitResult, FitTargetLaw, OutOfRangePolicy, TestDataset,
+    TestMode, TestPoint, evaluate_fit_at, fit_test_data,
+};
+pub use import_model::{
+    ImportFormat, ImportReport, ImportedModel, import_abaqus_inp, import_ansys_cdb,
+    import_structure_file,
+};
 pub use library::{builtin_library, find_builtin};
 pub use plausible::check_material_plausibility;
 
@@ -440,8 +450,10 @@ impl ResolvedMaterial {
                 .map(|p| general::YieldPoint {
                     plastic_strain: p.x,
                     true_stress_pa: p.y,
+                    temperature_k: None,
                 })
                 .collect(),
+            cyclic_hardening: None,
         });
         let thermal =
             self.scalars
@@ -492,6 +504,73 @@ impl ResolvedMaterial {
             strength_pa: self.origin.strength_pa,
             strength_is_lower_bound: self.origin.strength_is_lower_bound,
         };
+        let orthotropic = match (
+            self.scalars.get("e1_pa").copied(),
+            self.scalars.get("e2_pa").copied(),
+            self.scalars.get("e3_pa").copied(),
+            self.scalars.get("nu12").copied(),
+            self.scalars.get("nu13").copied(),
+            self.scalars.get("nu23").copied(),
+            self.scalars.get("g12_pa").copied(),
+            self.scalars.get("g13_pa").copied(),
+            self.scalars.get("g23_pa").copied(),
+        ) {
+            (
+                Some(e1_pa),
+                Some(e2_pa),
+                Some(e3_pa),
+                Some(nu12),
+                Some(nu13),
+                Some(nu23),
+                Some(g12_pa),
+                Some(g13_pa),
+                Some(g23_pa),
+            ) => Some(general::OrthotropicElastic {
+                e1_pa,
+                e2_pa,
+                e3_pa,
+                nu12,
+                nu13,
+                nu23,
+                g12_pa,
+                g13_pa,
+                g23_pa,
+            }),
+            _ => None,
+        };
+        let hyperelastic = match (
+            self.scalars.get("c10_pa").copied(),
+            self.scalars.get("d1_per_pa").copied(),
+        ) {
+            (Some(c10_pa), Some(d1_per_pa)) => {
+                Some(general::HyperelasticLaw::NeoHooke { c10_pa, d1_per_pa })
+            }
+            _ => None,
+        };
+        let hyperfoam = match (
+            self.scalars.get("hyperfoam_mu1_pa").copied(),
+            self.scalars.get("hyperfoam_alpha1").copied(),
+            self.scalars.get("hyperfoam_beta1").copied(),
+        ) {
+            (Some(mu_pa), Some(alpha), Some(beta)) => Some(general::HyperfoamLaw {
+                terms: vec![general::HyperfoamTerm { mu_pa, alpha, beta }],
+            }),
+            _ => None,
+        };
+        let creep = match (
+            self.scalars.get("creep_norton_a").copied(),
+            self.scalars.get("creep_norton_n").copied(),
+            self.scalars.get("creep_norton_m").copied(),
+        ) {
+            (Some(coefficient_a), Some(stress_exponent_n), Some(time_exponent_m)) => {
+                Some(general::CreepLaw::Norton {
+                    coefficient_a,
+                    stress_exponent_n,
+                    time_exponent_m,
+                })
+            }
+            _ => None,
+        };
         general::Material {
             name,
             density_kg_m3: self.scalars.get("density_kg_m3").copied(),
@@ -500,7 +579,17 @@ impl ResolvedMaterial {
             thermal,
             expansion,
             fluid,
+            fatigue: None,
             origin: Some(origin),
+            elastic_temperature: None,
+            orthotropic,
+            anisotropic: None,
+            creep,
+            rate_dependent: None,
+            hyperelastic,
+            hyperfoam,
+            viscoelastic: None,
+            user_law: None,
         }
     }
 }

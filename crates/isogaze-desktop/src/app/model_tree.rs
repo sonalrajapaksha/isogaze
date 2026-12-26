@@ -880,29 +880,29 @@ impl DesktopTabViewer<'_> {
         emphasis_label(ui, "Key results", Metrics::BODY);
         ui.add_space(Metrics::UNIT);
         for answer in requested.iter().chain(answers.iter()) {
-            let Some(binding) = &answer.field_binding else {
-                ui.label(&answer.label).on_hover_text(&answer.exact_tooltip);
-                if !answer.value_text.is_empty() {
-                    ui.weak(&answer.value_text)
-                        .on_hover_text(&answer.exact_tooltip);
-                }
-                continue;
-            };
+            let interactive = answer.field_binding.is_some() || answer.location.is_some();
             let avail_w = ui.available_width().max(120.0);
-            let (rect, resp) =
-                ui.allocate_exact_size(egui::vec2(avail_w, 24.0), egui::Sense::click());
+            let sense = if interactive {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            };
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(avail_w, 24.0), sense);
             let marked = self.focus_marker.as_ref().is_some_and(|m| {
-                Some(m.position) == answer.location && m.label.starts_with(&answer.label)
+                answer.location.is_some()
+                    && Some(m.position) == answer.location
+                    && m.label.starts_with(&answer.label)
             });
             if marked {
                 ui.painter().rect_filled(rect, 3.0, palette.selected);
-            } else if resp.hovered() {
+            } else if interactive && resp.hovered() {
                 ui.painter().rect_filled(rect, 3.0, palette.hover);
             }
             let body_font = egui::TextStyle::Body.resolve(ui.style());
+            let mono_font = egui::TextStyle::Monospace.resolve(ui.style());
             let val_galley = ui.painter().layout_no_wrap(
                 answer.value_text.clone(),
-                body_font.clone(),
+                mono_font,
                 if marked { palette.accent } else { palette.ink },
             );
             let label_max_w = (rect.width() - val_galley.size().x - 16.0).max(36.0);
@@ -927,9 +927,14 @@ impl DesktopTabViewer<'_> {
             );
             let key_label = format!("{}: {}", answer.label, answer.value_text);
             resp.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Button, true, marked, &key_label)
+                if interactive {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, marked, &key_label)
+                } else {
+                    egui::WidgetInfo::labeled(egui::Role::Label, true, &key_label)
+                }
             });
-            if resp.on_hover_text(&answer.exact_tooltip).clicked() {
+            let resp = resp.on_hover_text(&answer.exact_tooltip);
+            if interactive && resp.clicked() {
                 if let Some(pos) = answer.location {
                     *self.focus_marker = Some(key_answers::FocusMarker {
                         position: pos,
@@ -937,9 +942,40 @@ impl DesktopTabViewer<'_> {
                     });
                     self.actions.focus_world_point = Some(pos);
                 }
-                if self.active_field.as_ref() != Some(binding) {
+                if let Some(binding) = &answer.field_binding
+                    && self.active_field.as_ref() != Some(binding)
+                {
                     *self.active_field = Some(binding.clone());
                     self.actions.rebuild_snapshot = true;
+                }
+            }
+        }
+        if let Some(evidence) = self.requested {
+            ui.add_space(Metrics::GAP);
+            let standings =
+                super::viewport::verification_for_view(self.verification_panel, self.shown_project)
+                    .and_then(|shown| shown.report.as_ref().ok())
+                    .map(|report| isogaze_pipeline::ResultStanding::of_report(report).outputs)
+                    .unwrap_or_default();
+            match crate::structural_outputs::draw_compact_summary(
+                ui,
+                evidence,
+                &standings,
+                self.active_field.as_ref(),
+            ) {
+                crate::structural_outputs::StructuralOutputAction::None => {}
+                crate::structural_outputs::StructuralOutputAction::LocatePoint {
+                    position,
+                    label,
+                } => {
+                    *self.focus_marker = Some(key_answers::FocusMarker { position, label });
+                    self.actions.focus_world_point = Some(position);
+                }
+                crate::structural_outputs::StructuralOutputAction::SelectField(assoc, name) => {
+                    if ds.field(assoc, &name).is_some() {
+                        *self.active_field = Some((assoc, name));
+                        self.actions.rebuild_snapshot = true;
+                    }
                 }
             }
         }

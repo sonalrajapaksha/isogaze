@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:53:44Z",
+      "recorded_at": "2026-12-25T12:11:49Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -116,7 +116,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:54:10Z",
+      "recorded_at": "2026-12-25T12:03:49Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -221,7 +221,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:53:52Z",
+      "recorded_at": "2026-12-25T12:11:59Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -326,7 +326,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:54:01Z",
+      "recorded_at": "2026-12-25T12:07:27Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -431,7 +431,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:40:51Z",
+      "recorded_at": "2026-12-25T14:25:22Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -561,7 +561,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:42:44Z",
+      "recorded_at": "2026-12-25T12:04:26Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -666,7 +666,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:42:53Z",
+      "recorded_at": "2026-12-25T12:04:54Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The full load of a strongly nonlinear step is applied in one increment.",
@@ -684,7 +684,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:42:53Z",
+      "recorded_at": "2026-12-25T12:04:59Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Mixed small and large displacement steps in one case must be refused.",
@@ -702,7 +702,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:42:53Z",
+      "recorded_at": "2026-12-25T12:04:59Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -758,6 +758,24 @@
         "flagged_by": "statics.small-displacement",
         "found": true,
         "detail": "statics.force-balance: The applied forces and the reactions do not balance.; statics.small-displacement: The displacement is too large for a linear step. Use a static step with large displacement.; analysis.expected-values: tip_vertical_displacement is 4.936900e-1 m and 3.016270e-1 was expected within 2%"
+      }
+    },
+    {
+      "name": "mistake-static-step-across-a-snap",
+      "set": "known",
+      "case_sha256": "74521a1e1f40aba1e11801f9b18193fb00176e93751d271d38daf3ba250b178d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:07:09Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A static step has to carry a clamped arch across a snap, where no static path leads.",
+        "flagged_by": "stop",
+        "found": true,
+        "detail": "the solve stopped. The solver found no equilibrium beyond 27% of solver step 1. The largest force without balance is 2.042e1 N along x at (0.4871, 0.1214, 0.0050) m. Tried without success: a smaller first step. Next: use elements of 8.58e-3 m around (0.4871, 0.1214, 0.0050) m, with refined_places in the mesh request. If that fails too, a start with inertia can carry the model over an unstable place. That changes the physics of the step, so it needs the approval of an engineer."
       }
     },
     {

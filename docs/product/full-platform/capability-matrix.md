@@ -2,7 +2,7 @@
 
 [Plan](README.md) · [Leads](leads.md) · [Physics build-out](physics.md) · [Evidence](evidence.md) · [Audit sources](capability-sources.md) · [Sources](#sources)
 
-This is the list of what "all fronts" means. Each row is a kind of work, not a menu entry. The state is from 24 December 2026.
+This is the list of what "all fronts" means. Each row is a kind of work, not a menu entry. The structure and durability grades were checked on 26 December 2026. Other sections retain their previous dates.
 
 ## How to read it
 
@@ -16,10 +16,10 @@ This is the list of what "all fronts" means. Each row is a kind of work, not a m
 
 | State today | Rows |
 | --- | ---: |
-| Verified within a tested range (level 2) | 10 |
-| Runs, with less proof (level 1) | 15 |
-| Can be shown, not solved (`V`) | 1 |
-| Absent (level 0) | 81 |
+| Verified within a tested range (level 2) | 28 |
+| Runs, with less proof (level 1) | 18 |
+| Can be shown, not solved (`V`) | 0 |
+| Absent (level 0) | 61 |
 | **Total** | **107** |
 
 No row is at level 3, 4 or 5. Work package 12A checked the first levels against the rules on 24 December 2026. The [audit](#audit-of-the-first-levels) says what changed. The agreement of the viewer with VTK covers the operators and meshes in `tools/compare_with_vtk.py`. It does not cover ParaView as a whole.
@@ -28,9 +28,9 @@ The matrix is the unit of planning. A row can be split when its parts need diffe
 
 ## Audit of the first levels
 
-Six rows were at level 2 by judgement. A row is now at level 2 only if the [registry](../../pipeline/capabilities.md) computes that level from stored cases. One of the six stays.
+This historical table records the December 24 audit. The current grades for structures appear below. Six rows were at level 2 by judgement. A row is now at level 2 only if the [registry](../../pipeline/capabilities.md) computes that level from stored cases. One of the six stays.
 
-| Row | Before | Now | Reason |
+| Row | Before | At the audit | Reason |
 | --- | :---: | :---: | --- |
 | Linear static, one part | 2 | 2 | Only for the mean deflection of clamped rectangular beams with a force across the free end, on quadratic tetrahedra: length to height 6 to 40, width to height 0.5 to 4, Poisson ratio 0.1 to 0.45. Five cases agree with three-dimensional elasticity within 0.3%. A beam with length to height 5 fails its mesh study and lies outside the range |
 | Solid elements, linear and quadratic | 2 | 1 | Only quadratic tetrahedra have stored cases, and only for the deflection of a beam. Linear elements have none, and neither has stress |
@@ -52,7 +52,7 @@ What the two solver capabilities do not show:
 
 On the evening of 24 December 2026 the registry computed level 2 for nine more rows. All of them come from stored version 3 cases. The level holds for one type of quantity and for the shapes, loads and supports of the cases, and not for the whole row.
 
-| Row | Now | Proven quantity | Not proven |
+| Row | At the audit | Proven quantity | Not proven |
 | --- | :---: | --- | --- |
 | Large displacement and rotation | 2 | Displacement of clamped blocks | Stress, other shapes |
 | Natural frequencies and mode shapes | 2 | Frequencies of blocks and round bars | Mode shapes |
@@ -63,6 +63,10 @@ On the evening of 24 December 2026 the registry computed level 2 for nine more r
 | Thermal stress, one way and two way | 2 | Stress, one way | Two way, displacement (three cases) |
 | Natural convection | 2 | Mean Nusselt number of square air cavities at Rayleigh numbers of 1000 to 1,000,000 | Tall slots, water |
 | Laminar flow, general inlets and outlets | 2 | Pressure drop in straight rectangular ducts with a developed inlet | Round pipes on a wedge mesh, whose only case fails on its reference. Annuli, moving walls and crosses each pass one case |
+| Linear static, assemblies | 2 | Displacement of blocks and beams of two bonded materials, with meshes that do not match. Added on 26 December 2026 | Stress (one case), curved bonds |
+| Bonded and frictionless contact | 2 | Contact pressure and displacement of pressed blocks, press fits and rollers. Added on 26 December 2026 | Meshes of tetrahedra, more than two parts |
+| Friction, large sliding, self contact | 2 | Contact force of sliding blocks, a belt, a shaft in a press fit and a slit that closes. Added on 26 December 2026 | Contact pressure and displacement, meshes of tetrahedra |
+| Bolt preload, joints and connectors | 2 | Bolt force of simple and solid bolts, also in later steps and in an opened joint. Added on 26 December 2026 | Forces and movements of joints (one case each for the hinge, the slider and the rigid link), meshes of tetrahedra |
 
 The range of a capability is shared by all its cases, so it admits some combinations that no case resembles. The registry page describes this [known limit](../../pipeline/capabilities.md#known-limit-one-range-for-all-shapes).
 
@@ -71,37 +75,37 @@ The range of a capability is shared by all its cases, so it admits some combinat
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
 | Linear static, one part | Both | 2 | CalculiX | Code_Aster | 14 |
-| Linear static, assemblies | Both | 0 | CalculiX | Code_Aster | 14 |
+| Linear static, assemblies | Both | 2 | CalculiX | Code_Aster | 14 |
 | Large displacement and rotation | Both | 2 | CalculiX | Code_Aster | 14 |
 | Natural frequencies and mode shapes | Both | 2 | CalculiX | Code_Aster | 12 |
-| Prestressed modes, rotating parts, cyclic symmetry | Both | 0 | CalculiX | Code_Aster† | 14 |
+| Prestressed modes, rotating parts, cyclic symmetry | Both | 2 | CalculiX | Code_Aster† | 14 |
 | Harmonic response | Both† | 2 | CalculiX | Code_Aster | 14 |
-| Transient response, modal and direct | Both | 0 | CalculiX | Code_Aster | 14 |
-| Random vibration | Both | 0 | Isogaze, from modes | Code_Aster | 14 |
-| Response spectrum and seismic | Both | 0 | Code_Aster | Isogaze, from modes | 14 |
+| Transient response, modal and direct | Both | 2 | CalculiX | Code_Aster | 14 |
+| Random vibration | Both | 2 | Isogaze, from modes | Code_Aster | 14 |
+| Response spectrum and seismic | Both | 2 | Code_Aster | Isogaze, from modes | 14 |
 | Linear buckling | Both† | 2 | CalculiX | Code_Aster | 14 |
-| Post-buckling and collapse | Both† | 0 | Code_Aster | CalculiX† | 14 |
-| Limit load and shakedown | Ansys† | 0 | Code_Aster | Bridge | 14 |
+| Post-buckling and collapse | Both† | 1 | Code_Aster | CalculiX† | 14 |
+| Limit load and shakedown | Ansys† | 2 | Code_Aster | Bridge | 14 |
 | Explicit dynamics: drop, crash, blast | Both | 0 | OpenCourant | CalculiX | 17 |
 | Sub-models and superelements | Both† | 0 | CalculiX | Code_Aster | 14 |
-| Bolt preload, joints and connectors | Both† | 0 | CalculiX | Code_Aster | 14 |
-| Welds, adhesives and gaskets | Both | 0 | Code_Aster | Bridge | 14 |
+| Bolt preload, joints and connectors | Both† | 2 | CalculiX | Code_Aster | 14 |
+| Welds, adhesives and gaskets | Both | 2 | Code_Aster | Bridge | 14 |
 
 ## Structures: contact, elements and materials
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
-| Bonded and frictionless contact | Both | 0 | CalculiX | Code_Aster | 14 |
-| Friction, large sliding, self contact | Both | 0 | CalculiX | Own engine | 14 |
-| Solid elements, linear and quadratic | Both | 1 | CalculiX | Code_Aster | 14 |
-| Shells, beams, trusses and membranes | Both | `V` | CalculiX | Code_Aster | 14 |
-| Layered composites and their failure | Both | 0 | CalculiX | Code_Aster | 14 |
-| Elastic, orthotropic and temperature dependent | Both | 0 | CalculiX | Code_Aster | 14 |
+| Bonded and frictionless contact | Both | 2 | CalculiX | Code_Aster | 14 |
+| Friction, large sliding, self contact | Both | 2 | CalculiX | Own engine | 14 |
+| Solid elements, linear and quadratic | Both | 2 | CalculiX | Code_Aster | 14 |
+| Shells, beams, trusses and membranes | Both | 2 | CalculiX | Code_Aster | 14 |
+| Layered composites and their failure | Both | 1 | CalculiX | Code_Aster | 14 |
+| Elastic, orthotropic and temperature dependent | Both | 2 | CalculiX | Code_Aster | 14 |
 | Metal plasticity and cyclic hardening | Both | 2 | CalculiX | Code_Aster | 14 |
-| Rate dependence and creep | Both† | 0 | CalculiX | Code_Aster | 14 |
-| Rubber, foam and viscoelasticity | Both | 0 | CalculiX | Code_Aster | 14 |
-| Damage and failure of ductile metals | Both | 0 | Code_Aster | OpenCourant | 14 |
-| Concrete, soil and porous media | Abaqus | 0 | Code_Aster | MFront laws | 14 |
+| Rate dependence and creep | Both† | 1 | CalculiX | Code_Aster | 14 |
+| Rubber, foam and viscoelasticity | Both | 1 | CalculiX | Code_Aster | 14 |
+| Damage and failure of ductile metals | Both | 2 | Code_Aster | OpenCourant | 14 |
+| Concrete, soil and porous media | Abaqus | 2 | Code_Aster | MFront laws | 14 |
 | Shape memory, piezoelectric and other coupled materials | Abaqus | 0 | MFront laws† | Bridge | 17 |
 | User material laws | Both | 0 | MFront | CalculiX | 14 |
 
@@ -109,12 +113,49 @@ The range of a capability is shared by all its cases, so it admits some combinat
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
-| Stress-life and strain-life fatigue | Ansys | 0 | Isogaze | Code_Aster | 14 |
-| Multiaxial, weld and vibration fatigue | Ansys† | 0 | Isogaze | Code_Aster | 14 |
-| Cracks: stress intensity and energy release | Both | 0 | Code_Aster | CalculiX† | 14 |
+| Stress-life and strain-life fatigue | Ansys | 2 | Isogaze | Code_Aster | 14 |
+| Multiaxial, weld and vibration fatigue | Ansys† | 2 | Isogaze | Code_Aster | 14 |
+| Cracks: stress intensity and energy release | Both | 2 | Code_Aster | CalculiX† | 14 |
 | Crack growth | Both† | 0 | Code_Aster† | CalculiX | 17 |
 | Cohesive failure and delamination | Both | 0 | Code_Aster† | Bridge | 17 |
 | Wear | Both† | 0 | Isogaze, with contact | Bridge | 17 |
+
+
+### Structure and durability evidence limits
+
+The grades above apply only to the quantities listed below. Read the levels with `isogaze capability list --cases fixtures/capabilities`. Run `python3 tools/check_specs.py --registry-cli target/debug/isogaze` after building the CLI to check the claims against that list. A shared claim requires every listed ID to reach its grade. Beam-to-solid joints (`section-solid-joints`) remain at level 1. They do not establish sub-models or superelements.
+
+| Matrix row | Registry IDs | Tested range and exclusions |
+| --- | --- | --- |
+| Linear static, one part | `linear-static-solid` | Mean tip deflection of clamped beams. Excludes clamp stress. |
+| Linear static, assemblies | `linear-static-assembly` | Displacement across bonded parts. Excludes general assembly stress. |
+| Large displacement and rotation | `large-displacement` | Displacement of clamped blocks. Other shapes and stress remain open. |
+| Natural frequencies and mode shapes | `natural-frequencies` | Frequencies of blocks and bars. Shape correlation remains open. |
+| Prestressed modes, rotating parts, cyclic symmetry | `prestressed-modes` | Frequency of loaded strips, rotating blades and a torsion sector. Excludes general cyclic assemblies. |
+| Harmonic response | `harmonic-response` | Displacement amplitude on bars and blocks. Excludes harmonic stress. |
+| Transient response, modal and direct | `transient-response` | Peak axial displacement of step-loaded bars. One direct case. The other four use modes. |
+| Random vibration | `random-vibration` | Bar displacement under white base noise. Excludes general cross spectra. |
+| Response spectrum and seismic | `response-spectrum` | Bar displacement with SRSS or CQC. Excludes seismic qualification. |
+| Linear buckling | `linear-buckling` | Buckling factors of columns, a tube and a plate. Excludes assemblies. |
+| Post-buckling and collapse | `imperfect-collapse` | First load peak of shallow two-bar arches. The mesh study is incomplete. |
+| Limit load and shakedown | `limit-pressure` | Plane strain cylinders under internal pressure. Bore stress converges. Plate collapse remains open. |
+| Bolt preload, joints and connectors | `bolted-joints` | Bolt force under preload and subsequent loads. Individual connector examples lack five references each. |
+| Welds, adhesives and gaskets | `joint-traction` | Section-mean traction checks for welds, adhesive bonds and gaskets. Excludes residual welding stress, progressive debonding and contact leakage. |
+| Bonded and frictionless contact | `bonded-frictionless-contact` | Pressure and displacement in two-part tests. Excludes arbitrary assemblies. |
+| Friction, large sliding, self contact | `friction-contact` | Contact force for sliding blocks, shaft withdrawal, belt wrap and slit closure. Excludes local slip fields. |
+| Solid elements, linear and quadratic | `solid-elements` | Solid patch and beam displacement on both orders. Excludes stresses at singular supports. |
+| Shells, beams, trusses and membranes | `reduced-sections` | Axial extension and selected beam and shell deflections. Excludes general stresses and section-to-solid transfer. |
+| Layered composites and their failure | `layered-composites` | Cross-ply axial extension. Graded loading fails and progressive failure is open. |
+| Elastic, orthotropic and temperature dependent | `orthotropic-thermal-elasticity` | Displacement in oriented solids and bars with tabulated stiffness. Excludes general temperature histories. |
+| Metal plasticity and cyclic hardening | `metal-plasticity` | Stress in monotonic loading. Cyclic hardening misses its unload reference. |
+| Rate dependence and creep | `creep-and-rate-dependence` | Linear viscous Norton bar only. The other creep cases lack a passing study. |
+| Rubber, foam and viscoelasticity | `rubber-foam-viscoelastic` | Selected rubber stretches only. Foam and relaxation have failing cases. |
+| Damage and failure of ductile metals | `ductile-growth` | Endpoint void index in monotone tension. Excludes damage evolution and element deletion. |
+| Concrete, soil and porous media | `concrete-strength` `soil-strength` `porous-strength` | Elastic concrete onset, drained friction and prescribed pore pressure. Excludes cracking after onset, plastic flow and pore transport. |
+| User material laws | `user-material-laws` | Parser refusals only. No user law has completed a reference solve. |
+| Stress-life and strain-life fatigue | `fatigue-life` | Uniaxial stress-life and two rounded rims. General strain histories remain open. |
+| Multiaxial, weld and vibration fatigue | `fatigue-advanced` | Weld class stress-range life only. Excludes general multiaxial and vibration fatigue. |
+| Cracks: stress intensity and energy release | `crack-opening` | Opening-mode intensity for centre, edge and compact specimens. Energy checks lack a separate convergence study. |
 
 ## Heat
 

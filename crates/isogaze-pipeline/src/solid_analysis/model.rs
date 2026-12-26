@@ -215,10 +215,17 @@ impl SolidModel {
                 add(sum, cross(subtract(shape[node], middle), force))
             })
         };
+        let is_loaded = applied.values().flatten().any(|&force| force != 0.);
+        let cause = if is_loaded { applied } else { reaction };
+        let without_signs = cause
+            .iter()
+            .map(|(&node, &force)| norm(cross(subtract(shape[node], middle), force)))
+            .sum::<f64>();
         MomentBalance {
             applied_n_m: moment(applied),
             reaction_n_m: moment(reaction),
-            smallest_scale_n_m: SMALLEST_LEVER * self.extent_m() * force_scale_n,
+            smallest_scale_n_m: (0.5 * without_signs)
+                .max(SMALLEST_LEVER * self.extent_m() * force_scale_n),
         }
     }
 

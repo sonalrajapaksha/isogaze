@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_spectrum_displacement/value",
+    "unit": "m",
+    "value": 3.2609292872993997e-07,
+    "relative_tolerance": 0.03,
+    "source": "Exact 1D axial bar SRSS modal spectrum",
+    "set": "known"
+  }
+]

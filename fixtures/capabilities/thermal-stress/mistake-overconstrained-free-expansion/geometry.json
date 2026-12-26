@@ -6,5 +6,5 @@
     "element_family": "C3D20"
   },
   "seeded_mistake": "mistake-overconstrained-free-expansion",
-  "description": "Free-expanding aluminum block fixed on opposite faces, inducing spurious thermal stress."
+  "description": "Free-expanding aluminum block with conflicting free and fixed x-axis restraints on the expanding face x1, using a valid thermal expansion coefficient (2.36e-5 K^-1)."
 }

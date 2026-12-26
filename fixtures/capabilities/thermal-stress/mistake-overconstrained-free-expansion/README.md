@@ -1,6 +1,3 @@
-# Seeded mistake: `mistake-overconstrained-free-expansion`
+# mistake-overconstrained-free-expansion
 
-- **Capability:** `thermal-stress`
-- **Kind:** `one-way-linear-thermoelasticity` / `static-thermal-stress` / `C3D20`
-- **Mistake:** Free-expanding aluminum block fixed on opposite faces, inducing spurious thermal stress.
-- **Expected check:** `fea.boundary-consistency`
+Free-expanding aluminum block (`al6061`, valid expansion coefficient `2.36e-5 K^-1`) with conflicting `free` and `fixed` x-axis restraints on face `x1`, refused before solving.

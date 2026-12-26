@@ -318,10 +318,13 @@ impl<'a> Expected<'a> {
                 let (mut request, name, _) = self.pipeline.geometry_source(self.source.clone())?;
                 request.geometry = name;
                 let base = MeshJob::new(request, &self.directory(StageName::Geometry))?;
-                let size = crate::stage_store::stored_inputs(self.store_path)
+                let stored = crate::stage_store::stored_inputs(self.store_path);
+                let size = stored
+                    .as_ref()
                     .and_then(|record| record.trial_size_bits)
                     .map(f64::from_bits);
-                self.pipeline.trial_mesh(base, size)?.1
+                let place = stored.and_then(|record| record.refined_at);
+                self.pipeline.trial_mesh(base, size, place)?.1
             }
             StageName::Case => {
                 let prepared = self.pipeline.prepare_in(

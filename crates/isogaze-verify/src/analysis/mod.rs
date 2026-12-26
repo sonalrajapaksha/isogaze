@@ -1,7 +1,11 @@
 pub mod buckling;
+pub mod contact;
+pub mod dynamics;
+pub mod fatigue;
 pub mod flow;
 pub mod frequency;
 pub mod harmonic;
+pub mod materials;
 pub mod nonlinear;
 mod shared;
 pub mod statics;
@@ -28,7 +32,7 @@ const SHARED_CHECKS: [&str; 3] = [
 impl Capability {
     pub const fn own_checks(self) -> &'static [&'static str] {
         match self {
-            Self::LinearStaticSolid => &[
+            Self::LinearStaticSolid | Self::SolidElements => &[
                 "statics.force-balance",
                 "statics.moment-balance",
                 "statics.small-displacement",
@@ -40,6 +44,14 @@ impl Capability {
                 "frequency.enough-modes",
                 "frequency.mesh-resolution",
             ],
+            Self::PrestressedModes => &[
+                "frequency.rigid-body-modes",
+                "frequency.effective-mass",
+                "frequency.enough-modes",
+                "frequency.mesh-resolution",
+                "prestressed.preload-equilibrium",
+                "prestressed.critical-speed-margin",
+            ],
             Self::LargeDisplacement => &[
                 "nonlinear.force-balance",
                 "nonlinear.moment-balance",
@@ -47,6 +59,11 @@ impl Capability {
                 "nonlinear.mesh-resolution",
                 "large-displacement.small-strain",
             ],
+            Self::ImperfectCollapse => &["collapse.bracket", "collapse.imperfection"],
+            Self::SectionSolidJoints => &["joints.cut-force", "joints.equilibrium"],
+            Self::ReducedSections | Self::LayeredComposites => {
+                &["sections.support-reaction", "sections.section-match"]
+            }
             Self::MetalPlasticity => &[
                 "nonlinear.force-balance",
                 "nonlinear.moment-balance",
@@ -62,6 +79,33 @@ impl Capability {
                 "harmonic.mesh-resolution",
                 "harmonic.damping-source",
                 "harmonic.small-amplitude",
+            ],
+            Self::TransientResponse => &[
+                "transient.time-step",
+                "transient.damping-source",
+                "transient.energy-balance",
+                "transient.modes-cover-range",
+                "transient.small-displacement",
+            ],
+            Self::RandomVibration => &[
+                "frequency.effective-mass",
+                "random.modes-cover-range",
+                "random.damping-source",
+                "random.psd-positive",
+                "random.small-amplitude",
+            ],
+            Self::ResponseSpectrum => &[
+                "frequency.effective-mass",
+                "spectrum.modes-cover-range",
+                "spectrum.damping-source",
+                "spectrum.effective-mass-fraction",
+                "spectrum.small-amplitude",
+            ],
+            Self::FatigueLife | Self::FatigueAdvanced => &[
+                "fatigue.singular-corner",
+                "fatigue.curve-source",
+                "fatigue.surface-size-source",
+                "fatigue.scatter-reported",
             ],
             Self::LinearBuckling => &[
                 "buckling.load-direction",
@@ -101,6 +145,61 @@ impl Capability {
                 "flow.output-settled",
                 "analysis.convection-heat-balance",
                 "analysis.convection-convergence",
+            ],
+            Self::LinearStaticAssembly
+            | Self::BondedFrictionlessContact
+            | Self::FrictionContact => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "nonlinear.mesh-resolution",
+                "contact.pair-forces",
+                "contact.stabilisation",
+                "contact.open-pairs",
+                "contact.penetration",
+                "contact.missing-pair",
+                "contact.small-sliding",
+                "contact.pressure-resolution",
+            ],
+            Self::BoltedJoints => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "nonlinear.mesh-resolution",
+                "contact.pair-forces",
+                "contact.stabilisation",
+                "contact.open-pairs",
+                "contact.penetration",
+                "contact.missing-pair",
+                "contact.small-sliding",
+                "contact.pressure-resolution",
+                "bolt.preload",
+                "bolt.strength",
+                "bolt.low-preload",
+            ],
+            Self::OrthotropicThermalElasticity => &[
+                "statics.force-balance",
+                "statics.moment-balance",
+                "statics.small-displacement",
+                "material.elastic-stability",
+            ],
+            Self::CreepAndRateDependence => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "creep.time-resolution",
+            ],
+            Self::RubberFoamViscoelastic => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "hyperelastic.stability",
+            ],
+            Self::UserMaterialLaws => &[
+                "nonlinear.force-balance",
+                "nonlinear.moment-balance",
+                "nonlinear.element-distortion",
+                "user-material.sandbox",
             ],
             _ => &[],
         }

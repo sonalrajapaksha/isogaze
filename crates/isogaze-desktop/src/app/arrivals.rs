@@ -156,6 +156,7 @@ impl DesktopApp {
             | JobEvent::ComparisonIterationLoaded { .. }
             | JobEvent::ProposalsLoaded { .. }
             | JobEvent::ProposalDecided { .. }
+            | JobEvent::ConvergenceActionCompleted { .. }
             | JobEvent::AutosaveDeleted { .. }
             | JobEvent::HealthInspected { .. }
             | JobEvent::RecentSourcesChecked { .. }

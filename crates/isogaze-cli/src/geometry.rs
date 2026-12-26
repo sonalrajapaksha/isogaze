@@ -16,6 +16,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         return Err(CliError::invalid(USAGE));
     };
     match action.as_str() {
+        "shell" => {
+            crate::sections::solve(&Arguments::parse(args, &["--skins", "--out", "--size-m"])?)
+        }
         "read" => read(&Arguments::parse(args, &["--unit", "--engineer", "--out"])?),
         "faults" => faults(&Arguments::parse(args, &["--unit", "--engineer", "--out"])?),
         "repair" => repair(&Arguments::parse(
@@ -58,7 +61,7 @@ fn faults(arguments: &Arguments) -> Result<(), CliError> {
     Ok(())
 }
 
-fn examine(arguments: &Arguments) -> Result<GeometryResult, CliError> {
+pub(crate) fn examine(arguments: &Arguments) -> Result<GeometryResult, CliError> {
     let [step] = arguments.files()?;
     let mut job =
         GeometryJob::read(step, GeometryLimits::default()).map_err(CliError::from_case)?;

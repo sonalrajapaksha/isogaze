@@ -1,0 +1,660 @@
+{
+  "version": 1,
+  "capability": "prestressed-modes",
+  "cases": [
+    {
+      "name": "mistake-critical-speed-resonance",
+      "set": "known",
+      "case_sha256": "a297ef77d82e47a8c30ef5a32428992dff7b810b6e4337a7fee02d6916613ca0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:20Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "static with small displacement, then natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 16.666666666666675,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.11999999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Operating rotational speed matches the first natural frequency",
+        "flagged_by": "prestressed.critical-speed-margin",
+        "found": true,
+        "detail": "prestressed.critical-speed-margin: Operating speed lies dangerously close to a critical speed."
+      }
+    },
+    {
+      "name": "mistake-linear-elements",
+      "set": "known",
+      "case_sha256": "6f8dc1cf5ec709b9056af2ce6cec02e5ee4caf8aaacac7b5c01a2193de0d5581",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:25Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Linear hexahedra used for bending modes",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: this step on elements without middle nodes is too stiff in bending. Use quadratic elements. The step with linear elements is not supported"
+      }
+    },
+    {
+      "name": "mistake-unconstrained-preload",
+      "set": "known",
+      "case_sha256": "5c19662c9c4b43a210a29da9a8d5ede5226c5dbec431c99d83e23118f6bfbad4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:25Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "No fixed supports on preload static step",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the constraints allow rigid body motion: no region holds the x axis in step preload"
+      }
+    },
+    {
+      "name": "mistake-wrong-sector-count",
+      "set": "known",
+      "case_sha256": "f70aa638ef22b414ef98a29175a1f623ca92dd945a794fea5d82ff9461b4e834",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:25Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Rotating the 90 degree mesh through 60 degrees cannot match the paired faces",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: Cyclic faces must coincide after one sector rotation about the specified axis"
+      }
+    },
+    {
+      "name": "quarter-annulus-torsion",
+      "set": "known",
+      "case_sha256": "c4908a67efa0f87217a68013465106f866fa8f0864344b69b779d366505d9d6b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "sector of a hollow cylinder",
+          "steps": "natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.550574309344585,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 8.000000000000002,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 6.000000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9951847266721966,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.999999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/first_mode/value",
+              "unit": "Hz",
+              "value": 9782.357205391529,
+              "relative_tolerance": 0.01,
+              "source": "Exact full annular cylinder torsion, u_theta = r sin(pi z/(2L)), f = sqrt(G/rho)/(4L)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 9782.37736
+          }
+        ]
+      }
+    },
+    {
+      "name": "rotating-aluminum-blade-80rads",
+      "set": "known",
+      "case_sha256": "6f0eb833fad0cfcb75e799b11b345fcc32b0bfa22b06850f66d2c8ac21ffda92",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:30Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "static with small displacement, then natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 16.666666666666675,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.11999999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/first_mode/value",
+              "unit": "Hz",
+              "value": 16.157229990067158,
+              "relative_tolerance": 0.04,
+              "source": "Southwell centrifugal stiffening formula for rotating cantilever blade",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 16.0642947
+          }
+        ]
+      }
+    },
+    {
+      "name": "rotating-steel-blade-50rads",
+      "set": "known",
+      "case_sha256": "6e728bd0161e39b9de94f1cc4ed7dd686c17a040a700a840669117d8167735c6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:34Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "static with small displacement, then natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 16.666666666666675,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.11999999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/first_mode/value",
+              "unit": "Hz",
+              "value": 11.917725337533744,
+              "relative_tolerance": 0.04,
+              "source": "Southwell centrifugal stiffening formula for rotating cantilever blade",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 11.92717662
+          }
+        ]
+      }
+    },
+    {
+      "name": "tensioned-aluminum-strip",
+      "set": "known",
+      "case_sha256": "27a355e1fcd1a05c1a36f8904365e9b4963164ed198e0217cd5a2f080125bffe",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:37Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 16.666666666666675,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.11999999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/first_mode/value",
+              "unit": "Hz",
+              "value": 18.00713588076253,
+              "relative_tolerance": 0.04,
+              "source": "Rayleigh-Ritz tensioned cantilever beam frequency",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 18.33897754
+          }
+        ]
+      }
+    },
+    {
+      "name": "tensioned-steel-strip-high",
+      "set": "known",
+      "case_sha256": "5a712b5ae4ecb8a707e91644bcc46582d8b9617b9eb58a99f8085b382d15984a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:40Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 16.666666666666675,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.11999999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/first_mode/value",
+              "unit": "Hz",
+              "value": 25.590486732878308,
+              "relative_tolerance": 0.04,
+              "source": "Rayleigh-Ritz tensioned cantilever beam frequency",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 24.86232983
+          }
+        ]
+      }
+    },
+    {
+      "name": "tensioned-steel-strip-low",
+      "set": "known",
+      "case_sha256": "86af9aa9b3bfd4657edf91d573f6d5df10e013bcb65cbb33cc95597f923ddaa6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:46:44Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement, then natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 18.181818181818265,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.4399999999999982,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/first_mode/value",
+              "unit": "Hz",
+              "value": 14.614433962938385,
+              "relative_tolerance": 0.04,
+              "source": "Rayleigh-Ritz tensioned cantilever beam frequency",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 15.14977248
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/first_mode/value",
+          "measure": {
+            "kind": "natural_frequency"
+          },
+          "against": "differences",
+          "reference": 14.614433962938385,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.09090909090909091,
+              "measured": 15.19694508
+            },
+            {
+              "size": 0.045454545454545456,
+              "measured": 15.15680724
+            },
+            {
+              "size": 0.022727272727272728,
+              "measured": 15.14977248
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

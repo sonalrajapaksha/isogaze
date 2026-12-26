@@ -1,0 +1,64 @@
+{
+  "version": 3,
+  "intent": "Check bending under an applied end couple.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "skin"
+      ],
+      "material": "steel",
+      "section": {
+        "kind": "shell",
+        "thickness_m": 0.01,
+        "offset": 0
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "moment",
+          "vector_n_m": [
+            0,
+            1,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_motion",
+      "quantity": "displacement",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.02
+    }
+  ]
+}

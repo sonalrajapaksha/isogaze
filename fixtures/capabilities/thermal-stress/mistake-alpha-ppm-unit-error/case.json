@@ -1,22 +1,26 @@
 {
   "version": 3,
-  "intent": "Seeded mistake: material without expansion law in thermal-stress step must be refused.",
+  "intent": "Seeded mistake: thermal expansion coefficient entered in ppm/K (23.6 instead of 23.6e-6) must be refused.",
   "materials": [
     {
-      "name": "steel",
+      "name": "al6061",
       "elastic": {
-        "young_modulus_pa": 210000000000.0,
-        "poisson_ratio": 0.3
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      },
+      "expansion": {
+        "coefficient_per_k": 23.6,
+        "stress_free_temperature_k": 293.15
       }
     }
   ],
   "bodies": [
     {
-      "name": "bar",
+      "name": "block",
       "regions": [
         "body"
       ],
-      "material": "steel"
+      "material": "al6061"
     }
   ],
   "steps": [
@@ -26,33 +30,30 @@
       "displacement": "small",
       "conditions": [
         {
-          "body": "bar",
+          "body": "block",
           "condition": "uniform_temperature",
-          "temperature_k": 373.15
+          "temperature_k": 413.15
         },
         {
-          "region": "end_a",
+          "region": "x0",
           "condition": "fixed",
           "axes": [
             "x"
           ]
         },
         {
-          "region": "end_b",
-          "condition": "fixed",
-          "axes": [
-            "x"
-          ]
+          "region": "x1",
+          "condition": "free"
         },
         {
-          "region": "ymin",
+          "region": "y0",
           "condition": "fixed",
           "axes": [
             "y"
           ]
         },
         {
-          "region": "zmin",
+          "region": "z0",
           "condition": "fixed",
           "axes": [
             "z"
@@ -63,14 +64,11 @@
   ],
   "outputs": [
     {
-      "name": "axial_stress",
-      "quantity": "stress",
-      "point_m": [
-        0.25,
-        0.02,
-        0.02
-      ],
-      "component": "xx",
+      "name": "x_elongation",
+      "quantity": "displacement",
+      "region": "x1",
+      "statistic": "mean",
+      "component": "x",
       "relative_accuracy": 0.005
     }
   ]

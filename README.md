@@ -37,3 +37,5 @@ cargo run --locked -p isogaze-desktop -- --smoke
 ```
 
 Open the bundled channel PVD to exercise file loading, catalog selection, physical time, slice, pressure history, and exact export. The smoke command needs an active graphical session and a working graphics backend. See the [channel fixture and exact references](docs/data/phase-03-openfoam-vtk.md) and the [preview plan](plans/03-preview.md).
+
+[Phase 14 structural measurements and limitations](docs/product/phase-14-status.md)

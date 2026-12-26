@@ -1,0 +1,100 @@
+{
+  "version": 3,
+  "intent": "Compute tip deflection of a transiently heated Invar-Brass bimetallic cantilever strip.",
+  "materials": [
+    {
+      "name": "invar",
+      "density_kg_m3": 8050.0,
+      "elastic": {
+        "young_modulus_pa": 141000000000.0,
+        "poisson_ratio": 0.29
+      },
+      "thermal": {
+        "conductivity_w_m_k": 10.5,
+        "specific_heat_j_kg_k": 515.0
+      },
+      "expansion": {
+        "coefficient_per_k": 1.2e-06,
+        "stress_free_temperature_k": 293.15
+      }
+    },
+    {
+      "name": "brass",
+      "density_kg_m3": 8500.0,
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0.34
+      },
+      "thermal": {
+        "conductivity_w_m_k": 109.0,
+        "specific_heat_j_kg_k": 380.0
+      },
+      "expansion": {
+        "coefficient_per_k": 1.9e-05,
+        "stress_free_temperature_k": 293.15
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "invar_layer",
+      "regions": ["invar_vol"],
+      "material": "invar",
+      "initial_temperature_k": 293.15
+    },
+    {
+      "name": "brass_layer",
+      "regions": ["brass_vol"],
+      "material": "brass",
+      "initial_temperature_k": 293.15
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "bonded",
+      "bodies": ["invar_layer", "brass_layer"]
+    }
+  ],
+  "steps": [
+    {
+      "name": "heat",
+      "analysis": "transient_heat",
+      "duration_s": 20.0,
+      "time_step_s": 5.0,
+      "conditions": [
+        {"region": "top", "condition": "temperature", "temperature_k": 343.15},
+        {"region": "bottom", "condition": "temperature", "temperature_k": 343.15},
+        {"region": "root", "condition": "adiabatic"},
+        {"region": "tip", "condition": "adiabatic"}
+      ]
+    },
+    {
+      "name": "stress",
+      "after": "heat",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {"region": "root", "condition": "fixed", "axes": ["x", "y", "z"]},
+        {"region": "tip", "condition": "free"},
+        {"region": "top", "condition": "free"},
+        {"region": "bottom", "condition": "free"}
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_deflection",
+      "step": "stress",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 0.003324625,
+        "relative_tolerance": 0.03,
+        "source": "Exact Timoshenko (1925) bimetallic strip at thermal equilibrium"
+      }
+    }
+  ]
+}

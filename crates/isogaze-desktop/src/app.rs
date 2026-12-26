@@ -23,6 +23,10 @@ use crate::catalog::{CatalogId, SortOrder, VirtualCatalog};
 use crate::comparison_panel::{
     ComparisonPanelAction, ComparisonPanelState, ComparisonSlot, IterationSnapshot,
 };
+use crate::convergence_assistant::{
+    ConvergenceAssistantAction, ConvergenceAssistantState, DynamicStartApproval,
+    apply_mesh_refinement, submit_dynamic_start_approval,
+};
 use crate::hooks::{DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext};
 use crate::jobs::{JobEvent, JobManager, JobState};
 use crate::native_open::{
@@ -94,7 +98,7 @@ mod transport;
 mod viewport;
 mod viewport_raster;
 mod watching;
-mod wording;
+pub(crate) mod wording;
 mod work_areas;
 mod workflow_views;
 
@@ -258,6 +262,7 @@ pub struct DesktopApp {
     filter_search: String,
     inspector_tab: InspectorTab,
     pipeline_status: PipelineStatusState,
+    convergence_assistant: ConvergenceAssistantState,
     material_panel: crate::material_panel::MaterialPanelState,
     studio: crate::studio::StudioState,
     verification_panel: VerificationPanelState,
@@ -449,6 +454,7 @@ impl DesktopApp {
             filter_search: String::new(),
             inspector_tab: InspectorTab::Parameters,
             pipeline_status: PipelineStatusState::default(),
+            convergence_assistant: ConvergenceAssistantState::default(),
             material_panel: crate::material_panel::MaterialPanelState::default(),
             studio: crate::studio::StudioState::default(),
             verification_panel: VerificationPanelState::default(),
@@ -684,6 +690,20 @@ impl DesktopApp {
             project.report,
             project.inspection.currency.clone(),
         );
+        self.convergence_assistant.set_project(
+            project.path.clone(),
+            &project.loaded.project,
+            &project.inspection,
+            project.solve_provenance.as_ref(),
+        );
+        self.verification_panel.set_convergence_context(
+            self.convergence_assistant.repairs.clone(),
+            self.convergence_assistant.active_stop.clone(),
+        );
+        self.pipeline_status.set_convergence_summary(
+            self.convergence_assistant.repairs.len(),
+            self.convergence_assistant.active_stop.is_some(),
+        );
         let solution = project.inspection.finished_solution();
         self.pipeline_status
             .apply_inspection(project.path.clone(), Ok(project.inspection));
@@ -744,6 +764,66 @@ impl DesktopApp {
             Err(error) => self.proposal_review.apply_decision_result(error, true),
         }
         self.show_pending_decision();
+    }
+
+    fn locate_world_point(&mut self, position: [f64; 3], label: String) {
+        self.focus_marker = Some(key_answers::FocusMarker { position, label });
+        self.area_state.active = work_areas::WorkArea::Results;
+        self.focus_camera_on_point(position);
+    }
+
+    fn apply_convergence_mesh_refinement(
+        &mut self,
+        project_path: PathBuf,
+        place: isogaze_pipeline::RefinedPlace,
+    ) {
+        let task_path = project_path.clone();
+        match self
+            .jobs
+            .submit_project_task("Apply Mesh Refinement".into(), move |job_id| {
+                let result = apply_mesh_refinement(&task_path, place);
+                JobEvent::ConvergenceActionCompleted {
+                    job_id,
+                    project_path: task_path,
+                    result,
+                }
+            }) {
+            Ok(_) => {
+                self.convergence_assistant.action_in_flight = true;
+            }
+            Err(error) => {
+                self.convergence_assistant
+                    .apply_action_result(error.clone(), true);
+                self.status_banner = Some((error, true));
+            }
+        }
+    }
+
+    fn submit_convergence_dynamic_start(
+        &mut self,
+        project_path: PathBuf,
+        request: DynamicStartApproval,
+    ) {
+        let task_path = project_path.clone();
+        match self
+            .jobs
+            .submit_project_task("Submit dynamic_start_s".into(), move |job_id| {
+                let result = submit_dynamic_start_approval(&task_path, &request);
+                JobEvent::ConvergenceActionCompleted {
+                    job_id,
+                    project_path: task_path,
+                    result,
+                }
+            }) {
+            Ok(_) => {
+                self.convergence_assistant.action_in_flight = true;
+            }
+            Err(error) => {
+                self.convergence_assistant
+                    .apply_action_result(error.clone(), true);
+                self.status_banner = Some((error, true));
+            }
+        }
     }
 
     fn show_pending_decision(&mut self) {
@@ -878,6 +958,8 @@ impl DesktopApp {
                     self.source_kind = Some(kind);
                     self.boundary_flow = boundary_flow;
                     self.requested = requested;
+                    self.verification_panel
+                        .set_structural_evidence(self.requested.clone());
                     self.opened_source = opened_source.clone();
                     self.watch_source(source_watch);
                     self.active_admission = admission;
@@ -1060,7 +1142,16 @@ impl DesktopApp {
                     if self.latest_proposals_job_id == Some(job_id) =>
                 {
                     match result {
-                        Ok(loaded) => self.proposal_review.apply_loaded(loaded),
+                        Ok(loaded) => {
+                            self.convergence_assistant
+                                .apply_journal(&loaded.path, &loaded.journal);
+                            self.pipeline_status.set_convergence_summary(
+                                self.convergence_assistant.repairs.len(),
+                                self.convergence_assistant.active_stop.is_some()
+                                    || !self.convergence_assistant.journal_stop_messages.is_empty(),
+                            );
+                            self.proposal_review.apply_loaded(loaded);
+                        }
                         Err(error) => self.proposal_review.apply_load_error(error),
                     }
                 }
@@ -1070,6 +1161,23 @@ impl DesktopApp {
                     project_path,
                     result,
                 } => self.finish_decision(job_id, project_path, result),
+                JobEvent::ConvergenceActionCompleted {
+                    project_path,
+                    result,
+                    ..
+                } => match result {
+                    Ok(message) => {
+                        self.convergence_assistant
+                            .apply_action_result(message.clone(), false);
+                        self.status_banner = Some((message, false));
+                        self.review_project(project_path);
+                    }
+                    Err(error) => {
+                        self.convergence_assistant
+                            .apply_action_result(error.clone(), true);
+                        self.status_banner = Some((error, true));
+                    }
+                },
                 JobEvent::ProjectSaved { job_id, result } => self.finish_save(job_id, *result),
                 JobEvent::Autosaved { job_id, result, .. } => self.finish_autosave(job_id, result),
                 JobEvent::AutosaveDeleted { job_id, result } => {
@@ -1710,6 +1818,9 @@ impl DesktopApp {
             }
             PaletteCommand::FocusPipelineStatus => {
                 self.focus_dock_pane(DockPane::PipelineStatus);
+            }
+            PaletteCommand::FocusConvergenceAssistant => {
+                self.focus_dock_pane(DockPane::ConvergenceAssistant);
             }
             PaletteCommand::FocusVerificationReport => {
                 self.focus_dock_pane(DockPane::VerificationReport);
@@ -2510,6 +2621,7 @@ struct PendingUiActions {
     open_evidence: bool,
     hook_actions: Vec<HookAction>,
     pipeline_action: Option<PipelineStatusAction>,
+    convergence_action: Option<ConvergenceAssistantAction>,
     verification_action: Option<VerificationPanelAction>,
     comparison_action: Option<ComparisonPanelAction>,
     proposal_action: Option<ProposalReviewAction>,
@@ -2526,6 +2638,7 @@ struct DesktopTabViewer<'a> {
     inspector_tab: &'a mut InspectorTab,
     area_state: &'a mut work_areas::AreaState,
     pipeline_status: &'a mut PipelineStatusState,
+    convergence_assistant: &'a mut ConvergenceAssistantState,
     material_panel: &'a mut crate::material_panel::MaterialPanelState,
     studio: &'a mut crate::studio::StudioState,
     verification_panel: &'a mut VerificationPanelState,
@@ -2617,6 +2730,12 @@ impl TabViewer for DesktopTabViewer<'_> {
                 let act = self.pipeline_status.ui(ui, &ctx);
                 if act != PipelineStatusAction::None {
                     self.actions.pipeline_action = Some(act);
+                }
+            }
+            DockPane::ConvergenceAssistant => {
+                let act = self.convergence_assistant.ui(ui, &ctx);
+                if act != ConvergenceAssistantAction::None {
+                    self.actions.convergence_action = Some(act);
                 }
             }
             DockPane::Viewport => self.ui_viewport(ui, &ctx),
@@ -2716,6 +2835,7 @@ impl eframe::App for DesktopApp {
                 inspector_tab: &mut self.inspector_tab,
                 area_state: &mut self.area_state,
                 pipeline_status: &mut self.pipeline_status,
+                convergence_assistant: &mut self.convergence_assistant,
                 material_panel: &mut self.material_panel,
                 studio: &mut self.studio,
                 verification_panel: &mut self.verification_panel,
@@ -2890,10 +3010,49 @@ impl eframe::App for DesktopApp {
             Some(PipelineStatusAction::SaveResources(path, request)) => {
                 self.save_solve_resources(path, request);
             }
+            Some(PipelineStatusAction::OpenConvergenceAssistant) => {
+                self.focus_dock_pane(DockPane::ConvergenceAssistant);
+            }
             _ => {}
         }
-        if let Some(VerificationPanelAction::Refresh(path)) = actions.verification_action {
-            self.review_project(path);
+        match actions.convergence_action {
+            None | Some(ConvergenceAssistantAction::None) => {}
+            Some(ConvergenceAssistantAction::Refresh(path)) => self.review_project(path),
+            Some(ConvergenceAssistantAction::LocatePoint { position, label }) => {
+                self.locate_world_point(position, label);
+            }
+            Some(ConvergenceAssistantAction::ApplyMeshRefinement {
+                project_path,
+                place,
+            }) => self.apply_convergence_mesh_refinement(project_path, place),
+            Some(ConvergenceAssistantAction::ApproveDynamicStart {
+                project_path,
+                request,
+            }) => self.submit_convergence_dynamic_start(project_path, request),
+            Some(ConvergenceAssistantAction::OpenAgentReview) => {
+                self.focus_dock_pane(DockPane::AgentReview);
+            }
+        }
+        match actions.verification_action {
+            None | Some(VerificationPanelAction::None) => {}
+            Some(VerificationPanelAction::Refresh(path)) => self.review_project(path),
+            Some(VerificationPanelAction::LocatePoint { position, label }) => {
+                self.locate_world_point(position, label);
+            }
+            Some(VerificationPanelAction::SelectField(assoc, name)) => {
+                if self
+                    .active_dataset
+                    .as_ref()
+                    .is_some_and(|ds| ds.field(assoc, &name).is_some())
+                {
+                    self.active_field = Some((assoc, name));
+                    self.area_state.active = work_areas::WorkArea::Results;
+                    self.rebuild_render_snapshot();
+                }
+            }
+            Some(VerificationPanelAction::OpenConvergenceAssistant) => {
+                self.focus_dock_pane(DockPane::ConvergenceAssistant);
+            }
         }
         match actions.comparison_action {
             None | Some(ComparisonPanelAction::None) => {}

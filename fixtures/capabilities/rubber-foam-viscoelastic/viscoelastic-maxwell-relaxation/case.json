@@ -1,0 +1,123 @@
+{
+  "version": 3,
+  "intent": "Verify viscoelastic stress relaxation over 10 seconds.",
+  "materials": [
+    {
+      "name": "polymer",
+      "elastic": {
+        "young_modulus_pa": 1000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "viscoelastic": {
+        "prony": [
+          {
+            "shear_ratio_g": 0.99,
+            "relaxation_time_s": 10.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "polymer"
+    }
+  ],
+  "steps": [
+    {
+      "name": "stretch",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0001,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "relax",
+      "after": "stretch",
+      "analysis": "visco",
+      "displacement": "small",
+      "duration_s": 10.0,
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0001,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "relaxed_stress",
+      "quantity": "stress",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "xx",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 426474.7344623986,
+        "relative_tolerance": 0.03,
+        "source": "Exact Maxwell viscoelastic stress relaxation"
+      }
+    }
+  ]
+}

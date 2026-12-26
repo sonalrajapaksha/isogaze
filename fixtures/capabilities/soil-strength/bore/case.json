@@ -1,0 +1,91 @@
+{
+  "version": 3,
+  "intent": "Check soil elastic stress utilization under specified principal loads.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 30000000000.0,
+        "poisson_ratio": 0.2
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "pipe",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "inner",
+          "condition": "pressure",
+          "pressure_pa": 4000000.0
+        },
+        {
+          "region": "outer",
+          "condition": "pressure",
+          "pressure_pa": 5000000.0
+        },
+        {
+          "region": "sym1",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "sym2",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "bot",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "index",
+      "quantity": "continuum_index",
+      "point_m": [
+        0.02,
+        0.0,
+        0.0
+      ],
+      "law": {
+        "criterion": "soil",
+        "cohesion_pa": 1000000.0,
+        "friction_deg": 25.0
+      },
+      "relative_accuracy": 0.025,
+      "expected": {
+        "value": 0.8792689273747033,
+        "relative_tolerance": 0.025,
+        "source": "Coulomb circle radius divided by the distance from its centre to the friction line in effective stress. Compression is positive. The Lam\u00e9 bore principal compressions are the internal pressure, the negative hoop stress and Poisson ratio times their sum."
+      }
+    }
+  ]
+}

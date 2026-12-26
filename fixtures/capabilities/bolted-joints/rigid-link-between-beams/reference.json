@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_movement/value",
+    "unit": "m",
+    "value": -0.00015773809523809528,
+    "relative_tolerance": 0.02,
+    "source": "Beam theory with a rigid part",
+    "set": "known"
+  }
+]

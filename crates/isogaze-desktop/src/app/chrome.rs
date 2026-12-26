@@ -92,6 +92,7 @@ impl DesktopApp {
                         matches!(
                             tab,
                             DockPane::PipelineStatus
+                                | DockPane::ConvergenceAssistant
                                 | DockPane::VerificationReport
                                 | DockPane::IterationComparison
                                 | DockPane::AgentReview

@@ -100,7 +100,9 @@ A `surface_force` is a uniform traction with the declared resultant, which must 
 
 A `fully_developed` inlet solves for the developed velocity on the meshed inlet, whatever its shape, and scales it so that the inlet flow is the mean velocity times the meshed inlet area. A mesh made only of tetrahedra is solved on its median dual, with one polyhedral cell for each node. [Limits of the median dual](#limits-of-the-median-dual). The result splits those cells into pyramids and tetrahedra that carry the value of their cell. External meshes use `LUST` convection and the `pointCellsLeastSquares` gradient scheme, because `leastSquares` overestimates the wall shear on tetrahedra by about 15%. [Measurements](../product/phase-07-status.md#gradient-scheme). The wedge keeps `Gauss linear`.
 
-The iterative CalculiX solver is outside the support matrix. On the template beam it left a 0.124 N force imbalance, above the 0.0101 N limit of `fea.force-balance`, and a 0.315 N equilibrium residual, above the 0.001 N limit of `fea.convergence`. A unit test runs it to prove that both checks fail.
+A version 3 linear static case can set `engine.calculix.equation_solver` to `iterative`. CalculiX then uses conjugate gradients with incomplete Cholesky. It fixes the tolerance of one such solve in its source, and one solve is not accurate enough. The connector therefore gives each material a plastic curve with a yield stress of 10²⁰ Pa. The material stays exactly elastic, but CalculiX takes its nonlinear path, which solves again for the remaining force until the nodes are in equilibrium. On an enclosure with 15,789 cells the displacement then differed from the direct solve by 3 × 10⁻⁶ and the stress by 6 × 10⁻⁷ of their largest values. The peak memory was 151 MB instead of 450 MB, and the processor time 69 s instead of 5 s. `statics.node-equilibrium` compares the force left at all free nodes with 1.01 × 10⁻⁴ of the largest force. For this comparison the deck gives a pressure as forces at the nodes and not as a `*DLOAD`. CalculiX integrates a `*DLOAD` on a curved quadratic face with three points, which gives the same total force but other shares of the nodes. On a pump housing with 3 bar on 3,853 faces the two rules differed by 0.036 N, and the check allows 0.02 N, so it refused a correct solution. Other analyses and bodies with a section refuse this solver.
+
+Versions 1 and 2 do not offer the iterative solver, because they do not refine it. On the template beam one solve left a 0.124 N force imbalance, above the 0.0101 N limit of `fea.force-balance`, and a 0.315 N equilibrium residual, above the 0.001 N limit of `fea.convergence`. A unit test runs it to prove that both checks fail.
 
 ### Limits of the median dual
 
@@ -169,6 +171,8 @@ A flow result has one value for each cell. The point fields with the same names 
 A mesher or solver run may take 120 s by default. `--wall-time <seconds>` on `isogaze mesh` and `isogaze solve`, `wall_time_s` in a [pipeline entry](#run-a-project) and `wall_time_s` in the MCP tools accept whole seconds from 1 to 3,600. A run that reaches its limit is stopped, and the error names the limit.
 
 ## Mesh request
+
+The mesher may use 256 MB of memory. For a large model, give it more with `--memory-bytes <bytes>`.
 
 `isogaze mesh request.json --out mesh.json --export case` runs the pinned gmsh image from the [gmsh ADR](../architecture/decisions/0006-gmsh-version-and-distribution.md). `--out` saves the versioned mesh artifact and `--export` creates a directory of solver files. Neither destination may exist, and neither may be inside the other. If the artifact cannot be saved, the command removes the export that it created. The command prints a JSON summary with regions, measured areas and volumes, and quality metrics.
 

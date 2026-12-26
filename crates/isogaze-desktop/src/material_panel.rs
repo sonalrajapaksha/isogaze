@@ -1,8 +1,9 @@
 use crate::design::{Metrics, Palette, emphasis_label};
 use eframe::egui;
 use isogaze_pipeline::materials::{
-    CustomSolidInput, MaterialOperatingConditions, MaterialRank, MaterialRecord, ResolvedMaterial,
-    build_custom_solid_record, builtin_library, resolve_material,
+    CustomSolidInput, FitResult, FitTargetLaw, MaterialOperatingConditions, MaterialRank,
+    MaterialRecord, ResolvedMaterial, TestDataset, TestMode, TestPoint, build_custom_solid_record,
+    builtin_library, fit_test_data, resolve_material,
 };
 
 pub struct MaterialPanelState {
@@ -28,6 +29,15 @@ pub struct MaterialPanelState {
     pub custom_thick_max_mm: String,
     pub status_message: Option<String>,
     pub error_message: Option<String>,
+    pub fit_open: bool,
+    pub fit_mode: TestMode,
+    pub fit_law: FitTargetLaw,
+    pub fit_young_gpa: String,
+    pub fit_creep_stress_mpa: String,
+    pub fit_compressibility_d1_per_pa: String,
+    pub fit_table_text: String,
+    pub fit_result: Option<FitResult>,
+    pub fit_error: Option<String>,
 }
 
 impl Default for MaterialPanelState {
@@ -55,6 +65,17 @@ impl Default for MaterialPanelState {
             custom_thick_max_mm: "10.0".into(),
             status_message: None,
             error_message: None,
+            fit_open: false,
+            fit_mode: TestMode::Tension,
+            fit_law: FitTargetLaw::MooneyRivlin,
+            fit_young_gpa: "200.0".into(),
+            fit_creep_stress_mpa: "100.0".into(),
+            fit_compressibility_d1_per_pa: "2.0e-8".into(),
+            fit_table_text:
+                "0.05, 1.48e5\n0.10, 2.94e5\n0.18, 5.45e5\n0.26, 8.20e5\n0.34, 1.12e6\n0.42, 1.45e6"
+                    .into(),
+            fit_result: None,
+            fit_error: None,
         }
     }
 }
@@ -158,6 +179,104 @@ impl MaterialPanelState {
             self.records[self.selected_index].name
         ));
         Ok(())
+    }
+
+    pub fn run_fit_from_table(&mut self) -> Result<(), String> {
+        let mut points = Vec::new();
+        for (idx, line) in self.fit_table_text.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = trimmed
+                .split([',', '\t', ' '])
+                .filter(|s| !s.is_empty())
+                .collect();
+            if parts.len() < 2 {
+                let err = format!("Line {} needs two numbers: x, y", idx + 1);
+                self.fit_error = Some(err.clone());
+                return Err(err);
+            }
+            let x = match parts[0].parse::<f64>() {
+                Ok(v) => v,
+                Err(_) => {
+                    let err = format!("Line {}: invalid x value '{}'", idx + 1, parts[0]);
+                    self.fit_error = Some(err.clone());
+                    return Err(err);
+                }
+            };
+            let y = match parts[1].parse::<f64>() {
+                Ok(v) => v,
+                Err(_) => {
+                    let err = format!("Line {}: invalid y value '{}'", idx + 1, parts[1]);
+                    self.fit_error = Some(err.clone());
+                    return Err(err);
+                }
+            };
+            points.push(TestPoint { x, y });
+        }
+        let young_modulus_pa = match self.fit_law {
+            FitTargetLaw::PlasticIsotropic
+            | FitTargetLaw::PlasticKinematic
+            | FitTargetLaw::PlasticCombined => match self.fit_young_gpa.trim().parse::<f64>() {
+                Ok(gpa) if gpa.is_finite() && gpa > 0.0 => Some(gpa * 1e9),
+                _ => {
+                    let err = "Young's modulus (GPa) must be a positive number".to_owned();
+                    self.fit_error = Some(err.clone());
+                    return Err(err);
+                }
+            },
+            _ => None,
+        };
+        let creep_stress_pa = match self.fit_law {
+            FitTargetLaw::NortonCreep => match self.fit_creep_stress_mpa.trim().parse::<f64>() {
+                Ok(mpa) if mpa.is_finite() && mpa > 0.0 => Some(mpa * 1e6),
+                _ => {
+                    let err = "Creep stress (MPa) must be a positive number".to_owned();
+                    self.fit_error = Some(err.clone());
+                    return Err(err);
+                }
+            },
+            _ => None,
+        };
+        let compressibility_d1_per_pa = match self.fit_law {
+            FitTargetLaw::NeoHooke
+            | FitTargetLaw::MooneyRivlin
+            | FitTargetLaw::Yeoh
+            | FitTargetLaw::Ogden1
+            | FitTargetLaw::ArrudaBoyce => {
+                match self.fit_compressibility_d1_per_pa.trim().parse::<f64>() {
+                    Ok(d1) if d1.is_finite() && d1 >= 0.0 => Some(d1),
+                    _ => {
+                        let err =
+                            "Compressibility D1 (1/Pa) must be a non-negative number".to_owned();
+                        self.fit_error = Some(err.clone());
+                        return Err(err);
+                    }
+                }
+            }
+            _ => None,
+        };
+        let dataset = TestDataset {
+            mode: self.fit_mode,
+            target_law: self.fit_law,
+            convention: None,
+            young_modulus_pa,
+            creep_stress_pa,
+            compressibility_d1_per_pa,
+            points,
+        };
+        match fit_test_data(&dataset) {
+            Ok(result) => {
+                self.fit_result = Some(result);
+                self.fit_error = None;
+                Ok(())
+            }
+            Err(err) => {
+                self.fit_error = Some(err.to_string());
+                Err(err.to_string())
+            }
+        }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, palette: Palette) {
@@ -366,7 +485,219 @@ impl MaterialPanelState {
                         ui.colored_label(palette.fault, err);
                     }
                 }
+
+                ui.add_space(Metrics::GAP);
+                ui.separator();
+                ui.add_space(Metrics::UNIT);
+                ui.toggle_value(&mut self.fit_open, "Fit law from test data");
+
+                if self.fit_open {
+                    ui.add_space(Metrics::UNIT);
+                    ui.horizontal(|ui| {
+                        let mode_lbl = ui.label("Test mode");
+                        let mode_cb = egui::ComboBox::from_id_salt("fit_test_mode")
+                            .selected_text(test_mode_label(self.fit_mode))
+                            .show_ui(ui, |ui| {
+                                for m in [
+                                    TestMode::Tension,
+                                    TestMode::Biaxial,
+                                    TestMode::Shear,
+                                    TestMode::Creep,
+                                    TestMode::Cyclic,
+                                ] {
+                                    ui.selectable_value(&mut self.fit_mode, m, test_mode_label(m));
+                                }
+                            })
+                            .response
+                            .labelled_by(mode_lbl.id);
+                        ctx.accesskit_node_builder(mode_cb.id, |n| n.set_label("Test mode"));
+
+                        let law_lbl = ui.label("Material law");
+                        let law_cb = egui::ComboBox::from_id_salt("fit_target_law")
+                            .selected_text(fit_law_label(self.fit_law))
+                            .show_ui(ui, |ui| {
+                                for l in [
+                                    FitTargetLaw::NeoHooke,
+                                    FitTargetLaw::MooneyRivlin,
+                                    FitTargetLaw::Yeoh,
+                                    FitTargetLaw::Ogden1,
+                                    FitTargetLaw::ArrudaBoyce,
+                                    FitTargetLaw::NortonCreep,
+                                    FitTargetLaw::PlasticIsotropic,
+                                    FitTargetLaw::PlasticKinematic,
+                                    FitTargetLaw::PlasticCombined,
+                                ] {
+                                    ui.selectable_value(&mut self.fit_law, l, fit_law_label(l));
+                                }
+                            })
+                            .response
+                            .labelled_by(law_lbl.id);
+                        ctx.accesskit_node_builder(law_cb.id, |n| n.set_label("Material law"));
+                    });
+
+                    ui.add_space(Metrics::UNIT);
+                    ui.horizontal(|ui| match self.fit_law {
+                        FitTargetLaw::PlasticIsotropic
+                        | FitTargetLaw::PlasticKinematic
+                        | FitTargetLaw::PlasticCombined => {
+                            let lbl = ui.label("Young's modulus (GPa)");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.fit_young_gpa)
+                                    .desired_width(90.0),
+                            )
+                            .labelled_by(lbl.id);
+                        }
+                        FitTargetLaw::NortonCreep => {
+                            let lbl = ui.label("Creep stress (MPa)");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.fit_creep_stress_mpa)
+                                    .desired_width(90.0),
+                            )
+                            .labelled_by(lbl.id);
+                        }
+                        FitTargetLaw::NeoHooke
+                        | FitTargetLaw::MooneyRivlin
+                        | FitTargetLaw::Yeoh
+                        | FitTargetLaw::Ogden1
+                        | FitTargetLaw::ArrudaBoyce => {
+                            let lbl = ui.label("Compressibility D1 (1/Pa)");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.fit_compressibility_d1_per_pa)
+                                    .desired_width(90.0),
+                            )
+                            .labelled_by(lbl.id);
+                        }
+                    });
+
+                    ui.add_space(Metrics::UNIT);
+                    ui.label(
+                        "Test table (x = strain or time [s], y = stress [Pa] or creep strain):",
+                    );
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.fit_table_text)
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    if ui.button("Fit material law").clicked() {
+                        let _ = self.run_fit_from_table();
+                    }
+                    if let Some(err) = &self.fit_error {
+                        ui.colored_label(palette.fault, err);
+                    }
+                    if let Some(fit) = &self.fit_result {
+                        ui.add_space(Metrics::UNIT);
+                        ui.label(&fit.detection_note);
+                        ui.label(format!(
+                            "Valid range: [{}, {}]   Rel. RMS error: {:.2}%   R^2: {:.4}",
+                            format_number(fit.valid_range[0]),
+                            format_number(fit.valid_range[1]),
+                            fit.relative_rms_error * 100.0,
+                            fit.r_squared
+                        ));
+                        let stab_color = if fit.stability_ok {
+                            palette.pass
+                        } else {
+                            palette.fault
+                        };
+                        ui.colored_label(stab_color, &fit.stability_detail);
+                        egui::Grid::new("material_fit_constants")
+                            .striped(true)
+                            .show(ui, |ui| {
+                                ui.strong("Constant");
+                                ui.strong("Fitted value");
+                                ui.end_row();
+                                for (k, v) in &fit.constants {
+                                    ui.label(k);
+                                    ui.monospace(format_number(*v));
+                                    ui.end_row();
+                                }
+                            });
+                        ui.add_space(Metrics::UNIT);
+                        draw_fit_plot(ui, palette, fit);
+                    }
+                }
             });
+    }
+}
+
+fn test_mode_label(mode: TestMode) -> &'static str {
+    match mode {
+        TestMode::Tension => "Tension",
+        TestMode::Biaxial => "Equibiaxial",
+        TestMode::Shear => "Shear",
+        TestMode::Creep => "Creep",
+        TestMode::Cyclic => "Cyclic",
+    }
+}
+
+fn fit_law_label(law: FitTargetLaw) -> &'static str {
+    match law {
+        FitTargetLaw::NeoHooke => "Neo-Hooke",
+        FitTargetLaw::MooneyRivlin => "Mooney-Rivlin",
+        FitTargetLaw::Yeoh => "Yeoh",
+        FitTargetLaw::Ogden1 => "Ogden (N=1)",
+        FitTargetLaw::ArrudaBoyce => "Arruda-Boyce",
+        FitTargetLaw::NortonCreep => "Norton creep",
+        FitTargetLaw::PlasticIsotropic => "Plastic (isotropic)",
+        FitTargetLaw::PlasticKinematic => "Plastic (kinematic)",
+        FitTargetLaw::PlasticCombined => "Plastic (combined)",
+    }
+}
+
+fn draw_fit_plot(ui: &mut egui::Ui, palette: Palette, fit: &FitResult) {
+    let desired = egui::vec2(ui.available_width().clamp(220.0, 460.0), 160.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 3.0, palette.field);
+    painter.rect_stroke(
+        rect,
+        3.0,
+        egui::Stroke::new(1.0, palette.divider),
+        egui::StrokeKind::Inside,
+    );
+
+    let all_pts = fit.measured_series.iter().chain(&fit.fitted_series);
+    let (mut xmin, mut xmax, mut ymin, mut ymax) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for &[x, y] in all_pts {
+        if x.is_finite() && y.is_finite() {
+            xmin = xmin.min(x);
+            xmax = xmax.max(x);
+            ymin = ymin.min(y);
+            ymax = ymax.max(y);
+        }
+    }
+    if !xmin.is_finite() || xmax <= xmin || ymax <= ymin {
+        return;
+    }
+    let pad = 16.0;
+    let plot = rect.shrink(pad);
+    let to_screen = |x: f64, y: f64| {
+        let tx = ((x - xmin) / (xmax - xmin)) as f32;
+        let ty = ((y - ymin) / (ymax - ymin)) as f32;
+        egui::pos2(
+            plot.left() + tx * plot.width(),
+            plot.bottom() - ty * plot.height(),
+        )
+    };
+    let line_pts: Vec<egui::Pos2> = fit
+        .fitted_series
+        .iter()
+        .map(|&[x, y]| to_screen(x, y))
+        .collect();
+    if line_pts.len() >= 2 {
+        painter.add(egui::Shape::line(
+            line_pts,
+            egui::Stroke::new(2.0, palette.accent),
+        ));
+    }
+    for &[x, y] in &fit.measured_series {
+        painter.circle_filled(to_screen(x, y), 3.5, palette.ink);
     }
 }
 
@@ -407,5 +738,57 @@ mod tests {
             .resolved_selected()
             .expect("custom lower-bound material resolves");
         assert!(custom_resolved.warnings.is_empty());
+
+        panel
+            .run_fit_from_table()
+            .expect("default fit table succeeds");
+        let fit = panel.fit_result.as_ref().expect("fit result populated");
+        assert!(fit.stability_ok);
+        assert!(fit.r_squared > 0.99);
+        assert_eq!(fit.fitted_series.len(), 41);
+    }
+
+    #[test]
+    fn fit_uses_user_supplied_modulus_creep_stress_and_compressibility() {
+        let mut panel = MaterialPanelState {
+            fit_compressibility_d1_per_pa: "1.0e-9".into(),
+            ..MaterialPanelState::default()
+        };
+        panel
+            .run_fit_from_table()
+            .expect("hyperelastic fit succeeds");
+        assert_eq!(
+            panel.fit_result.as_ref().unwrap().constants["d1_per_pa"],
+            1.0e-9
+        );
+
+        panel.fit_mode = TestMode::Creep;
+        panel.fit_law = FitTargetLaw::NortonCreep;
+        panel.fit_creep_stress_mpa = "250.0".into();
+        panel.fit_table_text = "1, 2e-5\n4, 4e-5\n9, 6e-5".into();
+        panel.run_fit_from_table().expect("creep fit succeeds");
+        assert_eq!(
+            panel.fit_result.as_ref().unwrap().constants["reference_stress_pa"],
+            250.0e6
+        );
+
+        panel.fit_mode = TestMode::Tension;
+        panel.fit_law = FitTargetLaw::PlasticIsotropic;
+        panel.fit_young_gpa = "70.0".into();
+        panel.fit_table_text = "0.005, 280e6\n0.02, 310e6\n0.05, 340e6".into();
+        panel
+            .run_fit_from_table()
+            .expect("aluminum plastic fit succeeds");
+        let alu_yield = panel.fit_result.as_ref().unwrap().constants["yield_stress_pa"];
+        panel.fit_young_gpa = "200.0".into();
+        panel
+            .run_fit_from_table()
+            .expect("steel plastic fit succeeds");
+        let steel_yield = panel.fit_result.as_ref().unwrap().constants["yield_stress_pa"];
+        assert!((alu_yield - steel_yield).abs() > 1e5);
+
+        panel.fit_young_gpa = "not-a-number".into();
+        assert!(panel.run_fit_from_table().is_err());
+        assert!(panel.fit_error.is_some());
     }
 }

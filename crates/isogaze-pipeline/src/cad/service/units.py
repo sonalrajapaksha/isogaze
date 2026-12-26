@@ -1,4 +1,6 @@
+import math
 import re
+from statistics import median
 
 from outcome import refuse
 
@@ -13,6 +15,24 @@ MILLIMETRES = {
 CONTEXT = re.compile(
     r"=\s*GEOMETRIC_REPRESENTATION_CONTEXT\s*\(\s*('(?:[^']|'')*')\s*,\s*('(?:[^']|'')*')\s*,\s*(\d+)\s*\)\s*;"
 )
+ROUND = re.compile(
+    r"(?:CIRCLE|CYLINDRICAL_SURFACE)\s*\(\s*'(?:[^']|'')*'\s*,\s*#\d+\s*,\s*([-+.\dEe]+)\s*\)"
+)
+LIKELY = ("millimetre", "inch", "metre")
+USUAL_DIAMETER_MM = 8.0
+
+
+def likely(text):
+    diameters = [2 * float(radius) for radius in ROUND.findall(text)]
+    if not diameters or min(diameters) <= 0:
+        return None
+    middle = {unit: median(diameters) * MILLIMETRES[unit] for unit in LIKELY}
+    order = sorted(LIKELY, key=lambda unit: abs(math.log(middle[unit] / USUAL_DIAMETER_MM)))
+    sizes = [f"{middle[unit]:.3g} mm in {unit}" for unit in order]
+    return (
+        f"The likely unit is {order[0]}, because the middle one of its round diameters is then "
+        f"{sizes[0]}. It would be {sizes[1]} and {sizes[2]}. Check one known dimension first"
+    )
 
 
 def state(path, unit):

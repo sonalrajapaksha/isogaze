@@ -1,0 +1,50 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: visco step on linear elastic material.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "part"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "hold",
+      "analysis": "visco",
+      "displacement": "small",
+      "duration_s": 10.0,
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "surface_force",
+          "force_n": [
+            100.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ]
+}

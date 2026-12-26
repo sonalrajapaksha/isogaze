@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "capability": "user-material-laws",
+  "cases": [
+    {
+      "name": "mistake-empty-user-code",
+      "set": "known",
+      "case_sha256": "a7ddac97d19b12e4553ac29677c85db624025f7740e08029e0e1a3e6d589110a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:42:23Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "User material source code is empty.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].user_law.code must be nonempty user material source up to 64 KiB"
+      }
+    },
+    {
+      "name": "mistake-mfront-unavailable-in-ccx",
+      "set": "known",
+      "case_sha256": "33d94cd9a043e23a626063199f1845a1141d9e691017eee14505ba5449070e76",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:42:23Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "MFront interface requested without MFront installed in the CalculiX container.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: The CalculiX image lacks external material support. Select an engine with a user material interface. is not supported"
+      }
+    },
+    {
+      "name": "mistake-no-user-constants",
+      "set": "known",
+      "case_sha256": "05cc3376a6f5635c853e0c0c8e1b3a1a3edb11d91f5af827ae10cb995d9aae23",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:42:23Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "User material law omits required constants.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].user_law.constants must be a nonempty list"
+      }
+    }
+  ]
+}

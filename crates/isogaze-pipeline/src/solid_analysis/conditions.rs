@@ -1,8 +1,8 @@
-use super::{SolidModel, shape::Shape};
+use super::{SolidModel, assembly::Assembly, shape::Shape};
 use crate::{
     general::{
-        Analysis, Condition, ConditionKind, DisplacementTheory, Elastic, Expansion, Hardening,
-        Material, Step, Thermal,
+        Analysis, BoltModel, Condition, ConditionKind, ContactBehaviour, DisplacementTheory,
+        Expansion, Hardening, Interaction, JointMotion, Material, Sliding, Step, Thermal,
     },
     general_evidence::{AnalysisEvidence, GeneralEvidence},
     geometry::{norm, subtract},
@@ -39,6 +39,18 @@ impl Numbers {
 }
 
 pub(super) fn known(model: &SolidModel) -> Conditions {
+    describe_parts(
+        model,
+        Shape::of(&model.mesh).map(|shape| (shape, vec![shape])),
+    )
+}
+
+pub(super) fn known_assembly(model: &SolidModel, assembly: &Assembly) -> Conditions {
+    let parts = assembly.shapes(model);
+    describe_parts(model, Shape::around(&model.mesh.points).zip(parts))
+}
+
+fn describe_parts(model: &SolidModel, shapes: Option<(Shape, Vec<Shape>)>) -> Conditions {
     let mesh = match model.mesh.elements {
         Elements::Hexahedra(_) => "linear hexahedra",
         Elements::QuadraticHexahedra(_) => "quadratic hexahedra",
@@ -48,26 +60,45 @@ pub(super) fn known(model: &SolidModel) -> Conditions {
         setting: [("mesh".into(), mesh.into())].into(),
         ..Conditions::default()
     };
-    let (Some(shape), Some(quality)) = (Shape::of(&model.mesh), model.quality()) else {
+    let (Some((whole, parts)), Some(quality)) = (shapes, model.quality()) else {
         conditions.not_comparable = Some(
-            "the part is not a block, a cylinder about the z axis or an eighth of a sphere, so no number describes its shape"
+            "a part is not a block, a cylinder about the z axis or an eighth of a sphere, so no number describes its shape"
                 .into(),
         );
         return conditions;
     };
-    conditions.features = features(model, &shape);
+    conditions.features = features(model, &whole, &parts);
     let mut numbers = Numbers(Parameters::new());
-    let [longest, middle, thinnest] = shape.sizes;
-    numbers.add(
-        "longest_to_thinnest_side",
-        longest / thinnest,
-        Covered::Between,
-    );
-    numbers.add(
-        "middle_to_thinnest_side",
-        middle / thinnest,
-        Covered::Between,
-    );
+    let thinnest = parts
+        .iter()
+        .map(|part| part.sizes[2])
+        .fold(f64::INFINITY, f64::min);
+    for (name, side) in [
+        ("longest_to_thinnest_side", 0),
+        ("middle_to_thinnest_side", 1),
+    ] {
+        numbers.add(
+            name,
+            largest(parts.iter().map(|part| part.sizes[side] / part.sizes[2])),
+            Covered::Between,
+        );
+    }
+    if model.case.is_assembly() {
+        numbers.add("parts", parts.len() as f64, Covered::AtMostLargest);
+        let friction = model
+            .case
+            .contacts()
+            .filter_map(|contact| match contact.behaviour {
+                ContactBehaviour::Friction {
+                    friction_coefficient,
+                } => Some(friction_coefficient),
+                _ => None,
+            })
+            .reduce(f64::max);
+        if let Some(friction) = friction {
+            numbers.add("friction_coefficient", friction, Covered::Between);
+        }
+    }
     numbers.add(
         "thinnest_side_to_longest_edge",
         thinnest / longest_edge(model),
@@ -121,7 +152,43 @@ fn longest_edge(model: &SolidModel) -> f64 {
         .fold(0., f64::max)
 }
 
-fn features(model: &SolidModel, shape: &Shape) -> BTreeMap<String, String> {
+fn interactions(model: &SolidModel) -> BTreeSet<&'static str> {
+    model
+        .case
+        .interactions()
+        .iter()
+        .map(|interaction| match interaction {
+            Interaction::Bonded { .. } => "shared mesh",
+            Interaction::Contact(contact) => {
+                match (
+                    &contact.behaviour,
+                    contact.sliding,
+                    contact.is_self_contact(),
+                ) {
+                    (ContactBehaviour::Bonded, ..) => "bonded surfaces",
+                    (_, _, true) => "self contact",
+                    (ContactBehaviour::Frictionless, Sliding::Small, _) => "frictionless contact",
+                    (ContactBehaviour::Frictionless, Sliding::Large, _) => {
+                        "frictionless contact with large sliding"
+                    }
+                    (_, Sliding::Small, _) => "friction",
+                    (_, Sliding::Large, _) => "friction with large sliding",
+                }
+            }
+            Interaction::Bolt(bolt) => match bolt.model {
+                BoltModel::Detailed => "detailed bolt",
+                BoltModel::Simple { .. } => "simple bolt",
+            },
+            Interaction::Joint(joint) => match joint.motion {
+                JointMotion::RigidLink => "rigid link",
+                JointMotion::Hinge { .. } => "hinge",
+                JointMotion::Slider { .. } => "slider",
+            },
+        })
+        .collect()
+}
+
+fn features(model: &SolidModel, shape: &Shape, parts: &[Shape]) -> BTreeMap<String, String> {
     let steps = model.case.steps();
     let conditions = || steps.iter().flat_map(|step| &step.conditions);
     let mut loads: BTreeSet<String> = conditions()
@@ -148,18 +215,22 @@ fn features(model: &SolidModel, shape: &Shape) -> BTreeMap<String, String> {
         .collect();
     let analyses: Vec<_> = steps.iter().map(describe).collect();
     let mut features = BTreeMap::from([
-        ("shape", shape.class.to_owned()),
+        (
+            "shape",
+            listed(parts.iter().map(|part| part.class).collect()),
+        ),
         ("steps", analyses.join(", then ")),
         ("loads", listed(loads)),
         ("supports", listed(supports)),
         (
             "bodies",
-            if model.bodies.len() == 1 {
-                "one"
+            if model.case.is_assembly() {
+                listed(interactions(model))
+            } else if model.bodies.len() == 1 {
+                "one".into()
             } else {
-                "bonded"
-            }
-            .into(),
+                "bonded".into()
+            },
         ),
     ]);
     let hardening: BTreeSet<_> = materials(model)
@@ -167,6 +238,7 @@ fn features(model: &SolidModel, shape: &Shape) -> BTreeMap<String, String> {
         .map(|plastic| match plastic.hardening {
             Hardening::Isotropic => "isotropic",
             Hardening::Kinematic => "kinematic",
+            Hardening::Combined => "combined",
         })
         .collect();
     if !hardening.is_empty() {
@@ -196,9 +268,21 @@ const fn describe(step: &Step) -> &'static str {
             displacement: DisplacementTheory::Large,
             ..
         } => "static with large displacement",
+        Analysis::Visco {
+            displacement: DisplacementTheory::Small,
+            ..
+        } => "visco with small displacement",
+        Analysis::Visco {
+            displacement: DisplacementTheory::Large,
+            ..
+        } => "visco with large displacement",
         Analysis::Frequency { .. } => "natural frequencies",
         Analysis::Buckling { .. } => "buckling",
         Analysis::Harmonic { .. } => "harmonic response",
+        Analysis::Transient { .. } => "transient response",
+        Analysis::RandomVibration { .. } => "random vibration",
+        Analysis::ResponseSpectrum { .. } => "response spectrum",
+        Analysis::Fatigue { .. } => "fatigue",
         Analysis::SteadyHeat => "steady heat",
         Analysis::TransientHeat { .. } => "transient heat",
         Analysis::SteadyFlow | Analysis::NaturalConvection { .. } => "flow",
@@ -253,15 +337,14 @@ fn contrast(values: impl Iterator<Item = f64> + Clone) -> f64 {
 }
 
 fn mechanical_numbers(numbers: &mut Numbers, model: &SolidModel) {
-    let laws: Vec<Elastic> = materials(model).filter_map(|known| known.elastic).collect();
-    numbers.add(
-        "poisson_ratio",
-        largest(laws.iter().map(|law| law.poisson_ratio)),
-        Covered::Between,
-    );
+    let poisson = largest(materials(model).filter_map(|known| known.reference_poisson_ratio()));
+    let moduli: Vec<f64> = materials(model)
+        .filter_map(|known| known.reference_young_modulus_pa())
+        .collect();
+    numbers.add("poisson_ratio", poisson, Covered::Between);
     numbers.add(
         "stiffness_contrast",
-        contrast(laws.iter().map(|law| law.young_modulus_pa)),
+        contrast(moduli.into_iter()),
         Covered::AtMostLargest,
     );
 }
@@ -320,6 +403,11 @@ fn step_numbers(numbers: &mut Numbers, model: &SolidModel, step: &Step, thinnest
             );
         }
         Analysis::Static { .. }
+        | Analysis::Visco { .. }
+        | Analysis::Transient { .. }
+        | Analysis::RandomVibration { .. }
+        | Analysis::ResponseSpectrum { .. }
+        | Analysis::Fatigue { .. }
         | Analysis::SteadyHeat
         | Analysis::SteadyFlow
         | Analysis::NaturalConvection { .. } => {}
@@ -330,8 +418,8 @@ pub(super) fn reached(model: &SolidModel, found: &GeneralEvidence) -> Parameters
     let mut numbers = Numbers(Parameters::new());
     let strain = |stresses: &BTreeMap<String, f64>| {
         largest(model.case.bodies().iter().filter_map(|body| {
-            let law = model.case.material_of(body).elastic?;
-            Some(stresses.get(body.name.as_str())? / law.young_modulus_pa)
+            let modulus = model.case.material_of(body).reference_young_modulus_pa()?;
+            Some(stresses.get(body.name.as_str())? / modulus)
         }))
     };
     match &found.details {

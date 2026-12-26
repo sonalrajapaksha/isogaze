@@ -173,6 +173,10 @@ record!(ContactProposeArgs {
     choices: Vec<isogaze_pipeline::ContactChoice>,
     wall_time_s: Option<u64>,
 });
+record!(ContactDraftArgs {
+    friction_coefficient: Option<f64>,
+    wall_time_s: Option<u64>,
+});
 record!(FluidArgs {
     request: isogaze_pipeline::FluidRequest,
     destination: PathBuf,
@@ -180,6 +184,14 @@ record!(FluidArgs {
 });
 record!(ProposalStatusArgs {
     proposal_id: Option<isogaze_pipeline::ProposalId>
+});
+record!(ModelImportArgs {
+    format: isogaze_pipeline::model_import::ImportFormat,
+    text: String,
+    units: Option<isogaze_pipeline::model_import::UnitSystem>
+});
+record!(HandCalcArgs {
+    request: isogaze_verify::hand_calc::HandCalcRequest
 });
 
 impl SliceArgs {
@@ -363,6 +375,8 @@ tools! {
     ProposalSubmit: ProposalSubmitArgs, "proposal_submit", Bounded, ChangesDesign, isogaze_pipeline::Proposal;
     ProposalStatus: ProposalStatusArgs, "proposal_status", Bounded, None, ProposalStatusResult;
     Capabilities: ProjectArgs, "capability_list", Instant, None, CapabilityListResult;
+    ModelImport: ModelImportArgs, "model_import", Instant, None, serde_json::Value;
+    HandCalc: HandCalcArgs, "hand_calculate", Instant, None, isogaze_verify::hand_calc::HandCalcResult;
     ProductRead: ProjectArgs, "product_read", Bounded, None, ProductResult;
     PartStart: PartStartArgs, "part_start", Bounded, WritesOutputs, PartResult;
     PartEdit: PartEditArgs, "part_edit", Long, StartsProcess, JobHandle;
@@ -374,6 +388,7 @@ tools! {
     RegionPropose: RegionProposeArgs, "region_propose", Bounded, WritesOutputs, isogaze_pipeline::ProductEntry;
     ContactRead: ProjectArgs, "contact_read", Bounded, None, ContactReadResult;
     ContactPropose: ContactProposeArgs, "contact_propose", Long, StartsProcess, JobHandle;
+    ContactDraft: ContactDraftArgs, "contact_draft", Long, StartsProcess, JobHandle;
     Fluid: FluidArgs, "fluid_extract", Long, StartsProcess, JobHandle;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;

@@ -1,0 +1,1878 @@
+{
+  "version": 1,
+  "capability": "solid-elements",
+  "cases": [
+    {
+      "name": "inverted-cell",
+      "set": "known",
+      "case_sha256": "2b503aff582aef9e2815401b536e9e4eca83cbdcdbde1d039ac4271fabb32918",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:12Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A quadratic tetrahedron has inverted corner ordering (nonpositive volume)",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: invalid mesh file mesh.inp: element 1 has a nonpositive volume"
+      }
+    },
+    {
+      "name": "inverted-support",
+      "set": "known",
+      "case_sha256": "c810057f58dd0f4bac915075c8192a36ae43bafc159785aa62b78ebbd5c46e2a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:12Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The end can slide in the force direction",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the constraints allow rigid body motion: no region holds the x axis in step load"
+      }
+    },
+    {
+      "name": "order-1-bending-1",
+      "set": "known",
+      "case_sha256": "98b8d6dbf60a47c1a27a8579abc686defa00210dd0f35148afd677b8eea3ead4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:12Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 3.999999999999997,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.000010059999999999997,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.00001005767500000004
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/tip/value",
+          "measure": {
+            "kind": "displacement",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": -0.000010059999999999997,
+          "expected_order": 2.0,
+          "order_tolerance": 0.7,
+          "points": [
+            {
+              "size": 0.1,
+              "measured": -0.000010025
+            },
+            {
+              "size": 0.05,
+              "measured": -0.000010050699999999992
+            },
+            {
+              "size": 0.025,
+              "measured": -0.00001005767500000004
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "order-1-bending-2",
+      "set": "known",
+      "case_sha256": "d74e7ecab61a4d9272fe2bf5386f5f2592d9a186223fbac3330fe29960d3511c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:14Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000093,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.6666666666666667,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 3.9999999999999813,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.00002012,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.000020115349999999977
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-1-bending-3",
+      "set": "known",
+      "case_sha256": "aa2807ef1e15fca4fe6c6295bc4ec4d8955e93e9419fb4a7f64fd9f555cf4a96",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:15Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000138,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 3.9999999999999742,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.000012575,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.00001257210000000004
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-1-bending-4",
+      "set": "known",
+      "case_sha256": "09b7136c885b038a6f18388281a938ef46bcce810832a2b7ec6c3138c118dbb1",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:16Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000036,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.9999999999999996,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.6666666666666643,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.00001341333333333333,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.000013410237499999968
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-1-bending-5",
+      "set": "known",
+      "case_sha256": "44c5e61975b1099fc37859a87bf0f798e6a1dd4f9175945fe886d7aa2b6233af",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:18Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000075,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 3.9999999999999862,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.000011177777777777779,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.0000111752125
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-1-patch-1",
+      "set": "known",
+      "case_sha256": "547756f47df48822289ee66ba6c6079f76b96eb1fb30581e4558a8983a97a33a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:19Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 1.6e-7,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 1.5999999999999998e-7
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 32000.0,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 31998.7
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-1-patch-2",
+      "set": "known",
+      "case_sha256": "aef3d199f3f309d3d48c0425c45431b0168970603f4b591e84f834206cd3b5dc",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:19Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 8e-8,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 7.999999999999999e-8
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 32000.0,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 31998.7
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-1-patch-3",
+      "set": "known",
+      "case_sha256": "f3cd12487ed7be48dbf5a0f7723689ade67508ac42cd90b64df9f8a134cd5937",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:20Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.45,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9999999999999984,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 5e-8,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 4.999999999999995e-8
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 12499.999999999998,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 12499.5
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-1-patch-4",
+      "set": "known",
+      "case_sha256": "09072a3e537c1be360c8d1667bb4d7afeccf7b14b4a01662e7c2e36e7dd5c9d1",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:20Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9999999999999982,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 1.3333333333333334e-7,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 1.333330000000001e-7
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 44444.444444444445,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 44442.7
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-1-patch-5",
+      "set": "known",
+      "case_sha256": "a7e79f45c4c9484c1aa3cbab99b8f11700f5bf8dc087ca74a96a65bcbcc2e1c9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:21Z",
+      "conditions": {
+        "setting": {
+          "mesh": "linear hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.495,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.6666666666666665,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 6e-8,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 5.999999999999998e-8
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 16000.0,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 15999.4
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-2-bending-1",
+      "set": "known",
+      "case_sha256": "ee6796cd0aac61a63c8142003632d4ea25c53c37e3c09fcd93b14b818cd1c202",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:21Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9999999999999984,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.000010059999999999997,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.000010059999999999995
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/tip/value",
+          "measure": {
+            "kind": "displacement",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": -0.000010059999999999997,
+          "expected_order": 2.0,
+          "order_tolerance": 0.7,
+          "points": [
+            {
+              "size": 0.2,
+              "measured": -0.000010050018333333334
+            },
+            {
+              "size": 0.1,
+              "measured": -0.000010059216666666669
+            },
+            {
+              "size": 0.05,
+              "measured": -0.000010059999999999995
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "order-2-bending-2",
+      "set": "known",
+      "case_sha256": "3bcddafdd3c911821f5168aa04a14680628824d2e929a3e77468f7efecb815ee",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:23Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000018,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.6666666666666667,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9999999999999982,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.00002012,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.000020120041666666703
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-2-bending-3",
+      "set": "known",
+      "case_sha256": "d32778f2bec2baf12efdb75aef066bae54df6f69b0b04e245656ba0582bb67f8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:24Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000075,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9999999999999927,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.000012575,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.000012575033333333334
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-2-bending-4",
+      "set": "known",
+      "case_sha256": "df3a2d4c3ecf30438893f3ab8f5ec51ff7fcb8828d35b0ca56e7fafd3f978b74",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000013,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.9999999999999996,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333333,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.00001341333333333333,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.000013413341666666642
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-2-bending-5",
+      "set": "known",
+      "case_sha256": "8a723d1dd8605e19087b15292207fb8d12fc8da5b61d67eaa6318f3b31399730",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0000000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9999999999999982,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip/value",
+              "unit": "m",
+              "value": -0.000011177777777777779,
+              "relative_tolerance": 0.04,
+              "source": "Timoshenko end motion PL³/(3EI) + PL/(kGA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.000011177799999999995
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-2-patch-1",
+      "set": "known",
+      "case_sha256": "175ba110b34c26976fe3030df5a8bf51f271351fecff778763af74c5b068745f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:26Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 1.6e-7,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 1.6000000000000003e-7
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 32000.0,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 31998.7
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-2-patch-2",
+      "set": "known",
+      "case_sha256": "a817940fac4d59b5e7f7987f0e27b4d1f36ef2cbf222f108101638fa3a4a0a50",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:27Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 8e-8,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 8.000000000000001e-8
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 32000.0,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 31998.7
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-2-patch-3",
+      "set": "known",
+      "case_sha256": "76d59e68ed36d0c746bb321feb74027be906d8f3bb977963ae1f50255b83ce5d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:27Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.45,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9999999999999984,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 5e-8,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 4.999999999999996e-8
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 12499.999999999998,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 12499.5
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-2-patch-4",
+      "set": "known",
+      "case_sha256": "e5fb48cb81786ed29638ee27f72023b4ad83f215add2b9b7a7b5de67c246c532",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:28Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.000000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.49,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.9999999999999982,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 1.3333333333333334e-7,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 1.3333300000000026e-7
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 44444.444444444445,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 44442.7
+          }
+        ]
+      }
+    },
+    {
+      "name": "order-2-patch-5",
+      "set": "known",
+      "case_sha256": "d33db161326095bd6cd60d940f9c4d5fbc69b8aecf72770618b56bc2c333f178",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:29Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.495,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.6666666666666665,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/extension/value",
+              "unit": "m",
+              "value": 6e-8,
+              "relative_tolerance": 0.0001,
+              "source": "Prismatic patch PL/(EA)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 6e-8
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_stress/value",
+              "unit": "Pa",
+              "value": 16000.0,
+              "relative_tolerance": 0.001,
+              "source": "Uniform end traction P/A",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "stress",
+              "place": "point"
+            },
+            "measured": 15999.4
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong-order-1",
+      "set": "known",
+      "case_sha256": "84ae39ee4ee396b27c5382ad19cf5f8f8b1771724dc9167c0b142f9e694ed795",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:29Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The requested order differs from the actual element connectivity",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid mesh request: The order of the solid mesh differs from the requested solid_order. Regenerate the mesh with the requested order."
+      }
+    },
+    {
+      "name": "wrong-order-2",
+      "set": "known",
+      "case_sha256": "56111247a6ec02cffb524c78042164974d3065437e088e2b70eff895ba7899cf",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:29Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The requested order differs from the actual element connectivity",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid mesh request: The order of the solid mesh differs from the requested solid_order. Regenerate the mesh with the requested order."
+      }
+    }
+  ]
+}

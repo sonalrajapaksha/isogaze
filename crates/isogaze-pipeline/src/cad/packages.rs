@@ -7,7 +7,6 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 const CATALOG: &str = include_str!("../../../../engines/catalog.json");
-const RELEASE: &str = "geometry-0.12.0";
 const MAXIMUM_RECEIPT_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -24,30 +23,66 @@ struct Receipt {
     build_container: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PackageRelease {
+    name: &'static str,
+    solver: &'static str,
+    folder: &'static str,
+    title: &'static str,
+}
+
+pub(crate) const GEOMETRY: PackageRelease = PackageRelease {
+    name: "geometry-0.12.0",
+    solver: "geometry",
+    folder: "lib",
+    title: "geometry packages",
+};
+
+pub(crate) const ENVELOPE_MESHER: PackageRelease = PackageRelease {
+    name: "ftetwild-8118f810",
+    solver: "ftetwild",
+    folder: "bin",
+    title: "envelope mesher packages",
+};
+
 #[derive(Debug)]
-pub(crate) struct GeometryPackages {
+pub(crate) struct EnginePackages {
     pub(crate) digest: EngineDigest,
     pub(crate) library: PathBuf,
     pub(crate) files: BTreeMap<String, String>,
 }
 
-impl GeometryPackages {
-    pub(crate) fn open() -> Result<Self, SolveError> {
-        Self::open_in(store().ok())
+impl EnginePackages {
+    pub(crate) fn open(package: PackageRelease) -> Result<Self, SolveError> {
+        Self::open_in(store().ok(), package)
     }
 
-    pub(super) fn open_in(store: Option<PathBuf>) -> Result<Self, SolveError> {
-        let release = format!("{RELEASE}-{}", env::consts::ARCH);
-        let missing = || {
-            SolveError::Unavailable(format!(
-                "the geometry packages are not installed. Run `python3 tools/engine_store.py fetch {release}`, then `python3 tools/engine_store.py rebuild {release} --container {GMSH_IMAGE}`"
-            ))
-        };
+    pub(super) fn open_in(
+        store: Option<PathBuf>,
+        package: PackageRelease,
+    ) -> Result<Self, SolveError> {
+        let PackageRelease {
+            name,
+            solver,
+            folder,
+            title,
+        } = package;
+        let altered = |what: &str| altered(title, what);
         let mut catalog: BTreeMap<String, Release> =
             serde_json::from_str(CATALOG).expect("the engine catalog is valid");
+        let release = if catalog.contains_key(name) {
+            name.to_owned()
+        } else {
+            format!("{name}-{}", env::consts::ARCH)
+        };
+        let missing = || {
+            SolveError::Unavailable(format!(
+                "the {title} are not installed. Run `python3 tools/engine_store.py fetch {release}`, then `python3 tools/engine_store.py rebuild {release} --container {GMSH_IMAGE}`"
+            ))
+        };
         let pinned = catalog.remove(&release).ok_or_else(|| {
             SolveError::Unsupported(format!(
-                "there are no pinned geometry packages for {}",
+                "there are no pinned {title} for {}",
                 env::consts::ARCH
             ))
         })?;
@@ -71,7 +106,7 @@ impl GeometryPackages {
             let Ok(receipt) = serde_json::from_slice::<Receipt>(&content) else {
                 continue;
             };
-            if receipt.solver != "geometry" || receipt.sources != pinned.sources {
+            if receipt.solver != solver || receipt.sources != pinned.sources {
                 continue;
             }
             if sha256_bytes(&content) != digest.as_str() {
@@ -91,14 +126,15 @@ impl GeometryPackages {
                     .files
                     .into_iter()
                     .filter_map(|(name, digest)| {
-                        Some((name.strip_prefix("lib/")?.to_owned(), digest))
+                        let inside = name.strip_prefix(folder)?.strip_prefix('/')?;
+                        Some((inside.to_owned(), digest))
                     })
                     .collect();
                 newest = Some((
                     installed,
                     Self {
                         digest,
-                        library: directory(&root, "lib").map_err(|_| altered("lib"))?,
+                        library: directory(&root, folder).map_err(|_| altered(folder))?,
                         files,
                     },
                 ));
@@ -108,8 +144,8 @@ impl GeometryPackages {
     }
 }
 
-fn altered(what: &str) -> SolveError {
+fn altered(title: &str, what: &str) -> SolveError {
     SolveError::Unsupported(format!(
-        "the geometry packages were changed after the installation ({what}). Move them out of the engine store and install them again"
+        "the {title} were changed after the installation ({what}). Move them out of the engine store and install them again"
     ))
 }

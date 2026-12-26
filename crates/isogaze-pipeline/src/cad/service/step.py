@@ -1,11 +1,13 @@
 import re
 
+import numpy
 from OCP.BRep import BRep_Builder
+from OCP.BRepTools import BRepTools
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.Quantity import Quantity_Color
 from OCP.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
-from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader
 from OCP.TColStd import TColStd_SequenceOfAsciiString
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name, TDataStd_Real
@@ -13,6 +15,7 @@ from OCP.TDF import TDF_Label, TDF_LabelSequence
 from OCP.TDocStd import TDocStd_Document
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopLoc import TopLoc_Location
+from OCP.TopTools import TopTools_FormatVersion
 from OCP.TopoDS import TopoDS_Shell
 from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import (
@@ -27,8 +30,10 @@ from OCP.XCAFDoc import (
     XCAFDoc_Volume,
 )
 
+import measure
 from model import METRES, Model, explore, faces_of
 from outcome import refuse
+from units import likely
 
 MAXIMUM_DEPTH = 64
 UNITS = {
@@ -96,7 +101,7 @@ def placement(location):
     }
 
 
-def length_unit(reader):
+def length_unit(reader, text):
     lengths, angles, solid_angles = (TColStd_SequenceOfAsciiString() for _ in range(3))
     reader.ChangeReader().FileUnits(lengths, angles, solid_angles)
     names = {
@@ -104,7 +109,15 @@ def length_unit(reader):
     }
     if len(names) != 1:
         refuse(
-            "the file does not name a length unit. State the unit, or save the file again with one"
+            ". ".join(
+                filter(
+                    None,
+                    (
+                        "the file does not name a length unit. State the unit, or save the file again with one",
+                        likely(text),
+                    ),
+                )
+            )
             if not names
             else f"the file mixes the length units {', '.join(sorted(names))}"
         )
@@ -117,6 +130,10 @@ def without_time(path):
     path.write_bytes(re.sub(rb"'\d{4}-\d\d-\d\dT[^']*'", b"'1970-01-01T00:00:00'", text, count=1))
 
 
+def without_checks(path):
+    path.write_bytes(re.sub(rb"(?m)^([01]{2})1([01]{4})$", rb"\g<1>0\2", path.read_bytes()))
+
+
 def read(path, name, digest, form="step", stated=False):
     text = path.read_bytes().decode("latin-1")
     Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")
@@ -126,7 +143,7 @@ def read(path, name, digest, form="step", stated=False):
         getattr(reader, f"Set{mode}Mode")(True)
     if reader.ReadFile(str(path)) != IFSelect_RetDone:
         refuse("OpenCASCADE cannot read this STEP file. It may be cut off or damaged")
-    unit, metres = length_unit(reader)
+    unit, metres = length_unit(reader, text)
     if not reader.Transfer(document):
         refuse("the STEP file has no shape that can be read")
     schema = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']{1,128})", text)
@@ -340,14 +357,11 @@ def write_solids(model, folder):
         own = body.shape.Located(TopLoc_Location())
         if hash(own) not in known:
             known[hash(own)] = len(files)
-            writer = STEPControl_Writer()
-            path = folder / f"{len(files)}.step"
-            if (
-                writer.Transfer(own, STEPControl_AsIs) != IFSelect_RetDone
-                or writer.Write(str(path)) != IFSelect_RetDone
-            ):
+            path = folder / f"{len(files)}.brep"
+            if not BRepTools.Write_s(own, str(path), False, False, TopTools_FormatVersion.TopTools_FormatVersion_CURRENT):
                 refuse(f"OpenCASCADE could not write {body.id}")
-            without_time(path)
+            without_checks(path)
+            numpy.savez(folder / f"{len(files)}.npz", **measure.skin(own))
             files.append([])
         names = {hash(face): name for name, face in body.faces.items()}
         files[known[hash(own)]].append(

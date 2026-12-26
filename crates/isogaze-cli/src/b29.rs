@@ -1,6 +1,6 @@
 use crate::{CliError, EXIT_RUNTIME_IO, EXIT_VERIFICATION_FAILED, USAGE, product_budgets};
 use isogaze_core::{graph::CancellationToken, resources::Resources};
-use isogaze_pipeline::{B29Limits, B29Options, DISK_BYTES, Docker, MEMORY_BYTES};
+use isogaze_pipeline::{B29Clock, B29Limits, B29Options, DISK_BYTES, Docker, MEMORY_BYTES};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -11,6 +11,7 @@ const HELP: &str = "usage: isogaze b29 <folder> [options]
 options:
   --out <report.json>           write the JSON report to this file
   --wall-time <seconds>         per-file wall-time limit (default: 30)
+  --clock <wall|processor>      measure the time limit as elapsed or processor time (default: wall)
   --compare-wall-time <seconds>  retry primary timeouts once under a longer deadline
   --offset <n>                  skip the first n sorted STEP files
   --limit <n>                   run at most n STEP files
@@ -41,6 +42,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
                     value.parse().ok().filter(|&secs| secs > 0).ok_or_else(|| {
                         CliError::invalid("--wall-time needs a positive whole number")
                     })?;
+            }
+            [flag, value] if flag == "--clock" => {
+                limits.clock = match value.as_str() {
+                    "wall" => B29Clock::Wall,
+                    "processor" => B29Clock::Processor,
+                    _ => return Err(CliError::invalid("--clock needs wall or processor")),
+                };
             }
             [flag, value] if flag == "--compare-wall-time" => {
                 run_options.secondary_wall_time_secs = Some(value.parse().map_err(|_| {

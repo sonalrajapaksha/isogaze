@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/relaxed_stress/value",
+    "unit": "Pa",
+    "value": 426474.7344623986,
+    "relative_tolerance": 0.03,
+    "source": "Exact Maxwell viscoelastic stress relaxation",
+    "set": "known"
+  }
+]

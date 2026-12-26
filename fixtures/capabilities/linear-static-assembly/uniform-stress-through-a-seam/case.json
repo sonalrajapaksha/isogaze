@@ -1,0 +1,138 @@
+{
+  "version": 3,
+  "intent": "Pass a uniform stress through a bonded seam of two meshes that do not match.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "lower",
+      "regions": [
+        "lower"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "upper",
+      "regions": [
+        "upper"
+      ],
+      "material": "steel"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "contact",
+      "name": "seam",
+      "bodies": [
+        "lower",
+        "upper"
+      ],
+      "surfaces": [
+        "lower_top",
+        "upper_foot"
+      ],
+      "behaviour": "bonded"
+    }
+  ],
+  "steps": [
+    {
+      "name": "pull",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "foot",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "lower_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "upper_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "lower_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "upper_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "head",
+          "condition": "surface_force",
+          "force_n": [
+            0,
+            0,
+            90000.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "end_movement",
+      "quantity": "displacement",
+      "region": "head",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 4.761904761904762e-05,
+        "relative_tolerance": 0.005,
+        "source": "F L/(E A)"
+      }
+    },
+    {
+      "name": "lowest_seam_stress",
+      "quantity": "stress",
+      "region": "lower_top",
+      "statistic": "minimum",
+      "component": "zz",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 100000000.0,
+        "relative_tolerance": 0.005,
+        "source": "F/A"
+      }
+    },
+    {
+      "name": "highest_seam_stress",
+      "quantity": "stress",
+      "region": "lower_top",
+      "statistic": "maximum",
+      "component": "zz",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 100000000.0,
+        "relative_tolerance": 0.005,
+        "source": "F/A"
+      }
+    }
+  ]
+}

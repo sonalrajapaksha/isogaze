@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/first_mode/value",
+  "against": "differences",
+  "expected_order": 2.0,
+  "order_tolerance": 0.5,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 0.09090909090909091
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 0.045454545454545456
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.022727272727272728
+    }
+  ]
+}

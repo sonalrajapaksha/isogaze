@@ -1,0 +1,190 @@
+{
+  "version": 3,
+  "intent": "Verify cyclic combined hardening with unloading and reloading.",
+  "materials": [
+    {
+      "name": "steel_comb",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "plastic": {
+        "hardening": "combined",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 200000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 1200000000.0
+          }
+        ],
+        "cyclic_hardening": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 200000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 200000000.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "part"
+      ],
+      "material": "steel_comb"
+    }
+  ],
+  "steps": [
+    {
+      "name": "tension",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.001,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unload",
+      "after": "tension",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reload",
+      "after": "unload",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            0.001,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "unload_stress",
+      "step": "unload",
+      "quantity": "stress",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "xx",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": -181818180.0,
+        "relative_tolerance": 0.02,
+        "source": "Exact 1D combined hardening Bauschinger unloading"
+      }
+    },
+    {
+      "name": "reload_stress",
+      "step": "reload",
+      "quantity": "stress",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "xx",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 272727270.0,
+        "relative_tolerance": 0.02,
+        "source": "Exact 1D combined hardening reload"
+      }
+    }
+  ]
+}

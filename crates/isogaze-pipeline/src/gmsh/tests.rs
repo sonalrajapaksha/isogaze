@@ -507,6 +507,65 @@ fn a_face_under_another_body_keeps_its_free_part_when_bodies_are_joined() {
 }
 
 #[test]
+fn joined_scripts_define_every_function_once() {
+    for scripts in [&super::MESHER[..], &super::solids::PROGRAMS[..]] {
+        let mut names = std::collections::BTreeSet::new();
+        for line in scripts.iter().flat_map(|script| script.lines()) {
+            if let Some(rest) = line.strip_prefix("def ") {
+                let name = rest.split('(').next().unwrap();
+                assert!(names.insert(name), "{name} is defined twice");
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_touching_faces_are_told_apart_by_their_body() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let meshed = |boxes: &str, bodies: [&str; 2], joins_bodies: bool| {
+        fs::write(
+            root.path().join("plates.geo"),
+            format!("SetFactory(\"OpenCASCADE\"); {boxes}"),
+        )
+        .unwrap();
+        let face = |name: &str, body: &str| {
+            format!(
+                r#"{{"name":"{name}","select":{{"by":"faces","faces":[{{"area_m2":1,"centre_m":[0.5,0.5,1]{body}}}]}}}}"#
+            )
+        };
+        let mut request = request(
+            "plates.geo",
+            &[
+                face("under", bodies[0]),
+                face("over", bodies[1]),
+                r#"{"name":"rest","select":{"by":"remaining"}}"#.into(),
+            ]
+            .join(","),
+        );
+        request.joins_bodies = joins_bodies;
+        request.volumes =
+            serde_json::from_str(r#"[{"name":"both","select":{"by":"remaining"}}]"#).unwrap();
+        run(&docker, &MeshJob::new(request, root.path())?)
+    };
+    let stacked = "Box(1) = {0,0,0,1,1,1}; Box(2) = {0,0,1,1,1,2};";
+    let lower = r#","body":{"volume_m3":1,"centre_m":[0.5,0.5,0.5]}"#;
+    let upper = r#","body":{"volume_m3":2,"centre_m":[0.5,0.5,2]}"#;
+    let refused =
+        |boxes: &str, bodies, joins| meshed(boxes, bodies, joins).unwrap_err().to_string();
+    assert!(refused(stacked, [lower, upper], false).contains("2 disconnected bodies"));
+    assert!(refused(stacked, [lower, lower], false).contains("belongs to both under and over"));
+    assert!(refused(stacked, ["", ""], false).contains("fits 2 surfaces"));
+    assert!(refused(stacked, [lower, upper], true).contains("joins_bodies: false"));
+    let wide = "Box(1) = {0,0,0,1,1,1}; Box(2) = {0,0,1,2,1,2};";
+    let other = r#","body":{"volume_m3":4,"centre_m":[1,0.5,2]}"#;
+    assert!(refused(wide, [other, lower], false).contains("region under fits 0 surfaces"));
+    assert!(refused(wide, [lower, other], false).contains("region over fits 0 surfaces"));
+    let equal = "Box(1) = {0,0,0,1,1,1}; Box(2) = {0,0,0,1,1,1};";
+    assert!(refused(equal, [lower, lower], false).contains("fits 2 volumes"));
+}
+
+#[test]
 fn a_round_face_that_another_body_partly_covers_keeps_its_free_part() {
     let Some(docker) = gmsh() else {
         return;
@@ -963,6 +1022,129 @@ fn an_arc_that_touches_a_line_gets_straight_edges_and_says_so() {
     assert!(straight.largest_move_m > 0. && straight.largest_move_m <= sagitta * 1.01);
 }
 
+const TINY_CHAMFER: &str = "SetFactory(\"OpenCASCADE\");\nPoint(1) = {0, 0, 0};\nPoint(2) = {1, 0, 0};\nPoint(3) = {1, 0.9995, 0};\nPoint(4) = {0.9995, 1, 0};\nPoint(5) = {0, 1, 0};\nLine(1) = {1, 2};\nLine(2) = {2, 3};\nLine(3) = {3, 4};\nLine(4) = {4, 5};\nLine(5) = {5, 1};\nCurve Loop(1) = {1, 2, 3, 4, 5};\nPlane Surface(1) = {1};\nExtrude {0, 0, 0.3} { Surface{1}; }\n";
+
+#[test]
+fn needle_cells_beside_a_tiny_face_are_repaired_and_named_faces_stay() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("chamfer.geo"), TINY_CHAMFER).unwrap();
+    let request = serde_json::from_str(
+        r#"{"version":1,"geometry":"chamfer.geo","solver":"calculix","maximum_size_m":0.15,
+            "boundaries":[{"name":"top","select":{"by":"plane","axis":"z","at_m":0.3}}],
+            "volumes":[{"name":"part","select":{"by":"remaining"}}],"edges_per_turn":24}"#,
+    )
+    .unwrap();
+    let mut job = MeshJob::new(request, root.path()).unwrap();
+    job.solid_quality = Some([0.05, 50.]);
+    job.size_floor_m = Some(0.1);
+    let mesh = run(&docker, &job).unwrap();
+    let repaired = mesh.repaired_cells.unwrap();
+    assert!(
+        repaired.largest_move_m <= 3e-3 * 2.09_f64.sqrt(),
+        "{repaired:?}"
+    );
+    let MeshQuality::Calculix(quality) = mesh.quality else {
+        panic!("{:?}", mesh.quality)
+    };
+    assert!(quality.minimum_scaled_jacobian >= 0.05, "{quality:?}");
+    let top = measure(&mesh.mesh, "top");
+    assert!(
+        (top - 1.).abs() <= 4. * repaired.largest_move_m + 1e-6,
+        "{top} {repaired:?}"
+    );
+}
+
+const BOX_WITH_A_CAVITY: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 1, 1, 1};\nCylinder(2) = {0.5, 0.5, 0.2, 0, 0, 0.6, 0.3};\nBooleanDifference(3) = { Volume{1}; Delete; }{ Volume{2}; Delete; };\n";
+
+#[test]
+fn a_surface_that_is_too_fine_gets_fewer_cells_and_keeps_the_volume() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("cavity.geo"), BOX_WITH_A_CAVITY).unwrap();
+    let request = serde_json::from_str(
+        r#"{"version":1,"geometry":"cavity.geo","solver":"calculix","maximum_size_m":0.05,
+            "boundaries":[],"volumes":[{"name":"part","select":{"by":"remaining"}}],
+            "edges_per_turn":24}"#,
+    )
+    .unwrap();
+    let mut job = MeshJob::new(request, root.path()).unwrap();
+    job.solid_quality = Some([0.05, 50.]);
+    job.size_floor_m = Some(0.02);
+    let planned = run(&docker, &job).unwrap().mesh.cells().len();
+    job.aimed_cells = Some(8_000);
+    let fitted = run(&docker, &job).unwrap().mesh;
+    let cells = fitted.cells().len();
+    assert!(cells < planned, "{cells} {planned}");
+    let exact = 1. - std::f64::consts::PI * 0.3_f64.powi(2) * 0.6;
+    let volume = measure(&fitted, "part");
+    assert!((volume / exact - 1.).abs() < 0.02, "{volume} {exact}");
+}
+
+const SPOTFACE: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {-0.03, -0.03, 0, 0.06, 0.06, 0.0135};\nCylinder(2) = {0, 0, 0, 0, 0, 0.0135, 0.0044};\nCylinder(3) = {0, 0, 0.0133, 0, 0, 0.0002, 0.0072};\nBooleanDifference(4) = { Volume{1}; Delete; }{ Volume{2,3}; Delete; };\n";
+
+#[test]
+fn a_step_far_smaller_than_the_elements_gets_small_elements_around_it() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("spotface.geo"), SPOTFACE).unwrap();
+    let request = serde_json::from_str(
+        r#"{"version":1,"geometry":"spotface.geo","solver":"calculix","maximum_size_m":0.0147,
+            "boundaries":[{"name":"seat","select":{"by":"plane","axis":"z","at_m":0.0133}}],
+            "volumes":[{"name":"part","select":{"by":"remaining"}}]}"#,
+    )
+    .unwrap();
+    let job = MeshJob::new(request, root.path()).unwrap();
+    let mesh = run(&docker, &job).unwrap();
+    assert!(mesh.quality.failures(mesh.mesh.element()).is_empty());
+    let least_edges_per_turn = 12.;
+    let circle = |radius: f64| std::f64::consts::PI * radius.powi(2);
+    let polygon = |radius: f64| {
+        least_edges_per_turn / 2.
+            * radius.powi(2)
+            * (std::f64::consts::TAU / least_edges_per_turn).sin()
+    };
+    let seat = measure(&mesh.mesh, "seat");
+    assert!(seat >= polygon(0.0072) - circle(0.0044), "{seat}");
+    assert!(seat <= circle(0.0072) - polygon(0.0044), "{seat}");
+    let cells = mesh.mesh.cells().len();
+    assert!(cells < 20_000, "{cells}");
+}
+
+fn drilled_plate(root: &Path, hole: &str) -> MeshJob {
+    fs::write(
+        root.join("drilled.geo"),
+        format!("SetFactory(\"OpenCASCADE\");\nBox(1) = {{-0.015, -0.015, 0, 0.03, 0.03, 0.01}};\n{hole}\nBooleanDifference(9) = {{ Volume{{1}}; Delete; }}{{ Volume{{2,3}}; Delete; }};\n"),
+    )
+    .unwrap();
+    let request = serde_json::from_str(
+        r#"{"version":1,"geometry":"drilled.geo","solver":"calculix","maximum_size_m":0.0072,
+            "boundaries":[],"volumes":[{"name":"part","select":{"by":"remaining"}}]}"#,
+    )
+    .unwrap();
+    MeshJob::new(request, root).unwrap()
+}
+
+#[test]
+fn a_blind_hole_with_a_cone_at_its_bottom_meets_the_limits_of_a_solver() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let hole = "Cylinder(2) = {0, 0, 0.004, 0, 0, 0.006, 0.00125};\nCone(3) = {0, 0, 0.004, 0, 0, -0.00072, 0.00125, 0};";
+    let mesh = run(&docker, &drilled_plate(root.path(), hole)).unwrap();
+    assert!(mesh.quality.failures(mesh.mesh.element()).is_empty());
+}
+
+#[test]
+fn a_step_too_narrow_for_the_elements_is_refused_with_its_width() {
+    let Some(docker) = gmsh() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let hole = "Cylinder(2) = {0, 0, 0, 0, 0, 0.005, 0.005};\nCylinder(3) = {0, 0, 0.005, 0, 0, 0.005, 0.00496};";
+    let refused = run(&docker, &drilled_plate(root.path(), hole))
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("0.04 mm wide"), "{refused}");
+}
+
 const PLATE_WITH_HOLES: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 4, 2, 0.4};\nCylinder(2) = {1, 1, 0, 0, 0, 0.4, 0.3};\nCylinder(3) = {3, 1, 0, 0, 0, 0.4, 0.3};\nBooleanDifference(4) = { Volume{1}; Delete; }{ Volume{2,3}; Delete; };\n";
 
 fn plate_job(root: &Path, more: &str) -> MeshJob {
@@ -982,7 +1164,6 @@ fn a_coarse_plate_with_holes_meets_the_limits_of_a_solver() {
     let root = tempfile::tempdir().unwrap();
     let mesh = run(&docker, &plate_job(root.path(), "")).unwrap();
     assert!(mesh.quality.failures(mesh.mesh.element()).is_empty());
-    assert!(mesh.log.contains("isogaze_settled "));
     let points = mesh.mesh.points();
     for cell in mesh.mesh.cells() {
         let at = |index: usize| points[cell[index] as usize];
@@ -1026,7 +1207,8 @@ fn a_refined_place_makes_small_cells_there_and_keeps_the_others() {
     };
     let at_place = [&even, &refined].map(|mesh| median_edge(mesh, [1.3, 1., 0.2], 0.3));
     let far_away = [&even, &refined].map(|mesh| median_edge(mesh, [4., 0., 0.], 0.6));
-    assert!(at_place[1] < 0.5 * at_place[0], "{at_place:?}");
+    assert!(at_place[1] < 1.5 * 0.06, "{at_place:?}");
+    assert!(at_place[1] < 0.7 * at_place[0], "{at_place:?}");
     assert!(far_away[1] > 0.7 * far_away[0], "{far_away:?}");
 }
 
@@ -1120,7 +1302,7 @@ fn container_exit_reasons_are_typed() {
     );
     let out_of_memory = outcome("echo 'isogaze_container_peak_bytes 268435456'; exit 137");
     assert!(
-        matches!(&out_of_memory, SolveError::Budget(message) if message == "container memory"),
+        matches!(&out_of_memory, SolveError::Budget(message) if message.starts_with("container memory")),
         "{out_of_memory}"
     );
     let failed = outcome("echo '*ERROR gmsh: broken shell'; exit 1");

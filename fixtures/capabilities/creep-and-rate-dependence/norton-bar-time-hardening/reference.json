@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_displacement/value",
+    "unit": "m",
+    "value": 0.00014,
+    "relative_tolerance": 0.03,
+    "source": "Exact uniaxial Norton-Bailey creep",
+    "set": "known"
+  }
+]

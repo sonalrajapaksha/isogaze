@@ -1,0 +1,81 @@
+{
+  "version": 3,
+  "intent": "Check a traction-free lateral response at axial stretch 0.8.",
+  "materials": [
+    {
+      "name": "foam",
+      "hyperfoam": {
+        "terms": [
+          {
+            "mu_pa": 500000.0,
+            "alpha": 2.0,
+            "beta": 0.25
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "part"
+      ],
+      "material": "foam"
+    }
+  ],
+  "steps": [
+    {
+      "name": "stretch",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.02,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "axial_stress",
+      "quantity": "stress",
+      "region": "x_max",
+      "statistic": "mean",
+      "component": "xx",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": -253672.8933109776,
+        "relative_tolerance": 0.03,
+        "source": "CalculiX hyperfoam potential with zero transverse traction"
+      }
+    }
+  ]
+}

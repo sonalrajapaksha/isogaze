@@ -28,17 +28,25 @@ impl WorkArea {
 pub(crate) enum SetUpTab {
     #[default]
     Status,
+    Convergence,
     Materials,
     Catalog,
     Export,
 }
 
 impl SetUpTab {
-    pub(crate) const ALL: [Self; 4] = [Self::Status, Self::Materials, Self::Catalog, Self::Export];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Status,
+        Self::Convergence,
+        Self::Materials,
+        Self::Catalog,
+        Self::Export,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Status => "Project & Run",
+            Self::Convergence => "Convergence",
             Self::Materials => "Materials",
             Self::Catalog => "Data & Blocks",
             Self::Export => "Export",
@@ -48,6 +56,7 @@ impl SetUpTab {
     pub(crate) fn from_pane(pane: DockPane) -> Option<Self> {
         match pane {
             DockPane::PipelineStatus => Some(Self::Status),
+            DockPane::ConvergenceAssistant => Some(Self::Convergence),
             DockPane::Catalog => Some(Self::Catalog),
             DockPane::Analysis => Some(Self::Export),
             _ => None,
@@ -108,7 +117,10 @@ pub(crate) struct AreaState {
 impl AreaState {
     pub(crate) fn focus_pane(&mut self, pane: DockPane, dock_state: &mut DockState<DockPane>) {
         match pane {
-            DockPane::PipelineStatus | DockPane::Catalog | DockPane::Analysis => {
+            DockPane::PipelineStatus
+            | DockPane::ConvergenceAssistant
+            | DockPane::Catalog
+            | DockPane::Analysis => {
                 self.active = WorkArea::SetUp;
                 if let Some(tab) = SetUpTab::from_pane(pane) {
                     self.setup_tab = tab;

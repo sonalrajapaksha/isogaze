@@ -1,0 +1,8 @@
+{
+  "quantity": "outputs/extension/value",
+  "unit": "m",
+  "value": 0.0265,
+  "relative_tolerance": 0.005,
+  "source": "Uniaxial strain equals stress divided by E plus excess stress divided by the 2 GPa plastic slope",
+  "set": "known"
+}

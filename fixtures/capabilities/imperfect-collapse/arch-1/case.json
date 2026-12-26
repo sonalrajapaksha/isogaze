@@ -1,0 +1,62 @@
+{
+  "version": 3,
+  "intent": "Find the first limit point of an imperfect pin-jointed shallow arch.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "skin"
+      ],
+      "material": "steel",
+      "section": {
+        "kind": "truss",
+        "area_m2": 0.001
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "large",
+      "conditions": [
+        {
+          "region": "feet",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "crown",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0,
+            0.0,
+            -0.08910000000000001
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "load",
+      "quantity": "reaction_force",
+      "region": "crown",
+      "component": "z",
+      "relative_accuracy": 0.01
+    }
+  ]
+}

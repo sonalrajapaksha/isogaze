@@ -1,5 +1,6 @@
 pub(crate) mod geo;
 mod msh;
+pub(crate) mod solids;
 #[cfg(test)]
 mod tests;
 
@@ -42,16 +43,16 @@ const MAX_SWEEP_LAYERS: u32 = 10_000;
 const EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 6..=10_000;
 const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;
 pub(crate) const INVALID_REQUEST_EXIT: i32 = 65;
-const MESHER: &str = concat!(
-    include_str!("gmsh/relocate.py"),
-    "\n",
-    include_str!("gmsh/curved.py"),
-    "\n",
-    include_str!("gmsh/places.py"),
-    "\n",
-    include_str!("gmsh/mesh.py")
-);
+const RELOCATE: &str = include_str!("gmsh/relocate.py");
+const CURVED: &str = include_str!("gmsh/curved.py");
+const REPAIR: &str = include_str!("gmsh/repair.py");
+const PLACES: &str = include_str!("gmsh/places.py");
+const MESH: &str = include_str!("gmsh/mesh.py");
+const ENVELOPE: &str = include_str!("gmsh/envelope.py");
+const SINGLE: &str = include_str!("gmsh/single.py");
+const MESHER: [&str; 6] = [RELOCATE, CURVED, REPAIR, PLACES, MESH, SINGLE];
 const SCRIPT: &str = r#"
+exec 2>&1
 TIMEFORMAT="isogaze_compute_seconds %R"
 time python3 -I /input/mesh.py
 "#;
@@ -113,6 +114,15 @@ pub struct VolumeSelection {
 pub struct FacePlace {
     pub area_m2: f64,
     pub centre_m: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<BodyPlace>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BodyPlace {
+    pub volume_m3: f64,
+    pub centre_m: [f64; 3],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -164,7 +174,7 @@ impl MeshRequest {
         match self.solver {
             Solver::OpenFoam if self.sweep.is_some() => Element::Wedge6,
             Solver::OpenFoam => Element::Tetrahedron4,
-            Solver::Calculix | Solver::Elmer => Element::Tetrahedron10,
+            Solver::Calculix | Solver::Elmer | Solver::CodeAster => Element::Tetrahedron10,
         }
     }
 
@@ -259,6 +269,24 @@ impl MeshRequest {
                     "A CAD face needs a positive area and a finite centre".into(),
                 ));
             }
+            if let BoundarySelector::Faces { faces } = &region.select {
+                for body in faces.iter().filter_map(|face| face.body) {
+                    if self.joins_bodies {
+                        return Err(SolveError::InvalidMesh(format!(
+                            "region {} names the body of a face, which needs joins_bodies: false",
+                            region.name
+                        )));
+                    }
+                    if !body.volume_m3.is_finite()
+                        || body.volume_m3 <= 0.
+                        || body.centre_m.iter().any(|x| !x.is_finite())
+                    {
+                        return Err(SolveError::InvalidMesh(
+                            "The body of a face needs a positive volume and a finite centre".into(),
+                        ));
+                    }
+                }
+            }
         }
         let boxes = self
             .boundaries
@@ -317,6 +345,7 @@ pub enum GeometryFormat {
     Step,
     GmshGeo,
     Part,
+    Brep,
 }
 
 impl GeometryFormat {
@@ -339,12 +368,13 @@ impl GeometryFormat {
         match self {
             Self::Step | Self::Part => "geometry.step",
             Self::GmshGeo => "geometry.geo",
+            Self::Brep => "geometry.brep",
         }
     }
 
     pub(crate) const fn byte_limit(self) -> u64 {
         match self {
-            Self::Step | Self::Part => MAX_STEP_BYTES,
+            Self::Step | Self::Part | Self::Brep => MAX_STEP_BYTES,
             Self::GmshGeo => MAX_GEO_BYTES,
         }
     }
@@ -354,6 +384,7 @@ impl GeometryFormat {
 pub struct MeshJob {
     pub(crate) solid_quality: Option<[f64; 2]>,
     pub(crate) cell_limit: Option<u64>,
+    pub(crate) aimed_cells: Option<u64>,
     pub(crate) size_floor_m: Option<f64>,
     wall_spacing_m: Option<f64>,
     refinement_centre_m: Option<[f64; 3]>,
@@ -392,7 +423,8 @@ impl MeshJob {
             GeometryFormat::Part => crate::draft::PartDocument::step(&bytes)?,
             _ => bytes,
         };
-        let (staged, mut boundary_names, mut volume_names) = match format {
+        let (staged, boundary_names, volume_names) = match format {
+            GeometryFormat::Brep => (bytes, Vec::new(), Vec::new()),
             GeometryFormat::Step | GeometryFormat::Part => {
                 if !bytes.trim_ascii_start().starts_with(b"ISO-10303-21;") {
                     return Err(SolveError::InvalidMesh(
@@ -412,6 +444,37 @@ impl MeshJob {
                 )
             }
         };
+        Self::of_geometry(
+            request,
+            format,
+            source_sha256,
+            staged,
+            boundary_names,
+            volume_names,
+        )
+    }
+
+    pub(crate) fn of_solid(request: MeshRequest, brep: Vec<u8>) -> Result<Self, SolveError> {
+        request.validate()?;
+        let sha256 = sha256_bytes(&brep);
+        Self::of_geometry(
+            request,
+            GeometryFormat::Brep,
+            sha256,
+            brep,
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    fn of_geometry(
+        request: MeshRequest,
+        format: GeometryFormat,
+        source_sha256: String,
+        staged: Vec<u8>,
+        mut boundary_names: Vec<String>,
+        mut volume_names: Vec<String>,
+    ) -> Result<Self, SolveError> {
         boundary_names.extend(request.boundaries.iter().map(|region| region.name.clone()));
         volume_names.extend(request.volumes.iter().map(|region| region.name.clone()));
         require_region_names(
@@ -441,6 +504,7 @@ impl MeshJob {
             wall_spacing_m: None,
             solid_quality: None,
             cell_limit: None,
+            aimed_cells: None,
             size_floor_m: None,
             refinement_centre_m: None,
             staged,
@@ -518,6 +582,12 @@ impl MeshJob {
         Ok(self)
     }
 
+    pub(crate) fn refined_at(mut self, place: crate::RefinedPlace) -> Result<Self, SolveError> {
+        self.request.refined_places.push(place);
+        self.request.validate()?;
+        Ok(self)
+    }
+
     pub fn request(&self) -> &MeshRequest {
         &self.request
     }
@@ -553,6 +623,7 @@ impl MeshJob {
             .map(|pair| pair.map(f64::to_bits))
             .hash(&mut signature);
         self.cell_limit.hash(&mut signature);
+        self.aimed_cells.hash(&mut signature);
         self.size_floor_m.map(f64::to_bits).hash(&mut signature);
         serde_json::to_vec(&self.request)
             .map_err(|error| SolveError::InvalidMesh(error.to_string()))?
@@ -596,6 +667,8 @@ impl MeshJob {
             wall_spacing_m: Option<f64>,
             solid_quality: Option<[f64; 2]>,
             cell_limit: Option<u64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            aimed_cells: Option<u64>,
             size_floor_m: Option<f64>,
             refinement_centre_m: Option<[f64; 3]>,
             edges_per_turn: Option<u32>,
@@ -620,13 +693,13 @@ impl MeshJob {
             wall_spacing_m: self.wall_spacing_m,
             solid_quality: self.solid_quality,
             cell_limit: self.cell_limit,
+            aimed_cells: self.aimed_cells,
             size_floor_m: self.size_floor_m,
             refinement_centre_m: self.refinement_centre_m,
             edges_per_turn: self.request.edges_per_turn,
             joins_bodies: self.request.joins_bodies,
         };
         fs::write(input.join(self.format.staged_name()), &self.staged)?;
-        fs::write(input.join("mesh.py"), MESHER)?;
         fs::write(
             input.join("job.json"),
             serde_json::to_vec(&job).map_err(|error| SolveError::Failed(error.to_string()))?,
@@ -752,6 +825,8 @@ pub struct MeshResult {
     pub progress: Vec<MeshProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub straight_edges: Option<StraightEdges>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repaired_cells: Option<RepairedCells>,
     pub log: String,
     pub mesh: VolumeMesh,
 }
@@ -765,16 +840,38 @@ pub struct StraightEdges {
 
 impl StraightEdges {
     fn from_log(log: &str) -> Option<Self> {
-        let (edges, largest) = log
-            .lines()
-            .find_map(|line| line.strip_prefix("isogaze_straight_edges "))?
-            .split_once(' ')?;
-        let found = Self {
-            edges: edges.parse().ok()?,
-            largest_move_m: largest.trim().parse().ok()?,
-        };
-        (found.edges > 0).then_some(found)
+        let (edges, largest_move_m) = count_and_move(log, "isogaze_straight_edges ")?;
+        Some(Self {
+            edges,
+            largest_move_m,
+        })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepairedCells {
+    pub changes: u64,
+    pub largest_move_m: f64,
+}
+
+impl RepairedCells {
+    fn from_log(log: &str) -> Option<Self> {
+        let (changes, largest_move_m) = count_and_move(log, "isogaze_repaired_cells ")?;
+        Some(Self {
+            changes,
+            largest_move_m,
+        })
+    }
+}
+
+fn count_and_move(log: &str, label: &str) -> Option<(u64, f64)> {
+    let (count, largest) = log
+        .lines()
+        .find_map(|line| line.strip_prefix(label))?
+        .split_once(' ')?;
+    let count = count.parse().ok()?;
+    (count > 0).then_some((count, largest.trim().parse().ok()?))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -791,6 +888,10 @@ pub struct MeshSummary {
     pub regions: Vec<RegionSummary>,
     pub unassigned_faces: usize,
     pub quality: MeshQuality,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub straight_edges: Option<StraightEdges>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repaired_cells: Option<RepairedCells>,
     pub mesher_wall_ms: u64,
     pub connector_wall_ms: u64,
 }
@@ -816,7 +917,7 @@ impl MeshResult {
         publish_directory(destination, |files| {
             match self.provenance.request.solver {
                 Solver::OpenFoam => write_poly_mesh(&self.mesh, walls, files)?,
-                Solver::Calculix | Solver::Elmer => {
+                Solver::Calculix | Solver::Elmer | Solver::CodeAster => {
                     write_calculix_mesh(&self.mesh, &files.join("mesh.inp"))?
                 }
             }
@@ -841,6 +942,8 @@ impl MeshResult {
             regions: self.mesh.regions(),
             unassigned_faces: self.mesh.unassigned_faces().len(),
             quality: self.quality,
+            straight_edges: self.straight_edges,
+            repaired_cells: self.repaired_cells,
             mesher_wall_ms: self.provenance.mesher_wall_ms,
             connector_wall_ms: self.provenance.connector_wall_ms,
         }
@@ -888,6 +991,7 @@ impl Docker {
         self.discover_gmsh(cancellation)?;
         let staging = Staging::new(staging_root, "isogaze-mesh-")?;
         job.write(&staging.input())?;
+        fs::write(staging.input().join("mesh.py"), MESHER.join("\n"))?;
         let platform = native_platform();
         let mut live = ProgressParser::default();
         let run = self.run_container(
@@ -926,6 +1030,9 @@ impl Docker {
             &job.boundary_names,
             &job.volume_names,
         )?;
+        if job.request.solver == Solver::OpenFoam {
+            mesh.require_one_body()?;
+        }
         let quality = MeshQuality::of(job.request.solver, &mesh)?;
         let mut parser = ProgressParser::default();
         let progress = run
@@ -965,6 +1072,7 @@ impl Docker {
             quality,
             progress,
             straight_edges: StraightEdges::from_log(&run.log),
+            repaired_cells: RepairedCells::from_log(&run.log),
             log: run.log,
             mesh,
         })

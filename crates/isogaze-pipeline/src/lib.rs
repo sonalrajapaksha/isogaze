@@ -12,6 +12,13 @@ mod case;
 mod checkpoint;
 mod checkpoint_calculix;
 mod connector;
+mod convergence;
+mod elements;
+pub use elements::{
+    Collapse, CondensedPart, CutTransfer, CutTriangle, EndBlock, JointSolution, LaminateResponse,
+    PathPoint, Ply, PlyPoint, SectionSolution, SolidPatch, SolidPatchCheck, TwoBarArch,
+    collapse_peak, imperfect_nodes, laminate_response, solid_patch_check, transfer_cut,
+};
 mod docker;
 pub mod draft;
 pub mod durability;
@@ -43,7 +50,9 @@ pub mod materials;
 mod mesh;
 mod mesh_budget;
 mod mesh_export;
+mod mesh_parts;
 mod mesh_quality;
+pub mod model_import;
 mod native_engine;
 mod natural_convection;
 mod openfoam;
@@ -64,6 +73,9 @@ pub mod sketch;
 pub mod sketch_solver;
 mod solid;
 mod solid_analysis;
+pub use solid_analysis::{
+    MappedTemperature, map_dataset_temperature_to_points, map_temperature_conservative,
+};
 mod solid_cylinder;
 mod solid_mesh;
 mod solution;
@@ -81,8 +93,8 @@ mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use b29::{
-    B29Comparison, B29FailureCause, B29FailureGroup, B29FailureOwner, B29FileResult, B29Limits,
-    B29Metrics, B29Options, B29Report, B29Simplification, B29StageTimes, B29Summary,
+    B29Clock, B29Comparison, B29FailureCause, B29FailureGroup, B29FailureOwner, B29FileResult,
+    B29Limits, B29Metrics, B29Options, B29Report, B29Simplification, B29StageTimes, B29Summary,
     DEFAULT_B29_AREA_DEVIATION, DEFAULT_B29_MAX_ASPECT_RATIO, DEFAULT_B29_MIN_SCALED_JACOBIAN,
     DEFAULT_B29_TARGET_PASS_RATE, DEFAULT_B29_VOLUME_DEVIATION, DEFAULT_B29_WALL_TIME_SECS,
     build_report, discover_step_files, evaluate_metrics,
@@ -95,6 +107,7 @@ pub use cad::*;
 pub use capability::*;
 pub use case::*;
 pub use checkpoint::{CheckpointPart, CheckpointUnit, Continuation, ContinuedRun};
+pub use convergence::*;
 pub use docker::{Docker, RecoveredStaging};
 pub use durability::{
     PipelineDurabilityError, PipelineInputKind, PipelineRecoveryReport, PipelineRelinkOutcome,
@@ -108,9 +121,10 @@ pub use general_evidence::{
     NonlinearEvidence, OutputValue, StaticEvidence, StepEvidence,
 };
 pub use gmsh::{
-    Axis, BoundarySelection, BoundarySelector, FacePlace, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
-    GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    StraightEdges, Sweep, VolumeSelection, VolumeSelector, requested_geometry,
+    Axis, BodyPlace, BoundarySelection, BoundarySelector, FacePlace, GMSH_IMAGE, GMSH_KERNEL,
+    GMSH_VERSION, GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult,
+    MeshSummary, RepairedCells, StraightEdges, Sweep, VolumeSelection, VolumeSelector,
+    requested_geometry,
 };
 pub use interior_drop::InteriorPressureDrop;
 use isogaze_core::graph::{CancellationToken, StageOperation};
@@ -201,6 +215,8 @@ pub enum SolveError {
     Interrupted { cause: Box<Self>, detail: String },
     #[error("external tool resource limit exceeded: {0}")]
     Budget(String),
+    #[error("the solve stopped. {0}")]
+    Stopped(Box<StoppedSolve>),
     #[error("external tool failed: {0}")]
     Failed(String),
     #[error(transparent)]
@@ -235,6 +251,7 @@ pub(crate) fn list(failures: &[isogaze_verify::MeshFailure]) -> String {
 pub enum Solver {
     OpenFoam,
     Calculix,
+    CodeAster,
     Elmer,
 }
 
@@ -245,7 +262,7 @@ impl Solver {
                 "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
             }
             Self::Elmer => GMSH_IMAGE,
-            Self::Calculix => {
+            Self::Calculix | Self::CodeAster => {
                 "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
             }
         }
@@ -255,6 +272,7 @@ impl Solver {
         match self {
             Self::OpenFoam => "2412",
             Self::Calculix => "2.23",
+            Self::CodeAster => "18.2.1",
             Self::Elmer => "9.0",
         }
     }

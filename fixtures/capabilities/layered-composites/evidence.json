@@ -1,0 +1,393 @@
+{
+  "version": 1,
+  "capability": "layered-composites",
+  "cases": [
+    {
+      "name": "edge-study-1",
+      "set": "known",
+      "case_sha256": "a27c9c432f5819130efe565591a4095b6e753f8186343059bd0161e4e4c77e02",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:29Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.00001,
+              "relative_tolerance": 0.002,
+              "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+              "set": "known"
+            },
+            "measured": 0.00001
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge-study-3",
+      "set": "known",
+      "case_sha256": "55815ee6addb8b13cfea87c861339347e046bbab8d5ef59f7aae22aaf4c31836",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:30Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.000018181818181818182,
+              "relative_tolerance": 0.002,
+              "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+              "set": "known"
+            },
+            "measured": 0.00001825421
+          }
+        ]
+      }
+    },
+    {
+      "name": "excessive-interaction",
+      "set": "known",
+      "case_sha256": "ab714671d19ccf5599b65b173f6e46ba363921588502b3fcc79f2e301106622c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:30Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "excessive-interaction",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: bodies[0].plies[0].interaction is 1.1, outside the supported range -9.99999e-1 to 9.99999e-1"
+      }
+    },
+    {
+      "name": "graded-traction",
+      "set": "known",
+      "case_sha256": "4210c4f6074ac927425eb8725e606ca5e7510c4311f8e29b2fb96b8bd23a88c8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:30Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 6.666666666666667e-6,
+              "relative_tolerance": 0.002,
+              "source": "Integrate x q(x)/(EA) for a symmetric longitudinal stack loaded along its fibre axis.",
+              "set": "known"
+            },
+            "measured": 6.640625e-6
+          }
+        ],
+        "mesh_study": {
+          "quantity": "mean_extension_m",
+          "against": "reference",
+          "reference": 6.666666666666667e-6,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.5,
+              "measured": 6.25e-6
+            },
+            {
+              "size": 0.25,
+              "measured": 6.5625e-6
+            },
+            {
+              "size": 0.125,
+              "measured": 6.640625e-6
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "negative-thickness",
+      "set": "known",
+      "case_sha256": "b4675d1cfffafabbd5ca08781ef6323de42ca87b77d50647e9946597ffb6c4fc",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:32Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "negative-thickness",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: bodies[0].plies[0].thickness_m is -0.001, outside the supported range 1e-12 to 1e4"
+      }
+    },
+    {
+      "name": "ply-1",
+      "set": "known",
+      "case_sha256": "c39232def6132c57f82955e32b74dd32e31e4b7d04e926c0c027c4a0bab9c294",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:32Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.00001,
+              "relative_tolerance": 0.002,
+              "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+              "set": "known"
+            },
+            "measured": 0.00001
+          }
+        ]
+      }
+    },
+    {
+      "name": "ply-2",
+      "set": "known",
+      "case_sha256": "53c305d0289288ae5cf02615e1fcd18c1d13e4263925ffd3ba76014af9e42543",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:32Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.0001,
+              "relative_tolerance": 0.002,
+              "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+              "set": "known"
+            },
+            "measured": 0.0001
+          }
+        ]
+      }
+    },
+    {
+      "name": "ply-3",
+      "set": "known",
+      "case_sha256": "d725db69054153e3468e2bfa92b40a1a8e41d5bfb5b8eb27200c3cbc2bea84e3",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:33Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.000018181818181818182,
+              "relative_tolerance": 0.002,
+              "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+              "set": "known"
+            },
+            "measured": 0.00001821652
+          }
+        ]
+      }
+    },
+    {
+      "name": "ply-4",
+      "set": "known",
+      "case_sha256": "fd4ea989a32254f575c67d73345a176fda4eff4a498f8cd3107ce6fa9e378206",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:33Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.000018181818181818182,
+              "relative_tolerance": 0.002,
+              "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+              "set": "known"
+            },
+            "measured": 0.00001815628
+          }
+        ]
+      }
+    },
+    {
+      "name": "ply-5",
+      "set": "known",
+      "case_sha256": "f0010fb4e5896c2c08637f331ac6e30cd46d59f532060d50f5eea3d8a928f552",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:34Z",
+      "conditions": {
+        "setting": {
+          "section": "shell"
+        },
+        "parameters": {
+          "length": {
+            "value": 1.0,
+            "unit": "m",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "mean_extension_m",
+              "unit": "m",
+              "value": 0.000012195121951219513,
+              "relative_tolerance": 0.002,
+              "source": "Symmetric zero-Poisson cross-ply sum of E along x times ply thickness",
+              "set": "known"
+            },
+            "measured": 0.00001220595
+          }
+        ]
+      }
+    },
+    {
+      "name": "unstable-poisson",
+      "set": "known",
+      "case_sha256": "3fd0ad3328c97806cd0d37ec6d0f08d31fa5cc1811c83894f22527f4ad63053f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-26T00:44:34Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "unstable-poisson",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: bodies[0].plies[0].nu12 is 2, outside the supported range -1e0 to 1e0"
+      }
+    }
+  ]
+}

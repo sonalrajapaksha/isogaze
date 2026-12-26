@@ -1,0 +1,1544 @@
+{
+  "version": 1,
+  "capability": "bonded-frictionless-contact",
+  "cases": [
+    {
+      "name": "closing-gap",
+      "set": "known",
+      "case_sha256": "db0c727e5dad6b7663835cfe2faaadef273a50d01d9695ca4124bf3e256c61a5",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:19:56Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "displacement along the longest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.3333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0006276608133712013,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.3333333333333337,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00037342952391956235,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure/value",
+              "unit": "Pa",
+              "value": 78750000.0,
+              "relative_tolerance": 0.01,
+              "source": "E (u - g)/L",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_pressure",
+              "place": "mean"
+            },
+            "measured": 78407199.99999999
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-gap-that-stays-open",
+      "set": "known",
+      "case_sha256": "6eacef7120d8183630bc815984d621822b036e91f0e3f0c97bcffb1622189260",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:20:04Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "pressure",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped and guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.000000000000003,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00024206976694649676,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 7.999999999999998,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.999999999999999,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00023808621512841778,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.5,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The contact with the guard never closes",
+        "flagged_by": "contact.open-pairs",
+        "found": true,
+        "detail": "contact.open-pairs: These contacts never touch: stop. The parts may be in the wrong place or the load may pull them apart. Correct that, or set may_stay_open if the gap is intended.; contact.pressure-resolution: The contact pressure of stop does not add up to the contact force, so do not use this pressure. The force and the movement of the parts can still be right. Use smaller elements on both surfaces, above all along curves."
+      }
+    },
+    {
+      "name": "mistake-light-push-on-a-loose-block",
+      "set": "known",
+      "case_sha256": "3f6d1171c46b31b6d1f74c7b35b03f3832a06c3b3fb309e0083844e0da51d9ba",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T14:00:47Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "force along the middle side and pressure",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped and guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.333333333333334,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0007440512618478304,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 7.065962775918471e-7,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Nothing holds the block against the sideways force",
+        "flagged_by": "contact.stabilisation",
+        "found": true,
+        "detail": "contact.stabilisation: The soft springs carry part of the load on upper, so this part hangs free or slides away. Add the missing contact, friction, bolt or support."
+      }
+    },
+    {
+      "name": "mistake-load-pulls-a-held-block",
+      "set": "known",
+      "case_sha256": "fecb8664084349139248ce508d4328aa6c31a8b173664368c6c8c01ba25e8850",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:55:12Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "pressure",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped and guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.3333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0002213602499827064,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0007650439914540138,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The load pulls the upper block away",
+        "flagged_by": "contact.open-pairs",
+        "found": true,
+        "detail": "contact.open-pairs: These contacts never touch: seat. The parts may be in the wrong place or the load may pull them apart. Correct that, or set may_stay_open if the gap is intended."
+      }
+    },
+    {
+      "name": "mistake-load-pulls-apart",
+      "set": "known",
+      "case_sha256": "b9ed7fb0ff307f1de134472b7a7e052dee7c30ba8883b6515887aebb051cd9f6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:20:13Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "pressure",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.3333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.013392875000001352,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 1.0210298322968511e-7,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The load pulls the upper block away",
+        "flagged_by": "contact.open-pairs",
+        "found": true,
+        "detail": "nonlinear.force-balance: The applied forces and the reactions do not balance.; nonlinear.moment-balance: The moments of the loads and of the reactions do not balance, so the solver stopped before it reached equilibrium.; contact.stabilisation: The soft springs carry part of the load on upper, so this part hangs free or slides away. Add the missing contact, friction, bolt or support.; contact.open-pairs: These contacts never touch: seat. The parts may be in the wrong place or the load may pull them apart. Correct that, or set may_stay_open if the gap is intended."
+      }
+    },
+    {
+      "name": "mistake-nothing-stops-the-slide",
+      "set": "known",
+      "case_sha256": "9fdae64c4f7adcc6ef2ed4543a70959a40fa4da5dfedae48392ecdcd726ed23b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:55:05Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "force along the middle side and pressure",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped and guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.333333333333334,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.014875875064129922,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 7.201955009176242e-6,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Nothing holds the block against the sideways force",
+        "flagged_by": "contact.stabilisation",
+        "found": true,
+        "detail": "nonlinear.moment-balance: The moments of the loads and of the reactions do not balance, so the solver stopped before it reached equilibrium.; contact.stabilisation: The soft springs carry part of the load on upper, so this part hangs free or slides away. Add the missing contact, friction, bolt or support."
+      }
+    },
+    {
+      "name": "mistake-overlapping-blocks",
+      "set": "known",
+      "case_sha256": "3cb774c434015c4bd74afc8fd803a9d884fa6eeca0254bd0adcc938617dec63b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:20:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "pressure",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.3333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.004904632679303798,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00023811479670498935,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The meshes overlap by 0.4 mm before the load",
+        "flagged_by": "contact.penetration",
+        "found": true,
+        "detail": "contact.penetration: The meshes of seat overlap before any load, which presses the parts apart like a press fit. Set clearance_m to a negative value if this is intended, to 0 if the parts just touch, or correct their place."
+      }
+    },
+    {
+      "name": "mistake-too-few-elements-on-the-curve",
+      "set": "known",
+      "case_sha256": "439d34bbdebf0eba397f4ea4713d11f18b65fa436b53ac731527c440e6c1c78d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:20:34Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "none",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.101148618689166,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0005336246786737284,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0000000000000004,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9914448613738103,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0009808380914176247,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.7661297575540383,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The elements are too large to follow both curves, so the contact pressure is far too high in places",
+        "flagged_by": "contact.pressure-resolution",
+        "found": true,
+        "detail": "contact.pressure-resolution: The contact pressure of fit does not add up to the contact force, so do not use this pressure. The force and the movement of the parts can still be right. Use smaller elements on both surfaces, above all along curves."
+      }
+    },
+    {
+      "name": "press-fit-aluminium-ring",
+      "set": "known",
+      "case_sha256": "30d5fbdab1263b42ad96f438f08dd62fbfc39916ae42e06dd03e9c864f2ec73d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:20:43Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "none",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 15.281601954539708,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0005312698189696079,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 10.000000000000002,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0000000000000013,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00098751510685218,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure/value",
+              "unit": "Pa",
+              "value": 25255562.236921232,
+              "relative_tolerance": 0.02,
+              "source": "Lamé, press fit of two rings",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_pressure",
+              "place": "mean"
+            },
+            "measured": 25163061.805258147
+          },
+          {
+            "reference": {
+              "quantity": "outputs/growth/value",
+              "unit": "m",
+              "value": 0.000020294648226097412,
+              "relative_tolerance": 0.02,
+              "source": "Lamé, ring under internal pressure",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.000020275588837627646
+          }
+        ]
+      }
+    },
+    {
+      "name": "press-fit-steel",
+      "set": "known",
+      "case_sha256": "7f5b622215694c1e6fabf89e099d41cd7ba06a411718e1a61176abd9fb71d7f4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:33:09Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "none",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 7.640800977269854,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00022661290393474949,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 12.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0000000000000004,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0003755291335897032,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure/value",
+              "unit": "Pa",
+              "value": 24609375.000000007,
+              "relative_tolerance": 0.02,
+              "source": "Lamé, press fit of two rings",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_pressure",
+              "place": "mean"
+            },
+            "measured": 24542688.889285486
+          },
+          {
+            "reference": {
+              "quantity": "outputs/growth/value",
+              "unit": "m",
+              "value": 0.000011250000000000004,
+              "relative_tolerance": 0.02,
+              "source": "Lamé, ring under internal pressure",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.00001124672928644479
+          }
+        ]
+      }
+    },
+    {
+      "name": "press-fit-thin-sleeve",
+      "set": "known",
+      "case_sha256": "dab77f898f35ef67f1c3e7af8cac0a171fc0bca36071029ac85c226e687bb250",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:21:29Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "none",
+          "shape": "sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 7.640800977269854,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.00039979639192853965,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 14.499999999999988,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 3.000000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9990482215818575,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.9090909090909092,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00047739744575629614,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.8000000000000007,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure/value",
+              "unit": "Pa",
+              "value": 7149124.056682092,
+              "relative_tolerance": 0.02,
+              "source": "Lamé, press fit of two rings",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_pressure",
+              "place": "mean"
+            },
+            "measured": 7094366.319474194
+          },
+          {
+            "reference": {
+              "quantity": "outputs/growth/value",
+              "unit": "m",
+              "value": 0.000021814456822788383,
+              "relative_tolerance": 0.02,
+              "source": "Lamé, ring under internal pressure",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.000021818625946566305
+          }
+        ]
+      }
+    },
+    {
+      "name": "roller-on-a-bed",
+      "set": "known",
+      "case_sha256": "a4433076b4aac16ed012091dc11fc1faf1305b806ac10087d130ceb00b90bc5a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:44:10Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "force along the longest side",
+          "shape": "block and sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 14.16067420401986,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.002802268082843788,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9968544917210954,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.005125101741789393,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.15772167730018483,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/peak/value",
+              "unit": "Pa",
+              "value": 1916456725.0641842,
+              "relative_tolerance": 0.04,
+              "source": "Hertz, line contact",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_pressure",
+              "place": "maximum"
+            },
+            "measured": 1915640000.0
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/peak/value",
+          "measure": {
+            "kind": "contact_pressure",
+            "place": "maximum"
+          },
+          "against": "differences",
+          "reference": 1916456725.0641842,
+          "expected_order": 2.0,
+          "order_tolerance": 1.2,
+          "points": [
+            {
+              "size": 1.3333,
+              "measured": 1980180000.0
+            },
+            {
+              "size": 1.0,
+              "measured": 1915640000.0
+            },
+            {
+              "size": 0.6667,
+              "measured": 1908310000.0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "roller-on-a-soft-bed",
+      "set": "known",
+      "case_sha256": "9a19652f5dce1276ac99ab9df91940e154e25e8f954b4074a2835a9dd9eb753f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:43:38Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "force along the longest side",
+          "shape": "block and sector of a hollow cylinder",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 14.16067420401986,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.001577648406658229,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.9968544917210954,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00659019748797083,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.15772167730018483,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/peak/value",
+              "unit": "Pa",
+              "value": 863819735.1937696,
+              "relative_tolerance": 0.04,
+              "source": "Hertz, line contact",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_pressure",
+              "place": "maximum"
+            },
+            "measured": 855793000.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "slide-with-a-stop",
+      "set": "known",
+      "case_sha256": "359a35dbd9d8ba8b51e254f8989a217488d01626efe7eca4bfcabf3c205a02f9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T13:55:15Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "force along the middle side and pressure",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped and guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.333333333333334,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 4.084797029907055e-6,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 7.705727871973916e-6,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/stop/value",
+              "unit": "N",
+              "value": -1.0,
+              "relative_tolerance": 0.01,
+              "source": "Balance of forces",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "reaction_force"
+            },
+            "measured": -0.9996199999999614
+          }
+        ]
+      }
+    },
+    {
+      "name": "stacked-blocks",
+      "set": "known",
+      "case_sha256": "5970d957ebd5de16b15464c8e15be19c7e14a7a38513c54fb1a90d4e4e870083",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:33:26Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "pressure",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.3333333333333337,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0004952141448242683,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 1.3333333333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.0007143701888147663,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/top_movement/value",
+              "unit": "m",
+              "value": -0.00003809523809523809,
+              "relative_tolerance": 0.01,
+              "source": "Bars in series",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.00003833330277777776
+          },
+          {
+            "reference": {
+              "quantity": "outputs/pressure/value",
+              "unit": "Pa",
+              "value": 50000000.0,
+              "relative_tolerance": 0.01,
+              "source": "Applied pressure",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "contact_pressure",
+              "place": "mean"
+            },
+            "measured": 50000525.92592591
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/top_movement/value",
+          "measure": {
+            "kind": "displacement",
+            "place": "mean"
+          },
+          "against": "reference",
+          "reference": -0.00003809523809523809,
+          "expected_order": 1.0,
+          "order_tolerance": 0.3,
+          "points": [
+            {
+              "size": 1.0,
+              "measured": -0.00003833330277777776
+            },
+            {
+              "size": 0.5,
+              "measured": -0.0000382142724537038
+            },
+            {
+              "size": 0.3333,
+              "measured": -0.0000381745914609054
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "two-loose-leaves",
+      "set": "known",
+      "case_sha256": "1fed02ad70913ae51f34b770e59a1efe072d42abca9f369e65b4c7293ee1c14e",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-25T12:35:36Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "frictionless contact",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.166666666666672,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.0014900821445722598,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "parts": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00008944659046358335,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.4799999999999993,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_movement/value",
+              "unit": "m",
+              "value": -0.00029761904761904765,
+              "relative_tolerance": 0.02,
+              "source": "Beam theory, two leaves in parallel",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.0002978544166666666
+          }
+        ]
+      }
+    }
+  ]
+}

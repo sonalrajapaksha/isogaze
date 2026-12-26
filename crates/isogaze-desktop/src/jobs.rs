@@ -195,6 +195,11 @@ pub enum JobEvent {
         job_id: u64,
         error: String,
     },
+    ConvergenceActionCompleted {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<String, String>,
+    },
     ProjectReviewed {
         job_id: u64,
         project_path: PathBuf,
@@ -997,6 +1002,7 @@ impl JobManager {
                 self.finish_record(*job_id, outcome(result), None);
             }
             JobEvent::ProposalDecided { job_id, result, .. }
+            | JobEvent::ConvergenceActionCompleted { job_id, result, .. }
             | JobEvent::ProjectRecovered { job_id, result, .. }
             | JobEvent::SourceRelinked { job_id, result, .. } => {
                 self.finish_record(*job_id, outcome(result), None);

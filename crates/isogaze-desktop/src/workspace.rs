@@ -13,6 +13,7 @@ pub enum DockPane {
     Catalog,
     Pipeline,
     PipelineStatus,
+    ConvergenceAssistant,
     Viewport,
     Inspector,
     Plot,
@@ -25,10 +26,11 @@ pub enum DockPane {
 }
 
 impl DockPane {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Catalog,
         Self::Pipeline,
         Self::PipelineStatus,
+        Self::ConvergenceAssistant,
         Self::Viewport,
         Self::Inspector,
         Self::Plot,
@@ -45,6 +47,7 @@ impl DockPane {
             Self::Catalog => "isogaze.panel.catalog",
             Self::Pipeline => "isogaze.panel.pipeline",
             Self::PipelineStatus => "isogaze.panel.pipeline_status",
+            Self::ConvergenceAssistant => "isogaze.panel.convergence_assistant",
             Self::Viewport => "isogaze.panel.viewport",
             Self::Inspector => "isogaze.panel.inspector",
             Self::Plot => "isogaze.panel.plot",
@@ -62,6 +65,7 @@ impl DockPane {
             Self::Catalog => "Catalog",
             Self::Pipeline => "Pipeline",
             Self::PipelineStatus => "Pipeline Status",
+            Self::ConvergenceAssistant => "Convergence Assistant",
             Self::Viewport => "3D Viewport",
             Self::Inspector => "Inspector",
             Self::Plot => "Plot",
@@ -120,6 +124,7 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
                 DockPane::Viewport,
                 DockPane::Plot,
                 DockPane::PipelineStatus,
+                DockPane::ConvergenceAssistant,
                 DockPane::VerificationReport,
                 DockPane::IterationComparison,
                 DockPane::AgentReview,
@@ -141,6 +146,7 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
                 DockPane::Viewport,
                 DockPane::Plot,
                 DockPane::PipelineStatus,
+                DockPane::ConvergenceAssistant,
                 DockPane::VerificationReport,
                 DockPane::IterationComparison,
                 DockPane::AgentReview,
@@ -162,6 +168,7 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
             DockPane::Catalog,
             DockPane::Pipeline,
             DockPane::PipelineStatus,
+            DockPane::ConvergenceAssistant,
             DockPane::VerificationReport,
             DockPane::IterationComparison,
             DockPane::AgentReview,
@@ -248,6 +255,7 @@ pub enum PaletteCommand {
     ToggleTasksDrawer,
     CycleTheme,
     FocusPipelineStatus,
+    FocusConvergenceAssistant,
     FocusVerificationReport,
     FocusIterationComparison,
     FocusAgentReview,
@@ -531,6 +539,12 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
         label: "Show Pipeline Status Panel",
         shortcut: "",
         keywords: "pipeline status stage store revision reuse",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::FocusConvergenceAssistant,
+        label: "Show Convergence Assistant",
+        shortcut: "",
+        keywords: "convergence assistant nonlinear stop repair dynamic start inertia refined places",
     },
     CommandPaletteEntry {
         command: PaletteCommand::FocusVerificationReport,

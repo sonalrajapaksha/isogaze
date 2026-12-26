@@ -1,12 +1,15 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use eframe::egui;
 
+use crate::convergence_assistant::{ConvergenceAssistantAction, draw_compact_repair_summary};
 use crate::design::{
     CellKind, Column, Control, ControlKind, ControlState, Icon, Metrics, Palette, ReviewCell,
     emphasis_label, focus_ring, paint_icon, review_table,
 };
-use isogaze_pipeline::ResultCurrency;
+use crate::structural_outputs::{StructuralOutputAction, draw_full_summary};
+use isogaze_core::Association;
+use isogaze_pipeline::{Diagnosis, GeneralEvidence, RepairRecord, ResultCurrency, ResultStanding};
 use isogaze_verify::{Evidence, ReportCheck, ResultKind, Verdict, VerificationReport};
 use serde_json::Value;
 
@@ -15,10 +18,13 @@ use crate::review_text::{
     readable_name, short_verdict, verdict_status, with_unit,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum VerificationPanelAction {
     None,
     Refresh(PathBuf),
+    LocatePoint { position: [f64; 3], label: String },
+    SelectField(Association, String),
+    OpenConvergenceAssistant,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -28,6 +34,9 @@ pub struct VerificationPanelState {
     pub loading: bool,
     pub rechecking: bool,
     pub selected_check: usize,
+    pub repairs: Vec<RepairRecord>,
+    pub active_stop: Option<Diagnosis>,
+    pub structural_evidence: Option<Arc<GeneralEvidence>>,
 }
 
 #[derive(Debug, Clone)]
@@ -51,11 +60,43 @@ impl VerificationPanelState {
         report: Result<VerificationReport, String>,
         currency: ResultCurrency,
     ) {
+        let same_project = self.project_path.as_ref() == Some(&project_path);
+        let repairs = if same_project {
+            std::mem::take(&mut self.repairs)
+        } else {
+            Vec::new()
+        };
+        let active_stop = if same_project {
+            self.active_stop.take()
+        } else {
+            None
+        };
+        let structural_evidence = if same_project {
+            self.structural_evidence.clone()
+        } else {
+            None
+        };
         *self = Self {
             project_path: Some(project_path),
             shown: Some(ShownReport { report, currency }),
+            repairs,
+            active_stop,
+            structural_evidence,
             ..Self::default()
         };
+    }
+
+    pub fn set_convergence_context(
+        &mut self,
+        repairs: Vec<RepairRecord>,
+        active_stop: Option<Diagnosis>,
+    ) {
+        self.repairs = repairs;
+        self.active_stop = active_stop;
+    }
+
+    pub fn set_structural_evidence(&mut self, evidence: Option<Arc<GeneralEvidence>>) {
+        self.structural_evidence = evidence;
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> VerificationPanelAction {
@@ -101,7 +142,42 @@ impl VerificationPanelState {
             .auto_shrink([false, false])
             .show(ui, |ui| match &shown.report {
                 Ok(report) => {
-                    draw_report(ui, ctx, report, &shown.currency, &mut self.selected_check)
+                    draw_report(ui, ctx, report, &shown.currency, &mut self.selected_check);
+                    if !self.repairs.is_empty() || self.active_stop.is_some() {
+                        ui.add_space(Metrics::GAP);
+                        if let ConvergenceAssistantAction::LocatePoint { position, label } =
+                            draw_compact_repair_summary(
+                                ui,
+                                ctx,
+                                &self.repairs,
+                                self.active_stop.as_ref(),
+                            )
+                        {
+                            action = VerificationPanelAction::LocatePoint { position, label };
+                        }
+                        if (Control {
+                            label: "Open Convergence Assistant",
+                            state: ControlState::Ready,
+                        })
+                        .show_kind(ui, Palette::for_ui(ui), ControlKind::Quiet)
+                        .clicked()
+                        {
+                            action = VerificationPanelAction::OpenConvergenceAssistant;
+                        }
+                    }
+                    if let Some(evidence) = &self.structural_evidence {
+                        ui.separator();
+                        let standing = ResultStanding::of_report(report);
+                        match draw_full_summary(ui, evidence, &standing.outputs, None) {
+                            StructuralOutputAction::None => {}
+                            StructuralOutputAction::LocatePoint { position, label } => {
+                                action = VerificationPanelAction::LocatePoint { position, label };
+                            }
+                            StructuralOutputAction::SelectField(assoc, name) => {
+                                action = VerificationPanelAction::SelectField(assoc, name);
+                            }
+                        }
+                    }
                 }
                 Err(error) => {
                     if let Some(notice) = currency_notice(&shown.currency) {
@@ -111,6 +187,28 @@ impl VerificationPanelState {
                         Tone::Bad.color_for(ui),
                         format!("[NO REPORT] {}", clean(error)),
                     );
+                    if !self.repairs.is_empty() || self.active_stop.is_some() {
+                        ui.add_space(Metrics::GAP);
+                        if let ConvergenceAssistantAction::LocatePoint { position, label } =
+                            draw_compact_repair_summary(
+                                ui,
+                                ctx,
+                                &self.repairs,
+                                self.active_stop.as_ref(),
+                            )
+                        {
+                            action = VerificationPanelAction::LocatePoint { position, label };
+                        }
+                        if (Control {
+                            label: "Open Convergence Assistant",
+                            state: ControlState::Ready,
+                        })
+                        .show_kind(ui, Palette::for_ui(ui), ControlKind::Secondary)
+                        .clicked()
+                        {
+                            action = VerificationPanelAction::OpenConvergenceAssistant;
+                        }
+                    }
                 }
             });
 
@@ -634,6 +732,7 @@ impl LimitDirection {
 enum LimitSource {
     Evidence(&'static str),
     Threshold(&'static str),
+    ScalarThreshold,
 }
 
 enum CheckSummary {
@@ -644,7 +743,7 @@ enum CheckSummary {
 fn summary_policy(id: &str, version: u32) -> Option<CheckSummary> {
     use CheckSummary::{Count, Pair};
     use LimitDirection::{AtLeast, AtMost};
-    use LimitSource::{Evidence, Threshold};
+    use LimitSource::{Evidence, ScalarThreshold, Threshold};
     Some(match (id, version) {
         ("fea.convergence", 3) => Pair(
             "equilibrium_residual_norm",
@@ -667,6 +766,17 @@ fn summary_policy(id: &str, version: u32) -> Option<CheckSummary> {
         ("fea.reference-comparison", 3) | ("cfd.reference-comparison", 1) => {
             Pair("absolute_error", Evidence("allowed_error"), AtMost)
         }
+        ("contact.pair-forces", 1) => Pair("largest_net_force_relative", ScalarThreshold, AtMost),
+        ("contact.stabilisation", 1) => {
+            Pair("largest_spring_force_relative", ScalarThreshold, AtMost)
+        }
+        ("contact.missing-pair", 1) => Pair("deepest_overlap_to_element", ScalarThreshold, AtMost),
+        ("contact.small-sliding", 1) => Pair("largest_slip_to_element", ScalarThreshold, AtMost),
+        ("bolt.preload", 1) => Pair("largest_preload_error", ScalarThreshold, AtMost),
+        ("bolt.strength", 1) => Pair("largest_stress_to_strength", ScalarThreshold, AtMost),
+        ("bolt.low-preload", 1) => Pair("smallest_preload_to_strength", ScalarThreshold, AtLeast),
+        ("hand.estimate-comparison", 1) => Pair("relative_difference", ScalarThreshold, AtMost),
+        ("thermal.radiation-screen", 1) => Pair("maximum_temperature", ScalarThreshold, AtMost),
         ("fea.boundary-consistency", 1)
         | ("fea.accuracy-range", 1)
         | ("cfd.residuals", 2)
@@ -674,7 +784,75 @@ fn summary_policy(id: &str, version: u32) -> Option<CheckSummary> {
         | ("cfd.mass-balance", 2)
         | ("cfd.physical-bounds", 1)
         | ("cfd.boundary-consistency", 1)
-        | ("cfd.accuracy-range", 1) => Count,
+        | ("cfd.accuracy-range", 1)
+        | ("contact.open-pairs", 1)
+        | ("contact.penetration", 1)
+        | ("contact.pressure-resolution", 1)
+        | ("nonlinear.force-balance", _)
+        | ("nonlinear.moment-balance", _)
+        | ("nonlinear.element-distortion", _)
+        | ("nonlinear.mesh-resolution", _)
+        | ("large-displacement.small-strain", _)
+        | ("plasticity.curve-range", _)
+        | ("plasticity.small-theory", _)
+        | ("statics.force-balance", _)
+        | ("statics.moment-balance", _)
+        | ("statics.node-equilibrium", _)
+        | ("statics.small-displacement", _)
+        | ("statics.elastic-yield", _)
+        | ("frequency.rigid-body-modes", _)
+        | ("frequency.effective-mass", _)
+        | ("frequency.enough-modes", _)
+        | ("frequency.mesh-resolution", _)
+        | ("prestressed.preload-equilibrium", _)
+        | ("prestressed.critical-speed-margin", _)
+        | ("harmonic.modes-cover-range", _)
+        | ("harmonic.missing-modes", _)
+        | ("harmonic.mesh-resolution", _)
+        | ("harmonic.damping-source", _)
+        | ("harmonic.small-amplitude", _)
+        | ("transient.time-step", _)
+        | ("transient.damping-source", _)
+        | ("transient.energy-balance", _)
+        | ("transient.modes-cover-range", _)
+        | ("transient.small-displacement", _)
+        | ("random.modes-cover-range", _)
+        | ("random.damping-source", _)
+        | ("random.psd-positive", _)
+        | ("random.small-amplitude", _)
+        | ("spectrum.modes-cover-range", _)
+        | ("spectrum.damping-source", _)
+        | ("spectrum.effective-mass-fraction", _)
+        | ("spectrum.small-amplitude", _)
+        | ("fatigue.singular-corner", _)
+        | ("fatigue.curve-source", _)
+        | ("fatigue.surface-size-source", _)
+        | ("fatigue.scatter-reported", _)
+        | ("buckling.load-direction", _)
+        | ("buckling.movement-before-buckling", _)
+        | ("buckling.yield-before-buckling", _)
+        | ("buckling.mesh-resolution", _)
+        | ("buckling.linear-value-alone", _)
+        | ("thermal.positive-temperature", _)
+        | ("thermal.energy-balance", _)
+        | ("thermal.material-temperature", _)
+        | ("thermal.final-time", _)
+        | ("thermal.mechanical-balance", _)
+        | ("thermal.reference-temperature", _)
+        | ("material.elastic-stability", _)
+        | ("creep.time-resolution", _)
+        | ("hyperelastic.stability", _)
+        | ("user-material.sandbox", _)
+        | ("collapse.bracket", _)
+        | ("collapse.imperfection", _)
+        | ("joints.cut-force", _)
+        | ("joints.equilibrium", _)
+        | ("sections.support-reaction", _)
+        | ("sections.section-match", _)
+        | ("hand.axial-bar", _)
+        | ("analysis.solver-finished", _)
+        | ("analysis.mesh-quality", _)
+        | ("analysis.expected-values", _) => Count,
         _ => return None,
     })
 }
@@ -707,6 +885,7 @@ fn summary_measurement(check: &ReportCheck) -> Option<(&Evidence, f64, LimitDire
             }
             check.thresholds.get(key)?.as_f64()?
         }
+        LimitSource::ScalarThreshold => check.thresholds.as_f64()?,
     };
     let matches_verdict = match check.outcome.verdict {
         isogaze_verify::Verdict::Pass => direction.accepts(value, limit),

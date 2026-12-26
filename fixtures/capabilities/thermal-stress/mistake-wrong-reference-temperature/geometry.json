@@ -6,5 +6,5 @@
     "element_family": "C3D20"
   },
   "seeded_mistake": "mistake-wrong-reference-temperature",
-  "description": "Stress-free reference temperature set to 0 K instead of 293.15 K, adding spurious 293 K thermal strain."
+  "description": "Stress-free reference temperature set to -5 K (below absolute zero), refused before solving."
 }

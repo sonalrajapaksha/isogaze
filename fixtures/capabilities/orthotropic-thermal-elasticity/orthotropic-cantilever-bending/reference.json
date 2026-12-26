@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_displacement/value",
+    "unit": "m",
+    "value": -7.742857e-05,
+    "relative_tolerance": 0.05,
+    "source": "Timoshenko orthotropic cantilever beam",
+    "set": "known"
+  }
+]

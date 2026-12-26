@@ -1,4 +1,4 @@
 {
-  "mistake": "Missing expansion property on thermal-stress material must be refused.",
+  "mistake": "Thermal expansion coefficient entered in ppm/K (23.6 K^-1) instead of K^-1, outside valid physical range and refused.",
   "flagged_by": "refusal"
 }

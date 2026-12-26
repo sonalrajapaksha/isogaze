@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "parts": [
+    {
+      "mesh": {
+        "version": 1,
+        "cylinder_sector": {
+          "inner_radius_m": 0.01,
+          "outer_radius_m": 0.03,
+          "angle_deg": 90,
+          "length_m": 0.01,
+          "divisions": [
+            4,
+            24
+          ],
+          "layers": [
+            {
+              "name": "shaft",
+              "divisions": 1
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "start_angle": "shaft_y",
+            "end_angle": "shaft_x",
+            "bottom": "shaft_z",
+            "outer": "shaft_side",
+            "inner": "shaft_bore"
+          }
+        }
+      }
+    },
+    {
+      "mesh": {
+        "version": 1,
+        "cylinder_sector": {
+          "inner_radius_m": 0.03,
+          "outer_radius_m": 0.05,
+          "angle_deg": 90,
+          "length_m": 0.01,
+          "divisions": [
+            4,
+            18
+          ],
+          "layers": [
+            {
+              "name": "ring",
+              "divisions": 1
+            }
+          ],
+          "element": "hexahedron20",
+          "faces": {
+            "start_angle": "ring_y",
+            "end_angle": "ring_x",
+            "bottom": "ring_z",
+            "inner": "ring_bore",
+            "outer": "ring_side"
+          }
+        }
+      }
+    }
+  ]
+}

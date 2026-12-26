@@ -1,0 +1,10 @@
+{
+  "capability": "thermal-stress",
+  "kind": {
+    "equations": "one-way-linear-thermoelasticity",
+    "step_type": "static-thermal-stress",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-missing-expansion",
+  "description": "Thermal-stress material missing its thermal expansion law."
+}
